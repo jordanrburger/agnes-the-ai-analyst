@@ -2367,6 +2367,16 @@ FIELDS: dict[str, _Field] = {
         "to their group on My reports, and can reassign them. Off by default.",
         "control": "toggle",
     },
+    "features.issue_withdraw": {
+        "label": "Withdraw issue reports from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
+        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
+        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

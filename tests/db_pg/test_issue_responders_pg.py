@@ -5,12 +5,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._issue_helpers import auth, file_report, repo
+from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
 pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 RUBRIC = "/api/admin/issue-triage/rubric"
 ASSIGNED = "/api/issues/assigned"
+PUSH_SECRET = "push-secret-for-tests-" + "x" * 16
+DECLINED = {"reason": "Your data team owns this.", "by": "Jana Novakova", "at": "2026-10-31T09:00:00.000Z"}
+WITHDRAWN = {"ok": True, "issue_key": "SUP-1", "outcome": "withdrawn", "replayed": False}
 TRACKER = {"id": "support", "name": "Support", "description": "Agnes itself is broken.", "kind": "support_tracker"}
 
 
@@ -46,6 +49,7 @@ def env(state_backend, seeded_app_both, monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x1")
     monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", "s" * 40)
     monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) - timedelta(days=7)).isoformat())
+    monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", PUSH_SECRET)
     import app.services.support_sender as sender
     from app import switches
 
@@ -460,3 +464,187 @@ def test_admins_see_open_reports_per_responder_and_how_triage_decided(env):
     assert _get(env, path, env["member"]).status_code == 403
     env["flags"]["issue_triage"] = False
     assert _get(env, path, env["admin_token"]).status_code == 404
+
+
+def _wire(monkeypatch, answers: dict) -> list:
+    import app.services.support_sender as sender
+
+    sent: list = []
+
+    def _post(payload, *, op):
+        sent.append((op, payload))
+        if op not in answers:
+            raise AssertionError(f"op {op} reached the tracker")
+        return answers[op]
+
+    monkeypatch.setattr(sender, "_post", _post)
+    return sent
+
+
+def _withdrawn(env, monkeypatch, answer) -> tuple[dict, dict, list]:
+    env["picks"].responder_id = "support"
+    row = _triaged(env)
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    env["flags"]["issue_withdraw"] = True
+    answers = {"withdraw": answer}
+    sent = _wire(monkeypatch, answers)
+    version = _version(env, row["id"], env["coordinator"])
+    moved = _reassign(env, row["id"], env["coordinator"], to="data", reason="our numbers", version=version)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["withdrawn_key"] == "SUP-1"
+    return row, answers, sent
+
+
+def _staff_triage(env, issue_id: str) -> dict:
+    return _get(env, f"/api/issues/{issue_id}", env["admin_token"]).json()["triage"]
+
+
+def _sync() -> dict:
+    from app.worker.kinds_support_sync import run_support_sync
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_released_keys SET withdraw_next_attempt_at = current_timestamp"))
+    return run_support_sync({})
+
+
+def _push(env, **over) -> dict:
+    change = {"issue_id": over.pop("issue_id"), "issue_key": "SUP-1", "status": "resolved", **over}
+    r = env["client"].post(
+        "/api/support/changes",
+        json={"contract_version": 1, "per_change_results": True, "changes": [change]},
+        headers=auth(PUSH_SECRET),
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _assert_held(issue_id: str, comment_id: str, sent: list) -> None:
+    import app.services.support_sender as sender
+
+    ops = [op for op, _ in sent]
+    assert repo().list_pending_comments() == []
+    assert repo().list_pending_uploads() == []
+    assert sender.deliver_comment(repo().get_comment(comment_id)) is False
+    assert sender.deliver_comment_after_upload(comment_id) is False
+    assert sender.send_pending_uploads() == 0
+    assert [op for op, _ in sent] == ops
+    assert not {"comment", "comment_attachment", "rebind", "file"} & set(ops)
+    assert issue_id not in {
+        r["id"] for r in repo().list_pending_reports(cutover_at=datetime.now(UTC) - timedelta(days=7))
+    }
+
+
+def test_a_coordinator_withdraws_a_report_and_nothing_more_reaches_its_ticket(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    row = _triaged(env)
+    assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
+    env["flags"]["issue_withdraw"] = True
+    assert _queue_ids(env, env["coordinator"]) == {row["id"]}
+    assert _queue_ids(env, env["member"]) == set()
+    triage = _get(env, f"/api/issues/{row['id']}", env["coordinator"]).json()["triage"]
+    assert (triage["withdraws"], triage["withdrawal"]) == (True, None)
+    answers = {"withdraw": sender.SendResult()}
+    sent = _wire(monkeypatch, answers)
+
+    moved = _reassign(env, row["id"], env["coordinator"], to="data", reason="our numbers", version=triage["version"])
+    assert moved.status_code == 200, moved.text
+    assert sent == [
+        (
+            "withdraw",
+            {
+                "contract_version": 1,
+                "op": "withdraw",
+                "issue_id": row["id"],
+                "issue_number": row["number"],
+                "key": "SUP-1",
+                "by": "Coordinator",
+                "reason": "our numbers",
+            },
+        )
+    ]
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    triage = _get(env, f"/api/issues/{row['id']}", env["member"]).json()["triage"]
+    assert triage["version"] == moved.json()["version"]
+    assert (triage["moves"][-1]["move"], triage["moves"][-1]["reason"]) == ("withdraw", "our numbers")
+    assert (triage["withdrawal"]["state"], triage["withdraws"]) == ("sending", False)
+
+    comment = add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+    upload = env["client"].post(
+        f"/api/issues/{row['id']}/comments/{comment['id']}/uploads?filename=a.png&media_type=image/png",
+        content=b"\x89PNG not really",
+        headers={**auth(env["analyst_token"]), "Content-Type": "application/octet-stream"},
+    )
+    assert upload.status_code == 201, upload.text
+    _assert_held(row["id"], comment["id"], sent)
+    reporter = _get(env, f"/api/issues/{row['id']}", env["analyst_token"])
+    assert reporter.json()["triage"] is None and "our numbers" not in reporter.text
+
+    answers["withdraw"] = WITHDRAWN
+    assert _sync()["withdrawals_answered"] == 1
+    stored = repo().get(row["id"])
+    assert (stored["external_key"], stored["external_key_history"], stored["status"]) == (None, ["SUP-1"], "open")
+    assert _staff_triage(env, row["id"])["withdrawal"]["outcome"] == "withdrawn"
+    _assert_held(row["id"], comment["id"], sent)
+    assert [op for op, _ in sent] == ["withdraw", "withdraw"]
+    assert _sync()["withdrawals_answered"] == 0
+
+    triage = _staff_triage(env, row["id"])
+    assert "support" not in {r["id"] for r in triage["reassign_to"]}
+    back = _reassign(env, row["id"], env["member"], to="support", reason="theirs", version=triage["version"])
+    assert back.json()["detail"]["error"] == "withdrawn_from_support"
+
+
+@pytest.mark.parametrize("decline_lands", ["before_the_answer", "after_the_answer"])
+def test_a_decline_crossing_a_withdraw_ends_the_same_whichever_lands_first(env, monkeypatch, decline_lands):
+    import app.services.support_sender as sender
+
+    declined = {"ok": True, "issue_key": "SUP-1", "outcome": "declined", "replayed": False}
+    first = sender.SendResult() if decline_lands == "before_the_answer" else declined
+    row, answers, _ = _withdrawn(env, monkeypatch, first)
+    push = _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)
+    assert [c["reason"] for c in push["ignored_changes"]] == ["released"]
+    answers["withdraw"] = declined
+    _sync()
+
+    stored = repo().get(row["id"])
+    assert (stored["external_key"], stored["external_key_history"], stored["status"]) == (None, ["SUP-1"], "open")
+    triage = _staff_triage(env, row["id"])
+    assert triage["responder"]["id"] == "data"
+    assert [m["move"] for m in triage["moves"]] == ["triage", "withdraw"]
+    assert (triage["withdrawal"]["state"], triage["withdrawal"]["outcome"]) == ("answered", "declined")
+
+
+def test_a_withdraw_after_a_decline_refuses_and_sends_nothing(env, monkeypatch):
+    env["picks"].responder_id = "support"
+    row = _triaged(env)
+    env["flags"]["issue_withdraw"] = True
+    sent = _wire(monkeypatch, {})
+    version = _version(env, row["id"], env["coordinator"])
+    assert _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)["applied"] == 1
+
+    late = _reassign(env, row["id"], env["coordinator"], to="data", reason="our numbers", version=version)
+    assert late.json()["detail"]["error"] == "changed_meanwhile"
+    triage = _staff_triage(env, row["id"])
+    assert [m["move"] for m in triage["moves"]] == ["triage", "decline"]
+    assert triage["withdrawal"] is None
+    assert sent == []
+
+
+def test_a_refused_withdraw_stops_retrying_and_keeps_the_ticket_held(env, monkeypatch):
+    import app.services.support_sender as sender
+    from src.repositories import issue_triage_repo
+
+    refused = sender.SendResult(permanent_error="400 jira_rejected from support intake")
+    row, _, sent = _withdrawn(env, monkeypatch, refused)
+    comment = add_comment(env["client"], row["id"], env["analyst_token"], "still broken")
+
+    assert issue_triage_repo().list_pending_withdrawals() == []
+    assert _sync()["withdrawals_answered"] == 0
+    withdrawal = _staff_triage(env, row["id"])["withdrawal"]
+    assert (withdrawal["state"], withdrawal["error"]) == ("refused", "400 jira_rejected from support intake")
+    assert repo().get(row["id"])["external_key"] == "SUP-1"
+    _assert_held(row["id"], comment["id"], sent)
+    assert [op for op, _ in sent] == ["withdraw"]

@@ -36,6 +36,7 @@ from src.models.issue_reports import (
     WIRE_UPLOAD_MAX_BYTES,
 )
 from src.repositories.issue_triage_pg import (
+    KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
     record_decline,
     record_status_move,
@@ -1528,6 +1529,7 @@ class IssueReportsPgRepository:
                        AND r.external_key IS NOT NULL
                        AND r.external_error IS NULL
                        AND NOT r.external_replies_closed
+                       AND {KEY_NOT_RELEASED_SQL}
                      ORDER BY u.next_attempt_at, u.created_at
                      LIMIT :limit
                     """
@@ -2261,6 +2263,7 @@ class IssueReportsPgRepository:
                                AND c.external_error IS NULL
                                AND r.external_key IS NOT NULL
                                AND r.external_error IS NULL
+                               AND {KEY_NOT_RELEASED_SQL}
                         ) ranked
                          WHERE rn <= :per_issue
                            AND thread_due <= current_timestamp
@@ -2420,6 +2423,39 @@ class IssueReportsPgRepository:
         if row is None:
             return None
         return {**row, "cleared_external_key": cleared, "released_comments": released_comments}
+
+    def record_withdraw_answer(self, issue_id: str, *, key: str, outcome: str, answered_key: str | None) -> bool:
+        with self._engine.begin() as conn:
+            linked = conn.execute(
+                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
+            ).first()
+            move_id = conn.execute(
+                sa.text(
+                    """UPDATE issue_released_keys
+                          SET withdraw_answered_at = current_timestamp, withdraw_outcome = :outcome,
+                              withdraw_next_attempt_at = NULL
+                        WHERE issue_id = :id AND external_key = :key AND cause = 'withdraw'
+                          AND withdraw_answered_at IS NULL AND withdraw_error IS NULL
+                    RETURNING move_id"""
+                ),
+                {"id": issue_id, "key": key, "outcome": outcome},
+            ).scalar()
+            if move_id is None:
+                return False
+            if answered_key and answered_key != key:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO issue_released_keys
+                             (issue_id, external_key, cause, move_id, released_at, withdraw_answered_at,
+                              withdraw_outcome)
+                           VALUES (:id, :key, 'withdraw', :move_id, current_timestamp, current_timestamp, :outcome)
+                           ON CONFLICT (issue_id, external_key) DO NOTHING"""
+                    ),
+                    {"id": issue_id, "key": answered_key, "move_id": move_id, "outcome": outcome},
+                )
+            if linked is not None and linked[0] == key:
+                self._detach(conn, issue_id, history_key=key)
+        return True
 
     def rebind_external_key(self, issue_id: str, *, from_key: str, to_key: str) -> bool:
         params = {"id": issue_id, "from_key": from_key, "to_key": to_key}

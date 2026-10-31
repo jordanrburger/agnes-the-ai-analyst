@@ -55,18 +55,25 @@ function Reassign({
   const [to, setTo] = useState('')
   const [reason, setReason] = useState('')
   if (detail.status === 'resolved') return null
-  if (detail.external_key) {
+  if (detail.external_key && !triage.withdraws && !triage.withdrawal) {
     return (
       <p className="tw:text-muted-foreground">
         {'Tracked as ' +
           detail.external_key +
-          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which is not available yet: ask support to decline it on the ticket, and it comes back to the coordinators.'}
+          '. Support resolves it there and the change syncs back here. Moving it to another team would withdraw it from support, which is not available on this instance: ask support to decline it on the ticket, and it comes back to the coordinators.'}
       </p>
     )
   }
   const armed = to !== '' && reason.trim() !== '' && !reassigning
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
+      {triage.withdraws ? (
+        <p className="tw:text-muted-foreground" id="iss-withdraw-note">
+          {'Tracked as ' +
+            detail.external_key +
+            ". Moving it to a team withdraws it from support: support's ticket is closed as withdrawn, and nothing more is sent to it."}
+        </p>
+      ) : null}
       <Label id="iss-reassign-to">Reassign to</Label>
       <Select
         aria-labelledby="iss-reassign-to"
@@ -94,6 +101,37 @@ function Reassign({
         </Button>
       </div>
     </div>
+  )
+}
+
+const WITHDRAW_OUTCOMES: Record<string, string> = {
+  withdrawn: 'was closed as withdrawn.',
+  declined: 'had already been declined by support before the withdraw reached it. The report stays here.',
+  already_resolved: 'had already been resolved by support. The report is withdrawn here.',
+  already_closed: 'had already been closed by support. The report is withdrawn here.',
+}
+
+function withdrawalText(withdrawal: NonNullable<Triage['withdrawal']>): string {
+  if (withdrawal.state === 'sending') {
+    return (
+      'Withdrawing from support: waiting for support to close ' +
+      withdrawal.key +
+      '. Nothing more is sent to it.'
+    )
+  }
+  if (withdrawal.state === 'refused') {
+    return (
+      'Support refused the withdraw of ' +
+      withdrawal.key +
+      (withdrawal.error ? ' (' + withdrawal.error + ')' : '') +
+      '. Nothing more is sent to it; an admin can clear the link.'
+    )
+  }
+  return (
+    'Withdrawn from support: ' +
+    withdrawal.key +
+    ' ' +
+    (WITHDRAW_OUTCOMES[withdrawal.outcome ?? ''] ?? 'answered ' + (withdrawal.outcome ?? '') + '.')
   )
 }
 
@@ -144,6 +182,11 @@ export function IssueResponderPanel({
             onReassign={onReassign}
             reassigning={reassigning}
           />
+        ) : null}
+        {triage.withdrawal ? (
+          <p className="tw:text-sm tw:text-muted-foreground" id="iss-withdrawal">
+            {withdrawalText(triage.withdrawal)}
+          </p>
         ) : null}
         <History triage={triage} />
       </section>

@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 #: How many of each kind one tick will look at. Bounded so a large backlog
 #: drains over several ticks rather than one unbounded pass.
 _REPORT_BATCH = 50
+_WITHDRAW_BATCH = 20
 _COMMENT_BATCH = 100
 
 #: The most of one tick's comment window a SINGLE issue may occupy. Groups are
@@ -138,12 +139,23 @@ def run_support_sync(_payload: dict) -> dict[str, Any]:
     upload_deadline = started + budget * _UPLOAD_PHASE_END
     overall_deadline = started + budget
     summary: dict[str, Any] = {
+        "withdrawals_answered": 0,
         "reports_sent": 0,
         "uploads_sent": 0,
         "comments_sent": 0,
         "attachments_fetched": 0,
         "deadline_reached": False,
     }
+
+    from app.services.support_sender import deliver_withdraw
+    from src.repositories import issue_triage_repo
+
+    for pending in issue_triage_repo().list_pending_withdrawals(limit=_WITHDRAW_BATCH):
+        if time.monotonic() >= report_deadline:
+            summary["deadline_reached"] = True
+            break
+        if deliver_withdraw(str(pending["issue_id"])):
+            summary["withdrawals_answered"] += 1
 
     # Reports first: a comment cannot land until its report has filed, so
     # doing comments first would spend the window on sends refused locally.

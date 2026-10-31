@@ -4,7 +4,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from src.issue_triage import Responder, Rubric, default_responder, load_rubric, resolve_responder, triage_on
+from src.issue_triage import (
+    Responder,
+    Rubric,
+    default_responder,
+    load_rubric,
+    resolve_responder,
+    triage_on,
+    withdraw_on,
+)
 from src.models.issue_triage import DEFAULT_RESPONDER_ID
 
 SWITCH = "issue_responders"
@@ -16,6 +24,7 @@ class ResponderScope:
     responder_ids: frozenset[str]
     takes_unknown: bool
     rubric_ids: frozenset[str]
+    takes_tracker: bool = False
 
     def covers(self, responder_id: str | None) -> bool:
         if responder_id is None:
@@ -66,14 +75,19 @@ def scope_for(user: Any, rubric: Rubric) -> ResponderScope | None:
         responder_ids=frozenset(ids),
         takes_unknown=takes_unknown,
         rubric_ids=frozenset(r.id for r in rubric.responders) | {DEFAULT_RESPONDER_ID},
+        takes_tracker=takes_unknown and withdraw_on(),
     )
 
 
 def responds_to(user: Any, triage: Mapping[str, Any] | None, rubric: Rubric) -> bool:
-    if triage is None or triage.get("responder_kind") != "group":
+    if triage is None or triage.get("responder_kind") not in ("group", "support_tracker"):
         return False
     scope = scope_for(user, rubric)
-    return scope is not None and scope.covers(triage.get("responder_id"))
+    if scope is None:
+        return False
+    if triage.get("responder_kind") == "support_tracker":
+        return scope.takes_tracker
+    return scope.covers(triage.get("responder_id"))
 
 
 def is_live(rubric: Rubric, responder: Responder) -> bool:

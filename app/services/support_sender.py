@@ -588,6 +588,72 @@ def post_rebind(issue_id: str, from_key: str, issue_number: int) -> SendResult:
     return _delivered_id(_post(payload, op="rebind"), "issue_key", op="rebind", ref=issue_id)
 
 
+_WITHDRAW_BY_MAX_CHARS = 255
+_WITHDRAW_REASON_MAX_CHARS = 1000
+_WITHDRAW_OUTCOME_MAX_CHARS = 64
+_WITHDRAW_BY_FALLBACK = "an Agnes coordinator"
+
+
+def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
+    key = str(pending["external_key"])
+    payload: dict[str, Any] = {
+        "contract_version": CONTRACT_VERSION,
+        "op": "withdraw",
+        "issue_id": pending["issue_id"],
+        "issue_number": int(pending["issue_number"]),
+        "key": key,
+        "by": (str(pending.get("actor_name") or "").strip() or _WITHDRAW_BY_FALLBACK)[:_WITHDRAW_BY_MAX_CHARS],
+        "reason": str(pending.get("reason") or "")[:_WITHDRAW_REASON_MAX_CHARS],
+    }
+    answer = _post(payload, op="withdraw")
+    if isinstance(answer, SendResult):
+        return answer, None
+    outcome = str(answer.get("outcome") or "").strip()[:_WITHDRAW_OUTCOME_MAX_CHARS]
+    if not outcome:
+        logger.warning("support withdraw returned no outcome for %s; will retry", pending["issue_id"])
+        return SendResult(), None
+    return SendResult(external_id=str(answer.get("issue_key") or "").strip() or key), outcome
+
+
+def _deliver_withdraw(issue_id: str) -> bool:
+    from src.repositories import issue_triage_repo
+
+    triage = issue_triage_repo()
+    pending = triage.pending_withdrawal(issue_id)
+    if pending is None:
+        return False
+    key = str(pending["external_key"])
+    result, outcome = post_withdraw(pending)
+    if result.ok and outcome:
+        if not _repo().record_withdraw_answer(issue_id, key=key, outcome=outcome, answered_key=result.external_id):
+            return False
+        from src.audit_helpers import log_safe
+
+        log_safe(
+            user_id=None,
+            action="issue.external_withdrawn",
+            resource=issue_id,
+            params={"external_key": key, "outcome": outcome},
+        )
+        from app.services.admin_queue_notify import request_linked_report_refresh
+
+        request_linked_report_refresh()
+        return True
+    if result.permanent_error:
+        triage.mark_withdraw_error(issue_id, key, error=result.permanent_error)
+        return False
+    if result.attempted:
+        attempts = triage.record_failed_withdraw_send(
+            issue_id, key, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+        )
+        logger.info("support withdraw for %s failed transiently (attempt %d); backing off", issue_id, attempts)
+    return False
+
+
+def deliver_withdraw(issue_id: str) -> bool:
+    return _guarded("withdraw", issue_id, lambda: _deliver_withdraw(issue_id))
+
+
 #: The most ids ``comment.attachment_ids`` may carry; more is ``invalid_payload``.
 _MAX_COMMENT_ATTACHMENTS = 5
 
@@ -1274,6 +1340,10 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     """:func:`_deliver_comment` past its claim: the send itself."""
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
+        return False
+    from src.repositories import issue_triage_repo
+
+    if issue_triage_repo().key_released(str(issue["id"]), str(issue["external_key"])):
         return False
 
     if _uploads_still_coming(comment, repo):

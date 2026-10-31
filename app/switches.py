@@ -355,6 +355,29 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_withdraw",
+        purpose="rollout",
+        issue=6136,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_withdraw"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Withdraw an issue report from the support tracker, with issue responders on: reassigning a report "
+            "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
+            "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
+            "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
+            "on the answer. The coordinators also see the reports the support tracker holds under Assigned to my "
+            "teams. Needs a support intake that answers op withdraw. Off: such a move is refused with "
+            "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
+            "on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
