@@ -1050,8 +1050,9 @@ def reader_menu_script_tag(
     if numbers:
         attrs += ' data-numbers="1"'
     if collection_parent is not None:
+        return_path = collection_return_path(collection_parent)
         attrs += f' data-collection-title="{html.escape(collection_parent["title"], quote=True)}"'
-        attrs += f' data-collection-return="{html.escape(collection_return_path(collection_parent), quote=True)}"'
+        attrs += f' data-collection-return="{html.escape(return_path, quote=True)}"'
     if collection_home:
         attrs += ' data-collection-home="1"'
     if copy_path:

@@ -368,6 +368,13 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     return_page = BeautifulSoup(client.get(filtered_member).text, "html.parser")
     return_url = return_page.select_one('nav[aria-label="Collection"] a')["href"]
     assert parse_qs(urlsplit(return_url).query)["q"] == ["quarterly"]
+    published["repo"].update_settings(parent["id"], reader_menu=True, presentation="available")
+    overview = BeautifulSoup(client.get(path).text, "html.parser")
+    overview_menu = overview.select_one('script[src="/_static/reader-menu.js"]')
+    assert overview_menu["data-presentation"] == "off"
+    authored = BeautifulSoup(client.get(path + "/v/1").text, "html.parser")
+    authored_menu = authored.select_one('script[src="/_static/reader-menu.js"]')
+    assert authored_menu["data-presentation"] == "available"
 
 
 def test_reader_cover_variants_are_real_and_reauthorize_before_cache(client, published, reader_collection, monkeypatch):

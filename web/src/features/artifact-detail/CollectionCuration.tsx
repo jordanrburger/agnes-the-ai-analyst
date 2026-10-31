@@ -252,21 +252,20 @@ function CurationDraft({
             )
           },
         }}
-        rowActions={(row) => {
-          const member = members?.data.find((item) => item.id === row.id)
-          return member ? (
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-              <AppLink href={collectionManageHref(member.id, collectionShareId)}>Manage</AppLink>
-              <Button
-                variant="danger"
-                size="small"
-                disabled={busy || dirty}
-                onClick={() => onRemove({ id: member.id, title: member.title })}
-              >
-                Remove
-              </Button>
-            </div>
-          ) : null
+        rowActions={{
+          label: (row) => `Actions for ${members?.data.find((item) => item.id === row.id)?.title ?? 'artifact'}`,
+          menu: (row) => {
+            const member = members?.data.find((item) => item.id === row.id)
+            return member ? [
+              { label: 'Manage', href: collectionManageHref(member.id, collectionShareId) },
+              {
+                label: 'Remove',
+                danger: true,
+                disabled: busy || dirty,
+                onSelect: () => onRemove({ id: member.id, title: member.title }),
+              },
+            ] : []
+          },
         }}
         columns={[
           {

@@ -145,6 +145,13 @@ export function ResourcePicker({
   const [chosen, setChosen] = useState<PickerItem[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  useEffect(() => {
+    if (!unavailable) return
+    setChosen((current) => {
+      const available = current.filter((item) => !unavailable(item))
+      return available.length === current.length ? current : available
+    })
+  }, [unavailable])
 
   const current = kinds.find((kind) => kind.key === kindKey)
   const searchKinds = current?.search

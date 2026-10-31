@@ -1,4 +1,4 @@
-import { Badge, Button } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
@@ -368,11 +368,10 @@ export const IndependentRowActions: Story = {
       columns={COLUMNS}
       initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
       disabled
-      rowActions={(row) => (
-        <Button variant="secondary" size="small">
-          Manage {row.name}
-        </Button>
-      )}
+      rowActions={{
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: 'Manage', href: `/sources/${encodeURIComponent(row.name)}` }],
+      }}
     />
   ),
 }

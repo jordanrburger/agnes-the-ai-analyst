@@ -1794,6 +1794,7 @@ def _menu_tail(
     collection_parent: dict[str, str] | None = None,
     collection_home: bool = False,
     copy_path: str | None = None,
+    presentation: str | None = None,
 ) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
@@ -1889,7 +1890,7 @@ def _menu_tail(
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
         may_comment=_may_comment_now(ctx),
-        presentation=str(pub.get("presentation") or "available"),
+        presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
         discuss_url=discuss_url,
@@ -2393,6 +2394,7 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             collection_parent=parent,
             collection_home=True,
             copy_path=url(values["offset"], "html"),
+            presentation="off",
         )
         response = HTMLResponse(body + (menu.decode("utf-8") if menu else ""))
     apply_chrome_headers(response)

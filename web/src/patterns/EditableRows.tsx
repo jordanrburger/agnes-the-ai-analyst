@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from './quickFilter'
 import './patterns.css'
 import { Segmented } from './Segmented'
+import { QuietActions, type RowActionsProp } from './IndexBody'
 import { StateView } from './StateView'
 
 export type RowValues = Readonly<Record<string, string>>
@@ -57,7 +58,7 @@ export interface EditableRowsProps<R> {
   empty?: ReactNode
   add?: EditableRowsAdd<R>
   removable?: boolean
-  rowActions?: (row: R) => ReactNode
+  rowActions?: RowActionsProp<R>
   onSubmit?: (entries: EditableRowEntry<R>[]) => Promise<unknown>
   onChange?: (entries: EditableRowEntry<R>[], invalid: number) => void
   onDirtyChange?: (dirty: boolean) => void
@@ -447,7 +448,13 @@ export function EditableRows<R>({
                           </Table.Cell>
                         )
                       })}
-                      {rowActions && <Table.Cell>{rowActions(row)}</Table.Cell>}
+                      {rowActions && (
+                        <Table.Cell>
+                          {typeof rowActions === 'function' ? rowActions(row) : (
+                            <QuietActions spec={rowActions} row={row} view="table" />
+                          )}
+                        </Table.Cell>
+                      )}
                       {removable && (
                         <Table.Cell>
                           <Button

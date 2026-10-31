@@ -427,10 +427,14 @@ describe('EditableRows filtered drafts', () => {
     const manage = vi.fn()
     const { user } = renderRows({
       disabled: true,
-      rowActions: (row) => <button onClick={() => manage(row.name)}>Manage {row.name}</button>,
+      rowActions: {
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: `Manage ${row.name}`, onSelect: () => manage(row.name) }],
+      },
     })
     expect(screen.getByRole('textbox', { name: 'Exposed name for list_orders' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Manage list_orders' }))
+    await user.click(screen.getByRole('button', { name: 'Actions for list_orders' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Manage list_orders' }))
     expect(manage).toHaveBeenCalledWith('list_orders')
   })
 })
