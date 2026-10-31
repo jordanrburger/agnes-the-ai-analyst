@@ -71,6 +71,7 @@ export interface KnowledgeMapProps extends MapData {
   onCollapsedChange?: (collapsed: boolean) => void
   onExplore?: () => void
   rings?: boolean
+  legend?: boolean
 }
 
 export interface KnowledgeMapPanel {
@@ -827,6 +828,7 @@ export function KnowledgeMap({
   onCollapsedChange,
   onExplore,
   rings = false,
+  legend: showLegend = false,
 }: KnowledgeMapProps) {
   const legend = useHiddenGroups(groups)
   const canvas = (
@@ -858,7 +860,7 @@ export function KnowledgeMap({
     return (
       <div className="knowledge-map knowledge-map--bare">
         {canvas}
-        {key}
+        {showLegend && key}
       </div>
     )
   return (

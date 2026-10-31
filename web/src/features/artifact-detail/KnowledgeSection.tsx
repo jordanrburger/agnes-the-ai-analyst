@@ -102,6 +102,7 @@ export function KnowledgeSection({
           <>
             <KnowledgeMap
               bare
+              legend
               label="Knowledge map"
               nodes={map?.nodes ?? []}
               links={map?.links ?? []}

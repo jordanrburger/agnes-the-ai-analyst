@@ -58,7 +58,9 @@ describe('KnowledgeMap rings layout', () => {
 
 describe('KnowledgeMap bare', () => {
   it('shows the legend with each type and its count', () => {
-    render(<KnowledgeMap bare label="Knowledge map" nodes={NODES} links={[]} groups={GROUPS} />)
+    render(
+      <KnowledgeMap bare legend label="Knowledge map" nodes={NODES} links={[]} groups={GROUPS} />,
+    )
     const legend = screen.getByRole('list', { name: 'Show or hide a type on the map' })
     expect(within(legend).getByRole('button', { name: /22\s*Decisions/ })).toBeInTheDocument()
   })

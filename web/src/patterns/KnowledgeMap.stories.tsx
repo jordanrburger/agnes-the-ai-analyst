@@ -100,6 +100,7 @@ const ringNodes: KnowledgeMapNode[] = [
 export const RingsInPanel: Story = {
   args: {
     bare: true,
+    legend: true,
     rings: true,
     height: 540,
     nodes: ringNodes,
