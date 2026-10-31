@@ -930,9 +930,6 @@ from app.auth.rate_limit import (
     RateLimitExceeded as _AuthRateLimitExceeded,
 )
 from app.auth.rate_limit import (
-    SlowAPIMiddleware as _AuthRateLimitMiddleware,
-)
-from app.auth.rate_limit import (
     _rate_limit_exceeded_handler as _auth_rate_limit_handler,
 )
 from app.auth.rate_limit import (
@@ -3304,13 +3301,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ContentTypeGZipMiddleware, minimum_size=1024)
 
-    # Per-IP rate limiting on auth endpoints (#45). Wired here so the
-    # SlowAPIMiddleware sits in the standard middleware chain (above CORS,
-    # below GZip — order doesn't affect correctness, only metric/log
-    # ordering). The limiter singleton is created at import time in
-    # app.auth.rate_limit; we just register state + middleware + handler.
     app.state.limiter = _auth_rate_limiter
-    app.add_middleware(_AuthRateLimitMiddleware)
     app.add_exception_handler(_AuthRateLimitExceeded, _auth_rate_limit_handler)
 
     # Session middleware (required for OAuth state)
