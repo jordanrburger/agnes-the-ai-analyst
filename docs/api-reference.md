@@ -5202,7 +5202,7 @@ responder, withdrawn_key, relinked_key}` or `409 changed_meanwhile` for a stale
 tracker holds to a group or the coordinators withdraws it (`withdrawn_key`
 names the ticket); off, that move answers `409 withdraw_not_available`. With
 the `issue_relink` switch on, moving a report whose key support declined or
-was withdrawn to the support tracker sends it back (`relinked_key` names the
+was withdrawn to the support tracker sends it to support again (`relinked_key` names the
 released key; `409 withdraw_pending` while a withdraw waits for its answer,
 `409 relink_pending` for a move while the relink waits); off, that move
 answers `409 declined_by_support` or `409 withdrawn_from_support`. A responder of

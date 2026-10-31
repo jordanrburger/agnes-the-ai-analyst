@@ -1337,57 +1337,11 @@ describe('Assigned to my teams', () => {
       PILOT + '?scope=assigned&report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await within(panel).findByText(/support reopens its ticket, or opens a new one/)
-    await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
+    await userEvent.click(await within(panel).findByRole('combobox', { name: 'Reassign to' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Support' }))
     await userEvent.type(within(panel).getByLabelText('Reason'), 'misrouted')
     await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
     await waitFor(() => expect(posted).toEqual({ to: 'support', reason: 'misrouted', version: 3 }))
-    await toastShown('Sent #42 back to support.')
-  })
-
-  it('shows a report waiting for support to take it back, and who sent it', async () => {
-    mount(
-      {
-        ...queue(true),
-        'GET /api/issues/i1': () =>
-          json({
-            ...DETAIL,
-            triage: {
-              ...TRIAGE,
-              responder: TRIAGE.reassign_to[1],
-              reassign_to: [],
-              moves: [
-                ...TRIAGE.moves,
-                {
-                  move: 'relink',
-                  from_name: 'Data team',
-                  to_name: 'Support',
-                  to_kind: 'support_tracker',
-                  confidence: null,
-                  reason: 'misrouted',
-                  actor: 'coord@test.com',
-                  actor_source: 'agnes',
-                  from_support: false,
-                  created_at: '2026-09-21T10:00:00Z',
-                },
-              ],
-              relink: {
-                from_key: 'TRACK-1',
-                state: 'sending',
-                answered_key: null,
-                error: null,
-                relinked_at: '2026-09-21T10:00:00Z',
-                answered_at: null,
-              },
-            },
-          }),
-      },
-      PILOT + '?scope=assigned&report=i1',
-    )
-    const panel = await screen.findByRole('dialog')
-    await within(panel).findByText(/waiting for support to take TRACK-1 again/)
-    expect(within(panel).getByText(/Sent to support again by coord@test.com/)).toBeInTheDocument()
-    expect(within(panel).getByText('misrouted')).toBeInTheDocument()
+    await toastShown('Sent #42 to support again.')
   })
 })

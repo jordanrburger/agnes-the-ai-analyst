@@ -20871,11 +20871,12 @@ export interface paths {
          *     the support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released
          *     here at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,
          *     and the report's link is cleared when it answers. With withdraw off, such a move answers
-         *     `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, back to the support
-         *     tracker is a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the
-         *     report again (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;
-         *     `relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and a
-         *     report being sent back cannot move until the tracker answers (`409 relink_pending`). Other refusals: `400 missing_reason`, `400 unknown_responder`,
+         *     `409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker
+         *     is a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report
+         *     again (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;
+         *     `relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and
+         *     a report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other
+         *     refusals: `400 missing_reason`, `400 unknown_responder`,
          *     `409 restricted_report` (a report this instance withholds from outside services cannot go to the support
          *     tracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),
          *     `409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),
@@ -54231,7 +54232,7 @@ export interface components {
             relink?: components["schemas"]["IssueRelinkView"] | null;
             /**
              * Relinks
-             * @description Reassigning it now to the support tracker sends it back there: support reopens its ticket, or opens a new one.
+             * @description Reassigning it now to the support tracker sends it to support again: support reopens its ticket, or opens a new one.
              * @default false
              */
             relinks: boolean;

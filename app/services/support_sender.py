@@ -672,7 +672,7 @@ def _deliver_relink(issue_id: str, pending: dict[str, Any] | None = None) -> boo
     from_key = str(pending["from_key"])
     result = post_rebind(issue_id, from_key, pending["issue_number"], by=_relink_by(pending.get("actor_name")))
     if result.ok and result.external_id:
-        answered_key = result.external_id[:_WITHDRAW_BY_MAX_CHARS]
+        answered_key = result.external_id
         if not _repo().record_relink_answer(issue_id, from_key=from_key, answered_key=answered_key):
             return False
         from src.audit_helpers import log_safe

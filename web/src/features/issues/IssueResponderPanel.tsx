@@ -78,7 +78,7 @@ function Reassign({
       {triage.relinks ? (
         <Note tone="neutral" id="iss-relink-note">
           {
-            'Support no longer has this report. Moving it to the support tracker sends it back: support reopens its ticket, or opens a new one, and the report follows it here.'
+            'Support no longer has this report. Reassigning it to the support tracker sends it to support again: support reopens its ticket, or opens a new one, and the report follows it here.'
           }
         </Note>
       ) : null}
@@ -179,17 +179,19 @@ function RelinkState({ relink }: { relink: Relink }) {
         icon="danger"
         id="iss-relink"
         role="status"
-        heading="Support refused to take it back"
+        heading="Support refused to take it again"
         details={relink.error ? { summary: 'Technical details', body: relink.error } : undefined}
       >
-        {'Nothing is sent to support meanwhile. Move it to the support tracker again to retry, or to a team.'}
+        {
+          'Nothing is sent to support meanwhile. Reassign it to the support tracker to try again, or to a team.'
+        }
       </Note>
     )
   }
   return (
     <p className="tw:text-sm tw:text-muted-foreground" id="iss-relink" role="status">
       {relink.state === 'sending'
-        ? 'Sending it back to support: waiting for support to take ' +
+        ? 'Sending to support again: waiting for support to take ' +
           relink.from_key +
           ' again. No new ticket is filed meanwhile.'
         : relinkAnswer(relink)}
@@ -238,8 +240,7 @@ export function IssueResponderPanel({
           {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
         </h3>
         {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
-        {triage.relink &&
-        (triage.relink.state !== 'answered' || triage.moves.at(-1)?.move === 'relink') ? (
+        {triage.relink && triage.moves.at(-1)?.move === 'relink' ? (
           <RelinkState relink={triage.relink} />
         ) : null}
         {triage.responder ? (

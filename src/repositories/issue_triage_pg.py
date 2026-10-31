@@ -527,6 +527,10 @@ class IssueTriagePgRepository:
         actor_id: str,
     ) -> Reassigned:
         conn.execute(sa.text("DELETE FROM issue_released_keys WHERE issue_id = :id"), {"id": issue_id})
+        conn.execute(
+            sa.text("DELETE FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND from_key <> :key"),
+            {"id": issue_id, "key": from_key},
+        )
         new_version, move_id = _set_responder(
             conn,
             issue_id,

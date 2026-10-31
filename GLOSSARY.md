@@ -1671,5 +1671,5 @@ A reassign that takes an issue report back from the support tracker, to a group 
 _Avoid_: Recall, pull back, unlink (an unlink is an admin's repair of a wrong link and tells support nothing)
 
 **Relink**:
-A reassign that sends an issue report whose key is released, because support declined it or a coordinator withdrew it, back to the support tracker, by a coordinator or an admin. The release is lifted at once, support is asked to take the report again, and the report is linked to the key support answers: the same ticket reopened, or a follow-up ticket. Nothing files the report as a new ticket meanwhile. Shown in the responder history as "Sent to support again".
+A reassign that sends an issue report whose key is released, because support declined it or a coordinator withdrew it, to the support tracker again, by a responder of the report or an admin. The release is lifted at once, support is asked to take the report again, and the report is linked to the key support answers: the same ticket reopened, or a follow-up ticket. Nothing files the report as a new ticket meanwhile. Shown in the responder history as "Sent to support again".
 _Avoid_: Re-file (a relink never files a second ticket for the report), rebind (the support tracker's operation a relink uses), send back

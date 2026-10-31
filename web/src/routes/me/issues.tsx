@@ -131,7 +131,7 @@ function MyIssuesRoute() {
     onSuccess: (done) => {
       toast(
         done.relinked_key
-          ? 'Sent #' + done.number + ' back to support.'
+          ? 'Sent #' + done.number + ' to support again.'
           : 'Moved #' + done.number + ' to ' + done.responder.name + '.',
         'success',
       )

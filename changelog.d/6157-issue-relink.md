@@ -1,6 +1,6 @@
 ### Added
-- **Coordinators and admins can send an issue report support declined, or one withdrawn from support, back to the
-  support tracker by reassigning it there.** Behind the new `issue_relink` rollout switch (off by default; needs
+- **Coordinators and admins can send an issue report support declined, or one withdrawn from support, to the
+  support tracker again by reassigning it there.** Behind the new `issue_relink` rollout switch (off by default; needs
   `issue_responders`, `issue_triage` and its rubric on, and a support intake that takes relinks on `op: "rebind"`).
   The move records a `relink` with its reason and lifts the key's release at once, nothing files the report as a new
   ticket meanwhile, the outbound sender asks the tracker to take the report again (naming the released key and who

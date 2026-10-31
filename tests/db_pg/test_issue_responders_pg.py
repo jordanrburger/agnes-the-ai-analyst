@@ -754,6 +754,10 @@ def test_a_declined_report_sent_back_to_support_is_linked_to_the_ticket_support_
     assert _get(env, f"/api/issues/{row['id']}", env["coordinator"]).status_code == 404
     away = _reassign(env, row["id"], env["admin_token"], to="data", reason="no", version=triage["version"])
     assert away.json()["detail"]["error"] == "relink_pending"
+    done = env["client"].post(
+        f"/api/issues/{row['id']}/resolve", json={"version": triage["version"]}, headers=auth(env["admin_token"])
+    )
+    assert done.json()["detail"]["error"] == "externally_managed"
     reporter = _get(env, f"/api/issues/{row['id']}", env["analyst_token"])
     assert reporter.json()["triage"] is None and "misrouted" not in reporter.text
 
@@ -796,6 +800,9 @@ def test_a_withdrawn_report_goes_back_to_support_on_a_follow_up_once_the_withdra
     assert moved.status_code == 200, moved.text
     assert _staff_triage(env, row["id"])["withdrawal"] is None
     _assert_not_filed(row["id"], sent)
+    late = _push(env, issue_id=row["id"], updated_at=datetime.now(UTC).isoformat())
+    assert (late["applied"], late["stale"]) == (0, 1)
+    assert repo().get(row["id"])["external_key"] is None
 
     follow_up = _push(
         env, issue_id=row["id"], issue_key="SUP-2", status="open", updated_at=datetime.now(UTC).isoformat()

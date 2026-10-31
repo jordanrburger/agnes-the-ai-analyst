@@ -740,6 +740,8 @@ class IssueReportsPgRepository:
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
                      WHERE id = :id AND status <> 'resolved'
                        AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
+                       AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id
+                                       AND l.answered_at IS NULL AND l.error IS NULL)
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},
@@ -748,7 +750,9 @@ class IssueReportsPgRepository:
                 row = (
                     conn.execute(
                         sa.text(
-                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned "
+                            f"SELECT status, external_key, {KEY_NOT_RELEASED_SQL} AS owned, "
+                            "(SELECT l.from_key FROM issue_relinks l WHERE l.issue_id = r.id "
+                            "AND l.answered_at IS NULL AND l.error IS NULL LIMIT 1) AS relinking "
                             "FROM issue_reports r WHERE id = :id"
                         ),
                         {"id": issue_id},
@@ -763,6 +767,8 @@ class IssueReportsPgRepository:
                 # "resolve it over there" is the actionable answer.
                 if row["external_key"] and row["owned"]:
                     raise IssueExternallyManaged(row["external_key"])
+                if row["relinking"] and row["status"] != "resolved":
+                    raise IssueExternallyManaged(row["relinking"])
                 raise IssueAlreadyResolved(issue_id)
             if not record_status_move(conn, issue_id, move=MOVE_RESOLVE, actor_id=actor_id, version=triage_version):
                 raise IssueChangedMeanwhile(issue_id)
@@ -859,16 +865,13 @@ class IssueReportsPgRepository:
                     prior_key,
                 )
                 return self._not_applied("other_ticket", linked_key=prior_key)
-            if (
-                decline is not None
-                and released_key is not None
-                and self._declined_before_relink(conn, issue_id, released_key, decline.at)
+            if external_key is not None and self._stale_for_relink(
+                conn, issue_id, external_key, status=status, declined_at=decline.at if decline else None
             ):
                 logger.warning(
-                    "support change for %s (ticket %s) ignored: it declines the ticket again, but the report was "
-                    "sent back to support after that decline",
+                    "support change for %s (ticket %s) ignored: the report was sent to support again after it",
                     issue_id,
-                    released_key,
+                    external_key,
                 )
                 return self._not_applied("stale", linked_key=prior_key)
             from_responder_id = None
@@ -986,11 +989,17 @@ class IssueReportsPgRepository:
         return outcome
 
     @staticmethod
-    def _declined_before_relink(conn: Any, issue_id: str, key: str, declined_at: datetime) -> bool:
+    def _stale_for_relink(
+        conn: Any, issue_id: str, key: str, *, status: str, declined_at: datetime | None
+    ) -> bool:
         return (
             conn.execute(
-                sa.text("SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key AND released_at >= :at"),
-                {"id": issue_id, "key": key, "at": declined_at},
+                sa.text(
+                    "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND from_key = :key "
+                    "AND ((CAST(:at AS timestamptz) IS NOT NULL AND released_at >= CAST(:at AS timestamptz)) "
+                    "OR (:resolved AND answered_at IS NULL))"
+                ),
+                {"id": issue_id, "key": key, "at": declined_at, "resolved": status == "resolved"},
             ).first()
             is not None
         )

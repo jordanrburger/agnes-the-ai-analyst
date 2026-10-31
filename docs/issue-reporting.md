@@ -595,8 +595,8 @@ A released key lives in `issue_released_keys` (report, key, cause
 reuses it. A report with a released key is held from the tracker whatever
 its responder, so even an assignment back to the support tracker files
 nothing, and a filing answer that lands after the decline does not link it
-again: nothing deletes the row yet, and a relink that sends the report back
-to support must delete it first.
+again. A relink (below) deletes the row first, in the move that sends the
+report to support again.
 
 The triage state and every assignment (with its reason, who made it and
 when) live in tables of their own, `issue_triage`,
@@ -727,8 +727,8 @@ the ticket is withdrawn.
 
 **Relink.** Behind the `issue_relink` rollout switch (on top of responder
 queues and triage). Reassigning a report whose key is released, because
-support declined it or it was withdrawn, to the support tracker sends it back
-to support. In the reassign transaction, with the same version check, the
+support declined it or it was withdrawn, to the support tracker sends it to
+support again. In the reassign transaction, with the same version check, the
 report's release rows are deleted first, so every hold that reads them lets
 go (the reply and file queues, the immediate send, the filing hold, the
 resolve guard and the push's `released` check); the report gets a `relink`
@@ -762,10 +762,17 @@ relink never files a second ticket for the report (the support intake refuses
   reached support, and a relink racing it could link the report to a ticket
   that is withdrawn a moment later. Once support answers, the relink files a
   follow-up for the withdrawn ticket. A refused withdraw does not block it.
-- While the relink waits, the report cannot move (`409 relink_pending`). A
-  non-retryable refusal is recorded on the relink and shown to staff; the
-  report stays held until it is moved again, to a team or to the support
-  tracker, which retries the relink.
+- While the relink waits, the report cannot move (`409 relink_pending`) and
+  cannot be resolved here (`409 externally_managed`, naming the released key:
+  support is taking it). A non-retryable refusal is recorded on the relink
+  and shown to staff; the report stays out of the filing queue until it is
+  reassigned to the support tracker again, which retries the relink (moved to
+  a team meanwhile, it stays out too). A new relink from another key closes
+  any older unanswered one.
+- A push for the released key that says it is resolved, while the relink
+  waits, is answered `stale` too: support either reopens that ticket (and
+  pushes it open) or leaves it for a follow-up, so a resolved push of it is
+  older than the relink.
 - A reply the support intake refused while a withdraw was landing is cleared
   of that refusal when the withdraw's answer clears the link, and waits
   unsent; a relink sends it to the ticket it binds, since the reporter wrote
