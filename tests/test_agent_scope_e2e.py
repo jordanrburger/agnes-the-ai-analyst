@@ -695,7 +695,9 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
     owner_headers = _auth(create_access_token(owner_id, owner_email))
     monkeypatch.setattr("src.artifacts.service.ArtifactsService._web_editor_on", staticmethod(lambda: True))
     designs = design_systems_repo()
-    design = designs.create(slug="content-grant-design", name="Content grant design", description=None, owner_user_id=owner_id)
+    design = designs.create(
+        slug="content-grant-design", name="Content grant design", description=None, owner_user_id=owner_id
+    )
     bundle_path = Path(__file__).resolve().parents[1] / "docs/examples/design-systems/exec-report.json"
     bundle = json.dumps(json.loads(bundle_path.read_text())["bundle"]).encode()
     for version in (1, 2):
@@ -704,8 +706,13 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
         with designs.engine.begin() as conn:
             number = designs.allocate_version_number(conn, design["id"])
             designs.add_version(
-                conn, design["id"], number, bundle_key=key,
-                bundle_sha256=hashlib.sha256(bundle).hexdigest(), bundle_bytes=len(bundle), author_user_id=owner_id,
+                conn,
+                design["id"],
+                number,
+                bundle_key=key,
+                bundle_sha256=hashlib.sha256(bundle).hexdigest(),
+                bundle_bytes=len(bundle),
+                author_user_id=owner_id,
             )
     design_ref = f"{design['id']}@1"
     design_header = f"---\nagnes:\n  design_system: {design_ref}\n---\n"
@@ -736,15 +743,21 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
             )
             assert published.status_code == 201, published.text
             home = await _broker_call(
-                client, ticket, "POST", f"{path}/versions",
-                {"markdown": design_header + "# Home\nAgent revision", "base_version": 1}
+                client,
+                ticket,
+                "POST",
+                f"{path}/versions",
+                {"markdown": design_header + "# Home\nAgent revision", "base_version": 1},
             )
             assert home.status_code == 201, home.text
             assert home.json()["design_system_ref"] == design_ref
             for header_value in ("null", f"{design['id']}@2"):
                 for target in (f"{path}/versions", f"{path}/pages/home/versions"):
                     refusal = await _broker_call(
-                        client, ticket, "POST", target,
+                        client,
+                        ticket,
+                        "POST",
+                        target,
                         {"markdown": f"---\nagnes:\n  design_system: {header_value}\n---\n# Bypass", "base_version": 2},
                     )
                     assert refusal.status_code == 403, refusal.text
@@ -784,7 +797,8 @@ def test_artifact_content_grant_is_enforced_through_the_agent_session_resolver(
             unchanged = await client.get(f"{page_path}/content", headers=owner_headers)
             assert unchanged.json()["content"] == "Revised research"
             owner_clear = await client.post(
-                f"{path}/versions", headers=owner_headers,
+                f"{path}/versions",
+                headers=owner_headers,
                 json={"markdown": "---\nagnes:\n  design_system: null\n---\n# Owner cleared", "base_version": 2},
             )
             assert owner_clear.status_code == 201, owner_clear.text

@@ -1494,21 +1494,16 @@ class ArtifactsService:
         from src.artifacts.content_access import ArtifactContentAccess
 
         ArtifactContentAccess(self).require_edit(actor, artifact)
-        base = self._check_base_version(artifact_id, base_version)
         content_grant_only = False
         try:
             self._reauthorize(actor, artifact, "manage")
         except (InsufficientLevel, NotFound):
             content_grant_only = True
-            header_change = self._merge_design_header(content, change, self._design_repo(content, change))
-            header_ref = header_change.value if header_change.kind == "replace" else None
-            changes_design = header_change.kind != "omitted" and header_ref != base.get("design_system_ref")
             if (
                 queries is not None
                 or actions is not None
                 or title is not None
                 or change.kind != "omitted"
-                or changes_design
                 or not require_head
                 or RefChange.of(content_system_ref).kind != "omitted"
                 or RefChange.of(writing_style_ref).kind != "omitted"
@@ -1529,6 +1524,12 @@ class ArtifactsService:
                     original_version_txn(conn, published_id, number)
 
             in_version_txn = recheck_content_grant
+        base = self._check_base_version(artifact_id, base_version)
+        if content_grant_only:
+            header_change = self._merge_design_header(content, change, self._design_repo(content, change))
+            header_ref = header_change.value if header_change.kind == "replace" else None
+            if header_change.kind != "omitted" and header_ref != base.get("design_system_ref"):
+                raise InsufficientLevel("Changing the design system requires Editor access")
         checked = self.validate_version_input(
             title=title,
             note=note,
