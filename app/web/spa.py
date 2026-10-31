@@ -2238,7 +2238,7 @@ def entity_refusal(
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
     splat = is_splat(route.path)
-    if param is None and not (splat and route.entity is not None):
+    if route.entity is None or (param is None and not splat):
         return None
     value = path_params[param] if param is not None else ""
     lookup = ENTITIES[route.entity]
@@ -2276,18 +2276,30 @@ def _matching_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
     return None
 
 
-def path_refusal(path: str, query: Mapping[str, str], user: dict[str, Any]) -> HTTPException | None:
-    matched = _matching_route(path)
+def _answered_before_refusal(route: SpaRoute, request: Request, user: dict[str, Any]) -> bool:
+    if route.session_only:
+        return True
+    if route.redirect is not None and REDIRECTS[route.redirect](request, user):
+        return True
+    if route.guard in REQUEST_GUARDS:
+        return not REQUEST_GUARDS[route.guard](request, user)
+    return route.guard is not None and not GUARDS[route.guard]()
+
+
+def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None:
+    matched = _matching_route(request.url.path)
     if matched is None:
         return None
     route, path_params = matched
     refusal = _requires_refusal(route, user)
     if refusal is not None:
         return refusal
+    if _answered_before_refusal(route, request, user):
+        return None
     if route.access and not ACCESS[route.access](user):
         return HTTPException(status_code=403, detail="Access denied")
     try:
-        return entity_refusal(route, path_params, query, user)
+        return entity_refusal(route, path_params, request.query_params, user)
     except HTTPException as exc:
         return exc
 
@@ -2300,6 +2312,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
         if route.public or route.session_only
         else get_current_user
     )
+
     async def handler(
         request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
     ) -> Response:

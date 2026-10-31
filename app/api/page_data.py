@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
@@ -164,13 +164,13 @@ def artifacts_page_data(_user: dict = Depends(get_current_user)):
 @router.get("/chat", response_model=ChatPageData)
 def chat_page_data(user: dict = Depends(get_current_user)):
     """What the chat composer offers the caller: memory, uploads, voice, Pin to Home and Artifact links."""
+    from app.chat.agent_conversations import conversations_enabled
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
         voice_page_state,
         web_journey_metrics_enabled,
     )
-    from app.chat.agent_conversations import conversations_enabled
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {
@@ -203,6 +203,7 @@ def home_page_data(_user: dict = Depends(get_current_user)):
 
 @router.get("/refusal", response_model=RefusalPageData)
 def refusal_page_data(
+    request: Request,
     path: str = Query(..., max_length=2048, description="The page path, with its query string"),
     user: dict = Depends(get_current_user),
 ):
@@ -213,7 +214,10 @@ def refusal_page_data(
     parts = urlsplit(path)
     if not parts.path.startswith("/") or parts.scheme or parts.netloc:
         return {"error": None}
-    refusal = path_refusal(parts.path, dict(parse_qsl(parts.query)), user)
+    page = Request(
+        {**request.scope, "path": parts.path, "raw_path": parts.path.encode(), "query_string": parts.query.encode()}
+    )
+    refusal = path_refusal(page, user)
     if refusal is None:
         return {"error": None}
     return {"error": error_page_payload(parts.path, user, refusal.status_code, refusal.detail)}
