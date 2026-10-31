@@ -61,7 +61,7 @@ import httpx
 from app import support_config
 from app.services.issue_responders import TRIAGE_CONTEXT_KEYS, triage_context
 from src.issue_privacy import withheld_from_sinks
-from src.issue_triage import held_from_tracker
+from src.issue_triage import held_from_tracker, key_released
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     OUTBOUND_AUTHOR_KINDS,
@@ -1356,9 +1356,7 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     issue = repo.get(str(comment["issue_id"]))
     if issue is None or not issue.get("external_key"):
         return False
-    from src.repositories import issue_triage_repo
-
-    if issue_triage_repo().key_released(str(issue["id"]), str(issue["external_key"])):
+    if key_released(str(issue["id"]), str(issue["external_key"])):
         return False
 
     if _uploads_still_coming(comment, repo):

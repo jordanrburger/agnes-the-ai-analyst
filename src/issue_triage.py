@@ -308,6 +308,16 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
     return True
 
 
+def key_released(issue_id: str, key: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        repo = issue_triage_repo()
+    except RequiresPostgresBackend:
+        return False
+    return repo.key_released(issue_id, key)
+
+
 def decline_responder() -> Responder | None:
     if not triage_on():
         return None
