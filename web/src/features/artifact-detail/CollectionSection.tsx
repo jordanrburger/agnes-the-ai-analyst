@@ -206,6 +206,7 @@ export function CollectionSection({
               const reason = error instanceof Error ? error.message : 'The request failed.'
               throw new Error(
                 `${added} of ${chosen.length} documents were added. Retry the remaining ${chosen.length - added}. ${reason}`,
+                { cause: error },
               )
             } finally {
               await refresh()
