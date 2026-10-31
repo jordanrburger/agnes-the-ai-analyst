@@ -1702,6 +1702,15 @@ RETIRED_TOOL_ALIASES: dict[str, str] = {
 }
 RETIRED_TOOL_NAMES: frozenset[str] = frozenset(RETIRED_TOOL_ALIASES)
 
+INTERACTIVE_SESSION_ONLY_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "agent_save_template",
+        "agent_template_edit",
+        "agent_template_update_from_agent",
+        "agent_template_delete",
+    }
+)
+
 _RESERVED_TOOL_NAMES: frozenset[str] = frozenset(FOUNDATION_TOOL_NAMES) | RETIRED_TOOL_NAMES
 
 
@@ -2008,7 +2017,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
 
     # The retired `fact_*` aliases are hidden unconditionally — they stay
     # callable, but nothing should advertise the spelling we retired.
-    hidden: set[str] = set(RETIRED_TOOL_NAMES)
+    hidden: set[str] = set(RETIRED_TOOL_NAMES) | INTERACTIVE_SESSION_ONLY_TOOL_NAMES
     for names, section, key, env_var, default in _FEATURE_GATED_TOOL_GROUPS:
         if not feature_enabled_with_legacy(section, key, env_var=env_var, default=default):
             hidden |= names
