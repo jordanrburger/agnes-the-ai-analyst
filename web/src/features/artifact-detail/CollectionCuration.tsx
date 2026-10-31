@@ -253,18 +253,21 @@ function CurationDraft({
           },
         }}
         rowActions={{
-          label: (row) => `Actions for ${members?.data.find((item) => item.id === row.id)?.title ?? 'artifact'}`,
+          label: (row) =>
+            `Actions for ${members?.data.find((item) => item.id === row.id)?.title ?? 'artifact'}`,
           menu: (row) => {
             const member = members?.data.find((item) => item.id === row.id)
-            return member ? [
-              { label: 'Manage', href: collectionManageHref(member.id, collectionShareId) },
-              {
-                label: 'Remove',
-                danger: true,
-                disabled: busy || dirty,
-                onSelect: () => onRemove({ id: member.id, title: member.title }),
-              },
-            ] : []
+            return member
+              ? [
+                  { label: 'Manage', href: collectionManageHref(member.id, collectionShareId) },
+                  {
+                    label: 'Remove',
+                    danger: true,
+                    disabled: busy || dirty,
+                    onSelect: () => onRemove({ id: member.id, title: member.title }),
+                  },
+                ]
+              : []
           },
         }}
         columns={[

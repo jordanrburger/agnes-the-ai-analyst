@@ -204,7 +204,9 @@ export function CollectionSection({
               toast.success('Documents added')
             } catch (error) {
               const reason = error instanceof Error ? error.message : 'The request failed.'
-              throw new Error(`${added} of ${chosen.length} documents were added. Retry the remaining ${chosen.length - added}. ${reason}`)
+              throw new Error(
+                `${added} of ${chosen.length} documents were added. Retry the remaining ${chosen.length - added}. ${reason}`,
+              )
             } finally {
               await refresh()
               setMembershipGeneration((value) => value + 1)

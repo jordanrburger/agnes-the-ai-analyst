@@ -450,7 +450,9 @@ export function EditableRows<R>({
                       })}
                       {rowActions && (
                         <Table.Cell>
-                          {typeof rowActions === 'function' ? rowActions(row) : (
+                          {typeof rowActions === 'function' ? (
+                            rowActions(row)
+                          ) : (
                             <QuietActions spec={rowActions} row={row} view="table" />
                           )}
                         </Table.Cell>

@@ -129,7 +129,7 @@ describe('ResourcePicker', () => {
           title="Add documents"
           kinds={[KINDS[0]!]}
           submitLabel={(count) => `Add ${count}`}
-          unavailable={(item) => partiallySaved && item.id === 'orders' ? 'Already added' : null}
+          unavailable={(item) => (partiallySaved && item.id === 'orders' ? 'Already added' : null)}
           onSubmit={async (chosen) => {
             submitted(chosen)
             if (!partiallySaved) {
@@ -151,8 +151,8 @@ describe('ResourcePicker', () => {
     await user.click(screen.getByRole('button', { name: 'Add 2' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('1 of 2 documents were added.')
     await user.click(await screen.findByRole('button', { name: 'Add 1' }))
-    expect(submitted.mock.calls.map(([items]) => items.map((item: { id: string }) => item.id)))
-      .toEqual([['orders', 'leads'], ['leads']])
+    expect(
+      submitted.mock.calls.map(([items]) => items.map((item: { id: string }) => item.id)),
+    ).toEqual([['orders', 'leads'], ['leads']])
   })
-
 })
