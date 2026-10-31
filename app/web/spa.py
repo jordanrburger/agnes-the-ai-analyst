@@ -491,14 +491,17 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
 
 
-def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
-    from app.auth._common import resolve_post_login_redirect
+    from app.auth._common import resolve_post_login_redirect, safe_next_path
     from app.auth.dependencies import _get_local_dev_user
 
     dev_user = _get_local_dev_user()
-    return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
+    if not dev_user:
+        return None
+    landing = resolve_post_login_redirect(dev_user["id"])
+    return safe_next_path(request.query_params.get("next", ""), default=landing, user_id=dev_user["id"])
 
 
 def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
