@@ -32,7 +32,8 @@ class ArtifactContentAccess:
     def require_edit(self, actor: Any, artifact: dict) -> None:
         if not self.may_edit(actor, artifact):
             raise InsufficientLevel(
-                "Editing content requires Editor access or an explicit agent content grant; request access or leave a comment if comments are enabled"
+                "Editing content requires Editor access or an explicit agent content grant",
+                hint="Request access or leave a comment if comments are enabled.",
             )
 
     def _owner(self, actor: Any, artifact_id: str) -> tuple[dict, str]:
