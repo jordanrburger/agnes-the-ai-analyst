@@ -322,6 +322,43 @@ can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML
 shown as locked blocks and kept exactly as written. A **Final** artifact cannot
 be edited; reopen it as a draft first.
 
+## Let an agent edit content
+
+As an artifact's owner, you can explicitly let an agent edit its content.
+The agent still needs ordinary read access. This permission gives it no
+authority to change sharing or settings. You can list or revoke these grants
+with `agnes artifact agent-access list` and `revoke`; use `grant` to add one.
+This capability must be enabled on your instance.
+
+## Artifact Pages
+
+When enabled on your instance, an artifact can have additional Markdown pages.
+Each page has its own versions and belongs to that artifact. Everyone who can
+read the artifact can read its pages; Editors can create, update, move pages
+to the bin and restore them. Pages have no separate sharing controls.
+
+Publishing checks that your edit starts from the current page version, so it
+cannot overwrite someone else's newer edit. Moving a page to the bin keeps
+its history. Pages contain text and do not run live queries.
+
+## Artifact Collections
+
+When your instance enables Artifact Collections, an artifact can serve as a
+homepage linking several other artifacts. It keeps its own introduction,
+versions and comments. The same artifact can belong to more than one Artifact
+Collection. A Library Collection, which contains Documents, is a separate
+concept.
+
+You need access to each linked artifact separately. Opening a collection does
+not grant access to its members, and a membership list can say that some parts
+are unavailable without revealing them. Links open the source artifacts;
+their live content is not embedded in the homepage.
+
+An Editor of the homepage can organize members they can read. To give someone
+missing source access, open that source's sharing controls or request access
+from its owner. Only the source owner or an admin can grant it. Removing a
+member from a collection does not delete it or change anyone's access.
+
 ## Sharing
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the

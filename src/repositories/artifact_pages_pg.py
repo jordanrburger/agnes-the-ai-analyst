@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import builtins
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
+
+
+class ArtifactPagesPgRepository:
+    def __init__(self, engine: Engine):
+        self.engine = engine
+
+    def list(self, artifact_id: str, *, include_trashed: bool = False) -> builtins.list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
+                ),
+                {"id": artifact_id, "trash": include_trashed},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def get(
+        self, artifact_id: str, page_id: str, *, conn: Connection | None = None, lock: bool = False
+    ) -> dict[str, Any] | None:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.get(artifact_id, page_id, conn=opened)
+        row = (
+            conn.execute(
+                sa.text(
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page"
+                    + (" FOR UPDATE" if lock else "")
+                ),
+                {"artifact": artifact_id, "page": page_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def create(self, artifact_id: str, title: str) -> dict[str, Any]:
+        with self.engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact, :title) RETURNING *"
+                    ),
+                    {"id": "ap_" + uuid4().hex, "artifact": artifact_id, "title": title},
+                )
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def versions(self, page_id: str) -> builtins.list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_page_versions WHERE page_id = :id AND state = 'live' ORDER BY number DESC"
+                    ),
+                    {"id": page_id},
+                ).mappings()
+            ]
+
+    def version(self, page_id: str, number: int) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_page_versions WHERE page_id = :id AND number = :number AND state = 'live'"
+                    ),
+                    {"id": page_id, "number": number},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def receipt(self, page_id: str, token: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text("SELECT * FROM artifact_page_versions WHERE page_id = :id AND publish_token = :token"),
+                    {"id": page_id, "token": token},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def trash(
+        self, artifact_id: str, page_id: str, *, trashed: bool, conn: Connection | None = None
+    ) -> dict[str, Any] | None:
+        if conn is None:
+            with self.engine.begin() as opened:
+                return self.trash(artifact_id, page_id, trashed=trashed, conn=opened)
+        row = (
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id RETURNING *"
+                ),
+                {"id": page_id, "artifact": artifact_id, "trashed": trashed},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def reserve(
+        self,
+        conn: Connection,
+        *,
+        page_id: str,
+        number: int,
+        title: str,
+        note: str | None,
+        base_version: int,
+        author_user_id: str | None,
+        author_agent_id: str | None,
+        html_key: str,
+        source_key: str,
+        publish_token: str | None,
+    ) -> None:
+        conn.execute(
+            sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page"),
+            {"number": number, "page": page_id},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :publish_token)"
+            ),
+            {
+                "page_id": page_id,
+                "number": number,
+                "title": title,
+                "note": note,
+                "base_version": base_version,
+                "author_user_id": author_user_id,
+                "author_agent_id": author_agent_id,
+                "html_key": html_key,
+                "source_key": source_key,
+                "publish_token": publish_token,
+            },
+        )
+
+    def finalize(
+        self,
+        conn: Connection,
+        page_id: str,
+        number: int,
+        *,
+        html_bytes: int,
+        source_bytes: int,
+        html_sha256: str,
+        title: str,
+    ) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifact_page_versions SET state = 'live', html_bytes = :html_bytes, source_bytes = :source_bytes, html_sha256 = :sha, finalized_at = now() WHERE page_id = :page AND number = :number AND state = 'reserved'"
+            ),
+            {
+                "html_bytes": html_bytes,
+                "source_bytes": source_bytes,
+                "sha": html_sha256,
+                "page": page_id,
+                "number": number,
+            },
+        )
+        if not result.rowcount:
+            return False
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages SET head_version = :number, title = :title, updated_at = now() WHERE id = :page AND (head_version IS NULL OR head_version < :number)"
+            ),
+            {"number": number, "page": page_id, "title": title},
+        )
+        return True
+
+    def abort(self, conn: Connection, page_id: str, number: int) -> None:
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_page_versions WHERE page_id = :page AND number = :number AND state = 'reserved'"
+            ),
+            {"page": page_id, "number": number},
+        )
+
+    def delete_empty(self, artifact_id: str, page_id: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND head_version IS NULL AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
+                ),
+                {"artifact": artifact_id, "page": page_id},
+            )

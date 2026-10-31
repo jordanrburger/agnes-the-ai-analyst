@@ -38,6 +38,9 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
+| `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
+| `agnes artifact collection members\|parents` | Artifact Collection membership is server app-state, never pulled locally; output labels server origin. |
+| `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |

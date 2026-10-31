@@ -1247,6 +1247,14 @@ class ArtifactsPgRepository:
         live row pointing at content that is already gone.
         """
         keys = self._version_keys(conn, artifact_id)
+        keys += list(
+            conn.execute(
+                sa.text(
+                    "SELECT v.html_key FROM artifact_page_versions v JOIN artifact_pages p ON p.id = v.page_id WHERE p.artifact_id = :id UNION SELECT v.source_key FROM artifact_page_versions v JOIN artifact_pages p ON p.id = v.page_id WHERE p.artifact_id = :id"
+                ),
+                {"id": artifact_id},
+            ).scalars()
+        )
         # The live-data snapshot rows go with the artifact (ON DELETE
         # CASCADE); their objects must go through the outbox with the rest.
         keys += [
@@ -1844,6 +1852,17 @@ class ArtifactsPgRepository:
                 .mappings()
                 .all()
             ]
+            page_rows = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff RETURNING v.*, p.artifact_id"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .mappings()
+                .all()
+            )
+            rows.extend(dict(row) for row in page_rows)
             for row in rows:
                 keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
@@ -1889,6 +1908,8 @@ class ArtifactsPgRepository:
                     "UNION SELECT html_key AS k FROM artifact_versions "
                     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
                     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+                    "UNION SELECT html_key AS k FROM artifact_page_versions "
+                    "UNION SELECT source_key AS k FROM artifact_page_versions "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()

@@ -21,6 +21,8 @@ import { CompareDialog } from './CompareDialog'
 import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
+import { PagesSection } from './PagesSection'
+import { CollectionSection } from './CollectionSection'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
@@ -42,6 +44,7 @@ export interface ArtifactPage {
 export interface ArtifactDetailSearch {
   return?: string
   edit?: boolean
+  page?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -349,6 +352,43 @@ export function useArtifactDetailPage(
         .map((v) => v.number)
         .sort((a, b) => b - a)
       return [
+        ...(context.knowledge_spaces_enabled && !can.trashed
+          ? [
+              {
+                id: 'pd-pages',
+                title: 'Pages',
+                collapsible: 'open' as const,
+                body: (
+                  <PagesSection
+                    client={client}
+                    artifactId={artifactId}
+                    canEdit={can.manage}
+                    pageId={search.page}
+                    onSelectPage={(pageId) => {
+                      void navigate({
+                        to: '.',
+                        search: (prev) => ({ ...prev, page: pageId }),
+                        hash: 'pd-pages',
+                      })
+                    }}
+                  />
+                ),
+              },
+              {
+                id: 'pd-collection',
+                title: 'Artifact Collections',
+                collapsible: 'open' as const,
+                body: (
+                  <CollectionSection
+                    client={client}
+                    artifactId={artifactId}
+                    enabled={context.is_collection}
+                    canEdit={can.manage}
+                  />
+                ),
+              },
+            ]
+          : []),
         {
           id: 'pd-access',
           title: 'People & access',

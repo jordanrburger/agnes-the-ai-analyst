@@ -283,6 +283,13 @@ apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on fir
 
 apiArtifacts -> wkLlmClient "Editor assistant turn on the configured provider" "in-process"
 apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
+apiArtifacts -> apiArtifactKnowledgeSpaces "Composes readable pages and Artifact Collection memberships into the knowledge bundle" "in-process"
+apiArtifactKnowledgeSpaces -> apiArtifactsService "Builds and publishes page versions through the shared author and blob protocol" "in-process"
+apiArtifactsService -> apiArtifactKnowledgeSpaces "Checks explicit content editing grants and publishes additional page versions" "in-process"
+apiArtifactKnowledgeSpaces -> apiAccess "Current parent permissions, independent member access and human-owner delegation checks" "in-process"
+apiArtifactKnowledgeSpaces -> apiRepositories "Pages, immutable revisions, collection membership and agent content editing grants" "in-process"
+apiArtifactKnowledgeSpaces -> apiArtifactsBlobStore "Reads additional page content" "in-process"
+apiMcp -> apiArtifactKnowledgeSpaces "Page, Artifact Collection and agent content grant tools using the caller's bearer" "HTTP"
 apiWorkflows -> apiArtifactsService "Creates the workflow Artifact and its versions; the version row is written in the publish transaction" "in-process"
 apiWorkflows -> appState "Workflow definitions, activations, runs, approvals and receipts" "SQL"
 apiWorkflows -> apiAccess "Artifact level checks: Reader to show, Editor to save a version" "in-process"
