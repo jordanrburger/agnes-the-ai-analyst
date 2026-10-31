@@ -815,7 +815,7 @@ def collection_index_page(
                 f'<img src="{escape(item["cover_url"], quote=True)}?w=480" '
                 f'srcset="{escape(item["cover_url"], quote=True)}?w=480 480w, '
                 f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
-                f'sizes="{sizes}" '
+                f'sizes="{escape(sizes, quote=True)}" '
                 'alt="" loading="lazy" decoding="async" width="1200" height="630">'
                 if item.get("cover_url") and projection["index_layout"] == "cards"
                 else ""
