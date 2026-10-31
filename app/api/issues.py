@@ -2177,7 +2177,6 @@ async def reassign_issue(
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from src.issue_triage import withdraw_on
 
-    allow_withdraw = await run_in_threadpool(withdraw_on)
     try:
         version, withdrawn_key = await run_in_threadpool(
             lambda: issue_triage_repo().reassign(
@@ -2186,7 +2185,7 @@ async def reassign_issue(
                 reason=reason,
                 actor_id=user["id"],
                 version=body.version,
-                allow_withdraw=allow_withdraw,
+                allow_withdraw=withdraw_on(),
             )
         )
     except ReassignRefused as refused:

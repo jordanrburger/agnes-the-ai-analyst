@@ -608,11 +608,11 @@ def post_withdraw(pending: dict[str, Any]) -> tuple[SendResult, str | None]:
     answer = _post(payload, op="withdraw")
     if isinstance(answer, SendResult):
         return answer, None
-    outcome = str(answer.get("outcome") or "").strip()[:_WITHDRAW_OUTCOME_MAX_CHARS]
+    outcome = _delivered_id(answer, "outcome", op="withdraw", ref=pending["issue_id"]).external_id
     if not outcome:
-        logger.warning("support withdraw returned no outcome for %s; will retry", pending["issue_id"])
         return SendResult(), None
-    return SendResult(external_id=str(answer.get("issue_key") or "").strip() or key), outcome
+    issue_key = str(answer.get("issue_key") or "").strip() or key
+    return SendResult(external_id=issue_key), outcome[:_WITHDRAW_OUTCOME_MAX_CHARS]
 
 
 def _deliver_withdraw(issue_id: str, pending: dict[str, Any] | None = None) -> bool:

@@ -587,8 +587,7 @@ class IssueTriagePgRepository:
 
 
 _WITHDRAW_COLUMNS = (
-    "k.issue_id, k.external_key, k.released_at, k.withdraw_answered_at, k.withdraw_outcome, "
-    "k.withdraw_attempts, k.withdraw_next_attempt_at, k.withdraw_error"
+    "k.issue_id, k.external_key, k.released_at, k.withdraw_answered_at, k.withdraw_outcome, k.withdraw_error"
 )
 
 

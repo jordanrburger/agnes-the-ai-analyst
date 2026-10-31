@@ -24,7 +24,7 @@ class ResponderScope:
     responder_ids: frozenset[str]
     takes_unknown: bool
     rubric_ids: frozenset[str]
-    takes_tracker: bool = False
+    takes_tracker: bool
 
     def covers(self, responder_id: str | None) -> bool:
         if responder_id is None:

@@ -147,7 +147,12 @@ export function IssueAdminPanel({
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
       <ExternalTracker detail={detail} onUnlink={onUnlink} unlinking={unlinking} />
-      <ResolveBox detail={detail} onResolve={onResolve} resolving={resolving} />
+      <ResolveBox
+        detail={detail}
+        onResolve={onResolve}
+        resolving={resolving}
+        keyReleased={detail.triage?.withdrawal != null}
+      />
     </div>
   )
 }

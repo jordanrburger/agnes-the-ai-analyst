@@ -734,14 +734,12 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             updated = conn.execute(
                 sa.text(
-                    """
-                    UPDATE issue_reports
+                    f"""
+                    UPDATE issue_reports r
                        SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
                            resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
                      WHERE id = :id AND status <> 'resolved'
-                       AND (external_key IS NULL OR EXISTS (
-                             SELECT 1 FROM issue_released_keys k
-                              WHERE k.issue_id = issue_reports.id AND k.external_key = issue_reports.external_key))
+                       AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
                     """
                 ),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note},

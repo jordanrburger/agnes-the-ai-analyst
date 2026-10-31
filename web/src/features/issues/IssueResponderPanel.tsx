@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Label, Select, Textarea } from '@keboola/design'
-import { Timestamp } from '../../patterns'
+import { Note, Timestamp } from '../../patterns'
 import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
 import type { IssueDetail } from './types'
@@ -68,11 +68,11 @@ function Reassign({
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       {triage.withdraws ? (
-        <p className="tw:text-muted-foreground" id="iss-withdraw-note">
+        <Note tone="neutral" id="iss-withdraw-note">
           {'Tracked as ' +
             detail.external_key +
             ". Moving it to a team withdraws it from support: support's ticket is closed as withdrawn, and nothing more is sent to it."}
-        </p>
+        </Note>
       ) : null}
       <Label id="iss-reassign-to">Reassign to</Label>
       <Select
@@ -104,34 +104,52 @@ function Reassign({
   )
 }
 
-const WITHDRAW_OUTCOMES: Record<string, string> = {
-  withdrawn: 'was closed as withdrawn.',
-  declined: 'had already been declined by support before the withdraw reached it. The report stays here.',
-  already_resolved: 'had already been resolved by support. The report is withdrawn here.',
-  already_closed: 'had already been closed by support. The report is withdrawn here.',
+type Withdrawal = NonNullable<Triage['withdrawal']>
+
+function answeredText(withdrawal: Withdrawal): string {
+  const key = withdrawal.key
+  switch (withdrawal.outcome) {
+    case 'withdrawn':
+      return 'Withdrawn from support: ' + key + ' was closed as withdrawn.'
+    case 'declined':
+      return (
+        'Not withdrawn: support had already declined ' +
+        key +
+        ' before the withdrawal reached it. The report stays with its team here.'
+      )
+    case 'already_resolved':
+      return 'Withdrawn from support: support had already resolved ' + key + '.'
+    case 'already_closed':
+      return 'Withdrawn from support: support had already closed ' + key + '.'
+    default:
+      return 'Support answered the withdrawal of ' + key + '.'
+  }
 }
 
-function withdrawalText(withdrawal: NonNullable<Triage['withdrawal']>): string {
-  if (withdrawal.state === 'sending') {
-    return (
-      'Withdrawing from support: waiting for support to close ' +
-      withdrawal.key +
-      '. Nothing more is sent to it.'
-    )
-  }
+function WithdrawalState({ withdrawal }: { withdrawal: Withdrawal }) {
   if (withdrawal.state === 'refused') {
     return (
-      'Support refused the withdraw of ' +
-      withdrawal.key +
-      (withdrawal.error ? ' (' + withdrawal.error + ')' : '') +
-      '. Nothing more is sent to it; an admin can clear the link.'
+      <Note
+        tone="neutral"
+        icon="danger"
+        id="iss-withdrawal"
+        heading="Support refused the withdrawal"
+        details={
+          withdrawal.error ? { summary: 'Technical details', body: withdrawal.error } : undefined
+        }
+      >
+        {'Nothing more is sent to ' + withdrawal.key + '. An admin can clear its link.'}
+      </Note>
     )
   }
   return (
-    'Withdrawn from support: ' +
-    withdrawal.key +
-    ' ' +
-    (WITHDRAW_OUTCOMES[withdrawal.outcome ?? ''] ?? 'answered ' + (withdrawal.outcome ?? '') + '.')
+    <p className="tw:text-sm tw:text-muted-foreground" id="iss-withdrawal" role="status">
+      {withdrawal.state === 'sending'
+        ? 'Withdrawing from support: waiting for support to close ' +
+          withdrawal.key +
+          '. Nothing more is sent to it.'
+        : answeredText(withdrawal)}
+    </p>
   )
 }
 
@@ -175,6 +193,7 @@ export function IssueResponderPanel({
         <h3 className="tw:text-sm tw:font-semibold">
           {triage.responder ? 'With ' + triage.responder.name : 'Waiting for triage'}
         </h3>
+        {triage.withdrawal ? <WithdrawalState withdrawal={triage.withdrawal} /> : null}
         {triage.responder ? (
           <Reassign
             detail={detail}
@@ -183,11 +202,6 @@ export function IssueResponderPanel({
             reassigning={reassigning}
           />
         ) : null}
-        {triage.withdrawal ? (
-          <p className="tw:text-sm tw:text-muted-foreground" id="iss-withdrawal">
-            {withdrawalText(triage.withdrawal)}
-          </p>
-        ) : null}
         <History triage={triage} />
       </section>
       <ResolveBox
@@ -195,7 +209,7 @@ export function IssueResponderPanel({
         onResolve={(note) => onResolve(note, triage.version)}
         resolving={resolving}
         trackedNotice={false}
-        keyReleased={triage.withdrawal !== null && triage.withdrawal !== undefined}
+        keyReleased={triage.withdrawal != null}
       />
     </div>
   )
