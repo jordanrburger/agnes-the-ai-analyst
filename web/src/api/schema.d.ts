@@ -39616,6 +39616,16 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** ArtifactHeadSystem */
+        ArtifactHeadSystem: {
+            /**
+             * Href
+             * @description The system's page; null when it no longer resolves or the caller cannot see it.
+             */
+            href?: string | null;
+            /** Label */
+            label: string;
+        };
         /** ArtifactKnowledgeArtifact */
         ArtifactKnowledgeArtifact: {
             /** Content System Ref */
@@ -40295,6 +40305,10 @@ export interface components {
              * @default false
              */
             has_pages: boolean;
+            /** @description The content system the head version was written with; null when it has none. */
+            head_content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
+            /** @description The design system the head version was written with; null when it has none. */
+            head_design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             /**
              * Is Collection
              * @default false
