@@ -28132,6 +28132,11 @@ export interface paths {
          *     the session's conversation, and the response reports how many as
          *     ``memory_delivered``. A malformed manifest records nothing and never fails
          *     the upload.
+         *
+         *     A session the caller has marked private (``PUT /private-sessions/{id}``)
+         *     is neither stored nor processed: the answer is 200 with ``skipped:
+         *     "private"`` and the matched ``session_id``, so a client records it as
+         *     skipped and does not retry.
          */
         post: operations["upload_session_api_upload_sessions_post"];
         delete?: never;
