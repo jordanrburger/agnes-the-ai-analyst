@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
+from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
 from app.api.chat_models import (
     ChatCost,
     ChatLanding,
@@ -541,6 +542,7 @@ async def create_session(
     # an agent session naming another of its owner's agents would be picking up
     # a persona built on grants it was not given.
     _reject_restricted_principal(user, "start a conversation")
+    title = _validated_title(body.title) if body.title and body.title.strip() else None
     mgr = _get_manager(request)
     if body.profile is not None and get_profile(body.profile) is None:
         raise HTTPException(
@@ -610,7 +612,7 @@ async def create_session(
         s = await mgr.create_session(
             user_email=user["email"],
             surface=Surface(body.surface),
-            title=body.title,
+            title=title,
             profile=body.profile,
             profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
@@ -2048,6 +2050,29 @@ async def set_session_pinned(
 _TITLE_MAX = 200
 
 
+def _validated_title(raw: str) -> str:
+    title = raw.strip()
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
+        )
+    if len(title) > _TITLE_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
+        )
+    if _NAME_CONTROL_RE.search(title) or _has_invisible_format(title):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "invalid_title",
+                "hint": "Title must be plain text (no line breaks, control or invisible formatting characters).",
+            },
+        )
+    return title
+
+
 class RenameSessionBody(BaseModel):
     title: str
 
@@ -2078,17 +2103,7 @@ async def rename_session(
     otherwise render as "Untitled chat" with no explanation.
     """
     _reject_restricted_principal(user, "rename a conversation")
-    title = body.title.strip()
-    if not title:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
-        )
-    if len(title) > _TITLE_MAX:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
-        )
+    title = _validated_title(body.title)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:

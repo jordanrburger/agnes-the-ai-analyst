@@ -6930,7 +6930,11 @@ field ever being non-empty.
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
-- /api/chat/sessions/{chat_id}/title
+- /api/chat/sessions/{chat_id}/title — `PUT {title}` renames the caller's
+  conversation. The title, like the optional `title` of `POST /api/chat/sessions`,
+  is stripped and must be 1 to 200 characters of plain text: line breaks, control
+  and invisible formatting characters (bidi overrides, zero-width spaces) answer
+  `400 invalid_title`.
 - /api/chat/sessions/{chat_id}/turns/cancel — `POST {turn_ids: [1..8 ids]}`
   (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
   no live socket. Each turn answers `requested` (recorded and signalled, the
