@@ -97,7 +97,7 @@ export function NewCollectionDialog({
           />
         </FormGroup>
         <Note tone="neutral">
-          The Home Page starts with an automatic index using cards. Each member keeps its own
+          The Home Page starts with an automatic overview using cards. Each member keeps its own
           sharing rules.
         </Note>
         {created && (

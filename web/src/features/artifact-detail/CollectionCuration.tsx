@@ -159,7 +159,7 @@ function CurationDraft({
           value={draft.home_mode}
           items={[
             { value: 'authored', label: 'Authored content' },
-            { value: 'index', label: 'Automatic index' },
+            { value: 'index', label: 'Automatic overview' },
           ]}
           onValueChange={(value) => {
             if (value === 'authored' || value === 'index')
@@ -169,7 +169,7 @@ function CurationDraft({
       </FormGroup>
       {draft.home_mode === 'index' && (
         <FormGroup>
-          <Label htmlFor={`${id}-layout`}>Index layout</Label>
+          <Label htmlFor={`${id}-layout`}>Overview layout</Label>
           <Select
             id={`${id}-layout`}
             disabled={busy || partial}
