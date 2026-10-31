@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.lib.query_scope import no_local_data_note, table_miss_note
+from cli.lib.terminal_text import terminal_plain, terminal_text
 from cli.profile import WorkspaceProfileMismatch
 from cli.query_hints import refuse_profile_mismatch
 from src.sql_ident import quote_ident
@@ -159,21 +160,21 @@ def _run_explore_local(table: str, as_json: bool):
         if as_json:
             typer.echo(json.dumps(info, indent=2, default=str))
         else:
-            typer.echo(f"Table: {table}")
+            typer.echo(f"Table: {terminal_plain(table)}")
             typer.echo(f"Rows: {count:,}")
-            typer.echo(f"Columns ({len(col_info)}):")
-            for c in col_info:
-                typer.echo(f"  {c['name']:30s} {c['type']}")
-            typer.echo(f"\nSample ({min(5, count)} rows):")
             from rich.console import Console
             from rich.table import Table
 
+            typer.echo(f"Columns ({len(col_info)}):")
+            for c in col_info:
+                typer.echo(f"  {terminal_plain(c['name']):30s} {terminal_plain(c['type'])}")
+            typer.echo(f"\nSample ({min(5, count)} rows):")
             console = Console()
             t = Table()
             for c in sample_cols:
-                t.add_column(c)
+                t.add_column(terminal_text(c))
             for row in sample:
-                t.add_row(*(str(v) if v is not None else "" for v in row))
+                t.add_row(*(terminal_text(v) for v in row))
             console.print(t)
     finally:
         conn.close()
@@ -190,9 +191,9 @@ def _explore_local(table: str, as_json: bool):
         typer.echo("Local DuckDB not found. Run: agnes pull", err=True)
         raise typer.Exit(1)
     except _LocalTableMiss as miss:
-        typer.echo(f"Table '{miss.table}' not found. Available:", err=True)
+        typer.echo(f"Table '{terminal_plain(miss.table)}' not found. Available:", err=True)
         for name in miss.available:
-            typer.echo(f"  {name}")
+            typer.echo(f"  {terminal_plain(name)}")
         raise typer.Exit(1)
 
 
@@ -208,7 +209,7 @@ def _explore_auto(table: str, as_json: bool):
         typer.echo(no_local_data_note(), err=True)
         _explore_remote(table, as_json)
     except _LocalTableMiss as miss:
-        typer.echo(table_miss_note(miss.table), err=True)
+        typer.echo(table_miss_note(terminal_plain(miss.table)), err=True)
         _explore_remote(table, as_json)
 
 
@@ -217,12 +218,12 @@ def _explore_remote(table: str, as_json: bool):
 
     resp = api_get(f"/api/catalog/profile/{table}")
     if resp.status_code != 200:
-        typer.echo(f"Profile not found: {error_detail(resp)}", err=True)
+        typer.echo(f"Profile not found: {terminal_plain(error_detail(resp))}", err=True)
         raise typer.Exit(1)
 
     if as_json:
         typer.echo(json.dumps(resp.json(), indent=2))
     else:
         profile = resp.json()
-        typer.echo(f"Table: {table}")
+        typer.echo(f"Table: {terminal_plain(table)}")
         typer.echo(json.dumps(profile, indent=2, default=str))
