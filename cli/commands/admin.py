@@ -58,7 +58,7 @@ from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 from cli.lib.local_state import require_local_state
-from cli.lib.user_input import read_user_file, read_user_text_or_stdin, unreadable
+from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
 
 
 def column_metadata_repo():
@@ -1702,6 +1702,8 @@ def metadata_apply(
         proposal = json.loads(Path(proposal_path).read_text(encoding="utf-8"))
     except OSError as exc:
         unreadable(proposal_path, exc)
+    except UnicodeDecodeError as exc:
+        not_utf8(proposal_path, exc)
     except json.JSONDecodeError as exc:
         typer.echo(f"Error: {proposal_path} is not valid JSON: {exc}", err=True)
         raise typer.Exit(1) from None
