@@ -57,6 +57,7 @@ from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
+from cli.lib.local_state import require_local_state
 from cli.lib.user_input import read_user_text, read_user_text_or_stdin
 
 
@@ -1713,19 +1714,9 @@ def metadata_apply(
                 )
         return
 
-    from src.db import get_system_db
-    from src.repositories import use_pg
-
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        repo = column_metadata_repo()
-        count = repo.import_proposal(proposal_path)
-        typer.echo(f"Imported {count} column(s) from proposal.")
-    finally:
-        if conn is not None:
-            conn.close()
+    require_local_state()
+    count = column_metadata_repo().import_proposal(proposal_path)
+    typer.echo(f"Imported {count} column(s) from proposal.")
 
     if push_to_source:
         for table_id in tables:
@@ -2576,9 +2567,9 @@ def break_glass_grant_admin(
     The DuckDB file must not be locked by a running app process — stop the
     app or use a separate replica before running this.
     """
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories import use_pg
+    from src.db import SYSTEM_ADMIN_GROUP
 
+    require_local_state()
     if not yes:
         confirm = typer.confirm(
             f"Grant Admin-group membership to {email!r} (break-glass)?",
@@ -2588,42 +2579,32 @@ def break_glass_grant_admin(
             typer.echo("Aborted.")
             raise typer.Exit(1)
 
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        users = users_repo()
-        groups = user_groups_repo()
-        members = user_group_members_repo()
+    users = users_repo()
+    groups = user_groups_repo()
+    members = user_group_members_repo()
 
-        admin_group = groups.get_by_name(SYSTEM_ADMIN_GROUP)
-        if admin_group is None:
-            typer.echo(
-                f"FATAL: '{SYSTEM_ADMIN_GROUP}' group missing. Start the app "
-                "once so _seed_system_groups can recreate it, then retry.",
-                err=True,
-            )
-            raise typer.Exit(2)
-
-        user_id = _break_glass_account(users, email)
-
-        if members.has_membership(user_id, admin_group["id"]):
-            typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
-            return
-
-        members.add_member(
-            user_id=user_id,
-            group_id=admin_group["id"],
-            source="cli_break_glass",
-            added_by="cli:break-glass",
+    admin_group = groups.get_by_name(SYSTEM_ADMIN_GROUP)
+    if admin_group is None:
+        typer.echo(
+            f"FATAL: '{SYSTEM_ADMIN_GROUP}' group missing. Start the app "
+            "once so _seed_system_groups can recreate it, then retry.",
+            err=True,
         )
-        typer.echo(f"Granted Admin to {email}. Audit source='cli_break_glass'.")
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        raise typer.Exit(2)
+
+    user_id = _break_glass_account(users, email)
+
+    if members.has_membership(user_id, admin_group["id"]):
+        typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
+        return
+
+    members.add_member(
+        user_id=user_id,
+        group_id=admin_group["id"],
+        source="cli_break_glass",
+        added_by="cli:break-glass",
+    )
+    typer.echo(f"Granted Admin to {email}. Audit source='cli_break_glass'.")
 
 
 def _break_glass_account(users, email: str) -> str:
@@ -2653,31 +2634,26 @@ def break_glass_grant_super_admin(
     admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
     """
     from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
-    from src.db import SYSTEM_SUPER_ADMIN_GROUP, get_system_db
-    from src.repositories import use_pg
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP
 
+    require_local_state()
     if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
         typer.echo("Aborted.")
         raise typer.Exit(1)
-    conn = None if use_pg() else get_system_db()
+    user_id = _break_glass_account(users_repo(), email)
     try:
-        user_id = _break_glass_account(users_repo(), email)
-        try:
-            added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
-        except SuperAdminGroupUnavailable:
-            typer.echo(
-                f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
-                "Rename it, then retry.",
-                err=True,
-            )
-            raise typer.Exit(2)
-        if not added:
-            typer.echo(f"{email} is already a super admin.")
-            return
-        typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
-    finally:
-        if conn is not None:
-            conn.close()
+        added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
+    except SuperAdminGroupUnavailable:
+        typer.echo(
+            f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
+            "Rename it, then retry.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if not added:
+        typer.echo(f"{email} is already a super admin.")
+        return
+    typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
 
 
 @admin_app.command("duplicate-accounts", rich_help_panel=_SECTION_USERS)
@@ -2715,18 +2691,8 @@ def duplicate_accounts(
     diagnostic for whoever is about to run the reconciliation, and that person
     already has database access.
     """
-    from src.db import get_system_db
-    from src.repositories import use_pg
-
-    conn = None if use_pg() else get_system_db()
-    try:
-        groups = users_repo().list_case_variant_duplicates()
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+    require_local_state()
+    groups = users_repo().list_case_variant_duplicates()
 
     shown = groups[:limit] if limit > 0 else groups
 
