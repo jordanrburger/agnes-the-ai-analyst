@@ -67,7 +67,9 @@ export function CollectionContext({
               </>
             )}
             {' · '}
-            <AppLink href={`/artifacts/${encodeURIComponent(parent.id)}`}>Manage collection</AppLink>
+            <AppLink href={`/artifacts/${encodeURIComponent(parent.id)}`}>
+              Manage collection
+            </AppLink>
           </span>
         ))}
         {parents.data?.partial && <span>Some collections are unavailable to you.</span>}
