@@ -1,62 +1,40 @@
 import { Button, Combobox, Select } from '@keboola/design'
 import { Search } from '@keboola/design/icons'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useId, useState } from 'react'
 import { Note } from '../../patterns'
-import { toast } from '../../patterns/toast'
-import { KEYS, type ArtifactDetailApi, type PersonMatch, type ShareState } from './api'
-import { ROLE_ITEMS, addPersonProblem, peopleBody, refusalText, type Person } from './access'
+import type { PeopleEditor } from '../share-dialog/ShareDialog'
+import type { ArtifactDetailApi, PersonMatch } from './api'
+import { ROLE_ITEMS, addPersonProblem } from './access'
 
 export interface PeopleGrantsProps {
   client: ArtifactDetailApi
-  artifactId: string
-  state: ShareState
-  onDirtyChange?: (dirty: boolean) => void
+  editor: PeopleEditor
 }
 
 const MIN_QUERY = 2
 
-const personFrom = (state: ShareState): Person[] =>
-  (state.users ?? []).map((u) => ({
-    email: u.email ?? '',
-    name: u.name || u.email || '',
-    level: u.level || 'read',
-  }))
-
-export function PeopleGrants({ client, artifactId, state, onDirtyChange }: PeopleGrantsProps) {
-  const queryClient = useQueryClient()
+export function PeopleGrants({ client, editor }: PeopleGrantsProps) {
   const searchId = useId()
-  const [people, setPeople] = useState<Person[]>(() => personFrom(state))
   const [query, setQuery] = useState('')
   const [pickerKey, setPickerKey] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
-  const [dirty, setDirty] = useState(false)
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const term = query.trim()
   const matches = useQuery({
     queryKey: ['artifact-detail', 'people-search', term],
     queryFn: () => client.searchPeople(term),
     enabled: term.length >= MIN_QUERY,
   })
-  const save = useMutation({
-    mutationFn: () => client.setPeople(artifactId, peopleBody(people)),
-    onSuccess: () => {
-      toast.success('Access saved')
-      setDirty(false)
-      void queryClient.invalidateQueries({ queryKey: KEYS.share(artifactId) })
-    },
-    onError: (error) =>
-      setProblem(`Could not save the people: ${refusalText(undefined, error.message)}`),
-  })
-  const change = (next: Person[]) => {
-    setPeople(next)
-    setDirty(true)
-    setProblem(null)
-  }
   const add = (match: PersonMatch) => {
-    const refused = addPersonProblem(people, match.email)
+    const refused = addPersonProblem(editor.people, match.email)
     if (refused) return setProblem(refused)
-    change([...people, { email: match.email, name: match.name || match.email, level: 'read' }])
+    setProblem(null)
+    editor.add({
+      id: match.user_id,
+      email: match.email,
+      name: match.name || match.email,
+      level: 'read',
+    })
     setQuery('')
     setPickerKey((k) => k + 1)
   }
@@ -67,34 +45,35 @@ export function PeopleGrants({ client, artifactId, state, onDirtyChange }: Peopl
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       <p className="tw:m-0 tw:font-semibold">People with access</p>
-      {people.length === 0 ? (
+      {editor.people.length === 0 ? (
         <p className="tw:m-0 tw:text-muted-foreground">Not shared with any person directly yet.</p>
       ) : (
-        people.map((person) => (
-          <div key={person.email} className="tw:flex tw:items-center tw:gap-2">
+        editor.people.map((person) => (
+          <div key={person.id} className="tw:flex tw:items-center tw:gap-2">
             <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col">
               <span className="tw:truncate">{person.name}</span>
-              {person.name !== person.email && (
+              {person.email && person.name !== person.email && (
                 <span className="tw:truncate tw:text-xs tw:text-muted-foreground">
                   {person.email}
                 </span>
               )}
             </span>
-            <Select
-              aria-label={`Role for ${person.email}`}
-              items={ROLE_ITEMS}
-              value={person.level}
-              onValueChange={(level) =>
-                level && change(people.map((p) => (p.email === person.email ? { ...p, level } : p)))
-              }
-            />
-            <Button
-              variant="danger"
-              size="small"
-              onClick={() => change(people.filter((p) => p.email !== person.email))}
-            >
-              Remove
-            </Button>
+            <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+              <Select
+                aria-label={`Role for ${person.name}`}
+                items={ROLE_ITEMS}
+                value={person.level}
+                onValueChange={(level) => level && editor.setLevel(person.id, level)}
+              />
+              <Button
+                variant="danger"
+                size="small"
+                aria-label={`Remove ${person.name}`}
+                onClick={() => editor.remove(person.id)}
+              >
+                Remove
+              </Button>
+            </span>
           </div>
         ))
       )}
@@ -126,14 +105,6 @@ export function PeopleGrants({ client, artifactId, state, onDirtyChange }: Peopl
         <Note tone="danger" role="alert">
           {problem}
         </Note>
-      )}
-      {dirty && (
-        <div className="tw:flex tw:items-center tw:gap-2">
-          <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
-            {save.isPending ? 'Saving…' : 'Save people'}
-          </Button>
-          <span className="tw:text-muted-foreground">Unsaved changes.</span>
-        </div>
       )}
     </div>
   )
