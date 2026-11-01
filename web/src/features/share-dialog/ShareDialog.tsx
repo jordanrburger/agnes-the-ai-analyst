@@ -491,27 +491,28 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && (hasExtra || !(model.editPeople && model.people.length > 0)) && (
-                    <li
-                      className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
-                      style={{ background: C.sunken }}
-                    >
-                      <strong className="tw:text-sm" style={{ color: C.text }}>
-                        {extra
-                          ? 'Not shared with any group yet'
-                          : model.agent
-                            ? 'Only you can use it'
-                            : 'Only you can see this'}
-                      </strong>
-                      {!noGroups && (
-                        <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                          {model.approval
-                            ? 'Add a group above. An admin reviews each new group before its members can use it.'
-                            : 'Add a group above to share it.'}
-                        </span>
-                      )}
-                    </li>
-                  )}
+                  {rows.length === 0 &&
+                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
+                      <li
+                        className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
+                        style={{ background: C.sunken }}
+                      >
+                        <strong className="tw:text-sm" style={{ color: C.text }}>
+                          {extra
+                            ? 'Not shared with any group yet'
+                            : model.agent
+                              ? 'Only you can use it'
+                              : 'Only you can see this'}
+                        </strong>
+                        {!noGroups && (
+                          <span className="tw:text-sm" style={{ color: C.textSecondary }}>
+                            {model.approval
+                              ? 'Add a group above. An admin reviews each new group before its members can use it.'
+                              : 'Add a group above to share it.'}
+                          </span>
+                        )}
+                      </li>
+                    )}
                   {rows.map((r) => (
                     <ShareRow
                       key={`${r.kind}:${r.id}`}

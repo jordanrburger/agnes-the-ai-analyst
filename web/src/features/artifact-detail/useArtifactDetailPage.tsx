@@ -347,12 +347,13 @@ export function useArtifactDetailPage(
     ),
     sectionsBar: true,
     notes: ({ artifact, context }) => {
-      if (!context.settings_redesign_enabled || artifact.status === 'trashed') return null
+      if (artifact.status === 'trashed') return null
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
-      const needsReview = Number.isFinite(expires) && remaining <= reminder
-      const items: NoteItem[] = context.reach.checks
+      const needsReview =
+        context.settings_redesign_enabled && Number.isFinite(expires) && remaining <= reminder
+      const items: NoteItem[] = (context.settings_redesign_enabled ? context.reach.checks : [])
         .filter((check) => check.tone !== 'ok')
         .map((check, index) => ({
           id: `artifact-check-${index}`,
@@ -382,7 +383,27 @@ export function useArtifactDetailPage(
               ? { label: 'Open artifact', href: artifact.url, target: '_blank' }
               : undefined,
         })
-      return items.length ? <Note items={byUrgency(items)} /> : null
+      const urgentNotes = items.length ? <Note items={byUrgency(items)} /> : null
+      if (!context.knowledge_spaces_enabled || !context.collection_reader_enabled)
+        return urgentNotes
+      if (contextPending)
+        return (
+          <>
+            {urgentNotes}
+            <StateView state="loading" message="Loading collection navigation" />
+          </>
+        )
+      return (
+        <CollectionContext
+          client={client}
+          artifactId={artifactId}
+          collectionShareId={activePath.at(-1)}
+          collectionPath={activePath}
+          isCollection={context.is_collection}
+          readerUrl={artifact.url}
+          notes={items}
+        />
+      )
     },
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
@@ -528,23 +549,6 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
-    notes: ({ artifact, context }) =>
-      context.knowledge_spaces_enabled &&
-      context.collection_reader_enabled &&
-      !abilities(artifact, context).trashed ? (
-        contextPending ? (
-          <StateView state="loading" message="Loading collection navigation" />
-        ) : (
-          <CollectionContext
-            client={client}
-            artifactId={artifactId}
-            collectionShareId={activePath.at(-1)}
-            collectionPath={activePath}
-            isCollection={context.is_collection}
-            readerUrl={artifact.url}
-          />
-        )
-      ) : null,
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
       if (context.settings_redesign_enabled)

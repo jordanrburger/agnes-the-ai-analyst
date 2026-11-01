@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, Note, StateView } from '../../patterns'
+import { AppLink, Note } from '../../patterns'
+import { byUrgency, type NoteItem } from '../../patterns/Note'
 import type { ArtifactDetailApi } from './api'
 import { collectionManageHref, collectionReaderHref } from './model'
 
@@ -10,6 +11,7 @@ export function CollectionContext({
   collectionPath,
   isCollection,
   readerUrl,
+  notes = [],
 }: {
   client: ArtifactDetailApi
   artifactId: string
@@ -17,6 +19,7 @@ export function CollectionContext({
   collectionPath: string[]
   isCollection: boolean
   readerUrl?: string | null
+  notes?: NoteItem[]
 }) {
   const parents = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collections'],
@@ -35,76 +38,82 @@ export function CollectionContext({
     available.length === 0 &&
     !parents.data?.partial
   )
-    return null
+    return notes.length ? <Note items={byUrgency(notes)} /> : null
+  const navigation = (
+    <span className="tw:flex tw:flex-col tw:gap-2">
+      {isCollection && (
+        <span>
+          <strong>Collection homepage</strong>
+          {readerUrl && (
+            <>
+              {' '}
+              ·{' '}
+              <AppLink
+                href={
+                  collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ??
+                  readerUrl
+                }
+              >
+                Open collection
+              </AppLink>
+            </>
+          )}
+          {' · '}
+          <AppLink href="#pd-collection">Manage collection</AppLink>
+        </span>
+      )}
+      {parents.isPending && <span role="status">Loading collection context…</span>}
+      {parents.error && (
+        <span>
+          Could not load collections.{' '}
+          <AppLink href="#pd-collection">Retry in collection settings</AppLink>
+        </span>
+      )}
+      {available.map((parent) => (
+        <span key={parent.id}>
+          {selected?.id === parent.id ? 'From collection: ' : 'In collection: '}
+          <strong>{parent.title}</strong>
+          {parent.url && (
+            <>
+              {' '}
+              ·{' '}
+              <AppLink
+                href={
+                  selected?.id === parent.id
+                    ? (collectionReaderHref(
+                        parent.url,
+                        readerUrl,
+                        collectionPath.at(-2),
+                        collectionPath.slice(0, -1),
+                      ) ?? parent.url)
+                    : parent.url
+                }
+              >
+                Open collection
+              </AppLink>
+            </>
+          )}
+          {' · '}
+          <AppLink
+            href={collectionManageHref(
+              parent.id,
+              selected?.id === parent.id ? collectionPath.at(-2) : undefined,
+              selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined,
+            )}
+          >
+            Manage collection
+          </AppLink>
+        </span>
+      ))}
+      {parents.data?.partial && <span>Some collections are unavailable to you.</span>}
+    </span>
+  )
   return (
-    <Note tone="neutral">
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        {isCollection && (
-          <span>
-            <strong>Collection homepage</strong>
-            {readerUrl && (
-              <>
-                {' '}
-                ·{' '}
-                <AppLink
-                  href={
-                    collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ??
-                    readerUrl
-                  }
-                >
-                  Open collection
-                </AppLink>
-              </>
-            )}
-            {' · '}
-            <AppLink href="#pd-collection">Manage collection</AppLink>
-          </span>
-        )}
-        {parents.isPending && <StateView state="loading" message="Loading collection context" />}
-        {parents.error && (
-          <span>
-            Could not load collections.{' '}
-            <AppLink href="#pd-collection">Retry in collection settings</AppLink>
-          </span>
-        )}
-        {available.map((parent) => (
-          <span key={parent.id}>
-            {selected?.id === parent.id ? 'From collection: ' : 'In collection: '}
-            <strong>{parent.title}</strong>
-            {parent.url && (
-              <>
-                {' '}
-                ·{' '}
-                <AppLink
-                  href={
-                    selected?.id === parent.id
-                      ? (collectionReaderHref(
-                          parent.url,
-                          readerUrl,
-                          collectionPath.at(-2),
-                          collectionPath.slice(0, -1),
-                        ) ?? parent.url)
-                      : parent.url
-                  }
-                >
-                  Open collection
-                </AppLink>
-              </>
-            )}
-            {' · '}
-            <AppLink
-              href={collectionManageHref(
-                parent.id,
-                selected?.id === parent.id ? collectionPath.at(-2) : undefined,
-                selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined,
-              )}
-            >
-              Manage collection
-            </AppLink>
-          </span>
-        ))}
-        {parents.data?.partial && <span>Some collections are unavailable to you.</span>}
-      </div>
-    </Note>
+    <Note
+      items={byUrgency([
+        ...notes,
+        { id: 'artifact-collection-context', tone: 'neutral', title: navigation },
+      ])}
+    />
   )
 }
