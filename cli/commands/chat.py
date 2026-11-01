@@ -2728,7 +2728,7 @@ class _ConversationGroup(TyperGroup):
 conversation_app = typer.Typer(
     cls=_ConversationGroup,
     help=(
-        "Your main conversation with an agent — show it, or mark what you have read. "
+        "Show your main conversation with an agent, or mark it read.\n\n"
         "`agnes chat conversation <agent>` is short for `agnes chat conversation show <agent>`. "
         "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
         "`agent_conversations_disabled`."
@@ -2742,7 +2742,10 @@ def chat_conversation(
     agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
+    """Show your ongoing conversation with an agent.
+
+    Never creates one: 404 until your first message starts it.
+    """
     _mutate(
         as_json,
         lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
