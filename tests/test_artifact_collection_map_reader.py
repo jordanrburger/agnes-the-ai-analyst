@@ -23,14 +23,17 @@ def test_map_bundle_serves_only_transitive_reader_assets(tmp_path, monkeypatch):
     monkeypatch.setattr(collection_map_reader, "STATIC", tmp_path)
     tags, assets = collection_map_reader.bundle()
     assert assets == {
-        "assets/map-a.js", "assets/map-a.css", "assets/shared-a.js",
-        "assets/diagram-a.js", "assets/inter-a.woff2",
+        "assets/map-a.js",
+        "assets/map-a.css",
+        "assets/shared-a.js",
+        "assets/diagram-a.js",
+        "assets/inter-a.woff2",
     }
     assert 'src="/static/spa/assets/map-a.js"' in tags
     assert "assets/main-a.js" not in assets
 
 
-@pytest.mark.parametrize("asset", ["../secret.js", "assets/map.js.map", "/assets/map.js", 'assets/x.js\" onload=\"x'])
+@pytest.mark.parametrize("asset", ["../secret.js", "assets/map.js.map", "/assets/map.js", 'assets/x.js" onload="x'])
 def test_map_bundle_rejects_unsafe_asset_names(tmp_path, monkeypatch, asset):
     root = tmp_path / "spa" / ".vite"
     root.mkdir(parents=True)

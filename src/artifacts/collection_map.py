@@ -232,7 +232,11 @@ class _Snapshot:
         from app.artifacts.access import human_id
         from app.artifacts.headers import main_origin
 
-        if not isinstance(self.user, dict) or access.role != "Owner" or artifact["owner_user_id"] != human_id(self.user):
+        if (
+            not isinstance(self.user, dict)
+            or access.role != "Owner"
+            or artifact["owner_user_id"] != human_id(self.user)
+        ):
             return None
         return main_origin() + "/artifacts/" + quote(str(artifact["id"]), safe="")
 
@@ -261,22 +265,32 @@ class _Snapshot:
             "locked": not access.readable,
             "access_reason": access.reason if not access.readable else None,
             "access_url": url if not access.readable else None,
-            "action_label": "Unlock" if access.reason == "password" else "Sign in" if access.reason == "sign_in" else "Open" if not access.readable else None,
+            "action_label": "Unlock"
+            if access.reason == "password"
+            else "Sign in"
+            if access.reason == "sign_in"
+            else "Open"
+            if not access.readable
+            else None,
             "request_access_url": None,
             "settings_url": self._settings(artifact, access) if collection else None,
             "current": key == self.current_id,
-            "ancestor": self.current_path[:len(path)] == path and key != self.current_id,
+            "ancestor": self.current_path[: len(path)] == path and key != self.current_id,
             "cycle": cycle,
             "group_label": member.get("group_label") if member else None,
             "position": int(member.get("position", 0)) if member else 0,
             "has_more": can_continue,
-            "explore_url": self._map_url(path, as_root=len(path) >= MAX_MAP_DEPTH) if can_continue else None,
+            "explore_url": self._map_url(path, as_root=collection is not None and len(path) >= MAX_MAP_DEPTH)
+            if can_continue
+            else None,
             "path": path,
         }
         self.nodes.append(node)
         self.by_occurrence[key] = node
         if node["parent_id"]:
-            self.edges.append({"id": node["parent_id"] + ">" + key, "source": node["parent_id"], "target": key, "kind": "membership"})
+            self.edges.append(
+                {"id": node["parent_id"] + ">" + key, "source": node["parent_id"], "target": key, "kind": "membership"}
+            )
         if node["current"]:
             self.current_url = url
         return node
@@ -355,7 +369,7 @@ class _Snapshot:
             self.focus_has_more = page_more or member_more
         if node["has_more"]:
             self.partial = True
-            if len(path) < MAX_MAP_DEPTH:
+            if len(path) < MAX_MAP_DEPTH or collection is None:
                 node["explore_url"] = self._map_url(path, offset=offset if clipped else offset + limit)
         return next_nodes
 
@@ -372,7 +386,7 @@ class _Snapshot:
                 raise NotFound("Current Artifact version is unavailable")
         for path, rows in ((self.focus_path, focus), (self.current_path, current)):
             for index, artifact in enumerate(rows):
-                self._add(artifact, path[:index + 1])
+                self._add(artifact, path[: index + 1])
         if self.current_page_id is not None:
             if not _SHARE.fullmatch(self.current_page_id):
                 raise InvalidContent("Choose a valid Artifact Page")
@@ -385,7 +399,10 @@ class _Snapshot:
             self._add_page(current[-1], self.current_path, {**page, "title": version["title"]})
         queue = deque([(self.focus_path, focus[-1], self.by_occurrence[occurrence_id(self.focus_path)])])
         for path, rows in ((self.current_path, current), (self.focus_path[:1], focus[:1])):
-            queue.extend((path[:index + 1], artifact, self.by_occurrence[occurrence_id(path[:index + 1])]) for index, artifact in enumerate(rows))
+            queue.extend(
+                (path[: index + 1], artifact, self.by_occurrence[occurrence_id(path[: index + 1])])
+                for index, artifact in enumerate(rows)
+            )
         expanded: set[str] = set()
         while queue and len(self.nodes) < MAX_MAP_NODES:
             path, artifact, node = queue.popleft()
@@ -406,7 +423,14 @@ class _Snapshot:
                         if len(self.edges) >= MAX_MAP_EDGES:
                             self.partial = True
                             break
-                        self.edges.append({"id": source["id"] + ">" + target["id"] + ":" + link["kind"], "source": source["id"], "target": target["id"], "kind": "related" if link["kind"] == "related" else "reference"})
+                        self.edges.append(
+                            {
+                                "id": source["id"] + ">" + target["id"] + ":" + link["kind"],
+                                "source": source["id"],
+                                "target": target["id"],
+                                "kind": "related" if link["kind"] == "related" else "reference",
+                            }
+                        )
         root_node = self.by_occurrence[occurrence_id([self.root_share])]
         return {
             "root": {key: root_node[key] for key in ("id", "artifact_id", "share_id", "title", "url", "settings_url")},
@@ -419,8 +443,12 @@ class _Snapshot:
             "offset": self.offset,
             "limit": self.limit,
             "has_more": self.focus_has_more,
-            "previous_url": self._map_url(self.focus_path, offset=max(0, self.offset - self.limit)) if self.offset else None,
-            "next_url": self._map_url(self.focus_path, offset=self.offset + self.limit) if self.focus_has_more else None,
+            "previous_url": self._map_url(self.focus_path, offset=max(0, self.offset - self.limit))
+            if self.offset
+            else None,
+            "next_url": self._map_url(self.focus_path, offset=self.offset + self.limit)
+            if self.focus_has_more
+            else None,
             "map_url": self._map_url(self.focus_path, offset=self.offset),
             "partial": self.partial,
             "source": "server",
@@ -443,6 +471,19 @@ def snapshot(
     require_map_enabled()
     if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
         raise InvalidContent("Choose a map page size from 1 to 100 and a valid offset")
-    if current_version is not None and (isinstance(current_version, bool) or not isinstance(current_version, int) or current_version < 1):
+    if current_version is not None and (
+        isinstance(current_version, bool) or not isinstance(current_version, int) or current_version < 1
+    ):
         raise InvalidContent("Choose a positive current version")
-    return _Snapshot(user=user, root=root, authorize=authorize, focus_path=focus_path, current_path=current_path, current_page_id=current_page_id, current_version=current_version, offset=offset, limit=limit, include_links=include_links).build()
+    return _Snapshot(
+        user=user,
+        root=root,
+        authorize=authorize,
+        focus_path=focus_path,
+        current_path=current_path,
+        current_page_id=current_page_id,
+        current_version=current_version,
+        offset=offset,
+        limit=limit,
+        include_links=include_links,
+    ).build()

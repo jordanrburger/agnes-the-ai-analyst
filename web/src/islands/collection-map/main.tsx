@@ -10,7 +10,9 @@ import '../../../../app/web/static/css/components.css'
 import '../../styles.css'
 import '../../patterns/patterns.css'
 
-const FlowDiagram = lazy(() => import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })))
+const FlowDiagram = lazy(() =>
+  import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
+)
 
 type MapData = components['schemas']['CollectionMapResponse']
 type MapNode = MapData['nodes'][number]
@@ -47,16 +49,33 @@ function Outline({ data }: { data: MapData }) {
                   {node.title}
                 </a>{' '}
                 <span className="tw:text-muted-foreground">
-                  {node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact'}
+                  {node.kind === 'page'
+                    ? 'Page'
+                    : node.kind === 'collection'
+                      ? 'Collection'
+                      : 'Artifact'}
                   {node.role ? ` · ${node.role}` : ''}
                   {node.current ? ' · You are here' : ''}
                   {node.cycle ? ' · Already on this path' : ''}
                 </span>
                 {node.explore_url && (
-                  <> · <a href={node.explore_url}>{node.path.length >= 8 && node.kind === 'collection' ? 'Open as a new map root' : node.has_more ? 'Explore more' : 'Explore branch'}</a></>
+                  <>
+                    {' '}
+                    ·{' '}
+                    <a href={node.explore_url}>
+                      {node.path.length >= 8 && node.kind === 'collection'
+                        ? 'Open as a new map root'
+                        : node.has_more
+                          ? 'Explore more'
+                          : 'Explore branch'}
+                    </a>
+                  </>
                 )}
                 {node.settings_url && (
-                  <> · <a href={node.settings_url}>You own this collection · Edit settings</a></>
+                  <>
+                    {' '}
+                    · <a href={node.settings_url}>You own this collection · Edit settings</a>
+                  </>
                 )}
                 {children.has(node.id) && branch(node.id, next)}
               </>
@@ -76,17 +95,30 @@ function CollectionMap({ data }: { data: MapData }) {
     tone: 'flow',
     glyph: node.locked ? 'locked' : node.kind,
     title: node.title,
-    kindLabel: node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact',
-    detail: node.locked ? node.action_label ?? 'Locked' : [node.role, node.current ? 'You are here' : null, node.cycle ? 'Already on this path' : null].filter(Boolean).join(' · '),
-    href: node.locked ? node.access_url ?? undefined : node.url,
+    kindLabel:
+      node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact',
+    detail: node.locked
+      ? (node.action_label ?? 'Locked')
+      : [
+          node.role,
+          node.current ? 'You are here' : null,
+          node.cycle ? 'Already on this path' : null,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+    href: node.locked ? (node.access_url ?? undefined) : node.url,
   }))
   const edges: FlowEdgeSpec[] = data.edges.map((edge) => ({
     from: edge.source,
     to: edge.target,
-    ...(edge.kind === 'reference' || edge.kind === 'related' ? { label: 'Link', reference: true } : {}),
+    ...(edge.kind === 'reference' || edge.kind === 'related'
+      ? { label: 'Link', reference: true }
+      : {}),
   }))
   const toggle = new URL(location.href)
-  const links = toggle.searchParams.get('include_links') === 'true' || toggle.searchParams.get('include_links') === '1'
+  const links =
+    toggle.searchParams.get('include_links') === 'true' ||
+    toggle.searchParams.get('include_links') === '1'
   toggle.searchParams.set('include_links', links ? 'false' : 'true')
   return (
     <DetailPage
@@ -96,30 +128,65 @@ function CollectionMap({ data }: { data: MapData }) {
       header={() => ({
         title: data.root.title,
         eyebrow: 'Collection map',
-        crumbs: data.nodes.filter((node) => !node.locked && node.ancestor).map((node) => ({ href: node.url, label: node.title })),
+        crumbs: data.nodes
+          .filter((node) => !node.locked && node.ancestor)
+          .map((node) => ({ href: node.url, label: node.title })),
         subtitle: 'Explore the collection structure. Your current location is highlighted.',
         back: { href: data.current_url, label: 'Back to document' },
-        secondaryAction: <a href={toggle.pathname + toggle.search}>{links ? 'Hide internal links' : 'Show internal links'}</a>,
-        ...(data.root.settings_url ? { primaryAction: <a href={data.root.settings_url}>You own this collection · Edit settings</a> } : {}),
+        secondaryAction: (
+          <a href={toggle.pathname + toggle.search}>
+            {links ? 'Hide internal links' : 'Show internal links'}
+          </a>
+        ),
+        ...(data.root.settings_url
+          ? {
+              primaryAction: (
+                <a href={data.root.settings_url}>You own this collection · Edit settings</a>
+              ),
+            }
+          : {}),
       })}
       loading={null}
       notFound={<p>Collection map not found.</p>}
-      notes={() => data.partial || data.has_more ? (
-        <Note tone="neutral">This view shows a bounded part of the collection. Use Explore branch or the page links to continue.</Note>
-      ) : null}
+      notes={() =>
+        data.partial || data.has_more ? (
+          <Note tone="neutral">
+            This view shows a bounded part of the collection. Use Explore branch or the page links
+            to continue.
+          </Note>
+        ) : null
+      }
       sections={() => [
         {
-          id: 'visual-map', title: 'Visual map', frame: false,
-          body: <Suspense fallback={<StateView state="loading" message="Drawing the collection map…" />}><FlowDiagram label="Collection hierarchy" nodes={nodes} edges={edges} selectedId={data.current_id} focusSelected /></Suspense>,
+          id: 'visual-map',
+          title: 'Visual map',
+          frame: false,
+          body: (
+            <Suspense
+              fallback={<StateView state="loading" message="Drawing the collection map…" />}
+            >
+              <FlowDiagram
+                label="Collection hierarchy"
+                nodes={nodes}
+                edges={edges}
+                selectedId={data.current_id}
+                focusSelected
+              />
+            </Suspense>
+          ),
         },
         {
-          id: 'outline', title: 'Structure and access',
-          description: 'Locked items show their title. Their children and content stay unavailable.',
+          id: 'outline',
+          title: 'Structure and access',
+          description:
+            'Locked items show their title. Their children and content stay unavailable.',
           body: <Outline data={data} />,
-          footer: <nav aria-label="Map pages" className="tw:flex tw:gap-4">
-            {data.previous_url && <a href={data.previous_url}>Previous items</a>}
-            {data.next_url && <a href={data.next_url}>Next items</a>}
-          </nav>,
+          footer: (
+            <nav aria-label="Map pages" className="tw:flex tw:gap-4">
+              {data.previous_url && <a href={data.previous_url}>Previous items</a>}
+              {data.next_url && <a href={data.next_url}>Next items</a>}
+            </nav>
+          ),
         },
       ]}
     />
@@ -127,20 +194,54 @@ function CollectionMap({ data }: { data: MapData }) {
 }
 
 function CollectionChooser({ data }: { data: Chooser }) {
-  return <DetailPage
-    query={{ data, isPending: false, isError: false }}
-    header={() => ({ title: 'Choose a collection', eyebrow: 'Collection map', back: { href: data.current_url, label: 'Back to document' } })}
-    loading={null}
-    notFound={null}
-    sections={() => [{ id: 'collections', title: 'Collections containing this artifact', body: <nav aria-label="Choose collection"><ul>{data.choices.map((choice) => <li key={choice.url}><a href={choice.url}>{choice.title}</a></li>)}</ul>{data.choices_previous_url && <a href={data.choices_previous_url}>Previous collections</a>}{' '}{data.choices_next_url && <a href={data.choices_next_url}>More collections</a>}</nav> }]}
-  />
+  return (
+    <DetailPage
+      query={{ data, isPending: false, isError: false }}
+      header={() => ({
+        title: 'Choose a collection',
+        eyebrow: 'Collection map',
+        back: { href: data.current_url, label: 'Back to document' },
+      })}
+      loading={null}
+      notFound={null}
+      sections={() => [
+        {
+          id: 'collections',
+          title: 'Collections containing this artifact',
+          body: (
+            <nav aria-label="Choose collection">
+              <ul>
+                {data.choices.map((choice) => (
+                  <li key={choice.url}>
+                    <a href={choice.url}>{choice.title}</a>
+                  </li>
+                ))}
+              </ul>
+              {data.choices_previous_url && (
+                <a href={data.choices_previous_url}>Previous collections</a>
+              )}{' '}
+              {data.choices_next_url && <a href={data.choices_next_url}>More collections</a>}
+            </nav>
+          ),
+        },
+      ]}
+    />
+  )
 }
 
-document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches
+  ? 'dark'
+  : 'light'
 
 const mount = document.getElementById('agnes-spa')
 const bootstrap = document.getElementById('collection-map-data')
 if (mount && bootstrap?.textContent) {
   const data = JSON.parse(bootstrap.textContent) as MapData | Chooser
-  createRoot(mount).render(<StrictMode><TooltipProvider>{'choices' in data ? <CollectionChooser data={data} /> : <CollectionMap data={data} />}</TooltipProvider></StrictMode>)
+  createRoot(mount).render(
+    <StrictMode>
+      <TooltipProvider>
+        {'choices' in data ? <CollectionChooser data={data} /> : <CollectionMap data={data} />}
+      </TooltipProvider>
+    </StrictMode>,
+  )
 }

@@ -2552,7 +2552,12 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         + '">'
         + pages.favicon_link()
     ).encode("utf-8")
-    tail = header + (menu or b"") + (_present_tail(ctx, head=False) or b"") + _map_tail(ctx, request, page_id=page_id, version=number)
+    tail = (
+        header
+        + (menu or b"")
+        + (_present_tail(ctx, head=False) or b"")
+        + _map_tail(ctx, request, page_id=page_id, version=number)
+    )
     return _document_response(stream, request=request, tail=tail, head=snippet)
 
 

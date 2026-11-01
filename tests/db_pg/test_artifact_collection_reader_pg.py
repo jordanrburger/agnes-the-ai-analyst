@@ -348,7 +348,14 @@ def _map_repositories(collection, monkeypatch):
         conn.execute(
             sa.insert(ArtifactVersion),
             [
-                {"artifact_id": aid, "number": 1, "title": aid, "source_type": "markdown", "state": "live", "html_key": f"{aid}/v1.html"}
+                {
+                    "artifact_id": aid,
+                    "number": 1,
+                    "title": aid,
+                    "source_type": "markdown",
+                    "state": "live",
+                    "html_key": f"{aid}/v1.html",
+                }
                 for aid in ("collection", "visible", "hidden", "new-hidden")
             ],
         )
@@ -366,7 +373,14 @@ def test_map_locked_title_is_terminal_and_duplicate_paths_survive(collection, mo
     svc, _, pages = _map_repositories(collection, monkeypatch)
     svc.repo.enable("visible", "curator")
     svc.repo.enable("hidden", "curator")
-    for parent, child in (("collection", "visible"), ("collection", "hidden"), ("collection", "new-hidden"), ("visible", "new-hidden"), ("visible", "collection"), ("hidden", "new-hidden")):
+    for parent, child in (
+        ("collection", "visible"),
+        ("collection", "hidden"),
+        ("collection", "new-hidden"),
+        ("visible", "new-hidden"),
+        ("visible", "collection"),
+        ("hidden", "new-hidden"),
+    ):
         svc.repo.put_member(parent, child, position=0, created_by="curator")
     visited = []
     original_members = svc.repo.navigation_members
@@ -383,8 +397,14 @@ def test_map_locked_title_is_terminal_and_duplicate_paths_survive(collection, mo
     monkeypatch.setattr(svc.repo, "navigation_members", members)
     monkeypatch.setattr(pages, "navigation_pages", page_rows)
     result = snapshot(
-        user=None, root=svc.artifacts.get("collection"),
-        authorize=lambda rows: {key: MapAccess(key != "hidden", "Reader" if key != "hidden" else None, "no_access" if key == "hidden" else None) for key in rows},
+        user=None,
+        root=svc.artifacts.get("collection"),
+        authorize=lambda rows: {
+            key: MapAccess(
+                key != "hidden", "Reader" if key != "hidden" else None, "no_access" if key == "hidden" else None
+            )
+            for key in rows
+        },
         current_path=["share-collection", "share-visible", "share-new-hidden"],
     )
     locked = next(node for node in result["nodes"] if node["artifact_id"] == "hidden")
@@ -405,14 +425,30 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
     for position, aid in enumerate(("visible", "hidden", "new-hidden")):
         svc.repo.put_member("collection", aid, position=position, created_by="curator")
     with svc.repo.engine.begin() as conn:
-        conn.execute(sa.insert(ArtifactPage).values(id="ap_current", artifact_id="visible", title="Latest title", head_version=2))
-        conn.execute(sa.insert(ArtifactPageVersion), [
-            {"page_id": "ap_current", "number": number, "title": title, "state": "live", "source_key": f"p{number}.md", "html_key": f"p{number}.html"}
-            for number, title in ((1, "Shown title"), (2, "Latest title"))
-        ])
+        conn.execute(
+            sa.insert(ArtifactPage).values(id="ap_current", artifact_id="visible", title="Latest title", head_version=2)
+        )
+        conn.execute(
+            sa.insert(ArtifactPageVersion),
+            [
+                {
+                    "page_id": "ap_current",
+                    "number": number,
+                    "title": title,
+                    "state": "live",
+                    "source_key": f"p{number}.md",
+                    "html_key": f"p{number}.html",
+                }
+                for number, title in ((1, "Shown title"), (2, "Latest title"))
+            ],
+        )
     result = snapshot(
-        user=None, root=svc.artifacts.get("collection"), limit=1,
-        current_path=["share-collection", "share-visible"], current_page_id="ap_current", current_version=1,
+        user=None,
+        root=svc.artifacts.get("collection"),
+        limit=1,
+        current_path=["share-collection", "share-visible"],
+        current_page_id="ap_current",
+        current_version=1,
         authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows},
     )
     current = next(node for node in result["nodes"] if node["current"])
@@ -422,16 +458,26 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
     root = next(node for node in result["nodes"] if node["parent_id"] is None)
     assert root["has_more"] and "offset=1" in root["explore_url"]
     with pytest.raises(ArtifactError):
-        snapshot(user=None, root=svc.artifacts.get("collection"), current_path=["share-collection", "share-new-hidden", "share-visible"], authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows})
+        snapshot(
+            user=None,
+            root=svc.artifacts.get("collection"),
+            current_path=["share-collection", "share-new-hidden", "share-visible"],
+            authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows},
+        )
 
 
 def test_map_preference_preserves_omitted_value_and_enforces_rollout(collection, monkeypatch):
     svc, principal = collection
     before = svc.curation(user=principal, artifact_id="collection")
     opened = svc.curate(
-        user=principal, artifact_id="collection", base_revision=before["revision"],
-        base_incarnation=before["incarnation"], home_mode=before["home_mode"],
-        index_layout=before["index_layout"], members=[], map_initially_open=True,
+        user=principal,
+        artifact_id="collection",
+        base_revision=before["revision"],
+        base_incarnation=before["incarnation"],
+        home_mode=before["home_mode"],
+        index_layout=before["index_layout"],
+        members=[],
+        map_initially_open=True,
     )
     assert opened["map_initially_open"] and opened["revision"] == before["revision"] + 1
     assert _change(svc, principal, opened, [])["map_initially_open"]
@@ -439,7 +485,16 @@ def test_map_preference_preserves_omitted_value_and_enforces_rollout(collection,
     state = svc.curation(user=principal, artifact_id="collection")
     assert not state["map_enabled"] and state["map_initially_open"]
     with pytest.raises(ArtifactError) as disabled:
-        svc.curate(user=principal, artifact_id="collection", base_revision=state["revision"], base_incarnation=state["incarnation"], home_mode=state["home_mode"], index_layout=state["index_layout"], members=[], map_initially_open=False)
+        svc.curate(
+            user=principal,
+            artifact_id="collection",
+            base_revision=state["revision"],
+            base_incarnation=state["incarnation"],
+            home_mode=state["home_mode"],
+            index_layout=state["index_layout"],
+            members=[],
+            map_initially_open=False,
+        )
     assert disabled.value.code == "artifact_collection_map_disabled"
 
 
@@ -451,15 +506,36 @@ def test_map_occurrence_cap_keeps_current_path_and_explicit_continuations(collec
     branches = [f"branch-{number:03d}" for number in range(100)]
     ids = [*branches, *[f"leaf-{number:03d}" for number in range(5)]]
     with svc.repo.engine.begin() as conn:
-        conn.execute(sa.insert(Artifact), [{"id": aid, "share_id": f"share-{aid}", "title": aid, "owner_user_id": "curator", "head_version": 1} for aid in ids])
-        conn.execute(sa.insert(ArtifactVersion), [{"artifact_id": aid, "number": 1, "title": aid, "source_type": "markdown", "state": "live", "html_key": f"{aid}.html"} for aid in ids])
+        conn.execute(
+            sa.insert(Artifact),
+            [
+                {"id": aid, "share_id": f"share-{aid}", "title": aid, "owner_user_id": "curator", "head_version": 1}
+                for aid in ids
+            ],
+        )
+        conn.execute(
+            sa.insert(ArtifactVersion),
+            [
+                {
+                    "artifact_id": aid,
+                    "number": 1,
+                    "title": aid,
+                    "source_type": "markdown",
+                    "state": "live",
+                    "html_key": f"{aid}.html",
+                }
+                for aid in ids
+            ],
+        )
     for position, branch in enumerate(branches):
         svc.repo.enable(branch, "curator")
         svc.repo.put_member("collection", branch, position=position, created_by="curator")
         for leaf in ids[-5:]:
             svc.repo.put_member(branch, leaf, position=0, created_by="curator")
     result = snapshot(
-        user=None, root=svc.artifacts.get("collection"), limit=100,
+        user=None,
+        root=svc.artifacts.get("collection"),
+        limit=100,
         current_path=["share-collection", "share-branch-099", "share-leaf-004"],
         authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows},
     )
@@ -482,3 +558,53 @@ def test_map_default_authority_retains_delegated_intersection(collection, monkey
     with pytest.raises(ArtifactError) as refused:
         snapshot(user={"id": "someone-else", "is_admin": True}, root=svc.artifacts.get("collection"))
     assert refused.value.status == 404
+
+
+@pytest.mark.parametrize("terminal_collection", [False, True])
+def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypatch, terminal_collection):
+    from urllib.parse import parse_qs, urlsplit
+
+    from src.artifacts.collection_map import MapAccess, parse_path, snapshot
+    from src.models.artifacts import ArtifactPage, ArtifactPageVersion, ArtifactVersion
+
+    svc, _, _ = _map_repositories(collection, monkeypatch)
+    ids = [f"depth-{number}" for number in range(1, 8)]
+    with svc.repo.engine.begin() as conn:
+        conn.execute(sa.insert(Artifact), [
+            {"id": aid, "share_id": f"share-{aid}", "title": aid, "owner_user_id": "curator", "head_version": 1}
+            for aid in ids
+        ])
+        conn.execute(sa.insert(ArtifactVersion), [
+            {"artifact_id": aid, "number": 1, "title": aid, "source_type": "markdown", "state": "live", "html_key": f"{aid}.html"}
+            for aid in ids
+        ])
+        conn.execute(sa.insert(ArtifactPage), [
+            {"id": f"ap_depth_{number}", "artifact_id": ids[-1], "title": f"Page {number}", "position": number, "head_version": 1}
+            for number in range(6)
+        ])
+        conn.execute(sa.insert(ArtifactPageVersion), [
+            {"page_id": f"ap_depth_{number}", "number": 1, "title": f"Page {number}", "state": "live", "source_key": f"page{number}.md", "html_key": f"page{number}.html"}
+            for number in range(6)
+        ])
+    for aid in ids[:-1]:
+        svc.repo.enable(aid, "curator")
+    if terminal_collection:
+        svc.repo.enable(ids[-1], "curator")
+    for parent, child in zip(["collection", *ids[:-1]], ids, strict=True):
+        svc.repo.put_member(parent, child, position=0, created_by="curator")
+    def authorize(rows):
+        return {key: MapAccess(True, "Reader") for key in rows}
+    result = snapshot(user=None, root=svc.artifacts.get("collection"), authorize=authorize)
+    terminal = next(node for node in result["nodes"] if node["artifact_id"] == ids[-1] and node["page_id"] is None)
+    assert terminal["has_more"]
+    url = urlsplit(terminal["explore_url"])
+    query = parse_qs(url.query)
+    root_share = url.path.split("/")[2]
+    assert root_share == (f"share-{ids[-1]}" if terminal_collection else "share-collection")
+    continued = snapshot(
+        user=None, root=svc.artifacts.get_by_share_id(root_share), authorize=authorize,
+        focus_path=parse_path(query.get("focus_path", [""])[0]),
+        current_path=parse_path(query.get("current_path", [""])[0]),
+        offset=int(query.get("offset", ["0"])[0]), limit=int(query.get("limit", ["50"])[0]),
+    )
+    assert any(node["page_id"] == "ap_depth_5" for node in continued["nodes"])

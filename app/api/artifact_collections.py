@@ -222,9 +222,15 @@ def collection_map(
 
     try:
         return collections.service().map(
-            user=user[0], artifact_id=artifact_id, focus_path=parse_path(focus_path),
-            current_path=parse_path(current_path), current_page_id=current_page_id,
-            current_version=current_version, offset=offset, limit=limit, include_links=include_links,
+            user=user[0],
+            artifact_id=artifact_id,
+            focus_path=parse_path(focus_path),
+            current_path=parse_path(current_path),
+            current_page_id=current_page_id,
+            current_version=current_version,
+            offset=offset,
+            limit=limit,
+            include_links=include_links,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

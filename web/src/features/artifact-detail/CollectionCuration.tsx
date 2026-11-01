@@ -258,7 +258,9 @@ function CurationDraft({
           <Switch
             checked={draft.map_initially_open}
             disabled={busy || partial}
-            onCheckedChange={(map_initially_open) => setDraft((current) => ({ ...current, map_initially_open }))}
+            onCheckedChange={(map_initially_open) =>
+              setDraft((current) => ({ ...current, map_initially_open }))
+            }
             aria-label="Open collection map on arrival"
           >
             Open collection map on arrival

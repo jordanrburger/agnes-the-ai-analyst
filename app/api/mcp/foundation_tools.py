@@ -13289,16 +13289,23 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         params = {
-            "focus_path": focus_path, "current_path": current_path,
-            "limit": limit, "offset": offset, "include_links": include_links,
+            "focus_path": focus_path,
+            "current_path": current_path,
+            "limit": limit,
+            "offset": offset,
+            "include_links": include_links,
         }
         if current_page_id is not None:
             params["current_page_id"] = current_page_id
         if current_version is not None:
             params["current_version"] = current_version
-        return _collection_index_result(await _artifact_call(
-            "get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-map", params=params,
-        ))
+        return _collection_index_result(
+            await _artifact_call(
+                "get",
+                f"/api/artifacts/{_path_segment(artifact_id)}/collection-map",
+                params=params,
+            )
+        )
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Collection")
     async def artifact_collection_set(artifact_id: str, enabled: bool = True) -> dict:

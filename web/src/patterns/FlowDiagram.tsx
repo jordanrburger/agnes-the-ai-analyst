@@ -204,7 +204,12 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     <>
       <Handles vertical={vertical} />
       {spec.href ? (
-        <a {...common} href={spec.href} aria-label={describe(spec, status, inLane)} aria-current={selected ? 'page' : undefined}>
+        <a
+          {...common}
+          href={spec.href}
+          aria-label={describe(spec, status, inLane)}
+          aria-current={selected ? 'page' : undefined}
+        >
           <CardBody spec={spec} laneLabel={laneLabel} />
         </a>
       ) : spec.openable && onOpen ? (
@@ -341,7 +346,12 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   const at = routed && data.labelAt ? data.labelAt : { x: fx, y: fy }
   return (
     <>
-      <BaseEdge id={id} path={path} markerEnd={markerEnd} style={data?.reference ? { strokeDasharray: '5 4' } : undefined} />
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={data?.reference ? { strokeDasharray: '5 4' } : undefined}
+      />
       {label ? (
         <EdgeLabelRenderer>
           <div
@@ -518,19 +528,29 @@ function Canvas({
 }) {
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const titles = useMemo(() => edgeTitles(edges), [edges])
-  const references = useMemo(() => new Set(edges.flatMap((edge, index) => edge.reference ? [`e${index}`] : [])), [edges])
+  const references = useMemo(
+    () => new Set(edges.flatMap((edge, index) => (edge.reference ? [`e${index}`] : []))),
+    [edges],
+  )
   const flow = useMemo(
     () => toFlow(layout, specs, { statuses, selectedId, onOpen, lanes, titles, references }),
     [layout, specs, statuses, selectedId, onOpen, lanes, titles, references],
   )
   const { fitView, setViewport } = useReactFlow()
   const overflowing = narrow && overflowsNarrow(width, layout.width)
-  const focusId = focusSelected ? selectedId ?? nodes[0]?.id : nodes[0]?.id
+  const focusId = focusSelected ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   useEffect(() => {
     const focus = focusSelected ? layout.nodes.find((node) => node.id === focusId) : undefined
     if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
-      void setViewport({ x: width / 2 - (focus.x + focus.width / 2) * zoom, y: Math.min(80, height / 4) - focus.y * zoom, zoom }, { duration: 0 })
+      void setViewport(
+        {
+          x: width / 2 - (focus.x + focus.width / 2) * zoom,
+          y: Math.min(80, height / 4) - focus.y * zoom,
+          zoom,
+        },
+        { duration: 0 },
+      )
     } else if (narrow) void setViewport(narrowViewport(layout, width, focusId), { duration: 0 })
     else
       void fitView({
@@ -617,7 +637,16 @@ function wantsBands(
   return occupiedLanes(nodes, lanes).size >= 2
 }
 
-function Diagram({ label, nodes, edges, lanes, statuses, selectedId, focusSelected, onOpen }: FlowDiagramProps) {
+function Diagram({
+  label,
+  nodes,
+  edges,
+  lanes,
+  statuses,
+  selectedId,
+  focusSelected,
+  onOpen,
+}: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
   const widthRef = useRef(width)

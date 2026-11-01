@@ -327,6 +327,12 @@ class ArtifactCollectionsPgRepository:
             sa.text(
                 "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, map_initially_open = :map_open, revision = revision + 1 WHERE artifact_id = :id"
             ),
-            {"id": artifact_id, "mode": home_mode, "layout": index_layout, "navigation": navigation, "map_open": map_open},
+            {
+                "id": artifact_id,
+                "mode": home_mode,
+                "layout": index_layout,
+                "navigation": navigation,
+                "map_open": map_open,
+            },
         )
         return True

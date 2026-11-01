@@ -86,7 +86,13 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
             else:
                 level = levels.get(key)
                 public = artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny"
-                reason = "password" if password_active(artifact) and (level or public) else "sign_in" if ctx.user is None else "no_access"
+                reason = (
+                    "password"
+                    if password_active(artifact) and (level or public)
+                    else "sign_in"
+                    if ctx.user is None
+                    else "no_access"
+                )
                 output[key] = MapAccess(False, reason=reason)
         return output
 
@@ -110,7 +116,9 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
         {
             "title": str(member.artifact["title"]),
             "share_id": member.share_id,
-            "url": path + "?" + urlencode({"collection": member.share_id, "collection_path": member.share_id, "collection_map": "open"}),
+            "url": path
+            + "?"
+            + urlencode({"collection": member.share_id, "collection_path": member.share_id, "collection_map": "open"}),
         }
         for member in readable.values()
     ]
@@ -136,7 +144,14 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
     }
 
 
-def project(request: Request, ctx: ReaderContext, *, page_id: str | None = None, version: int | None = None, native: bool = False) -> dict | None:
+def project(
+    request: Request,
+    ctx: ReaderContext,
+    *,
+    page_id: str | None = None,
+    version: int | None = None,
+    native: bool = False,
+) -> dict | None:
     from src.artifacts.collection_map import map_enabled, snapshot
     from src.repositories import artifact_collections_repo, artifacts_repo
 
@@ -148,7 +163,12 @@ def project(request: Request, ctx: ReaderContext, *, page_id: str | None = None,
     rebased = False
     if native:
         if request.query_params.get("choose_collection") == "1":
-            return _choices(request, ctx, page_id=request.query_params.get("current_page_id"), version=_number(request, "current_version", 0, 100000) or None)
+            return _choices(
+                request,
+                ctx,
+                page_id=request.query_params.get("current_page_id"),
+                version=_number(request, "current_version", 0, 100000) or None,
+            )
         root = ctx.artifact
         current_path = _path(request, "current_path")
         focus_path = _path(request, "focus_path")
@@ -181,7 +201,18 @@ def project(request: Request, ctx: ReaderContext, *, page_id: str | None = None,
             current_path = [str(root["share_id"]), ctx.share_id]
         focus_path = current_path
         offset, limit = 0, 30
-    value = snapshot(user=ctx.user, root=root, authorize=authorize, focus_path=focus_path, current_path=current_path, current_page_id=page_id, current_version=version, offset=offset, limit=limit, include_links=native and request.query_params.get("include_links") in {"1", "true"})
+    value = snapshot(
+        user=ctx.user,
+        root=root,
+        authorize=authorize,
+        focus_path=focus_path,
+        current_path=current_path,
+        current_page_id=page_id,
+        current_version=version,
+        offset=offset,
+        limit=limit,
+        include_links=native and request.query_params.get("include_links") in {"1", "true"},
+    )
     from app.artifacts.headers import main_origin
     from src.artifacts import access_requests
 
@@ -199,7 +230,9 @@ def project(request: Request, ctx: ReaderContext, *, page_id: str | None = None,
         elif ctx.user is not None and not ctx.read_only and ctx.binding and ctx.binding.get("sb") == "cookie":
             artifact = repo.get_by_share_id(node["share_id"])
             if artifact is not None and access_requests.request_eligible(artifact, ctx.user):
-                node["request_access_url"] = f"{main_origin()}/artifacts-access?share={quote(node['share_id'], safe='')}"
+                node["request_access_url"] = (
+                    f"{main_origin()}/artifacts-access?share={quote(node['share_id'], safe='')}"
+                )
                 node["access_url"] = node["request_access_url"]
                 node["action_label"] = "Request access"
     if rebased:
@@ -221,4 +254,10 @@ def script(request: Request, ctx: ReaderContext, *, page_id: str | None = None, 
 def native_html(value: dict) -> str:
     tags, _ = bundle()
     payload = json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
-    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Collection map</title>' + tags + '</head><body><div class="container container--full"><main id="agnes-spa"></main></div><script id="collection-map-data" type="application/json">' + payload + '</script></body></html>'
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Collection map</title>'
+        + tags
+        + '</head><body><div class="container container--full"><main id="agnes-spa"></main></div><script id="collection-map-data" type="application/json">'
+        + payload
+        + "</script></body></html>"
+    )

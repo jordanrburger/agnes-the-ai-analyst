@@ -142,8 +142,11 @@ def collection_map(
     Follow next_url or node explore_url to continue beyond this snapshot.
     """
     params = {
-        "focus_path": focus_path, "current_path": current_path,
-        "limit": limit, "offset": offset, "include_links": include_links,
+        "focus_path": focus_path,
+        "current_path": current_path,
+        "limit": limit,
+        "offset": offset,
+        "include_links": include_links,
     }
     if current_page_id is not None:
         params["current_page_id"] = current_page_id
