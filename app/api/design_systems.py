@@ -342,7 +342,7 @@ def create_design_system(
 
 @router.get("/{ref}", response_model=DesignSystemDetail, response_model_exclude_unset=True)
 def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
-    ds = _get_or_404(repo, ref)
+    ds = _enrich_rows([_get_or_404(repo, ref)], repo)[0]
     return {
         **ds,
         "versions": [
