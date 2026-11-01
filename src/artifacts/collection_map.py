@@ -181,7 +181,7 @@ class _Snapshot:
         return self.collection_rows[key]
 
     def _validate_path(self, path: list[str]) -> list[dict]:
-        rows = []
+        rows: list[dict] = []
         for index, share in enumerate(path):
             artifact = self.root if index == 0 else self.artifacts.get_by_share_id(share)
             if artifact is None:

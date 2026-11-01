@@ -2093,8 +2093,8 @@ def feature_hidden_tool_names() -> frozenset[str]:
         knowledge_on = artifacts_on and artifact_knowledge_enabled()
     except Exception:  # noqa: BLE001
         knowledge_on = False
-    from src.artifacts.collections import reader_enabled as collection_reader_enabled
     from src.artifacts.collection_map import map_enabled as collection_map_enabled
+    from src.artifacts.collections import reader_enabled as collection_reader_enabled
 
     if not knowledge_on or not collection_map_enabled():
         hidden.add("artifact_collection_map")
