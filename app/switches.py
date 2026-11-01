@@ -404,6 +404,58 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_participants",
+        purpose="rollout",
+        issue=6164,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_participants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
+            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
+            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
+            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
+            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
+            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
+            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
+            "their replies go there; the ticket's request participants who use this instance join the report. "
+            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
+            "reporter, the report's responders and admins see a report, as before; participants already added "
+            "are kept and get their access back when it is on again; adds and removals already queued for the "
+            "support tracker are still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_duplicates",
+        purpose="rollout",
+        issue=6172,
+        introduced="2026-11-01",
+        config_keys=("features", "issue_duplicates"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report a duplicate of another, with issue responders and participants on: a responder "
+            "of the duplicate or an admin names the original report and a reason. The duplicate is resolved here "
+            'and reads "Tracked in #N" to its reporter, and replies on it are refused with a pointer to the '
+            "original. Its reporter and participants join the original as participants, up to the original's 20 "
+            "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
+            "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
+            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
+            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
+            "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
+            "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -3101,9 +3153,28 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Published Artifact Collection reader: authored or generated index homepages, cards or list layout, "
-            "flat member groups, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
             "Off preserves existing authored reading and stored content. Read on every request."
+        ),
+    ),
+    Switch(
+        name="artifact_collection_map",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-01",
+        config_keys=("features", "artifact_collection_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
+            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
+            "Requires Artifact knowledge for agents and published Artifact Collections."
         ),
     ),
     Switch(

@@ -43,7 +43,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import (
@@ -106,6 +106,7 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
+from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
@@ -149,6 +150,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
+    "collection-map.js": ("artifacts/collection-map.js", "application/javascript; charset=utf-8"),
     "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
@@ -210,11 +212,12 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
-_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review"})
+_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page", "reader_collection_map"})
 
 _DOCUMENT_ENDPOINTS = frozenset(
     {
         "head_document",
+        "reader_collection_map",
         "raw_document",
         "one_version",
         "version_embed",
@@ -222,6 +225,11 @@ _DOCUMENT_ENDPOINTS = frozenset(
         "review",
         "source",
         "export_markdown",
+        "reader_page",
+        "reader_page_version",
+        "reader_page_raw",
+        "reader_page_version_raw",
+        "reader_page_markdown",
     }
 )
 
@@ -1786,7 +1794,18 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
     return user_may_start_chat(request.app, ctx.user)
 
 
-def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) -> bytes | None:
+def _menu_tail(
+    ctx: ReaderContext,
+    request: Request,
+    number: int | None = None,
+    *,
+    head: bool = False,
+    collection_parent: dict | None = None,
+    collection_home: bool = False,
+    copy_path: str | None = None,
+    presentation: str | None = None,
+    page: dict | None = None,
+) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1819,7 +1838,13 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # ...and only to a reader who could start that chat at all (chat on for
     # the instance, the `chat` grant through the same check the chat API
     # gates on) — otherwise the link lands on a no-access page.
-    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx) and _reader_may_chat(ctx, request):
+    if (
+        page is None
+        and ctx.actor is not None
+        and not ctx.read_only
+        and _agent_may_read(ctx)
+        and _reader_may_chat(ctx, request)
+    ):
         origin = main_origin()
         if origin:
             # The share id, never the internal id: only the share id opens a
@@ -1858,7 +1883,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
                 from app.artifacts.edit_entry import edit_entry
 
-                entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                entry = edit_entry(request.app, ctx.user, pub, ctx.level) if page is None else None
                 if entry is not None and entry.state == "edit":
                     if entry.route == "agnes" and entry.agnes_url:
                         edit_url = origin + entry.agnes_url
@@ -1867,13 +1892,26 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
+    context_query = pages.collection_context_query(collection_parent) if collection_parent else {}
+    if manage_url:
+        manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
+        if number is not None and not head:
+            manage_query["page_version" if page is not None else "version"] = str(int(number))
+        if manage_query:
+            manage_url += "?" + urlencode(manage_query)
+    if copy_path is None:
+        copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
+        if number is not None and not head:
+            copy_path += f"/v/{int(number)}"
+        if collection_parent is not None:
+            copy_path += "?" + urlencode(pages.collection_context_query(collection_parent))
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
-        may_comment=_may_comment_now(ctx),
-        presentation=str(pub.get("presentation") or "available"),
+        may_comment=_may_comment_now(ctx) if page is None else False,
+        presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
         discuss_url=discuss_url,
@@ -1884,7 +1922,19 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
-        numbers=_has_verifiable_numbers(ctx),
+        numbers=_has_verifiable_numbers(ctx) if page is None else False,
+        collection_parent=collection_parent,
+        collection_home=collection_home,
+        copy_path=copy_path,
+        page_id=str(page["id"]) if page is not None else None,
+        pages_url=(
+            "/p/"
+            + quote(str(pub["share_id"]), safe="")
+            + "/pages"
+            + ("?" + urlencode(context_query) if context_query else "")
+        )
+        if collection_reader_enabled()
+        else None,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2239,11 +2289,17 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     ``head`` marks the head route ``/p/{s}``, the only one where
     ``presentation="start"`` auto-enters.
     """
+    from src.repositories import artifact_collections_repo
+
+    enabled = collection_reader_enabled()
+    parent = resolve_collection_context(request, ctx) if enabled else None
+    home = artifact_collections_repo().get(ctx.artifact_id) if enabled else None
     parts = [
         part
         for part in (
-            _collection_tail(ctx, request, head=head),
-            _menu_tail(ctx, request, number),
+            _collection_tail(ctx, parent=parent, home=home),
+            _map_tail(ctx, request, version=number),
+            _menu_tail(ctx, request, number, head=head, collection_parent=parent, collection_home=home is not None),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),
@@ -2253,19 +2309,25 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     return b"".join(parts) if parts else None
 
 
-def _collection_tail(ctx: ReaderContext, request: Request, *, head: bool) -> bytes | None:
-    from src.repositories import artifact_collections_repo
+def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = None, version: int | None = None) -> bytes:
+    from app.artifacts.collection_map_reader import script
 
-    if not collection_reader_enabled():
-        return None
-    parent = resolve_collection_context(request, ctx)
-    home = artifact_collections_repo().get(ctx.artifact_id) if head else None
+    return script(request, ctx, page_id=page_id, version=version)
+
+
+def _collection_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -> bytes | None:
     if parent is None and home is None:
         return None
     tag = pages.collection_reader_script_tag(
         str(ctx.artifact["share_id"]),
         parent=parent,
         authored_home=home is not None and home.get("home_mode", "authored") == "authored",
+        collection_scope=home is not None,
+        home_title=str(ctx.artifact.get("title") or "Collection") if home is not None else None,
+        current_title=str(ctx.artifact.get("title") or "Document"),
+        navigation_enabled=bool(
+            parent.get("navigation_enabled", True) if parent else (home or {}).get("navigation_enabled", True)
+        ),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2356,18 +2418,27 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             body += f"\n[Next documents](<{following}>)\n"
         response: Response = PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
     else:
-        response = HTMLResponse(
-            pages.collection_index_page(
-                projection,
-                share_id=str(ctx.artifact["share_id"]),
-                previous=previous,
-                following=following,
-                markdown_url=markdown_url,
-                parent=parent,
-                q=q,
-                filter_url=url(0, "html", ""),
-            )
+        body = pages.collection_index_page(
+            projection,
+            share_id=str(ctx.artifact["share_id"]),
+            previous=previous,
+            following=following,
+            markdown_url=markdown_url,
+            parent=parent,
+            q=q,
+            filter_url=url(0, "html", ""),
         )
+        menu = _menu_tail(
+            ctx,
+            request,
+            ctx.artifact["head_version"],
+            head=True,
+            collection_parent=parent,
+            collection_home=True,
+            copy_path=url(values["offset"], "html"),
+            presentation="off",
+        )
+        response = HTMLResponse(body + (menu.decode("utf-8") if menu else "") + _map_tail(ctx, request).decode("utf-8"))
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
@@ -2377,6 +2448,298 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
     response.headers["link"] = f'<{markdown_url}>; rel="alternate"; type="text/markdown"'
     _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
     _follow_on_open(ctx, request)
+    return response
+
+
+def _reader_page(ctx: ReaderContext, page_id: str, number: int | None = None) -> tuple[dict, dict]:
+    from src.repositories import artifact_pages_repo
+
+    if not collection_reader_enabled():
+        raise NotFound("Page not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", page_id):
+        raise NotFound("Page not found")
+    head = ctx.artifact.get("head_version")
+    if head is None:
+        raise NotFound("Artifact has no live version")
+    _require_version_visibility(ctx, int(head))
+    repo = artifact_pages_repo()
+    page = repo.get(ctx.artifact_id, page_id)
+    if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
+        raise NotFound("Page not found")
+    row = repo.version(page_id, number if number is not None else int(page["head_version"]))
+    if row is None or row.get("state") != "live":
+        raise NotFound("Page version not found")
+    return page, row
+
+
+def _page_path(ctx: ReaderContext, page_id: str, number: int | None = None) -> str:
+    path = "/p/" + quote(ctx.share_id, safe="") + "/pages/" + quote(page_id, safe="")
+    return path + (f"/v/{number}" if number is not None else "")
+
+
+def _context_path(path: str, parent: dict | None) -> str:
+    return path + ("?" + urlencode(pages.collection_context_query(parent)) if parent else "")
+
+
+def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, suffix: str = "") -> Response:
+    if not collection_reader_enabled():
+        raise NotFound("Page not found")
+    path = "/p/" + quote(ctx.share_id, safe="")
+    if number is not None:
+        path += f"/v/{number}"
+    path += suffix
+    response = RedirectResponse(_context_path(path, resolve_collection_context(request, ctx)), status_code=302)
+    apply_chrome_headers(response)
+    return response
+
+
+def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> Iterator[bytes]:
+    key = row.get("source_key") if markdown else row.get("html_key")
+    if not key:
+        raise NotFound("Page content not found")
+    try:
+        iterator = iter(_service().store.iter_bytes(key))
+        first = next(iterator, b"")
+    except KeyError as exc:
+        raise NotFound("Page content not found") from exc
+    _record_read(ctx, int(ctx.artifact["head_version"]), source="page")
+    return _Primed(first, iterator)
+
+
+def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
+    if page_id == "home":
+        response = _page_home(request, ctx, number, suffix="/raw" if raw and number is None else "")
+        if raw and number is not None:
+            response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
+        return response
+    page, row = _reader_page(ctx, page_id, number)
+    stream = _page_stream(ctx, row)
+    if raw:
+        return _document_response(stream, request=request)
+    parent = resolve_collection_context(request, ctx)
+    path = _context_path(_page_path(ctx, page_id, number), parent)
+    from src.repositories import artifact_collections_repo
+
+    collection = artifact_collections_repo().get(ctx.artifact_id)
+    navigation = bool(
+        parent.get("navigation_enabled", True)
+        if parent
+        else collection.get("navigation_enabled", True)
+        if collection
+        else ctx.artifact.get("reader_menu")
+    )
+    collection_scope = bool(collection)
+    header = pages.collection_reader_script_tag(
+        ctx.share_id,
+        parent=parent,
+        authored_home=False,
+        navigation_enabled=navigation,
+        current_title=str(ctx.artifact.get("title") or "Artifact"),
+        page_title=str(row["title"]),
+        collection_scope=collection_scope,
+    ).encode("utf-8")
+    menu = _menu_tail(
+        ctx,
+        request,
+        int(row["number"]),
+        collection_parent=parent,
+        copy_path=path,
+        page=page,
+        presentation="available",
+    )
+    markdown = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
+    snippet = (
+        '<link rel="alternate" type="text/markdown" href="'
+        + html_mod.escape(markdown, quote=True)
+        + '">'
+        + pages.favicon_link()
+    ).encode("utf-8")
+    tail = (
+        header
+        + (menu or b"")
+        + (_present_tail(ctx, head=False) or b"")
+        + _map_tail(ctx, request, page_id=page_id, version=number)
+    )
+    return _document_response(stream, request=request, tail=tail, head=snippet)
+
+
+@router.get("/p/{share_id}/map", dependencies=[Depends(_require_host_scope)])
+def reader_collection_map(request: Request, ctx: ReaderContext = _READ) -> Response:
+    from app.artifacts.collection_map_reader import native_html, project
+    from src.artifacts.collection_map import require_map_enabled
+
+    require_map_enabled()
+    value = project(request, ctx, native=True)
+    if value is None:
+        raise NotFound("Collection map not found")
+    response = HTMLResponse(native_html(value))
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
+def reader_map_asset(asset: str) -> Response:
+    from app.artifacts.collection_map_reader import STATIC, bundle
+    from src.artifacts.collection_map import require_map_enabled
+
+    require_map_enabled()
+    _, allowed = bundle()
+    if asset not in allowed:
+        raise NotFound("Map asset not found")
+    target = STATIC / "spa" / asset
+    if not target.is_file():
+        raise NotFound("Map asset not found")
+    response = DisconnectAwareFileResponse(target)
+    apply_static_headers(response)
+    return response
+
+
+@router.get("/p/{share_id}/pages", dependencies=[Depends(_require_host_scope)])
+def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
+    from src.artifacts.errors import InvalidContent
+    from src.repositories import artifact_pages_repo
+
+    if not collection_reader_enabled():
+        raise NotFound("Pages not found")
+    offsets = request.query_params.getlist("offset")
+    offset = offsets[0] if offsets else "0"
+    if len(offsets) > 1 or not re.fullmatch(r"[0-9]{1,6}", offset) or int(offset) > 100000:
+        raise InvalidContent("Use a bounded page offset")
+    parent = resolve_collection_context(request, ctx)
+    head = ctx.artifact.get("head_version")
+    if head is None:
+        raise NotFound("Artifact has no live version")
+    _require_version_visibility(ctx, int(head))
+    rows = artifact_pages_repo().list(ctx.artifact_id)
+    queries = request.query_params.getlist("q")
+    q = queries[0] if queries else ""
+    if len(queries) > 1 or len(q) > 200:
+        raise InvalidContent("Use one filter of at most 200 characters")
+    filter_enabled = len(rows) > 6 or bool(q)
+    if q:
+        import unicodedata
+
+        def fold(value: str) -> str:
+            return "".join(
+                char for char in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(char)
+            )
+
+        terms = fold(q).split()
+        rows = [row for row in rows if all(term in fold(str(row["title"])) for term in terms)]
+    start = int(offset)
+    items = [{"title": ctx.artifact["title"], "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent)}]
+    for page in rows[start : start + 50]:
+        if page.get("trashed_at") is None and page.get("head_version") is not None:
+            items.append({"title": page["title"], "url": _context_path(_page_path(ctx, page["id"]), parent)})
+    base = "/p/" + quote(ctx.share_id, safe="") + "/pages"
+    query = pages.collection_context_query(parent) if parent else {}
+    filter_url = base + ("?" + urlencode(query) if query else "")
+    if q:
+        query["q"] = q
+    previous = base + "?" + urlencode({**query, "offset": max(0, start - 50)}) if start else None
+    following = base + "?" + urlencode({**query, "offset": start + 50}) if start + 50 < len(rows) else None
+    response = HTMLResponse(
+        pages.reader_document_list(
+            str(ctx.artifact["title"]) + " · Pages",
+            items,
+            previous=previous,
+            following=following,
+            filter_url=filter_url if filter_enabled else None,
+            q=q,
+        )
+    )
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/pages/{page_id}", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
+    return _page_response(request, ctx, page_id, None, bool(raw))
+
+
+@router.get("/p/{share_id}/pages/{page_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page_version(
+    request: Request, page_id: str, number: int, raw: int = 0, ctx: ReaderContext = _READ
+) -> Response:
+    return _page_response(request, ctx, page_id, number, bool(raw))
+
+
+@router.get("/p/{share_id}/pages/{page_id}/raw", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page_raw(request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ) -> Response:
+    return _page_response(request, ctx, page_id, version, True)
+
+
+@router.get("/p/{share_id}/pages/{page_id}/v/{version}/raw", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: ReaderContext = _READ) -> Response:
+    return _page_response(request, ctx, page_id, version, True)
+
+
+@router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page_markdown(
+    request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
+) -> Response:
+    if page_id == "home":
+        response = _page_home(request, ctx, suffix="/export/markdown")
+        if version is not None:
+            response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode(
+                {"v": version}
+            )
+        return response
+    from app.auth.client_ip import trusted_client_ip
+
+    _, row = _reader_page(ctx, page_id, version)
+    client_key = str((ctx.actor or {}).get("id") or trusted_client_ip(request) or "anonymous")
+    _service().charge_export(ctx.artifact_id, client_key, once_per=f"page:{page_id}:{row['number']}:markdown")
+    response = _document_response(_page_stream(ctx, row, markdown=True), request=request)
+    response.headers["content-type"] = "text/markdown; charset=utf-8"
+    response.headers["content-disposition"] = f'attachment; filename="page-v{row["number"]}.md"'
+    return response
+
+
+@router.get("/p/{share_id}/pages/{page_id}/versions", dependencies=[Depends(_require_host_scope)])
+def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _READ) -> Response:
+    from src.artifacts.errors import InvalidContent
+    from src.repositories import artifact_pages_repo
+
+    if page_id == "home":
+        return _page_home(request, ctx, suffix="/versions")
+    page, _ = _reader_page(ctx, page_id)
+    parent = resolve_collection_context(request, ctx)
+    formats = request.query_params.getlist("format")
+    if len(formats) > 1 or (formats and formats[0] not in {"html", "json"}):
+        raise InvalidContent("Use format html or json")
+    versions = artifact_pages_repo().versions(page_id)
+    rows = [
+        {
+            "number": row["number"],
+            "title": row["title"],
+            "note": row.get("note"),
+            "source_type": row.get("source_type", "markdown"),
+            "url": _context_path(_page_path(ctx, page_id, int(row["number"])), parent),
+        }
+        for row in versions
+    ]
+    if formats == ["json"]:
+        response: Response = JSONResponse({"page_id": page_id, "head_version": page["head_version"], "versions": rows})
+    else:
+        response = HTMLResponse(
+            pages.reader_document_list(
+                str(page["title"]) + " · Version history",
+                [
+                    {"title": f"v{row['number']} · {row['title']}", "url": row["url"], "note": row["note"]}
+                    for row in rows
+                ],
+            )
+        )
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
     return response
 
 

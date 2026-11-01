@@ -8,6 +8,7 @@ import { toast } from '../../patterns/toast'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   addGroup,
+  addPerson,
   applyAct,
   audienceCount,
   availableGroups,
@@ -17,17 +18,23 @@ import {
   desiredGroupIds,
   friendlySaveError,
   groupName,
+  groupsDirty,
   needsMarkReady,
   needsSharingSave,
   newModel,
   noteLines,
   notReadyToPublish,
+  peopleBody,
+  peopleSaveError,
+  removePerson,
   savedToast,
+  setPersonLevel,
   type Act,
   type Model,
   type OpenRequest,
   type Row,
   type ShareGroup,
+  type SharePerson,
   type ShareState,
   type Tone,
 } from './model'
@@ -70,6 +77,13 @@ export interface SavedResult {
   queued: boolean
 }
 
+export interface PeopleEditor {
+  people: SharePerson[]
+  add: (person: SharePerson) => void
+  setLevel: (id: string, level: string) => void
+  remove: (id: string) => void
+}
+
 export interface ShareDialogProps {
   api: ApiClient
   request: OpenRequest
@@ -77,7 +91,7 @@ export interface ShareDialogProps {
   onSaved: (result: SavedResult) => void
   onDeclinesSeen: () => void
   onMarkedReady?: () => void
-  extra?: ReactNode
+  extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
 }
 
@@ -217,6 +231,8 @@ export function ShareDialog({
       return
     }
     const ids = desiredGroupIds(model)
+    const users = model.editPeople ? peopleBody(model) : null
+    const sendGroups = !users || groupsDirty(model)
     const levels =
       model.levelOptions.length > 0
         ? Object.fromEntries(
@@ -260,9 +276,10 @@ export function ShareDialog({
       } = await api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: type, resource_id: id } },
         body: {
-          group_ids: ids,
+          ...(sendGroups ? { group_ids: ids } : {}),
           confirm_broad_share: confirmBroadShare,
-          ...(levels ? { levels } : {}),
+          ...(sendGroups && levels ? { levels } : {}),
+          ...(users ? { users } : {}),
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
@@ -283,7 +300,7 @@ export function ShareDialog({
         setError(
           model.agent
             ? friendlySaveError(res.status, data.detail)
-            : "Sharing couldn't be saved. Try again.",
+            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
         )
         return
       }
@@ -295,7 +312,9 @@ export function ShareDialog({
         extra
           ? res.status === 202
             ? 'Group share requested.'
-            : 'Group access saved.'
+            : model.editPeople
+              ? 'People and groups saved.'
+              : 'Group access saved.'
           : savedToast(request, res.status === 202, data, added, removed, withdrawn, nameOf),
         'success',
       )
@@ -321,6 +340,12 @@ export function ShareDialog({
   const count = model ? audienceCount(model) : ''
   const verb = model?.agent ? 'use' : 'see'
   const lines = noteLines({ ...request, draft: request.draft && !readied })
+  const editor: PeopleEditor = {
+    people: model?.people ?? [],
+    add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
+    setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
+    remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
+  }
 
   return (
     <>
@@ -466,27 +491,28 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && (
-                    <li
-                      className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
-                      style={{ background: C.sunken }}
-                    >
-                      <strong className="tw:text-sm" style={{ color: C.text }}>
-                        {extra
-                          ? 'Not shared with any group yet'
-                          : model.agent
-                            ? 'Only you can use it'
-                            : 'Only you can see this'}
-                      </strong>
-                      {!noGroups && (
-                        <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                          {model.approval
-                            ? 'Add a group above. An admin reviews each new group before its members can use it.'
-                            : 'Add a group above to share it.'}
-                        </span>
-                      )}
-                    </li>
-                  )}
+                  {rows.length === 0 &&
+                    (hasExtra || !(model.editPeople && model.people.length > 0)) && (
+                      <li
+                        className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
+                        style={{ background: C.sunken }}
+                      >
+                        <strong className="tw:text-sm" style={{ color: C.text }}>
+                          {extra
+                            ? 'Not shared with any group yet'
+                            : model.agent
+                              ? 'Only you can use it'
+                              : 'Only you can see this'}
+                        </strong>
+                        {!noGroups && (
+                          <span className="tw:text-sm" style={{ color: C.textSecondary }}>
+                            {model.approval
+                              ? 'Add a group above. An admin reviews each new group before its members can use it.'
+                              : 'Add a group above to share it.'}
+                          </span>
+                        )}
+                      </li>
+                    )}
                   {rows.map((r) => (
                     <ShareRow
                       key={`${r.kind}:${r.id}`}
@@ -500,9 +526,9 @@ export function ShareDialog({
                     />
                   ))}
                 </ul>
+                {typeof extra === 'function' ? extra(editor) : extra}
               </div>
             )}
-            {extra}
             {notReady && (
               <div className="tw:mt-3">
                 <Alert variant="warning">
@@ -544,11 +570,7 @@ export function ShareDialog({
               className="tw:mr-auto tw:min-w-0 tw:text-xs"
               style={{ color: C.textSecondary, flex: '1 1 200px' }}
             >
-              {extra
-                ? summary?.dirty
-                  ? 'Unsaved group changes.'
-                  : 'No unsaved group changes.'
-                : (summary?.text ?? '')}
+              {summary?.text ?? ''}
             </span>
             <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
               {extra ? 'Done' : 'Cancel'}
@@ -559,7 +581,7 @@ export function ShareDialog({
               disabled={!summary?.dirty || busy}
               onClick={() => void save()}
             >
-              {busy ? 'Saving…' : extra ? 'Save groups' : (summary?.saveLabel ?? 'Save')}
+              {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}
             </Button>
           </Modal.Footer>
         </Modal.Content>

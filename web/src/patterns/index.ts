@@ -391,6 +391,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'

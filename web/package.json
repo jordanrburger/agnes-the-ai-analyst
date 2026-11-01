@@ -17,7 +17,7 @@
     "format:write": "oxfmt",
     "gen:routes": "tsr generate",
     "typecheck": "pnpm gen:routes && tsc --noEmit",
-    "test": "vitest run",
+    "test": "playwright install chromium --only-shell && vitest run",
     "gen:api": "openapi-typescript ../tests/snapshots/openapi.json -o src/api/schema.d.ts",
     "gen:frames": "openapi-typescript ../tests/snapshots/chat_frames.json -o src/api/chatFrames.d.ts --root-types --root-types-no-schema-prefix --default-non-nullable false",
     "check": "pnpm precheck:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",

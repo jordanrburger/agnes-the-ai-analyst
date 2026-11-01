@@ -13,6 +13,14 @@ import type { TriageHealth, TriageReportRef, TriageResponderLoad } from './api'
 
 const reportHref = (id: string) => `/admin/issues?report=${encodeURIComponent(id)}`
 
+export function reportCell(id: string, number: number, title: string) {
+  return <TitleCell href={reportHref(id)} title={`#${number} ${title}`} />
+}
+
+export function responderName(row: { name: string; kind?: string | null }): string {
+  return row.kind === 'support_tracker' ? `${row.name} (support tracker)` : row.name
+}
+
 function percent(value: number | null | undefined): string {
   return value === null || value === undefined ? '—' : `${Math.round(value * 100)}%`
 }
@@ -47,7 +55,7 @@ const WAITING_COLUMNS: Column<TriageReportRef>[] = [
   {
     id: 'report',
     header: 'Report',
-    cell: (row) => <TitleCell href={reportHref(row.id)} title={`#${row.number} ${row.title}`} />,
+    cell: (row) => reportCell(row.id, row.number, row.title),
   },
   { id: 'filed', header: 'Filed', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
@@ -71,7 +79,7 @@ const RESPONDER_COLUMNS: Column<TriageResponderLoad>[] = [
   {
     id: 'responder',
     header: 'Responder',
-    cell: (row) => (row.kind === 'support_tracker' ? `${row.name} (support tracker)` : row.name),
+    cell: responderName,
   },
   { id: 'open', header: 'Open', cell: (row) => String(row.open) },
   {

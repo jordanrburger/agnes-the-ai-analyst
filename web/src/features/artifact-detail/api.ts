@@ -31,6 +31,7 @@ export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
 export type SharedGroup = components['schemas']['ArtifactSharedGroup']
+export type SharedPerson = components['schemas']['ArtifactSharedPerson']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
@@ -50,8 +51,12 @@ export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
 export type ShareTarget = components['schemas']['ShareTargetResponse']
-export type ShareUser = components['schemas']['ShareUser']
 export type PersonMatch = components['schemas']['ArtifactPersonMatch']
+
+export type PageSource = { title: string } & (
+  | { markdown: string; html?: never; markdown_source?: never }
+  | { html: string; markdown_source: string; markdown?: never }
+)
 
 export type SpacePage = components['schemas']['PageItem']
 export type SpacePageContent = components['schemas']['PageContent']
@@ -102,14 +107,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
         }),
       )
     ).data,
-  createPage: (id: string, body: { title: string; markdown: string }) =>
+  createPage: (id: string, body: PageSource) =>
     unwrap(api.POST('/api/artifacts/{artifact_id}/pages', { ...path(id), body })),
-  readPage: (id: string, pageId: string, version?: number, offset = 0) =>
+  readPage: (
+    id: string,
+    pageId: string,
+    version?: number,
+    offset = 0,
+    representation: 'source_markdown' | 'source_html' = 'source_markdown',
+  ) =>
     unwrap(
       api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/content', {
         params: {
           path: { artifact_id: id, page_id: pageId },
-          query: { version, offset, limit: 200000 },
+          query: { version, offset, limit: 200000, representation },
         },
       }),
     ),
@@ -121,11 +132,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
         }),
       )
     ).data,
-  publishPage: (
-    id: string,
-    pageId: string,
-    body: { title: string; markdown: string; base_version: number },
-  ) =>
+  publishPage: (id: string, pageId: string, body: PageSource & { base_version: number }) =>
     unwrap(
       api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
         params: { path: { artifact_id: id, page_id: pageId } },
@@ -188,6 +195,25 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id, target_id: target } },
       }),
     )
+  },
+  searchCollectionCandidates: async (q: string, offset = 0) => {
+    const result = await unwrap(
+      api.GET('/api/artifacts', {
+        params: { query: { q, offset, limit: 25, include_trashed: false } },
+      }),
+    )
+    return {
+      items: result.data.map((item) => ({
+        id: item.id,
+        kind: 'artifact',
+        name: item.title ?? 'Untitled',
+      })),
+      total: result.total,
+      nextOffset:
+        result.offset + result.data.length < result.total
+          ? result.offset + result.data.length
+          : null,
+    }
   },
   searchArtifacts: async (q: string) =>
     (
@@ -286,13 +312,6 @@ export const artifactDetailApi = (api: ApiClient) => ({
       api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: 'artifact', resource_id: id } },
         body,
-      }),
-    ),
-  setPeople: (id: string, users: ShareUser[]) =>
-    unwrap(
-      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
-        params: { path: { resource_type: 'artifact', resource_id: id } },
-        body: { users, confirm_broad_share: false },
       }),
     ),
   removeGroup: (id: string, groupId: string) =>

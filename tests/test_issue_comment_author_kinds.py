@@ -50,7 +50,7 @@ def test_the_sql_fragment_names_exactly_the_sendable_kinds():
     partial index all carry. Composed from the tuple so a fourth kind is one
     edit rather than three, and asserted here so the composition cannot drift
     into something the planner reads differently."""
-    assert OUTBOUND_AUTHOR_KINDS_SQL == "author_kind IN ('reporter', 'admin')"
+    assert OUTBOUND_AUTHOR_KINDS_SQL == "author_kind IN ('reporter', 'admin', 'participant')"
     assert set(re.findall(r"'([a-z_]+)'", OUTBOUND_AUTHOR_KINDS_SQL)) == set(OUTBOUND_AUTHOR_KINDS)
 
 

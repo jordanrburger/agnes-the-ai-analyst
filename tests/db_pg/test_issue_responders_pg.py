@@ -360,6 +360,29 @@ def test_someone_who_does_not_respond_to_a_report_cannot_resolve_or_reassign_it(
     assert _version(env, row["id"], env["member"]) == version
 
 
+def test_a_responder_brings_in_a_participant_who_reads_and_replies_but_does_not_work_the_report(env):
+    env["flags"]["issue_participants"] = True
+    row = _triaged(env)
+    path = f"/api/issues/{row['id']}"
+    version = _version(env, row["id"], env["member"])
+
+    added = env["client"].post(f"{path}/participants", json={"email": "coord@test.com"}, headers=auth(env["member"]))
+    assert added.status_code == 200, added.text
+    seen = _get(env, path, env["coordinator"]).json()
+    assert seen["triage"] is None and seen["participant_history"] is None
+    reply = env["client"].post(f"{path}/comments", json={"body": "seen it too"}, headers=auth(env["coordinator"]))
+    assert reply.json()["author_kind"] == "participant"
+    resolve = env["client"].post(f"{path}/resolve", json={"version": version}, headers=auth(env["coordinator"]))
+    assert resolve.json()["detail"]["error"] == "issue_not_found"
+    moved = _reassign(env, row["id"], env["coordinator"], to="default", reason="mine now", version=version)
+    assert moved.json()["detail"]["error"] == "issue_not_found"
+
+    history = _get(env, path, env["member"]).json()["participant_history"]
+    assert [(h["event"], h["actor_id"]) for h in history] == [("added", "member1")]
+    assert env["client"].delete(f"{path}/participants/coord1", headers=auth(env["member"])).status_code == 204
+    assert _get(env, path, env["coordinator"]).status_code == 404
+
+
 def test_a_decline_bumps_the_version_and_its_report_does_not_go_back_to_the_tracker(env):
     from src.db_pg import get_engine
     from src.issue_triage import Decline, default_responder, load_rubric
@@ -461,6 +484,72 @@ def test_admins_see_open_reports_per_responder_and_how_triage_decided(env):
     assert loads["default"]["open"] == 0
     assert (body["rates"]["triaged"], body["rates"]["unsure"], body["rates"]["unsure_rate"]) == (2, 1, 0.5)
 
+    assert _get(env, path, env["member"]).status_code == 403
+    env["flags"]["issue_triage"] = False
+    assert _get(env, path, env["admin_token"]).status_code == 404
+
+
+def test_admins_read_which_reports_went_to_whom_and_how_they_moved(env):
+    from src.db_pg import get_engine
+    from src.issue_triage import Decline, default_responder, load_rubric
+    from src.repositories.issue_triage_pg import record_decline
+
+    moved = _triaged(env)
+    seen = _version(env, moved["id"], env["admin_token"])
+    assert (
+        _reassign(env, moved["id"], env["member"], to="default", reason="not numbers", version=seen).status_code == 200
+    )
+    resolved = env["client"].post(
+        f"/api/issues/{moved['id']}/resolve", json={"version": seen + 1}, headers=auth(env["coordinator"])
+    )
+    assert resolved.status_code == 200, resolved.text
+    env["picks"].responder_id = "support"
+    declined = _triaged(env)
+    with get_engine().begin() as conn:
+        decline = Decline(responder=default_responder(load_rubric()), reason="not ours", by="L1", at=datetime.now(UTC))
+        record_decline(conn, declined["id"], "SUP-1", decline, from_responder_id="support")
+
+    path = "/api/admin/issue-triage/history"
+    body = _get(env, path, env["admin_token"]).json()
+    counts = {
+        r["id"]: (r["received"], r["passed_on"], r["declined"], r["withdrawn"], r["resolved"])
+        for r in body["responders"]
+    }
+    assert counts == {"default": (2, 0, 0, 0, 1), "data": (1, 1, 0, 0, 0), "support": (1, 0, 1, 0, 0)}
+    assert [(m["move"], m["number"], m["actor"]) for m in body["moves"]] == [
+        ("decline", declined["number"], "L1"),
+        ("triage", declined["number"], None),
+        ("resolve", moved["number"], "coord@test.com"),
+        ("reassign", moved["number"], "member@test.com"),
+        ("triage", moved["number"], None),
+    ]
+    assert body["total"] == 5 and body["next_cursor"] is None
+
+    tracker = _get(env, f"{path}?responder=support", env["admin_token"]).json()
+    assert [(m["move"], m["from_id"], m["to_id"]) for m in tracker["moves"]] == [
+        ("decline", "support", "default"),
+        ("triage", None, "support"),
+    ]
+    only = _get(env, f"{path}?move=resolve&move=reassign", env["admin_token"]).json()
+    assert [m["move"] for m in only["moves"]] == ["resolve", "reassign"]
+    first = _get(env, f"{path}?limit=2", env["admin_token"]).json()
+    rest = _get(env, f"{path}?limit=3&cursor={first['next_cursor']}", env["admin_token"]).json()
+    assert [m["id"] for m in first["moves"] + rest["moves"]] == [m["id"] for m in body["moves"]]
+    assert (rest["next_cursor"], rest["total"], rest["responders"]) == (None, None, [])
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET title = 'Tábles réndér raw' WHERE id = :id"), {"id": declined["id"]}
+        )
+    folded = _get(env, f"{path}?q=TABLES+render+raw", env["admin_token"]).json()
+    assert folded["total"] == 5
+    found = _get(env, f"{path}?q=%23{moved['number']}", env["admin_token"]).json()
+    assert [m["move"] for m in found["moves"]] == ["resolve", "reassign", "triage"]
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    later = _get(env, f"{path}?since={future.replace('+', '%2B')}&until=2999-01-01T00:00:00Z", env["admin_token"])
+    assert later.json()["total"] == 0 and set(counts) == {r["id"] for r in later.json()["responders"]}
+
+    assert _get(env, f"{path}?move=nope", env["admin_token"]).status_code == 422
+    assert _get(env, f"{path}?cursor=irm_gone", env["admin_token"]).json()["detail"]["error"] == "invalid_cursor"
     assert _get(env, path, env["member"]).status_code == 403
     env["flags"]["issue_triage"] = False
     assert _get(env, path, env["admin_token"]).status_code == 404
@@ -871,3 +960,312 @@ def test_a_reply_support_refused_during_a_withdraw_goes_to_the_ticket_a_relink_b
     assert sender.deliver_comment(repo().get_comment(comment["id"])) is True
     assert [p["comment"]["id"] for op, p in sent if op == "comment"] == [comment["id"]]
     assert repo().get_comment(comment["id"])["external_comment_id"] == "10001"
+
+
+def _mark(env, issue_id: str, token: str, **body):
+    return env["client"].post(f"/api/issues/{issue_id}/duplicate", json=body, headers=auth(token))
+
+
+def _people(count: int) -> dict[str, str]:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    tokens = {}
+    for i in range(count):
+        users_repo().create(id=f"dup{i}", email=f"dup{i}@test.com", name=f"Dup {i}")
+        tokens[f"dup{i}"] = create_access_token(f"dup{i}", f"dup{i}@test.com")
+    return tokens
+
+
+def _filed_by(env, token: str) -> dict:
+    from app.worker.kinds_issue_triage import run
+
+    row = file_report(env["client"], token)
+    run({"issue_id": row["id"]})
+    return row
+
+
+def _invite(env, issue_id: str, token: str, email: str) -> None:
+    r = env["client"].post(f"/api/issues/{issue_id}/participants", json={"email": email}, headers=auth(token))
+    assert r.status_code == 200, r.text
+
+
+def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes_no_more_replies(env):
+    env["flags"]["issue_participants"] = True
+    people = _people(2)
+    original = _triaged(env)
+    duplicate = _filed_by(env, people["dup0"])
+    _invite(env, duplicate["id"], people["dup0"], "dup1@test.com")
+    early = add_comment(env["client"], duplicate["id"], people["dup0"], "also broken")
+    n = original["number"]
+    version = _version(env, duplicate["id"], env["member"])
+    body = {"of": f"#{n}", "reason": "same broken table", "version": version}
+    assert _mark(env, duplicate["id"], env["member"], **body).status_code == 404
+
+    env["flags"]["issue_duplicates"] = True
+    assert _staff_triage(env, duplicate["id"])["marks_duplicate"] is True
+    assert _mark(env, duplicate["id"], people["dup0"], **body).status_code == 404
+    assert _mark(env, duplicate["id"], env["member"], **{**body, "of": duplicate["id"]}).json()["detail"]["error"] == (
+        "same_report"
+    )
+    stale = _mark(env, duplicate["id"], env["member"], **{**body, "version": version - 1})
+    assert stale.json()["detail"]["error"] == "changed_meanwhile"
+
+    marked = _mark(env, duplicate["id"], env["member"], **body)
+    assert marked.status_code == 200, marked.text
+    assert marked.json() == {
+        "number": duplicate["number"],
+        "version": version + 1,
+        "duplicate_of": {"id": original["id"], "number": n},
+        "withdrawn_key": None,
+        "added": ["dup0", "dup1"],
+        "left_out": [],
+    }
+
+    seen = _get(env, f"/api/issues/{duplicate['id']}", people["dup0"])
+    view = seen.json()
+    assert (view["status"], view["resolution_note"], view["duplicate_of"], view["replies_open"]) == (
+        "resolved",
+        f"Tracked in #{n}.",
+        {"id": original["id"], "number": n, "can_open": True},
+        False,
+    )
+    assert view["triage"] is None and "same broken table" not in seen.text
+    for token in (people["dup0"], env["admin_token"]):
+        reply = env["client"].post(
+            f"/api/issues/{duplicate['id']}/comments", json={"body": "still broken"}, headers=auth(token)
+        )
+        assert reply.status_code == 409 and reply.json()["detail"]["error"] == "marked_duplicate"
+    assert _get(env, f"/api/issues/{original['id']}", people["dup1"]).status_code == 200
+    assert add_comment(env["client"], original["id"], people["dup1"], "same here")["author_kind"] == "participant"
+
+    staff = _staff_triage(env, duplicate["id"])
+    last = staff["moves"][-1]
+    assert (last["move"], last["related_number"], last["reason"], last["to_name"]) == (
+        "duplicate",
+        n,
+        "same broken table",
+        "Data team",
+    )
+    assert staff["marks_duplicate"] is False
+    merged = _staff_triage(env, original["id"])["moves"][-1]
+    assert (merged["move"], merged["related_number"]) == ("duplicate_received", duplicate["number"])
+    history = _get(env, f"/api/issues/{original['id']}", env["admin_token"]).json()["participant_history"]
+    assert [(h["event"], h["user_id"], h["actor_id"]) for h in history] == [
+        ("added", "dup0", "member1"),
+        ("added", "dup1", "member1"),
+    ]
+
+    back = _mark(
+        env,
+        original["id"],
+        env["member"],
+        of=duplicate["id"],
+        reason="other way round",
+        version=_version(env, original["id"], env["member"]),
+    )
+    assert back.json()["detail"]["error"] == "original_is_duplicate" and "hint" not in back.json()["detail"]
+    third = _triaged(env)
+    chained = _mark(
+        env,
+        third["id"],
+        env["member"],
+        of=str(duplicate["number"]),
+        reason="same",
+        version=_version(env, third["id"], env["member"]),
+    )
+    assert chained.json()["detail"]["error"] == "original_is_duplicate"
+    assert f"#{n} instead" in chained.json()["detail"]["hint"]
+    again = _mark(env, duplicate["id"], env["member"], **{**body, "version": version + 1})
+    assert again.json()["detail"]["error"] == "report_resolved"
+    upload = env["client"].post(
+        f"/api/issues/{duplicate['id']}/comments/{early['id']}/uploads?filename=a.png&media_type=image/png",
+        content=b"\x89PNG not really",
+        headers={**auth(people["dup0"]), "Content-Type": "application/octet-stream"},
+    )
+    assert upload.status_code == 409 and upload.json()["detail"]["error"] == "marked_duplicate"
+    rooted = _mark(
+        env,
+        original["id"],
+        env["member"],
+        of=third["id"],
+        reason="same",
+        version=_version(env, original["id"], env["member"]),
+    )
+    assert rooted.json()["detail"]["error"] == "has_duplicates"
+    _resolve = env["client"].post(
+        f"/api/issues/{third['id']}/resolve",
+        json={"version": _version(env, third["id"], env["member"])},
+        headers=auth(env["member"]),
+    )
+    assert _resolve.status_code == 200, _resolve.text
+    fourth = _triaged(env)
+    closed = _mark(
+        env,
+        fourth["id"],
+        env["member"],
+        of=third["id"],
+        reason="same",
+        version=_version(env, fourth["id"], env["member"]),
+    )
+    assert closed.json()["detail"]["error"] == "original_resolved"
+
+
+def test_people_past_the_originals_twenty_participants_are_left_out_and_listed(env):
+    env["flags"]["issue_participants"] = True
+    env["flags"]["issue_duplicates"] = True
+    people = _people(22)
+    original = _triaged(env)
+    for i in range(2, 21):
+        _invite(env, original["id"], env["analyst_token"], f"dup{i}@test.com")
+    duplicate = _filed_by(env, people["dup0"])
+    for email in ("dup1@test.com", "dup2@test.com", "analyst@test.com", "dup21@test.com"):
+        _invite(env, duplicate["id"], people["dup0"], email)
+
+    version = _version(env, duplicate["id"], env["admin_token"])
+    marked = _mark(env, duplicate["id"], env["admin_token"], of=original["id"], reason="same", version=version)
+    assert marked.status_code == 200, marked.text
+    assert marked.json()["added"] == ["dup0"]
+    assert marked.json()["left_out"] == [
+        {"user_id": "dup1", "email": "dup1@test.com", "reason": "limit"},
+        {"user_id": "dup21", "email": "dup21@test.com", "reason": "limit"},
+    ]
+    detail = _get(env, f"/api/issues/{original['id']}", env["admin_token"]).json()
+    assert len(detail["participants"]["people"]) == 20
+    skipped = [(h["user_id"], h["reason"]) for h in detail["participant_history"] if h["event"] == "skipped"]
+    assert skipped == [("dup1", "limit"), ("dup21", "limit")]
+    left = _get(env, f"/api/issues/{duplicate['id']}", people["dup1"]).json()["duplicate_of"]
+    assert left == {"id": None, "number": original["number"], "can_open": False}
+    joined = _get(env, f"/api/issues/{duplicate['id']}", people["dup0"]).json()["duplicate_of"]
+    assert joined == {"id": original["id"], "number": original["number"], "can_open": True}
+
+
+def test_marking_needs_the_right_to_add_people_to_the_original(env):
+    env["flags"].update(issue_participants=True, issue_duplicates=True)
+    env["picks"].responder_id = "support"
+    original = _triaged(env)
+    _invite(env, original["id"], env["analyst_token"], "member@test.com")
+    env["picks"].responder_id = "data"
+    duplicate = _triaged(env)
+    version = _version(env, duplicate["id"], env["member"])
+    refused = _mark(env, duplicate["id"], env["member"], of=original["id"], reason="same", version=version)
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "cannot_add_participants"
+    assert repo().get(duplicate["id"])["status"] == "open"
+
+
+def test_a_duplicate_the_support_tracker_holds_is_withdrawn_and_only_the_withdraw_reaches_its_ticket(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["flags"]["issue_participants"] = True
+    env["flags"]["issue_duplicates"] = True
+    people = _people(1)
+    env["picks"].responder_id = "support"
+    original = _triaged(env)
+    duplicate = _filed_by(env, people["dup0"])
+    assert (repo().get(original["id"])["external_key"], repo().get(duplicate["id"])["external_key"]) == (
+        "SUP-1",
+        "SUP-2",
+    )
+    answers: dict = {}
+    sent = _wire(monkeypatch, answers)
+    version = _version(env, duplicate["id"], env["admin_token"])
+    body = {"of": str(original["number"]), "reason": "same table", "version": version}
+    assert _staff_triage(env, duplicate["id"])["marks_duplicate"] is False
+    off = _mark(env, duplicate["id"], env["admin_token"], **body)
+    assert off.status_code == 409 and off.json()["detail"]["error"] == "withdraw_not_available"
+    assert repo().get(duplicate["id"])["status"] == "open" and repo().list_participants(original["id"]) == []
+    assert sent == []
+
+    env["flags"]["issue_withdraw"] = True
+    answers["withdraw"] = sender.SendResult()
+    answers["participant"] = {"ok": True, "outcome": "added", "external_participant_id": "acc-dup0"}
+    marked = _mark(env, duplicate["id"], env["coordinator"], **body)
+    assert marked.status_code == 200, marked.text
+    assert (marked.json()["withdrawn_key"], marked.json()["added"]) == ("SUP-2", ["dup0"])
+    assert [(op, p["issue_id"]) for op, p in sent] == [("participant", original["id"]), ("withdraw", duplicate["id"])]
+    assert sent[0][1]["participant"]["email"] == "dup0@test.com"
+    assert sent[1][1]["reason"] == f"Duplicate of #{original['number']} (SUP-1): same table"
+    stored = repo().get(duplicate["id"])
+    assert (stored["status"], stored["external_key"]) == ("resolved", "SUP-2")
+    triage = _staff_triage(env, duplicate["id"])
+    assert (triage["responder"]["id"], triage["withdrawal"]["state"], triage["moves"][-1]["move"]) == (
+        "default",
+        "sending",
+        "duplicate",
+    )
+
+    answers["withdraw"] = WITHDRAWN | {"issue_key": "SUP-2"}
+    assert _sync()["withdrawals_answered"] == 1
+    stored = repo().get(duplicate["id"])
+    assert (stored["status"], stored["external_key"], stored["external_key_history"]) == ("resolved", None, ["SUP-2"])
+    push = _push(
+        env, issue_id=duplicate["id"], issue_key="SUP-2", status="open", updated_at=datetime.now(UTC).isoformat()
+    )
+    assert [c["reason"] for c in push["ignored_changes"]] == ["released"]
+    assert repo().get(duplicate["id"])["status"] == "resolved"
+    assert [op for op, p in sent if p["issue_id"] == duplicate["id"]] == ["withdraw", "withdraw"]
+
+
+@pytest.mark.parametrize("decline_lands", ["before_the_mark", "after_the_mark"])
+def test_a_decline_crossing_a_duplicate_mark_ends_resolved_with_the_ticket_released(env, monkeypatch, decline_lands):
+    env["flags"].update(issue_participants=True, issue_duplicates=True, issue_withdraw=True)
+    original = _triaged(env)
+    env["picks"].responder_id = "support"
+    duplicate = _triaged(env)
+    sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
+    version = _version(env, duplicate["id"], env["admin_token"])
+    body = {"of": original["id"], "reason": "same", "version": version}
+
+    def decline() -> dict:
+        return _push(env, issue_id=duplicate["id"], updated_at=datetime.now(UTC).isoformat(), declined=DECLINED)
+
+    if decline_lands == "before_the_mark":
+        assert decline()["applied"] == 1
+        stale = _mark(env, duplicate["id"], env["admin_token"], **body)
+        assert stale.json()["detail"]["error"] == "changed_meanwhile"
+        marked = _mark(env, duplicate["id"], env["admin_token"], **{**body, "version": version + 1})
+        assert marked.status_code == 200, marked.text
+        assert marked.json()["withdrawn_key"] is None
+        assert sent == []
+        moves = ["triage", "decline", "duplicate"]
+    else:
+        marked = _mark(env, duplicate["id"], env["admin_token"], **body)
+        assert marked.json()["withdrawn_key"] == "SUP-1"
+        assert [c["reason"] for c in decline()["ignored_changes"]] == ["released"]
+        assert [op for op, _ in sent] == ["withdraw"]
+        moves = ["triage", "duplicate"]
+
+    stored = repo().get(duplicate["id"])
+    assert (stored["status"], stored["external_key"], stored["external_key_history"]) == ("resolved", None, ["SUP-1"])
+    assert [m["move"] for m in _staff_triage(env, duplicate["id"])["moves"]] == moves
+
+
+def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env, monkeypatch):
+    from src.issue_triage import default_responder, load_rubric
+    from src.repositories import issue_triage_repo
+
+    env["flags"].update(issue_participants=True, issue_duplicates=True, issue_withdraw=True)
+    original = _triaged(env)
+    env["picks"].responder_id = "support"
+    sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
+
+    def _mark_meanwhile(report):
+        repo().mark_duplicate(
+            report["id"],
+            original_id=original["id"],
+            reason="same",
+            actor_id="coord1",
+            resolved_by="coord@test.com",
+            version=issue_triage_repo().get(report["id"])["version"],
+            default_responder=default_responder(load_rubric()),
+            allow_withdraw=True,
+        )
+
+    env["during_filing"].append(_mark_meanwhile)
+    row = _triaged(env)
+
+    stored = repo().get(row["id"])
+    assert (stored["status"], stored["external_key"]) == ("resolved", None)
+    assert [(op, p["key"], p["reason"]) for op, p in sent] == [
+        ("withdraw", "SUP-1", f"Duplicate of #{original['number']}: same")
+    ]

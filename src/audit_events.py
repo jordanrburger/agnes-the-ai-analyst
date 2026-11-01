@@ -3347,7 +3347,9 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.screenshot": AuditEvent(
         "issue.screenshot", "mutation", "The reporter attached a page screenshot to an issue"
     ),
-    "issue.comment": AuditEvent("issue.comment", "mutation", "A reporter or admin commented on an issue"),
+    "issue.comment": AuditEvent(
+        "issue.comment", "mutation", "A reporter, participant, responder or admin commented on an issue"
+    ),
     "issue.comment_upload": AuditEvent("issue.comment_upload", "mutation", "A file was attached to an issue comment"),
     "issue.comment_upload_delete": AuditEvent(
         "issue.comment_upload_delete",
@@ -3357,6 +3359,24 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
     "issue.reassigned": AuditEvent(
         "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
+    ),
+    "issue.marked_duplicate": AuditEvent(
+        "issue.marked_duplicate",
+        "mutation",
+        "An admin or a responder marked an issue report a duplicate of another; its people joined the original",
+    ),
+    "issue.participant_added": AuditEvent(
+        "issue.participant_added",
+        "mutation",
+        "The reporter, a responder or an admin added a user to an issue report as a participant",
+    ),
+    "issue.participant_removed": AuditEvent(
+        "issue.participant_removed",
+        "mutation",
+        "A participant left an issue report, or the reporter, a responder or an admin removed one",
+    ),
+    "issue.shared_read": AuditEvent(
+        "issue.shared_read", "read", "A user read the issue reports they take part in as a participant"
     ),
     "issue.external_filed": AuditEvent(
         "issue.external_filed",
@@ -3411,6 +3431,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "issue.triage_health_read": AuditEvent(
         "issue.triage_health_read", "read", "An admin read issue triage health: open reports per responder and rates"
+    ),
+    "issue.triage_history_read": AuditEvent(
+        "issue.triage_history_read",
+        "read",
+        "An admin read responder history: which reports went to which responder over a period and how they moved",
     ),
     "issue.file_link_download": AuditEvent(
         "issue.file_link_download",

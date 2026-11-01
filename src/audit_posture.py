@@ -1094,6 +1094,9 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/issues/{issue_id}/resolve": "issue.resolved",
     "POST /api/issues/{issue_id}/reassign": "issue.reassigned",
+    "POST /api/issues/{issue_id}/duplicate": "issue.marked_duplicate",
+    "POST /api/issues/{issue_id}/participants": "issue.participant_added",
+    "DELETE /api/issues/{issue_id}/participants/{participant}": "issue.participant_removed",
     "PUT /api/admin/issue-triage/rubric": "issue.triage_rubric_saved",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
@@ -2576,8 +2579,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/issues": "issue.queue_read",
     "GET /api/admin/issue-triage/rubric": "exempt:ui_support",
     "GET /api/admin/issue-triage/health": "issue.triage_health_read",
+    "GET /api/admin/issue-triage/history": "issue.triage_history_read",
     "GET /api/issues/assigned": "issue.responder_queue_read",
     "GET /api/issues/mine": "exempt:ui_support",
+    "GET /api/issues/shared": "issue.shared_read",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
@@ -2647,6 +2652,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-curation": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-index": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/collection-map": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-members": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collections": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages": "artifact.read",
@@ -2683,6 +2689,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
     "GET /_pub/p/{share_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages": "exempt:noise",
+    "GET /_pub/p/{share_id}/map": "artifact.read",
+    "GET /_pub/p/{share_id}/pages/{page_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/export/markdown": "artifact.read",
+    "GET /_pub/p/{share_id}/pages/{page_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same
@@ -2736,6 +2750,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
@@ -3463,8 +3478,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "issue_resolve": "issue.resolved",
     "assigned_issues_list": "issue.responder_queue_read",
     "admin_issue_triage_health": "issue.triage_health_read",
+    "admin_issue_triage_history": "issue.triage_history_read",
     "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
+    "issue_mark_duplicate": "issue.marked_duplicate",
+    "shared_issues_list": "issue.shared_read",
+    "issue_participant_add": "issue.participant_added",
+    "issue_participant_remove": "issue.participant_removed",
     # Artifacts (spec 2026-09-15, plan Task 10) -- same posture as the
     # underlying REST routes each tool self-calls (HTTP_POSTURE /
     # READ_POSTURE above, "-- app.api.artifacts / ... -- (spec 2026-09-15,
@@ -3518,6 +3538,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_collection_curation": "artifact.read",
     "artifact_collection_curate": "artifact.collection.curate",
     "artifact_collection_index": "artifact.read",
+    "artifact_collection_map": "artifact.read",
     "artifact_collection_set": "artifact.collection.set",
     "artifact_agent_content_grants": "artifact.read",
     "artifact_agent_content_grant": "artifact.agent_content.grant",

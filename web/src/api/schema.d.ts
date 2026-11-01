@@ -3568,6 +3568,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issue-triage/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History
+         * @description Responder history: which reports went to which responder over a period and how they moved (triaged,
+         *     reassigned, sent to or withdrawn from the support tracker, declined, relinked, resolved), with who moved them
+         *     and when, newest first; and per responder, how many reports it received, passed on, had declined or withdrawn,
+         *     and resolved. Reports from pages the caller has no right to read are left out.
+         */
+        get: operations["get_history_api_admin_issue_triage_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issue-triage/rubric": {
         parameters: {
             query?: never;
@@ -14395,6 +14418,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/collection-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Collection Map */
+        get: operations["collection_map_api_artifacts__artifact_id__collection_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/collection-members": {
         parameters: {
             query?: never;
@@ -20738,6 +20778,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Shared Issues
+         * @description The reports the caller takes part in as a participant, newest activity first.
+         *
+         *     Someone else filed them and added the caller, or a responder or an admin did. Needs participants on
+         *     (`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.
+         */
+        get: operations["list_shared_issues_api_issues_shared_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}": {
         parameters: {
             query?: never;
@@ -20747,7 +20810,7 @@ export interface paths {
         };
         /**
          * Get Issue
-         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, or any as admin.
+         * @description One report and its comment thread — the reporter's own, one assigned to a responder group the caller is in, one the caller takes part in, or any as admin.
          *
          *     Each upload carries ``deletable``: whether THIS caller may delete it
          *     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
@@ -20811,12 +20874,11 @@ export interface paths {
         put?: never;
         /**
          * Add Comment
-         * @description Add a public comment — the reporter follows up, or an admin replies.
+         * @description Add a public comment — the reporter or a participant follows up, or an admin or responder replies.
          *
-         *     Both reach the support tracker. ``author_kind`` is derived here and never
-         *     taken from the caller: ``reporter`` when the author filed the report,
-         *     ``admin`` otherwise. The third kind, ``support``, is written only by the
-         *     inbound push and is never one of these.
+         *     ``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the
+         *     report, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part
+         *     in it. All three reach the support tracker; ``support`` is written only by the inbound push.
          *
          *     ``409 replies_closed`` once the support tracker has closed the report:
          *     neither the reporter nor an admin can reply on it any more.
@@ -20882,6 +20944,95 @@ export interface paths {
          */
         post: operations["post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Duplicate
+         * @description Mark a report a duplicate of another, the original, with a reason, on the record.
+         *
+         *     A member of the responder group that has the report, or an admin, who can also see the original. `version` is
+         *     the `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the
+         *     duplicate is resolved here (its reporter reads "Tracked in #N", and replies on it answer `409 marked_duplicate`),
+         *     and its reporter and participants join the original as participants up to its 20: whoever would pass the limit
+         *     (`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's
+         *     participant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):
+         *     the ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.
+         *     The mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,
+         *     `403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its
+         *     responders and admins can), `404 issue_not_found` (either report), `409 same_report`,
+         *     `409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other
+         *     reports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,
+         *     `409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not
+         *     with the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and
+         *     duplicates on (`404 not_found`).
+         */
+        post: operations["mark_duplicate_api_issues__issue_id__duplicate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/participants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Participant
+         * @description Add a user of this instance to a report as a participant.
+         *
+         *     The reporter, a responder of the report or an admin may add one; anyone else who can see the report gets
+         *     `403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and
+         *     screenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.
+         *     `404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the
+         *     reporter; `409 participant_cannot_see` when the report needs an access right the user lacks;
+         *     `409 participants_full` past 20 participants. Adding someone already on the report answers
+         *     `added: false`. Needs participants on (`404 not_found` otherwise).
+         */
+        post: operations["add_participant_api_issues__issue_id__participants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/participants/{participant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Participant
+         * @description Take a participant off a report: their user id or email.
+         *
+         *     A participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can
+         *     remove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person
+         *     does not take part in the report. Every add and removal stays in the history responders and admins see. Needs
+         *     participants on (`404 not_found` otherwise).
+         */
+        delete: operations["remove_participant_api_issues__issue_id__participants__participant__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -39732,13 +39883,15 @@ export interface components {
              */
             index_error?: "collection_index_too_large" | null;
             /** Index Layout */
-            index_layout?: ("cards" | "list") | null;
+            index_layout?: ("cards" | "compact" | "list") | null;
             /** Index Mcp */
             index_mcp?: string | null;
             /** Is Collection */
             is_collection: boolean;
             /** Members */
             members: components["schemas"]["ArtifactKnowledgeCollectionMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Partial */
@@ -39897,6 +40050,14 @@ export interface components {
             id: string;
             /** Mcp */
             mcp: string;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
         };
@@ -40427,6 +40588,17 @@ export interface components {
             settings_redesign_enabled: boolean;
             /** Shared Groups */
             shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
+            /**
+             * Shared People
+             * @description Direct (per-person) grants; named to the owner or an admin only.
+             */
+            shared_people?: components["schemas"]["ArtifactSharedPerson"][];
+            /**
+             * Shared People Count
+             * @description How many people the artifact is shared with directly.
+             * @default 0
+             */
+            shared_people_count: number;
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -40659,6 +40831,15 @@ export interface components {
             members?: number | null;
             /** Name */
             name: string;
+        };
+        /** ArtifactSharedPerson */
+        ArtifactSharedPerson: {
+            /** Level */
+            level: string;
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -44670,9 +44851,24 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
+            /**
+             * Map Enabled
+             * @default false
+             */
+            map_enabled: boolean;
+            /**
+             * Map Initially Open
+             * @default false
+             */
+            map_initially_open: boolean;
             /** Members */
             members: components["schemas"]["CollectionCurationMember"][];
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
             /** Partial */
             partial: boolean;
             /** Revision */
@@ -44693,9 +44889,13 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
+            /** Map Initially Open */
+            map_initially_open?: boolean | null;
             /** Members */
             members: components["schemas"]["CollectionCurationMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
         };
         /** CollectionCurationMember */
         CollectionCurationMember: {
@@ -44867,9 +45067,14 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
             /** Markdown */
             markdown?: string | null;
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
             /** Next Offset */
             next_offset: number | null;
             /** Partial */
@@ -44932,6 +45137,123 @@ export interface components {
         CollectionListOut: {
             /** Items */
             items: components["schemas"]["CollectionOut"][];
+        };
+        /** CollectionMapEdge */
+        CollectionMapEdge: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "membership" | "page" | "reference" | "related";
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /** CollectionMapNode */
+        CollectionMapNode: {
+            /** Access Reason */
+            access_reason?: string | null;
+            /** Access Url */
+            access_url?: string | null;
+            /** Action Label */
+            action_label?: string | null;
+            /** Ancestor */
+            ancestor: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Current */
+            current: boolean;
+            /** Cycle */
+            cycle: boolean;
+            /** Explore Url */
+            explore_url?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "collection" | "artifact" | "page";
+            /** Locked */
+            locked: boolean;
+            /** Page Id */
+            page_id?: string | null;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Path */
+            path: string[];
+            /** Position */
+            position: number;
+            /** Request Access Url */
+            request_access_url?: string | null;
+            /** Role */
+            role?: ("Reader" | "Commenter" | "Editor" | "Owner") | null;
+            /** Settings Url */
+            settings_url?: string | null;
+            /** Share Id */
+            share_id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** CollectionMapResponse */
+        CollectionMapResponse: {
+            /** Current Id */
+            current_id: string;
+            /** Current Url */
+            current_url: string;
+            /** Edges */
+            edges: components["schemas"]["CollectionMapEdge"][];
+            /** Focus Path */
+            focus_path: string[];
+            /** Has More */
+            has_more: boolean;
+            /** Initially Open */
+            initially_open: boolean;
+            /** Limit */
+            limit: number;
+            /** Map Url */
+            map_url: string;
+            /** Next Url */
+            next_url?: string | null;
+            /** Nodes */
+            nodes: components["schemas"]["CollectionMapNode"][];
+            /** Offset */
+            offset: number;
+            /** Partial */
+            partial: boolean;
+            /** Previous Url */
+            previous_url?: string | null;
+            root: components["schemas"]["CollectionMapRoot"];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** CollectionMapRoot */
+        CollectionMapRoot: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Id */
+            id: string;
+            /** Settings Url */
+            settings_url?: string | null;
+            /** Share Id */
+            share_id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
         };
         /** CollectionMemberInput */
         CollectionMemberInput: {
@@ -54054,6 +54376,9 @@ export interface components {
         /**
          * IssueDetail
          * @description One report and its comment thread, as ``GET /api/issues/{id}`` returns it.
+         *
+         *     ``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for
+         *     the report's responders and admins.
          */
         IssueDetail: {
             /** Body */
@@ -54075,6 +54400,8 @@ export interface components {
             created_by: string;
             /** Created By Email */
             created_by_email?: string | null;
+            /** @description The original report, when this one was marked its duplicate: tracked there. */
+            duplicate_of?: components["schemas"]["IssueDuplicateOf"] | null;
             /** External Attempts */
             external_attempts: number;
             /** External Category */
@@ -54117,6 +54444,9 @@ export interface components {
             number: number;
             /** Page Url */
             page_url?: string | null;
+            /** Participant History */
+            participant_history?: components["schemas"]["IssueParticipantEventView"][] | null;
+            participants?: components["schemas"]["IssueParticipantsView"] | null;
             /** Removed Attachment Ids */
             removed_attachment_ids?: string[] | null;
             /**
@@ -54151,6 +54481,75 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** IssueDuplicateLeftOut */
+        IssueDuplicateLeftOut: {
+            /** Email */
+            email?: string | null;
+            /**
+             * Reason
+             * @description `limit` (the original already had 20 participants) or `no_access` (they cannot see it).
+             */
+            reason: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** IssueDuplicateMark */
+        IssueDuplicateMark: {
+            /**
+             * Of
+             * @description The original report: its number (`#12` or `12`) or its id.
+             */
+            of: string;
+            /**
+             * Reason
+             * @description Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the duplicate, so it is kept short enough to arrive whole.
+             */
+            reason: string;
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+        };
+        /** IssueDuplicateOf */
+        IssueDuplicateOf: {
+            /**
+             * Can Open
+             * @description The caller can open the original.
+             * @default true
+             */
+            can_open: boolean;
+            /**
+             * Id
+             * @description The original's id; left out when the caller cannot open it.
+             */
+            id?: string | null;
+            /** Number */
+            number: number;
+        };
+        /** IssueDuplicateResult */
+        IssueDuplicateResult: {
+            /**
+             * Added
+             * @description User ids who joined the original as participants.
+             */
+            added: string[];
+            duplicate_of: components["schemas"]["IssueReportRef"];
+            /**
+             * Left Out
+             * @description People of the duplicate who did not join the original, and why.
+             */
+            left_out: components["schemas"]["IssueDuplicateLeftOut"][];
+            /** Number */
+            number: number;
+            /** Version */
+            version: number;
+            /**
+             * Withdrawn Key
+             * @description The support tracker key the duplicate was withdrawn from, when it was.
+             */
+            withdrawn_key?: string | null;
+        };
         /** IssueMirrorGap */
         IssueMirrorGap: {
             /** Name */
@@ -54166,6 +54565,111 @@ export interface components {
             message: string;
             /** Path */
             path: string;
+        };
+        /** IssueParticipantAdd */
+        IssueParticipantAdd: {
+            /**
+             * Email
+             * @description The email of a user of this instance.
+             */
+            email: string;
+        };
+        /** IssueParticipantAdded */
+        IssueParticipantAdded: {
+            /**
+             * Added
+             * @description False when the user already took part in the report.
+             */
+            added: boolean;
+            participant: components["schemas"]["IssueParticipantView"];
+        };
+        /** IssueParticipantEventView */
+        IssueParticipantEventView: {
+            /** Actor Email */
+            actor_email?: string | null;
+            /** Actor Id */
+            actor_id?: string | null;
+            /** Actor Name */
+            actor_name?: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Email */
+            email?: string | null;
+            /**
+             * Event
+             * @description `added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support listed someone this report did not take) or `not_on_ticket` (support has no account for them).
+             */
+            event: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Reason
+             * @description Why a `skipped` person was not added: `not_a_user`, `limit` or `no_access`.
+             */
+            reason?: string | null;
+            /**
+             * Source
+             * @default agnes
+             */
+            source: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** IssueParticipantView */
+        IssueParticipantView: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By */
+            added_by?: string | null;
+            /** Added By Email */
+            added_by_email?: string | null;
+            /** Added By Name */
+            added_by_name?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Source
+             * @description `agnes`, or `support_tracker` for someone support added.
+             * @default agnes
+             */
+            source: string;
+            /** User Id */
+            user_id: string;
+            /**
+             * You
+             * @default false
+             */
+            you: boolean;
+        };
+        /**
+         * IssueParticipantsView
+         * @description Who takes part in the report besides the reporter, and what the caller may change.
+         *
+         *     ``can_invite`` and ``can_remove`` hold for the reporter, a responder of the report and an admin;
+         *     ``you`` marks the caller's own row, which they can always leave.
+         */
+        IssueParticipantsView: {
+            /** Can Invite */
+            can_invite: boolean;
+            /** Can Remove */
+            can_remove: boolean;
+            /** Max */
+            max: number;
+            /** People */
+            people: components["schemas"]["IssueParticipantView"][];
         };
         /**
          * IssueQueueEnvelope
@@ -54187,6 +54691,8 @@ export interface components {
             mirror_gap?: components["schemas"]["IssueMirrorGap"][] | null;
             /** Responder Queue */
             responder_queue?: boolean | null;
+            /** Shared With Me */
+            shared_with_me?: boolean | null;
             truncated?: components["schemas"]["IssueQueueTruncated"] | null;
         };
         /**
@@ -54344,6 +54850,13 @@ export interface components {
             /** State */
             state: string;
         };
+        /** IssueReportRef */
+        IssueReportRef: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: number;
+        };
         /** IssueResolve */
         IssueResolve: {
             /** Resolution Note */
@@ -54377,6 +54890,11 @@ export interface components {
             move: string;
             /** Reason */
             reason?: string | null;
+            /**
+             * Related Number
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).
+             */
+            related_number?: number | null;
             /** To Kind */
             to_kind: string;
             /** To Name */
@@ -54396,6 +54914,12 @@ export interface components {
          * @description Who has the report and how it got there. Only the report's responders and admins get it.
          */
         IssueTriageView: {
+            /**
+             * Marks Duplicate
+             * @description The caller can mark it a duplicate of another report now.
+             * @default false
+             */
+            marks_duplicate: boolean;
             /** Moves */
             moves: components["schemas"]["IssueResponderMoveView"][];
             /** Reassign To */
@@ -61190,10 +61714,18 @@ export interface components {
             offset: number;
             /** Page Id */
             page_id: string;
+            /** Reader Url */
+            reader_url?: string | null;
             /** Representation */
             representation: string;
             /** Sha256 */
             sha256: string;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
             /** Total Chars */
@@ -61205,8 +61737,12 @@ export interface components {
         };
         /** PageCreate */
         PageCreate: {
+            /** Html */
+            html?: string | null;
             /** Markdown */
-            markdown: string;
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
             /** Title */
             title: string;
         };
@@ -61234,6 +61770,14 @@ export interface components {
              * @default 0
              */
             position: number;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
             /** Trashed At */
@@ -61248,8 +61792,12 @@ export interface components {
         PagePublish: {
             /** Base Version */
             base_version: number;
+            /** Html */
+            html?: string | null;
             /** Markdown */
-            markdown: string;
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
             /** Note */
             note?: string | null;
             /** Title */
@@ -61267,6 +61815,14 @@ export interface components {
             note?: string | null;
             /** Number */
             number: number;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
         };
@@ -64475,6 +65031,144 @@ export interface components {
              * @description Display name.
              */
             name: string;
+        };
+        /**
+         * ResponderHistory
+         * @description Which reports went to which responder over a period, and how they moved.
+         */
+        ResponderHistory: {
+            /**
+             * Moves
+             * @description Newest first.
+             */
+            moves: components["schemas"]["ResponderHistoryMove"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next, older page.
+             */
+            next_cursor?: string | null;
+            /**
+             * Responders
+             * @description Per responder; on the first page only.
+             */
+            responders: components["schemas"]["ResponderHistorySummary"][];
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Total
+             * @description Moves matching the filters in the period; on the first page only.
+             */
+            total?: number | null;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /**
+         * ResponderHistoryMove
+         * @description One move of one report: who it went from and to, who moved it and when.
+         */
+        ResponderHistoryMove: {
+            /** Actor */
+            actor?: string | null;
+            /**
+             * Actor Source
+             * @description Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).
+             */
+            actor_source?: ("agnes" | "support_tracker") | null;
+            /** Confidence */
+            confidence?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * From Id
+             * @description The responder the report left; null for a first triage.
+             */
+            from_id?: string | null;
+            /** From Name */
+            from_name?: string | null;
+            /**
+             * From Support
+             * @description The move came from the support tracker: a decline, or its resolve or reopen.
+             * @default false
+             */
+            from_support: boolean;
+            /**
+             * Id
+             * @description The move; pass it as `cursor` to read the moves before it.
+             */
+            id: string;
+            /** Move */
+            move: string;
+            /** Number */
+            number: number;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Related Number
+             * @description The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).
+             */
+            related_number?: number | null;
+            /** Report Id */
+            report_id: string;
+            /** Title */
+            title: string;
+            /**
+             * To Id
+             * @description The responder the report went to, or kept for a resolve or a tracker move.
+             */
+            to_id: string;
+            /** To Kind */
+            to_kind: string;
+            /** To Name */
+            to_name: string;
+        };
+        /**
+         * ResponderHistorySummary
+         * @description What one responder did with reports over the period, each a count of distinct reports.
+         */
+        ResponderHistorySummary: {
+            /**
+             * Declined
+             * @description Reports the support tracker declined (the support tracker only).
+             */
+            declined: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @description `group` or `support_tracker`; null when no longer known.
+             */
+            kind?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Passed On
+             * @description Reports a person reassigned or sent back from it to another responder.
+             */
+            passed_on: number;
+            /**
+             * Received
+             * @description Reports triaged, reassigned, withdrawn, relinked or declined to it.
+             */
+            received: number;
+            /**
+             * Resolved
+             * @description Reports resolved while it held them, in Agnes or by the support tracker.
+             */
+            resolved: number;
+            /**
+             * Withdrawn
+             * @description Reports withdrawn from the support tracker (the support tracker only).
+             */
+            withdrawn: number;
         };
         /** RestartAck */
         RestartAck: {
@@ -83638,6 +84332,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TriageHealth"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_admin_issue_triage_history_get: {
+        parameters: {
+            query?: {
+                /** @description Start of the period; default 30 days before `until`. */
+                since?: string | null;
+                /** @description End of the period, exclusive; default now. */
+                until?: string | null;
+                /** @description Only moves to or from this responder id. */
+                responder?: string | null;
+                /** @description Only these move kinds. */
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received")[];
+                /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
+                q?: string | null;
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponderHistory"];
                 };
             };
             /** @description Not authenticated */
@@ -105534,6 +106287,61 @@ export interface operations {
             };
         };
     };
+    collection_map_api_artifacts__artifact_id__collection_map_get: {
+        parameters: {
+            query?: {
+                focus_path?: string;
+                current_path?: string;
+                current_page_id?: string | null;
+                current_version?: number | null;
+                offset?: number;
+                limit?: number;
+                include_links?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionMapResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_collection_members_api_artifacts__artifact_id__collection_members_get: {
         parameters: {
             query?: never;
@@ -107413,6 +108221,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number | null;
+                representation?: "source_markdown" | "source_html";
                 offset?: number;
                 limit?: number;
             };
@@ -119024,6 +119833,54 @@ export interface operations {
             };
         };
     };
+    list_shared_issues_api_issues_shared_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_issue_api_issues__issue_id__get: {
         parameters: {
             query?: never;
@@ -119195,6 +120052,154 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_duplicate_api_issues__issue_id__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueDuplicateMark"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueDuplicateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_participant_api_issues__issue_id__participants_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueParticipantAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueParticipantAdded"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_participant_api_issues__issue_id__participants__participant__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                participant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
@@ -19,6 +19,8 @@ router = APIRouter(
 
 
 class PageItem(BaseModel):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
     id: str
     artifact_id: str
     title: str
@@ -34,17 +36,23 @@ class PageList(BaseModel):
 
 class PageCreate(BaseModel):
     title: str = Field(min_length=1, max_length=500)
-    markdown: str = Field(min_length=1)
+    markdown: str | None = Field(default=None, min_length=1)
+    html: str | None = Field(default=None, min_length=1)
+    markdown_source: str | None = Field(default=None, min_length=1)
 
 
 class PagePublish(BaseModel):
-    markdown: str = Field(min_length=1)
+    markdown: str | None = Field(default=None, min_length=1)
+    html: str | None = Field(default=None, min_length=1)
+    markdown_source: str | None = Field(default=None, min_length=1)
     base_version: int = Field(ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=500)
     note: str | None = None
 
 
 class PageContent(BaseModel):
+    source_type: Literal["markdown", "html"] = "markdown"
+    reader_url: str | None = None
     artifact_id: str
     page_id: str
     title: str
@@ -86,9 +94,7 @@ def create_page(
     artifact_id: str, body: PageCreate, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
 ) -> dict:
     try:
-        return svc.create(
-            actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, title=body.title, markdown=body.markdown
-        )
+        return svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
@@ -106,6 +112,7 @@ def read_page(
     artifact_id: str,
     page_id: str,
     version: int | None = Query(default=None, ge=1),
+    representation: Literal["source_markdown", "source_html"] = "source_markdown",
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
     limit: int = Query(default=40000, ge=1, le=200000),
     user: Any = Depends(_require_read),
@@ -119,6 +126,7 @@ def read_page(
             version=version,
             offset=offset,
             limit=limit,
+            representation=representation,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -162,6 +170,8 @@ def restore_page(
 
 
 class PageVersion(BaseModel):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
     number: int
     title: str
     note: str | None = None

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Request
 
 from app.artifacts.access import at_least, human_id
+from app.artifacts.reach_summary import NAMES_PEOPLE_LEVELS
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
 
     owner_label = _owner_label(pub)
     shared_with = artifact_shared_with(svc.repo, pub["id"])
+    people = _people(svc, pub["id"])
     reach = reach_summary_for(
         pub,
         svc=svc,
@@ -203,7 +205,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         owner_label=owner_label,
         shared_with=shared_with,
         data_settings=_data_settings(svc, pub, level),
-        people=_people(svc, pub["id"]),
+        people=people,
     )
     from src.artifacts.collections import reader_enabled
 
@@ -241,6 +243,8 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         else {"state": entry.state, "route": entry.route, "reason": entry.reason, "agnes_url": entry.agnes_url},
         "reach": reach,
         "shared_groups": _shared_groups(shared_with),
+        "shared_people": people if level in NAMES_PEOPLE_LEVELS else [],
+        "shared_people_count": len(people),
         **_head_systems(svc, user, pub),
         **_manager_context(svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes"),
     }
