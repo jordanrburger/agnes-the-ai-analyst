@@ -965,7 +965,6 @@ describe('Workflow detail', () => {
       `${PAGE}?tab=readiness`,
       {
         [`GET /api/workflows/${WF_ID}/readiness`]: FORBIDDEN,
-        [`GET /api/workflows/${WF_ID}/deputies`]: FORBIDDEN,
         [`GET /api/workflows/${WF_ID}/consents`]: FORBIDDEN,
       },
       { id: 'u-reader', email: 'reader@example.com' },
@@ -980,7 +979,6 @@ describe('Workflow detail', () => {
     renderAt(
       `${PAGE}?tab=settings`,
       {
-        [`GET /api/workflows/${WF_ID}/deputies`]: FORBIDDEN,
         [`GET /api/workflows/${WF_ID}/consents`]: () => json({ data: lent ? [own] : [] }),
         [`POST /api/workflows/${WF_ID}/consents`]: () => {
           lent = true
@@ -1063,7 +1061,6 @@ describe('Workflow detail', () => {
             duration_ms: 3,
             probed_connections: 0,
           }),
-        [`GET /api/workflows/${WF_ID}/deputies`]: () => json({ detail: 'x' }, 404),
         [`POST /api/workflows/${WF_ID}/resume`]: () =>
           json({ paused: false, changed: true, by: 'deputy' }),
       },

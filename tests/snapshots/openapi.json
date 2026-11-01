@@ -119210,6 +119210,12 @@
               }
             ],
             "title": "Versions Next Before"
+          },
+          "viewer_is_deputy": {
+            "default": false,
+            "description": "True when the caller is an active deputy of the workflow's owner.",
+            "title": "Viewer Is Deputy",
+            "type": "boolean"
           }
         },
         "required": [
