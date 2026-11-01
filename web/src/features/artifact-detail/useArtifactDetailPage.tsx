@@ -773,6 +773,7 @@ export function useArtifactDetailPage(
                     client={client}
                     artifact={artifact}
                     onDirtyChange={setCommentRulesDirty}
+                    showCancel
                   />
                 ),
               },

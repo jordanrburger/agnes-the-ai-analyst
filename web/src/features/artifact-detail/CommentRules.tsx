@@ -10,9 +10,15 @@ export interface CommentRulesProps {
   client: ArtifactDetailApi
   artifact: ArtifactDetail
   onDirtyChange?: (dirty: boolean) => void
+  showCancel?: boolean
 }
 
-export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesProps) {
+export function CommentRules({
+  client,
+  artifact,
+  onDirtyChange,
+  showCancel = false,
+}: CommentRulesProps) {
   const queryClient = useQueryClient()
   const [rules, setRules] = useState<RuleState>(() => rulesOf(artifact))
   const saved = rulesOf(artifact)
@@ -56,14 +62,16 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
           <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save comment rules'}
           </Button>
-          <Button
-            size="small"
-            variant="invisible"
-            disabled={save.isPending}
-            onClick={() => setRules(saved)}
-          >
-            Cancel
-          </Button>
+          {showCancel && (
+            <Button
+              size="small"
+              variant="invisible"
+              disabled={save.isPending}
+              onClick={() => setRules(saved)}
+            >
+              Cancel
+            </Button>
+          )}
         </div>
       )}
     </div>
