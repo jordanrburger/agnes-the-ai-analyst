@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote
@@ -18,7 +18,6 @@ from src.knowledge_repository.search import (
     RepositoryReadError,
     _LiveLabels,
     _plain,
-    _Resolver,
     _snippet,
     normalize_path,
 )
@@ -29,14 +28,13 @@ OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
-_WIKILINK = re.compile(r"!?\[\[([^\n]+?)\]\]")
-_MD_LINK = re.compile(r"(!?)\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"\n]*\"|\s+'[^'\n]*')?\s*\)")
-_REF_DEFINITION = re.compile(r"^(\s*\[[^\]\n]+\]:\s*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
+_MD_TARGET_STOP = re.compile(r"[)\s>]")
+_MD_LINK_TAIL = re.compile(r""">?(?:[ \t]+"[^"\n]{0,1024}"|[ \t]+'[^'\n]{0,1024}')?[ \t]*\)""")
+_REF_DEFINITION = re.compile(r"^([ \t]*\[[^\]\n]{1,1024}\]:[ \t]*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
 _BARE_NOTE_PATH = re.compile(r"(?<![\w/:.@-])(?:[\w@.-]+/)+[\w@.-]+\.md\b", re.IGNORECASE)
 _SLASH_TOKEN = re.compile(r"(?<![\w/:.@-])[\w@.-]+(?:/[\w@.-]+)+")
 _EXTERNAL = re.compile(r"^(?:https?:|mailto:|#)", re.IGNORECASE)
-_LINK_HEAD = re.compile(r"!?\[\[[^\]\n]*\Z")
-_LINK_TAIL = re.compile(r"\A[^\[\n]*\]\]")
+_MAX_LINK_DISPLAY = 1024
 
 
 def enabled() -> bool:
@@ -144,23 +142,117 @@ def _target_stem(target: str) -> str:
     return leaf[:-3] if leaf.lower().endswith(".md") else leaf
 
 
+def _replace_wikilinks(text: str, replace: Callable[[str, str], str]) -> str:
+    out: list[str] = []
+    pos = 0
+    closing = -1
+    while True:
+        start = text.find("[[", pos)
+        if start < 0:
+            break
+        if closing < start + 2:
+            closing = text.find("]]", start + 2)
+        if closing < 0:
+            break
+        newline = text.find("\n", start + 2, closing)
+        if newline >= 0:
+            out.append(text[pos:newline])
+            pos = newline
+            continue
+        begin = start - 1 if start > pos and text[start - 1] == "!" else start
+        out.append(text[pos:begin])
+        out.append(replace(text[start + 2 : closing], text[begin : closing + 2]))
+        pos = closing + 2
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _md_links(text: str) -> Iterator[tuple[int, int, str]]:
+    stop = -1
+    start = text.find("](")
+    while start >= 0:
+        target = start + 2
+        while target < len(text) and text[target] in " \t":
+            target += 1
+        if target < len(text) and text[target] == "<":
+            target += 1
+        if stop < target:
+            found = _MD_TARGET_STOP.search(text, target)
+            stop = found.start() if found else len(text)
+        tail = _MD_LINK_TAIL.match(text, stop) if stop > target else None
+        if tail is not None:
+            yield start, tail.end(), text[target:stop]
+            start = text.find("](", tail.end())
+        else:
+            start = text.find("](", start + 2)
+
+
+def _replace_md_links(text: str, replace: Callable[[str, str | None], str | None]) -> str:
+    out: list[str] = []
+    pos = 0
+    previous_end = 0
+    for start, end, target in _md_links(text):
+        depth = 0
+        opening = -1
+        for i in range(start - 1, max(previous_end, start - _MAX_LINK_DISPLAY) - 1, -1):
+            char = text[i]
+            if char == "\n":
+                break
+            if char == "]":
+                depth += 1
+            elif char == "[":
+                if depth == 0:
+                    opening = i
+                    break
+                depth -= 1
+        previous_end = end
+        replaced = replace(target, text[opening + 1 : start] if opening >= 0 else None)
+        if replaced is None:
+            continue
+        begin = start
+        if opening >= 0:
+            begin = opening - 1 if opening > pos and text[opening - 1] == "!" else opening
+        out.append(text[pos:begin])
+        out.append(replaced)
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _strip_cut_links(text: str) -> str:
+    head = text.rfind("[[")
+    if head >= 0 and text.find("]", head) < 0 and text.find("\n", head) < 0:
+        text = text[: head - 1 if head > 0 and text[head - 1] == "!" else head]
+    tail = text.find("]]")
+    if tail >= 0 and text.rfind("[", 0, tail) < 0 and text.rfind("\n", 0, tail) < 0:
+        text = text[tail + 2 :]
+    return text
+
+
 class LinkRewriter:
     def __init__(self, note_path: str, paths: list[str], live: _LiveLabels) -> None:
         self.note_path = note_path
         self.paths = set(paths)
-        self.resolver = _Resolver(paths)
         self.live = live
+        self._by_leaf: dict[str, list[tuple[str, str]]] = {}
+        for path in paths:
+            bare = (path[:-3] if path.lower().endswith(".md") else path).lower()
+            self._by_leaf.setdefault(bare.rsplit("/", 1)[-1], []).append((bare, path))
+        self._wanted: set[str] | None = None
 
-    def _prime(self, text: str) -> None:
-        lowered = text.lower()
-        self.live.prime(
-            [p for p in self.paths if p.rsplit("/", 1)[-1].removesuffix(".md").removesuffix(".MD").lower() in lowered]
-        )
+    def _shown(self, path: str) -> bool:
+        if self._wanted is not None:
+            self._wanted.add(path)
+            return False
+        return self.live.normal(path)
 
     def _key_visible(self, target: str) -> bool:
         key = link_key(target)
-        resolved = self.resolver.resolve(key) if key else None
-        return resolved is not None and self.live.normal(resolved)
+        if not key:
+            return False
+        candidates = self._by_leaf.get(key.rsplit("/", 1)[-1], [])
+        found = [path for bare, path in candidates if bare == key or bare.endswith(f"/{key}")]
+        return len(found) == 1 and self._shown(found[0])
 
     def _path_visible(self, target: str) -> bool:
         clean = unquote(target.split("#", 1)[0].split("?", 1)[0]).replace("\\", "/")
@@ -169,25 +261,25 @@ class LinkRewriter:
         joined = posixpath.normpath(posixpath.join(posixpath.dirname(self.note_path), clean))
         for candidate in (joined, clean.lstrip("/")):
             for path in (candidate, f"{candidate}.md"):
-                if path in self.paths and self.live.normal(path):
+                if path in self.paths and self._shown(path):
                     return True
         return False
 
-    def _wikilink(self, match: re.Match[str]) -> str:
-        target, _, display = match.group(1).partition("|")
+    def _wikilink(self, body: str, whole: str) -> str:
+        target, _, display = body.partition("|")
         target = target.partition("#")[0].rstrip("\\").strip()
         if self._key_visible(target):
-            return match.group(0)
+            return whole
         display = display.strip()
         if display and link_key(display) != link_key(target):
             return display
         return _target_stem(target)
 
-    def _md_link(self, match: re.Match[str]) -> str:
-        display, target = match.group(2), match.group(3)
+    def _md_link(self, target: str, display: str | None) -> str | None:
         if _EXTERNAL.match(target) or self._path_visible(target):
-            return match.group(0)
-        return display.strip() or _target_stem(unquote(target.split("#", 1)[0].split("?", 1)[0]))
+            return None
+        cleaned = (display or "").strip()
+        return cleaned or _target_stem(unquote(target.split("#", 1)[0].split("?", 1)[0]))
 
     def _definition(self, match: re.Match[str]) -> str:
         target = match.group(2)
@@ -208,20 +300,31 @@ class LinkRewriter:
         return self._bare(match)
 
     def _links(self, text: str) -> str:
-        text = _WIKILINK.sub(self._wikilink, text)
-        text = _MD_LINK.sub(self._md_link, text)
+        text = _replace_wikilinks(text, self._wikilink)
+        text = _replace_md_links(text, self._md_link)
         text = _REF_DEFINITION.sub(self._definition, text)
         return _BARE_NOTE_PATH.sub(self._bare, text)
+
+    def _prime(self, text: str, *, slash_tokens: bool = False) -> None:
+        self._wanted = set()
+        try:
+            self._links(text)
+            if slash_tokens:
+                _SLASH_TOKEN.sub(self._slash_token, text)
+            wanted = sorted(self._wanted)
+        finally:
+            self._wanted = None
+        self.live.prime(wanted)
 
     def line(self, text: str) -> str:
         self._prime(text)
         return self._links(text)
 
     def chunk(self, text: str) -> str:
-        return self.line(_LINK_TAIL.sub("", _LINK_HEAD.sub("", text)))
+        return self.line(_strip_cut_links(text))
 
     def note(self, text: str) -> str:
-        self._prime(text)
+        self._prime(text, slash_tokens=True)
         try:
             block = privacy.frontmatter_lines(text)
         except privacy.Unparseable:
@@ -240,7 +343,7 @@ class LinkRewriter:
         if isinstance(value, list):
             return [self.value(item) for item in value]
         if isinstance(value, str):
-            self._prime(value)
+            self._prime(value, slash_tokens=True)
             return _SLASH_TOKEN.sub(self._slash_token, self._links(value))
         return value
 
