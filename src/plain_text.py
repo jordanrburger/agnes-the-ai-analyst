@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
-_ZERO_WIDTH_JOINER = "‍"
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_ZERO_WIDTH_JOINER = "\u200d"
 
 
 def has_invisible_format(text: str) -> bool:
