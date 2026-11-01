@@ -780,8 +780,13 @@ a[role='menuitem'].page-action-menu__item:focus-visible {
   border-color: var(--ds-accent-danger-line);
 }
 
-.pattern-section[data-tone='danger'] h3 {
+.pattern-section[data-tone='danger'] :is(h2, h3) {
   color: var(--ds-accent-danger-ink);
+}
+
+.pattern-section .pattern-section__header h2 {
+  font-weight: var(--fw-500, 500);
+  letter-spacing: normal;
 }
 
 .pattern-section__body :where(p + p, p + ul, ul + p, p + ol, ol + p) {
@@ -2987,7 +2992,7 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 .settings .pattern-section {
   scroll-margin-top: 80px;
 }
-.settings .pattern-section h3 {
+.settings .pattern-section :is(h2, h3) {
   font-size: var(--fs-17, 17px);
   font-weight: var(--fw-600, 600);
 }
@@ -3843,7 +3848,7 @@ p.connection__result {
   padding: 20px 24px 0;
 }
 
-.pattern-section[data-divider='false'] .pattern-section__header h3 {
+.pattern-section[data-divider='false'] .pattern-section__header :is(h2, h3) {
   font-weight: var(--fw-600, 600);
 }
 
@@ -3868,7 +3873,7 @@ p.connection__result {
   padding-left: 1.25em;
 }
 
-.detail-page[data-variant='showcase'] .detail-page__aside .pattern-section__header h3 {
+.detail-page[data-variant='showcase'] .detail-page__aside .pattern-section__header :is(h2, h3) {
   font-size: var(--fs-14, 14px);
 }
 
@@ -3889,6 +3894,10 @@ p.connection__result {
   font-weight: var(--fw-600, 600);
   line-height: 26px;
   color: var(--ds-text-primary);
+}
+
+.detail-page__open-head h2.detail-page__open-title {
+  letter-spacing: normal;
 }
 
 .detail-page__open-actions {

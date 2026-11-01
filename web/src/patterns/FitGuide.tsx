@@ -20,7 +20,7 @@ function Panel({
   const Icon = tone === 'fit' ? CheckIcon : XIcon
   return (
     <section className="fit-guide__panel" data-tone={tone} aria-label={label}>
-      <h4 className="fit-guide__label">{label}</h4>
+      <h3 className="fit-guide__label">{label}</h3>
       <ul className="fit-guide__items">
         {items.map((item, i) => (
           <li key={i}>
