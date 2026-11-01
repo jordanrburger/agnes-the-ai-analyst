@@ -378,6 +378,7 @@ export interface FlowDiagramProps {
   statuses?: Readonly<Record<string, FlowStatus>>
   selectedId?: string | null
   focusSelected?: boolean
+  panOnDrag?: boolean
   onOpen?: (id: string) => void
 }
 
@@ -512,6 +513,7 @@ function Canvas({
   statuses,
   selectedId,
   focusSelected,
+  panOnDrag,
   onOpen,
   narrow,
   layout,
@@ -519,7 +521,7 @@ function Canvas({
   width,
 }: Pick<
   FlowDiagramProps,
-  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'focusSelected' | 'onOpen'
+  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'focusSelected' | 'panOnDrag' | 'onOpen'
 > & {
   height: number
   width: number
@@ -578,7 +580,7 @@ function Canvas({
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
-      panOnDrag={focusSelected || !narrow || overflowing}
+      panOnDrag={panOnDrag ?? (focusSelected || !narrow || overflowing)}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnDoubleClick={false}
@@ -645,6 +647,7 @@ function Diagram({
   statuses,
   selectedId,
   focusSelected,
+  panOnDrag,
   onOpen,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -732,6 +735,7 @@ function Diagram({
           statuses={statuses}
           selectedId={selectedId}
           focusSelected={focusSelected}
+          panOnDrag={panOnDrag}
           onOpen={onOpen}
           layout={layout}
           height={height}

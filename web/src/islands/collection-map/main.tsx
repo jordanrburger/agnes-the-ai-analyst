@@ -176,6 +176,7 @@ function CollectionMap({ data }: { data: MapData }) {
                 nodes={nodes}
                 edges={edges}
                 selectedId={data.current_id}
+                panOnDrag
               />
             </Suspense>
           ),
