@@ -50,6 +50,7 @@ a git or upload source, emptying a model IS the delete signal.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 from dataclasses import dataclass, field
@@ -63,6 +64,20 @@ from src.semantic.document_validation import validate_document
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
 logger = logging.getLogger(__name__)
+
+MODEL_PAGE_PREFIX = "/semantic-layer/"
+
+
+@functools.cache
+def reserved_model_slugs() -> frozenset[str]:
+    from app.web.router import router as web_router
+    from app.web.spa import spa_router
+
+    paths = (getattr(route, "path", "") for route in [*spa_router.routes, *web_router.routes])
+    first_segments = (
+        path.removeprefix(MODEL_PAGE_PREFIX).split("/")[0] for path in paths if path.startswith(MODEL_PAGE_PREFIX)
+    )
+    return frozenset(segment for segment in first_segments if segment and "{" not in segment)
 
 
 @dataclass
@@ -215,7 +230,8 @@ def _disambiguated_slug(
     row was deleted by ``delete_missing``. The connector composer this
     pipeline replaced disambiguated instead, under exactly this scheme.
     """
-    taken = seen_slugs | detached_slugs
+    reserved = reserved_model_slugs()
+    taken = seen_slugs | detached_slugs | reserved
     if slug not in taken:
         return slug
     candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}"
@@ -223,7 +239,15 @@ def _disambiguated_slug(
     while candidate in taken:
         candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}-{suffix}"
         suffix += 1
-    if slug in seen_slugs:
+    if slug in reserved:
+        logger.warning(
+            "Semantic import: the model name %r is reserved because %s%s is a fixed page; storing it as %r.",
+            slug,
+            MODEL_PAGE_PREFIX,
+            slug,
+            candidate,
+        )
+    elif slug in seen_slugs:
         logger.warning(
             "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
             slug,
