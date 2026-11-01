@@ -685,6 +685,17 @@
       return detail && typeof detail === "object" ? detail : {};
     }
 
+    function validationMessage(result) {
+      const list = result.body && result.body.detail;
+      const first = Array.isArray(list) ? list[0] : null;
+      const msg = first && typeof first === "object" ? first.msg : null;
+      if (typeof msg !== "string") return null;
+      const text = msg.replace(/^Value error, /, "").trim();
+      if (!text) return null;
+      const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+      return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+    }
+
     function limitMessage(result) {
       const limit = errorDetail(result).limit;
       return limit
@@ -714,7 +725,7 @@
           row.agent_id,
           errorDetail(result).code === "topic_limit_reached"
             ? limitMessage(result)
-            : "The topic could not be created. Try again.",
+            : validationMessage(result) || "The topic could not be created. Try again.",
         );
         render();
         return;
