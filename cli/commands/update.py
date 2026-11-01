@@ -27,7 +27,8 @@ Steps, in order, each wrapped so one failure never aborts the rest:
      ~/.local/bin script; skipped when no prior install evidence exists (so
      the `agnes init --no-shortcut` opt-out survives updates).
   4. Marketplace plugins — bootstrap when the clone is missing, else cheap
-     `--check` and a full reconcile only on drift.
+     `--check` and a full reconcile on drift or when the workspace's installed
+     stack plugins differ from the local manifest.
   4b. Session export policy — records the explicit content-export policy for a
      workspace that predates it, and removes server copies of sessions since
      marked private. Never uploads session content or CLAUDE.local.md.
@@ -654,6 +655,28 @@ def _reassert_enabled_plugins() -> dict[str, list[str]]:
     return {"enabled": ev["enabled"], "settings_pruned": ev.get("settings_pruned", [])}
 
 
+def _stack_plugins_out_of_sync() -> list[str]:
+    from cli.commands.refresh_marketplace import _list_installed_agnes_plugins, _read_marketplace_plugin_versions
+
+    manifest = _read_marketplace_plugin_versions()
+    if not manifest:
+        return []
+    installed = _list_installed_agnes_plugins("project")
+    if installed is None:
+        return []
+    missing = sorted(name for name in manifest if name not in installed)
+    outdated = sorted(name for name in manifest if name in installed and installed[name] != manifest[name])
+    extra = sorted(set(installed) - set(manifest))
+    parts = []
+    if missing:
+        parts.append("not installed: " + ", ".join(missing))
+    if outdated:
+        parts.append("outdated: " + ", ".join(outdated))
+    if extra:
+        parts.append("no longer in the stack: " + ", ".join(extra))
+    return parts
+
+
 # --------------------------------------------------------------------------- #
 # Step 3b — launcher shortcut (migrates a legacy rc-function launcher to the
 # ~/.local/bin script; no-op when the user never had a shortcut, preserving
@@ -729,6 +752,15 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
                 "stage": "marketplace",
                 "status": "reconciled" if full == 0 else "error",
                 "detail": _with_cause(f"drift detected; reconcile exit={full}", full_cause),
+            }
+        )
+    elif rc == 0 and (out_of_sync := _stack_plugins_out_of_sync()):
+        full, full_cause = _invoke(check=False, bootstrap=True)
+        report.append(
+            {
+                "stage": "marketplace",
+                "status": "reconciled" if full == 0 else "error",
+                "detail": _with_cause(f"stack plugins {'; '.join(out_of_sync)}; reconcile exit={full}", full_cause),
             }
         )
     elif rc == 0:

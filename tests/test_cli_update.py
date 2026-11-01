@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from datetime import UTC
 
 import pytest
 import typer
@@ -245,6 +246,9 @@ def test_marketplace_reenables_plugins_when_settings_reset_no_drift(monkeypatch,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0", "finance-common": "2.0"})
+    monkeypatch.setattr(
+        rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0", "finance-common": "2.0"}
+    )
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)
@@ -308,8 +312,8 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW server content\n"))
 
     # Step 3: Agnes-owned (no-op the writers).
-    import cli.lib.hooks as hooks
     import cli.lib.commands as cmds
+    from cli.lib import hooks
 
     monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
     monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
@@ -321,8 +325,8 @@ def test_default_mode_converges_and_writes_report(monkeypatch, tmp_path):
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
 
     # Step 5: pull stub.
-    import cli.lib.pull as pull
     from cli import maintenance
+    from cli.lib import pull
 
     retrying: list[bool] = []
     monkeypatch.setattr(pull, "run_pull", lambda *a, **k: retrying.append(maintenance._blip_retries) or _FakePull())
@@ -475,8 +479,8 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
 
     monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
-    import cli.lib.hooks as hooks
     import cli.lib.commands as cmds
+    from cli.lib import hooks
 
     monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
     monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
@@ -487,7 +491,7 @@ def test_json_output_is_single_object_despite_step_noise(monkeypatch, tmp_path):
     monkeypatch.setattr(
         rm, "refresh_marketplace", lambda *, check, bootstrap: _typer.echo("NOISE that would break json.loads")
     )
-    import cli.lib.pull as pull
+    from cli.lib import pull
 
     monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
 
@@ -521,7 +525,7 @@ def test_a_failing_server_features_refresh_is_one_failed_step(monkeypatch, tmp_p
     monkeypatch.setattr(iw, "probe_status", lambda *a, **k: None)
     monkeypatch.setattr("cli.client.api_get", lambda *a, **k: _FakeResp("NEW\n"))
     import cli.lib.commands as cmds
-    import cli.lib.hooks as hooks
+    from cli.lib import hooks
 
     monkeypatch.setattr(hooks, "install_claude_hooks", lambda ws: None)
     monkeypatch.setattr(cmds, "install_claude_commands", lambda ws: None)
@@ -529,7 +533,7 @@ def test_a_failing_server_features_refresh_is_one_failed_step(monkeypatch, tmp_p
 
     use_clone(monkeypatch, tmp_path / "no-clone" / "marketplace")
     monkeypatch.setattr(rm, "refresh_marketplace", lambda *, check, bootstrap: None)
-    import cli.lib.pull as pull
+    from cli.lib import pull
 
     monkeypatch.setattr(pull, "run_pull", lambda *a, **k: _FakePull())
 
@@ -759,10 +763,11 @@ def _update_info():
 
 
 def _make_token(days_left):
-    import jwt as pyjwt
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    exp = datetime.now(timezone.utc) + timedelta(days=days_left)
+    import jwt as pyjwt
+
+    exp = datetime.now(UTC) + timedelta(days=days_left)
     return pyjwt.encode({"email": "a@b.c", "exp": int(exp.timestamp())}, "s", algorithm="HS256")
 
 
@@ -1179,6 +1184,7 @@ def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0"})
+    monkeypatch.setattr(rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0"})
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)
@@ -1322,7 +1328,7 @@ def test_step_pull_surfaces_access_policy_auto_snapshot_activity(tmp_path, monke
     carry a policied table's auto-fetch/skip advisory on that path. Mirrors
     the pre-existing `snapshot_views_blocked` precedent (#1129 review) in
     the same function."""
-    import cli.lib.pull as pull
+    from cli.lib import pull
 
     class _FakePullWithPolicyActivity:
         errors: list = []
@@ -1346,7 +1352,7 @@ def test_step_pull_surfaces_access_policy_auto_snapshot_activity(tmp_path, monke
 
 
 def test_step_pull_reports_removed_bigquery_copies(tmp_path, monkeypatch):
-    import cli.lib.pull as pull
+    from cli.lib import pull
 
     class _FakePullWithPassthroughRemoval:
         errors: list = []
