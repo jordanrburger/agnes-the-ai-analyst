@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import get_current_user, is_mcp_connector_credential
 from app.auth.session_binding import request_chat_session_id
-from app.auth.session_principal import DataAppViewerPrincipal
+from app.auth.session_principal import ChannelPrincipal, DataAppViewerPrincipal
 from app.cursor import MAX_OFFSET
 from src.knowledge_repository import search as kr_search
 from src.knowledge_repository import shared
@@ -119,7 +119,11 @@ def shared_caller(request: Request, user=Depends(get_current_user)) -> SharedCal
     from src.repositories import knowledge_repository_index_repo
 
     knowledge_repository_index_repo()
-    if isinstance(user, DataAppViewerPrincipal) or is_mcp_connector_credential(request) or is_view_as(user):
+    if (
+        isinstance(user, DataAppViewerPrincipal | ChannelPrincipal)
+        or is_mcp_connector_credential(request)
+        or is_view_as(user)
+    ):
         raise HTTPException(status_code=404, detail=_NOTHING)
     session_id = request_chat_session_id(request, user)
     if not session_id:
@@ -146,7 +150,7 @@ def caller_has_shared_notes(token: str) -> bool:
         if payload.get("typ") == "session" and payload.get("scope") == "mcp-oauth" and "chat_session_id" not in payload:
             return False
         user, _ = resolve_token_to_user(None, token)
-        if user is None or isinstance(user, DataAppViewerPrincipal) or is_view_as(user):
+        if user is None or isinstance(user, DataAppViewerPrincipal | ChannelPrincipal) or is_view_as(user):
             return False
         session_id = (
             getattr(user, "session_id", None)

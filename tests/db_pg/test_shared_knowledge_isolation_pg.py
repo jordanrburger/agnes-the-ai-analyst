@@ -442,3 +442,34 @@ def test_a_note_with_a_value_yaml_cannot_build_does_not_break_the_index(shared_w
         headers=_bearer(shared_world.tokens.owner),
     )
     assert owner_read.status_code == 200
+
+
+def test_the_shared_gate_refuses_a_channel_or_co_session_principal_on_its_own(shared_world):
+    from fastapi import HTTPException, Request
+
+    from app.api.shared_knowledge import shared_caller
+    from app.auth.session_principal import ChannelPrincipal, SessionPrincipal
+    from src.source_access.refusals import SourceAccessRefusal
+
+    session = _session("Max@test.com")
+    request = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": []})
+    channel = ChannelPrincipal(
+        session_id=session.id,
+        channel_id="channel-1",
+        thread_id="thread-1",
+        agent_id="helper",
+        member_user_ids=("max1",),
+        turn_id="turn-1",
+        attempt=1,
+        actor_user_id="max1",
+        intersection={},
+    )
+    with pytest.raises(HTTPException) as refused:
+        shared_caller(request, user=channel)
+    assert refused.value.status_code == 404
+
+    seat = SessionPrincipal(
+        session_id=session.id, participant_user_ids=["max1"], participant_emails=["Max@test.com"], intersection={}
+    )
+    with pytest.raises(SourceAccessRefusal):
+        shared_caller(request, user=seat)
