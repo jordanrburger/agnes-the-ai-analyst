@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Label, Select, Textarea, TextInput } from '@keboola/design'
+import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { Note, Timestamp } from '../../patterns'
 import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
@@ -76,9 +76,19 @@ function MarkDuplicate({
   onMarkDuplicate,
   markingDuplicate,
 }: Pick<IssueResponderPanelProps, 'detail' | 'triage' | 'onMarkDuplicate' | 'markingDuplicate'>) {
+  const [open, setOpen] = useState(false)
   const [of, setOf] = useState('')
   const [reason, setReason] = useState('')
   if (!triage.marks_duplicate) return null
+  if (!open) {
+    return (
+      <div>
+        <ButtonInline type="button" onClick={() => setOpen(true)}>
+          Mark as duplicate…
+        </ButtonInline>
+      </div>
+    )
+  }
   const original = of.trim().replace(/^#/, '')
   const armed = /^\d+$/.test(original) && reason.trim() !== '' && !markingDuplicate
   return (

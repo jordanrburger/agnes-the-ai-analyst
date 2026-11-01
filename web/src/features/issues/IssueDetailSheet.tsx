@@ -14,6 +14,7 @@ import {
   ConfirmAction,
   ExpandableImage,
   FactList,
+  Note,
   StateView,
   StatusMark,
   Timestamp,
@@ -356,23 +357,24 @@ function TrackedElsewhere({
   original: NonNullable<IssueDetail['duplicate_of']>
   onOpenReport?: (id: string) => void
 }) {
+  const id = original.can_open ? original.id : null
   return (
-    <Alert>
-      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3" id="iss-tracked-in">
-        <p>
-          {'This report is a duplicate of #' +
-            original.number +
-            (original.can_open
-              ? ', where it is tracked. Reply there.'
-              : ', where it is tracked. You were not added to it: report a new problem if you still need help.')}
-        </p>
-        {onOpenReport && original.can_open && original.id && (
-          <Button type="button" variant="secondary" onClick={() => onOpenReport(original.id!)}>
-            {'Open #' + original.number}
-          </Button>
-        )}
-      </div>
-    </Alert>
+    <Note
+      tone="neutral"
+      id="iss-tracked-in"
+      actions={
+        onOpenReport && id
+          ? [{ label: 'Open #' + original.number, onClick: () => onOpenReport(id) }]
+          : undefined
+      }
+    >
+      {'This report is a duplicate of #' +
+        original.number +
+        ', where it is tracked.' +
+        (id
+          ? ' Reply there.'
+          : ' You were not added to it: report a new problem if you still need help.')}
+    </Note>
   )
 }
 

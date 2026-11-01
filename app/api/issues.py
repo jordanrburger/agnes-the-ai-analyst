@@ -34,6 +34,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -2739,7 +2740,7 @@ async def mark_duplicate(
         "duplicate_of": {"id": original["id"], "number": original["number"]},
         "withdrawn_key": marked.withdrawn_key,
         "added": list(marked.added),
-        "left_out": [{"user_id": p.user_id, "email": p.email, "reason": p.reason} for p in marked.left_out],
+        "left_out": [asdict(p) for p in marked.left_out],
     }
 
 

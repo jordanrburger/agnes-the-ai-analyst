@@ -164,22 +164,10 @@ function MyIssuesRoute() {
       client.markDuplicate(openId!, of, reason, version),
     onSuccess: (done) => {
       const left = done.left_out.length
-      toast(
-        'Marked #' +
-          done.number +
-          ' a duplicate of #' +
-          done.duplicate_of.number +
-          '.' +
-          (left > 0
-            ? ' ' +
-              left +
-              (left === 1 ? ' person' : ' people') +
-              ' could not join #' +
-              done.duplicate_of.number +
-              '.'
-            : ''),
-        'success',
-      )
+      const original = done.duplicate_of.number
+      const tail =
+        left > 0 ? ` ${left} ${left === 1 ? 'person' : 'people'} could not join #${original}.` : ''
+      toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
       return refresh()
     },
     onError: (e: Error) => {

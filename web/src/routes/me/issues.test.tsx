@@ -1287,7 +1287,10 @@ describe('Assigned to my teams', () => {
 
   it('marks a duplicate with the original, a reason and the version it read', async () => {
     let posted: unknown = null
-    let detail: Record<string, unknown> = { ...DETAIL, triage: { ...TRIAGE, marks_duplicate: true } }
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      triage: { ...TRIAGE, marks_duplicate: true },
+    }
     mount(
       {
         ...queue(true),
@@ -1314,7 +1317,8 @@ describe('Assigned to my teams', () => {
       PILOT + '?scope=assigned&report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    const button = await within(panel).findByRole('button', { name: 'Mark as duplicate' })
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
+    const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
     expect(button).toBeDisabled()
     await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
     await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')

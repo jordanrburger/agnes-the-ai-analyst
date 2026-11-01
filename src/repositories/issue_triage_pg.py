@@ -9,7 +9,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.issue_duplicates import MOVE_DUPLICATE
+from src.issue_duplicates import MOVE_DUPLICATE, duplicate_withdraw_reason
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
     MOVE_DECLINE,
@@ -737,12 +737,8 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number,
-                               CASE WHEN m.move = :duplicate AND o.number IS NOT NULL
-                                    THEN 'Duplicate of #' || o.number || COALESCE(' (' || o.external_key || ')', '')
-                                         || ': ' || COALESCE(m.reason, '')
-                                    ELSE m.reason END AS reason,
-                               u.name AS actor_name
+                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number, m.move, m.reason,
+                               o.number AS original_number, o.external_key AS original_key, u.name AS actor_name
                           FROM issue_released_keys k
                           JOIN issue_reports r ON r.id = k.issue_id
                           JOIN issue_responder_moves m ON m.id = k.move_id
@@ -753,9 +749,9 @@ class IssueTriagePgRepository:
                          ORDER BY k.withdraw_next_attempt_at, k.released_at
                          LIMIT :limit"""
                 ),
-                {**params, "limit": limit, "duplicate": MOVE_DUPLICATE},
+                {**params, "limit": limit},
             ).mappings()
-            return [dict(row) for row in rows]
+            return [_with_withdraw_reason(dict(row)) for row in rows]
 
     def record_failed_withdraw_send(self, issue_id: str, key: str, *, base_seconds: int, max_seconds: int) -> int:
         with self._engine.begin() as conn:
@@ -790,6 +786,13 @@ class IssueTriagePgRepository:
 _WITHDRAW_COLUMNS = (
     "k.issue_id, k.external_key, k.released_at, k.withdraw_answered_at, k.withdraw_outcome, k.withdraw_error"
 )
+
+
+def _with_withdraw_reason(row: dict[str, Any]) -> dict[str, Any]:
+    move, number, key = row.pop("move"), row.pop("original_number"), row.pop("original_key")
+    if move == MOVE_DUPLICATE and number is not None:
+        row["reason"] = duplicate_withdraw_reason(int(number), key, row["reason"])
+    return row
 
 
 def lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:

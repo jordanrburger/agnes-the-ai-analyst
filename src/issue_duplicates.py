@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 SWITCH = "issue_duplicates"
 MOVE_DUPLICATE = "duplicate"
@@ -25,6 +25,11 @@ def resolution_note(original_number: int) -> str:
     return f"Tracked in #{original_number}."
 
 
+def duplicate_withdraw_reason(original_number: int, original_key: str | None, reason: str | None) -> str:
+    key = "" if original_key is None else f" ({original_key})"
+    return f"Duplicate of #{original_number}{key}: {reason or ''}"
+
+
 @dataclass(frozen=True)
 class LeftOut:
     user_id: str
@@ -35,11 +40,9 @@ class LeftOut:
 @dataclass(frozen=True)
 class MarkedDuplicate:
     version: int
-    original_id: str
-    original_number: int
     withdrawn_key: str | None = None
     added: tuple[str, ...] = ()
-    left_out: tuple[LeftOut, ...] = field(default_factory=tuple)
+    left_out: tuple[LeftOut, ...] = ()
 
 
 class DuplicateRefused(Exception):

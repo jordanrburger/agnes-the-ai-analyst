@@ -251,6 +251,14 @@ class IssueParticipantIsReporter(Exception):
     pass
 
 
+_ORIGINAL_OF_SQL = "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id WHERE d.issue_id = "
+
+_RESOLVED_SET_SQL = (
+    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
+    "updated_at = current_timestamp, last_activity_at = current_timestamp"
+)
+
+
 class IssueMarkedDuplicate(IssueRepliesClosed):
     def __init__(self, original_number: int):
         super().__init__(original_number)
@@ -559,10 +567,10 @@ class IssueReportsPgRepository:
                                    count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
                                      AS declined,
                                    count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND (m.move = :withdraw
-                                     OR (m.move = :duplicate AND m.from_responder_id IS DISTINCT FROM m.to_responder_id)))
+                                     OR (m.move = :duplicate AND EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
                                      AS withdrawn,
                                    count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND (m.move = ANY(:resolved)
-                                     OR (m.move = :duplicate AND m.from_responder_id = m.to_responder_id)))
+                                     OR (m.move = :duplicate AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
                                      AS resolved
                               {_HISTORY_FROM}
                              CROSS JOIN LATERAL (
@@ -629,25 +637,26 @@ class IssueReportsPgRepository:
                 return False
             if len(present) >= cap:
                 raise IssueParticipantsFull(cap)
-            conn.execute(
-                sa.text(
-                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
-                    "VALUES (:id, :uid, :by, current_timestamp)"
-                ),
-                {"id": issue_id, "uid": user_id, "by": added_by},
-            )
-            self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
-            self._queue_participant_send(conn, issue_id, user_id, "add")
+            self._insert_participant(conn, issue_id, user_id, added_by=added_by)
         return True
+
+    @classmethod
+    def _insert_participant(cls, conn: Any, issue_id: str, user_id: str, *, added_by: str) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
+                "VALUES (:id, :uid, :by, current_timestamp)"
+            ),
+            {"id": issue_id, "uid": user_id, "by": added_by},
+        )
+        cls._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
+        cls._queue_participant_send(conn, issue_id, user_id, "add")
 
     def duplicate_of(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
-                    sa.text(
-                        "SELECT o.id, o.number FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
-                        "WHERE d.issue_id = :id"
-                    ),
+                    sa.text(f"SELECT o.id, o.number {_ORIGINAL_OF_SQL}:id"),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -692,13 +701,7 @@ class IssueReportsPgRepository:
                 raise DuplicateRefused(REFUSED_CHANGED)
             if duplicate["status"] == "resolved":
                 raise DuplicateRefused(REFUSED_RESOLVED)
-            root = conn.execute(
-                sa.text(
-                    "SELECT o.number FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
-                    "WHERE d.issue_id = :id"
-                ),
-                {"id": original_id},
-            ).scalar()
+            root = conn.execute(sa.text(f"SELECT o.number {_ORIGINAL_OF_SQL}:id"), {"id": original_id}).scalar()
             if root is not None:
                 raise DuplicateRefused(REFUSED_ORIGINAL_IS_DUPLICATE, original_number=int(root))
             if original["status"] == "resolved":
@@ -752,11 +755,7 @@ class IssueReportsPgRepository:
             if withdraws:
                 release_for_withdraw(conn, issue_id, str(key), move_id)
             conn.execute(
-                sa.text(
-                    "UPDATE issue_reports SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, "
-                    "resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp "
-                    "WHERE id = :id"
-                ),
+                sa.text(f"UPDATE issue_reports SET {_RESOLVED_SET_SQL} WHERE id = :id"),
                 {"id": issue_id, "by": resolved_by, "note": resolution_note(int(original["number"]))},
             )
             conn.execute(
@@ -785,8 +784,6 @@ class IssueReportsPgRepository:
             added, left_out = self._merge_people(conn, duplicate, original, actor_id=actor_id, cap=cap)
         return MarkedDuplicate(
             version=new_version,
-            original_id=original_id,
-            original_number=int(original["number"]),
             withdrawn_key=str(key) if withdraws else None,
             added=tuple(added),
             left_out=tuple(left_out),
@@ -823,26 +820,19 @@ class IssueReportsPgRepository:
             user_id = str(person["id"])
             if user_id == original["created_by"] or user_id in present:
                 continue
-            reason = (
-                SKIPPED_NO_ACCESS if not may_see(original, user_id) else SKIPPED_LIMIT if len(present) >= cap else None
-            )
-            if reason is not None:
-                left_out.append(LeftOut(user_id=user_id, email=person["email"], reason=reason))
-                self._participant_event(
-                    conn, original["id"], EVENT_SKIPPED, user_id=user_id, actor_id=actor_id, reason=reason
-                )
+            if not may_see(original, user_id):
+                reason = SKIPPED_NO_ACCESS
+            elif len(present) >= cap:
+                reason = SKIPPED_LIMIT
+            else:
+                self._insert_participant(conn, original["id"], user_id, added_by=actor_id)
+                present.add(user_id)
+                added.append(user_id)
                 continue
-            conn.execute(
-                sa.text(
-                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
-                    "VALUES (:id, :uid, :by, current_timestamp)"
-                ),
-                {"id": original["id"], "uid": user_id, "by": actor_id},
+            left_out.append(LeftOut(user_id=user_id, email=person["email"], reason=reason))
+            self._participant_event(
+                conn, original["id"], EVENT_SKIPPED, user_id=user_id, actor_id=actor_id, reason=reason
             )
-            self._participant_event(conn, original["id"], EVENT_ADDED, user_id=user_id, actor_id=actor_id)
-            self._queue_participant_send(conn, original["id"], user_id, "add")
-            present.add(user_id)
-            added.append(user_id)
         return added, left_out
 
     def remove_participant(self, issue_id: str, user_id: str, *, actor_id: str) -> bool:
@@ -1483,8 +1473,7 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT r.created_by, r.external_replies_closed, r.external_key, "
-                        "(SELECT o.number FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id "
-                        "WHERE d.issue_id = r.id) AS duplicate_of FROM issue_reports r "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
                         "WHERE r.id = :id FOR UPDATE OF r"
                     ),
                     {"id": issue_id},
@@ -1575,8 +1564,7 @@ class IssueReportsPgRepository:
                 sa.text(
                     f"""
                     UPDATE issue_reports r
-                       SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
-                           resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
+                       SET {_RESOLVED_SET_SQL}
                      WHERE id = :id AND status <> 'resolved'
                        AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
                        AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id

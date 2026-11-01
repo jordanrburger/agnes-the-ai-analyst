@@ -216,6 +216,7 @@ def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[s
 
 
 def _marks_duplicate(
+    repo: Any,
     row: Mapping[str, Any],
     triage: Mapping[str, Any],
     relink: Mapping[str, Any] | None,
@@ -227,13 +228,9 @@ def _marks_duplicate(
     if relink is not None and relink["state"] == "sending":
         return False
     key = row.get("external_key")
-    if not key:
+    if not key or (triage.get("responder_kind") == "support_tracker" and withdraw_on()):
         return True
-    from src.repositories import issue_triage_repo
-
-    if issue_triage_repo().key_released(str(row["id"]), str(key)):
-        return True
-    return triage.get("responder_kind") == "support_tracker" and withdraw_on()
+    return bool(repo.key_released(str(row["id"]), str(key)))
 
 
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
@@ -265,7 +262,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         and (repo.latest_release(str(row["id"])) is not None or refused)
     )
     return {
-        "marks_duplicate": _marks_duplicate(row, triage, relink),
+        "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
         "state": triage["state"],
         "version": int(triage["version"]),
         "responder": responder_ref(responder) if responder else None,
