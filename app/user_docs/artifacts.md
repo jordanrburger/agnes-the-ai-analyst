@@ -377,8 +377,9 @@ member from a collection does not delete it or change anyone's access.
 When Collection map is enabled on your instance, open it while reading to see
 the collection's structure and where you are. Expand the tree to find nested
 collections, their Artifacts and the Pages inside each Artifact. You can also
-open the full-screen visual map. The current document or Page is highlighted;
-your role appears beside items you can read.
+open the full-screen visual map with an overview of the loaded hierarchy.
+The current document or Page stays highlighted; your role appears beside items
+you can read. Use Fit View to restore the overview after zooming or panning.
 
 The map follows the collection you came through. If you open an ordinary
 Artifact directly and it belongs to several collections you can open, choose
