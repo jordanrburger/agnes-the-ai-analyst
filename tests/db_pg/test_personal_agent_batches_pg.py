@@ -238,12 +238,16 @@ def test_budget_admission_defers_without_a_wake_and_notifies_once(world, pg_engi
     settings["autonomous_budget_usd"] = 0.000001
     pub = make_artifact(world)
     event_id = share_event(pg_engine, pub["id"])
-    now = datetime.now(UTC).replace(day=15, hour=9, minute=0, second=0, microsecond=0)
+    now = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
     period = now.strftime("%Y-%m")
     with pg_engine.begin() as conn:
         conn.execute(
-            sa.text("UPDATE personal_agent_notices SET due_at = :due WHERE user_id = :user AND event_id = :event"),
-            {"due": now + timedelta(hours=2), "user": PERSON, "event": event_id},
+            sa.text("UPDATE artifact_events SET created_at = :t, positioned_at = :t WHERE event_id = :id"),
+            {"t": now - timedelta(minutes=1), "id": event_id},
+        )
+        conn.execute(
+            sa.text("UPDATE personal_agent_notices SET due_at = :d WHERE event_id = :id"),
+            {"d": now + timedelta(hours=2), "id": event_id},
         )
 
     assert sweep(now) == 0
@@ -836,9 +840,7 @@ def test_conversation_delivery_rolls_back_whole_and_redelivers_once(world, pg_en
 
     monkeypatch.setattr(conversation, "post", crash_after_post)
     assert delivery.deliver(outbox["id"]) == {"deferred": "conversation_unavailable"}
-    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[
-        0
-    ]
+    stored = rows(pg_engine, "SELECT inbox_state, target_session_id, target_client_msg_id FROM personal_agent_outbox")[0]
     assert stored["inbox_state"] == "pending"
     assert stored["target_client_msg_id"] == f"personal_agent:{outbox['id']}"
     assert _conversation_posts(pg_engine) == []
