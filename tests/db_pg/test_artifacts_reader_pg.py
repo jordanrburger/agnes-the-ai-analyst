@@ -851,9 +851,7 @@ def test_collection_root_navigation_and_document_menu_are_independent(
     direct = BeautifulSoup(client.get(page_path).text, "html.parser")
     assert bool(direct.select('nav[aria-label="Breadcrumb"]')) == navigation
     assert bool(direct.select('script[src="/_static/reader-menu.js"]')) == menu
-    contextual = BeautifulSoup(
-        client.get(page_path, params={"collection": parent["share_id"]}).text, "html.parser"
-    )
+    contextual = BeautifulSoup(client.get(page_path, params={"collection": parent["share_id"]}).text, "html.parser")
     assert bool(contextual.select('nav[aria-label="Breadcrumb"]')) == (not navigation)
     assert bool(contextual.select('script[src="/_static/reader-menu.js"]')) == menu
 

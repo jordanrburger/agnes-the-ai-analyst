@@ -129,26 +129,26 @@ function PageDraft({
         </FormGroup>
         {draft.format === 'html' &&
           readerEnabled &&
-            forms.body(
-              {
-                id: `${bodyId}-html`,
-                title: 'HTML source',
-                fields: [
-                  {
-                    kind: 'code',
-                    name: 'html',
-                    label: 'HTML source',
-                    mode: 'text/plain',
-                    inputLocked: busy,
-                  },
-                ],
-                values: { html: draft.html },
-                hideSubmit: true,
-                onValuesChange: updateHtml,
-                onSubmit: async () => {},
-              },
-              initial.id ?? 'new-page',
-            )}
+          forms.body(
+            {
+              id: `${bodyId}-html`,
+              title: 'HTML source',
+              fields: [
+                {
+                  kind: 'code',
+                  name: 'html',
+                  label: 'HTML source',
+                  mode: 'text/plain',
+                  inputLocked: busy,
+                },
+              ],
+              values: { html: draft.html },
+              hideSubmit: true,
+              onValuesChange: updateHtml,
+              onSubmit: async () => {},
+            },
+            initial.id ?? 'new-page',
+          )}
         <FormGroup>
           <Label htmlFor={bodyId}>
             {draft.format === 'html' ? 'Markdown companion for agents' : 'Markdown'}
