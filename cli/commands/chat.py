@@ -2531,19 +2531,6 @@ def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
 
 
-@chat_app.command("conversation")
-def chat_conversation(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
-    _mutate(
-        as_json,
-        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
-        _conversation_summary,
-    )
-
-
 def _conversation_summary(body: dict) -> str:
     session = body.get("session") or {}
     sid = session.get("id", "")
@@ -2731,14 +2718,36 @@ def chat_topic_read(
     _print_read(body, as_json=as_json, what=f"topic {topic_id}")
 
 
+class _ConversationGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and not args[0].startswith("-"):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
 conversation_app = typer.Typer(
+    cls=_ConversationGroup,
     help=(
-        "Your main conversation with an agent — mark what you have read. "
+        "Your main conversation with an agent — show it, or mark what you have read. "
+        "`agnes chat conversation <agent>` is short for `agnes chat conversation show <agent>`. "
         "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
         "`agent_conversations_disabled`."
     ),
 )
 chat_app.add_typer(conversation_app, name="conversation")
+
+
+@conversation_app.command("show")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
+        _conversation_summary,
+    )
 
 
 def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:
