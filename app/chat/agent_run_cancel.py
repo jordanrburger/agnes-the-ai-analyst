@@ -95,7 +95,7 @@ def finalize_legacy(
         job["id"],
         lease_token,
         status,
-        result=without_run_report(dict(result)) if isinstance(result, dict) else result,
+        result=without_run_report(job, dict(result)) if isinstance(result, dict) else result,
         error=error,
         retry_in_seconds=retry_in_seconds,
         run_terms=_run_terms(job, status, result, error),

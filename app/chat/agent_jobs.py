@@ -143,8 +143,10 @@ def _run_terms(job: Mapping[str, Any], status: str, *, result: dict | None, erro
     return terms if terms is not None else (None, None)
 
 
-def without_run_report(result: dict | None) -> dict | None:
-    answer = result.get("answer") if result else None
+def without_run_report(job: Mapping[str, Any], result: dict | None) -> dict | None:
+    if not result or (job.get("payload_json") or {}).get("origin") != "schedule":
+        return result
+    answer = result.get("answer")
     if not isinstance(answer, str):
         return result
     from app.chat.sources import strip_run_report_block
@@ -169,7 +171,7 @@ def finalize_job(
         job["id"],
         generation,
         status,
-        result=without_run_report(result),
+        result=without_run_report(job, result),
         error=error,
         run_status=run_status,
         run_fields=run_fields,
