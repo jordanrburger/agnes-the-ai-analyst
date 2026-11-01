@@ -473,3 +473,28 @@ def test_the_shared_gate_refuses_a_channel_or_co_session_principal_on_its_own(sh
     )
     with pytest.raises(SourceAccessRefusal):
         shared_caller(request, user=seat)
+
+
+def test_search_does_not_match_words_only_a_hidden_link_target_holds(shared_world):
+    w = shared_world
+    headers = _bearer(w.readers.max)
+    for word in ("people", "zdenek"):
+        probe = w.client.get("/api/v1/me/shared-knowledge/search", params={"q": word}, headers=headers)
+        assert probe.status_code == 200 and probe.json()["results"] == [], (word, probe.text)
+    kept = w.client.get("/api/v1/me/shared-knowledge/search", params={"q": "design"}, headers=headers)
+    assert {hit["path"] for hit in kept.json()["results"]} == {PLAN, DESIGN}
+
+
+def test_a_shadow_replay_never_calls_the_shared_tools():
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from app.chat.run_shadow import ShadowGate
+
+    gate = ShadowGate.__new__(ShadowGate)
+    gate.state = NS(write_attempts=0)
+    tool = NS(tool_def=NS(metadata={"read_only": True}))
+    for name in ("shared_with_me", "shared_knowledge_search", "shared_knowledge_read"):
+        with pytest.raises(Exception, match=name):
+            asyncio.run(gate.call_tool(name, {}, None, tool))
+    assert gate.state.write_attempts == 3

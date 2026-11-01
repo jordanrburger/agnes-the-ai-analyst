@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import hashlib
 import posixpath
 import re
@@ -28,8 +29,12 @@ OWNER_NOT_FOUND = "owner_not_found"
 FILE_NOT_FOUND = "file_not_found"
 _CONFIDENCE_ORDER = {"low": 0, "medium": 1, "high": 2}
 
-_MD_TARGET_STOP = re.compile(r"[)\s>]")
-_MD_LINK_TAIL = re.compile(r""">?(?:[ \t]+"[^"\n]{0,1024}"|[ \t]+'[^'\n]{0,1024}')?[ \t]*\)""")
+_MD_TITLE = re.compile(r"""[ \t]+(?:"[^"\n]*"|'[^'\n]*')[ \t]*\Z""")
+_HTML_ATTR = re.compile(
+    r"""\b(href|src)([ \t]*=[ \t]*)(?:"([^"\n]{0,2048})"|'([^'\n]{0,2048})'|([^\s>"']{1,2048}))""", re.IGNORECASE
+)
+_CUT_HTML_ATTR = re.compile(r"""\b(?:href|src)[ \t]*=[ \t]*["']?[^"'\s>]{0,2048}\Z""", re.IGNORECASE)
+_QUERY_TERM = re.compile(r"[a-z0-9]+")
 _REF_DEFINITION = re.compile(r"^([ \t]*\[[^\]\n]{1,1024}\]:[ \t]*)<?(\S+?)>?([ \t].*)?$", re.MULTILINE)
 _BARE_NOTE_PATH = re.compile(r"(?<![\w/:.@-])(?:[\w@.-]+/)+[\w@.-]+\.md\b", re.IGNORECASE)
 _SLASH_TOKEN = re.compile(r"(?<![\w/:.@-])[\w@.-]+(?:/[\w@.-]+)+")
@@ -168,21 +173,21 @@ def _replace_wikilinks(text: str, replace: Callable[[str, str], str]) -> str:
 
 
 def _md_links(text: str) -> Iterator[tuple[int, int, str]]:
-    stop = -1
+    closing = -1
     start = text.find("](")
     while start >= 0:
-        target = start + 2
-        while target < len(text) and text[target] in " \t":
-            target += 1
-        if target < len(text) and text[target] == "<":
-            target += 1
-        if stop < target:
-            found = _MD_TARGET_STOP.search(text, target)
-            stop = found.start() if found else len(text)
-        tail = _MD_LINK_TAIL.match(text, stop) if stop > target else None
-        if tail is not None:
-            yield start, tail.end(), text[target:stop]
-            start = text.find("](", tail.end())
+        if closing < start + 2:
+            closing = text.find(")", start + 2)
+        if closing < 0:
+            return
+        if text.find("\n", start + 2, closing) >= 0:
+            start = text.find("](", start + 2)
+            continue
+        target = _MD_TITLE.sub("", text[start + 2 : closing]).strip()
+        target = target.removeprefix("<").removesuffix(">").strip()
+        if target:
+            yield start, closing + 1, target
+            start = text.find("](", closing + 1)
         else:
             start = text.find("](", start + 2)
 
@@ -223,10 +228,41 @@ def _strip_cut_links(text: str) -> str:
     head = text.rfind("[[")
     if head >= 0 and text.find("]", head) < 0 and text.find("\n", head) < 0:
         text = text[: head - 1 if head > 0 and text[head - 1] == "!" else head]
+    open_target = text.rfind("](")
+    if open_target >= 0 and text.find(")", open_target) < 0 and text.find("\n", open_target) < 0:
+        opening = text.rfind("[", max(0, open_target - _MAX_LINK_DISPLAY), open_target)
+        text = text[: opening if opening >= 0 else open_target]
+    text = _CUT_HTML_ATTR.sub("", text)
+    pieces = text.rsplit(None, 1)
+    if pieces and "/" in pieces[-1]:
+        text = text[: len(text) - len(pieces[-1])]
     tail = text.find("]]")
     if tail >= 0 and text.rfind("[", 0, tail) < 0 and text.rfind("\n", 0, tail) < 0:
         text = text[tail + 2 :]
+    closes = text.find(")")
+    if closes >= 0 and text.rfind("(", 0, closes) < 0 and text.rfind("\n", 0, closes) < 0:
+        before = text[:closes]
+        if "/" in before or ".md" in before.lower() or not before.split(None, 1)[1:]:
+            text = text[closes + 1 :]
+    pieces = text.split(None, 1)
+    if pieces and "/" in pieces[0]:
+        text = text[text.index(pieces[0]) + len(pieces[0]) :]
     return text
+
+
+def _names(paths: Iterable[str]) -> dict[str, list[str]]:
+    names: dict[str, set[str]] = {}
+    for path in paths:
+        bare = (path[:-3] if path.lower().endswith(".md") else path).lower()
+        parts = bare.split("/")
+        for end in range(1, len(parts) + 1):
+            names.setdefault(parts[end - 1], set()).add("/".join(parts[:end]))
+    return {leaf: sorted(found) for leaf, found in names.items()}
+
+
+def _names_match(names: dict[str, list[str]], key: str) -> bool:
+    leaf = key.rsplit("/", 1)[-1]
+    return any(name == key or name.endswith(f"/{key}") for name in names.get(leaf, ()))
 
 
 class LinkRewriter:
@@ -238,7 +274,14 @@ class LinkRewriter:
         for path in paths:
             bare = (path[:-3] if path.lower().endswith(".md") else path).lower()
             self._by_leaf.setdefault(bare.rsplit("/", 1)[-1], []).append((bare, path))
+        self._visible_folders = _names(posixpath.dirname(path) for path in paths)
+        self._tree_names = _names(live.blobs)
         self._wanted: set[str] | None = None
+
+    def for_note(self, note_path: str) -> LinkRewriter:
+        twin = copy.copy(self)
+        twin.note_path = note_path
+        return twin
 
     def _shown(self, path: str) -> bool:
         if self._wanted is not None:
@@ -299,11 +342,31 @@ class LinkRewriter:
             return token
         return self._bare(match)
 
+    def _html_attr(self, match: re.Match[str]) -> str:
+        value = match.group(3) if match.group(3) is not None else match.group(4) or match.group(5) or ""
+        if not value or _EXTERNAL.match(value) or self._path_visible(value) or self._key_visible(value):
+            return match.group(0)
+        return f'{match.group(1)}{match.group(2)}"{_target_stem(value)}"'
+
+    def _prose_token(self, match: re.Match[str]) -> str:
+        token = match.group(0)
+        key = link_key("/".join(part for part in token.split("/") if part not in (".", "..")))
+        if (
+            not key
+            or not _names_match(self._tree_names, key)
+            or _names_match(self._visible_folders, key)
+            or self._key_visible(key)
+        ):
+            return token
+        return _target_stem(token)
+
     def _links(self, text: str) -> str:
         text = _replace_wikilinks(text, self._wikilink)
         text = _replace_md_links(text, self._md_link)
         text = _REF_DEFINITION.sub(self._definition, text)
-        return _BARE_NOTE_PATH.sub(self._bare, text)
+        text = _HTML_ATTR.sub(self._html_attr, text)
+        text = _BARE_NOTE_PATH.sub(self._bare, text)
+        return _SLASH_TOKEN.sub(self._prose_token, text)
 
     def _prime(self, text: str, *, slash_tokens: bool = False) -> None:
         self._wanted = set()
@@ -354,6 +417,7 @@ class _OwnerView:
     reader: RepositoryReader
     paths: list[str]
     live: _LiveLabels = field(init=False)
+    _rewriter: LinkRewriter | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.live = _LiveLabels(str(self.row["id"]), self.reader.principals)
@@ -368,6 +432,11 @@ class _OwnerView:
 
     def admitted_by(self, path: str) -> str | None:
         return next(iter(privacy.scope_admits(self.scope(path), self.reader.principals)), None)
+
+    def rewriter(self, note_path: str) -> LinkRewriter:
+        if self._rewriter is None:
+            self._rewriter = LinkRewriter(note_path, self.paths, self.live)
+        return self._rewriter.for_note(note_path)
 
 
 def _open(reader_user_id: str, owner_row: dict[str, Any], session_id: str | None) -> _OwnerView | None:
@@ -430,11 +499,14 @@ def has_shared_notes(reader_user_id: str) -> bool:
 def _deliver(session_id: str | None, reader_user_id: str, owner_paths: dict[str, list[str]]) -> None:
     if not session_id or not owner_paths:
         return
+    from app.chat.session_export import drop_withheld_exports
     from src.repositories import chat_session_repo
     from src.source_access.session_audience import claim_private_for_shared_read
 
     claim_private_for_shared_read(session_id, reader_user_id)
     repo = chat_session_repo()
+    session = repo.get_session(session_id)
+    drop_withheld_exports(reader_user_id, [session_id, getattr(session, "delegated_from", None) or ""])
     for owner_id, paths in owner_paths.items():
         if paths:
             repo.record_shared_reads(session_id, owner_id, paths)
@@ -493,7 +565,13 @@ def list_shared(reader_user_id: str, *, owner: str | None, session_id: str | Non
             folders.setdefault(posixpath.dirname(path), []).append(path)
         entries = []
         for folder, notes in sorted(folders.items()):
-            others = _shared_with(view.scope(notes[0]), view.reader.principals, view.row, names)
+            others = list(
+                dict.fromkeys(
+                    name
+                    for note in notes
+                    for name in _shared_with(view.scope(note), view.reader.principals, view.row, names)
+                )
+            )
             entries.append(
                 {
                     "folder": folder,
@@ -532,23 +610,34 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
     if not candidates:
         return [], "low"
     view.live.prime([chunk["path"] for chunk in candidates])
-    current = [
-        chunk
-        for chunk in candidates
-        if view.live.normal(chunk["path"]) and view.live.blob_sha(chunk["path"]) == chunk.get("blob_sha")
-    ]
+    terms = set(_QUERY_TERM.findall(query.lower()))
+    current: list[dict[str, Any]] = []
+    for chunk in candidates:
+        path = chunk["path"]
+        if not view.live.normal(path) or view.live.blob_sha(path) != chunk.get("blob_sha"):
+            continue
+        rewriter = view.rewriter(path)
+        text = rewriter.chunk(chunk.get("text") or "")
+        if terms & set(_QUERY_TERM.findall(text.lower())):
+            current.append(
+                {
+                    **chunk,
+                    "text": text,
+                    "title": rewriter.line(chunk["title"]) if chunk.get("title") else None,
+                    "section_path": rewriter.line(chunk["section_path"]) if chunk.get("section_path") else None,
+                }
+            )
     return rank_chunks(current, query, k=k) if current else ([], "low")
 
 
 def _hit(view: _OwnerView, score: float, chunk: dict[str, Any], query: str, names: _Names) -> dict[str, Any]:
     path = chunk["path"]
-    rewriter = LinkRewriter(path, view.paths, view.live)
     others = _shared_with(view.scope(path), view.reader.principals, view.row, names)
     return {
         "path": path,
-        "title": rewriter.line(chunk["title"]) if chunk.get("title") else None,
-        "section": rewriter.line(chunk["section_path"]) if chunk.get("section_path") else None,
-        "snippet": _snippet(rewriter.chunk(chunk.get("text") or ""), query),
+        "title": chunk.get("title"),
+        "section": chunk.get("section_path"),
+        "snippet": _snippet(chunk.get("text") or "", query),
         "type": chunk.get("type"),
         "kind": chunk.get("kind"),
         "commit": chunk.get("commit_sha"),
@@ -659,7 +748,7 @@ def read_shared(
     data = storage.read_blob(view.owner_id, view.live.blob_sha(clean) or "")
     if b"\x00" in data[:8000]:
         raise not_found
-    rewriter = LinkRewriter(clean, view.paths, view.live)
+    rewriter = view.rewriter(clean)
     text = rewriter.note(data.decode("utf-8", errors="replace"))
     try:
         frontmatter = privacy.parse_frontmatter(data.decode("utf-8", errors="replace")) or {}
@@ -684,7 +773,7 @@ def read_shared(
             "member_since": _group_since(reader_user_id, [admitted] if admitted else []),
         },
     )
-    title = indexed.get("title")
+    title = indexed.get("title") if indexed.get("blob_sha") == view.live.blob_sha(clean) else None
     return {
         "path": clean,
         "title": rewriter.line(title) if title else None,
