@@ -557,7 +557,9 @@ The route is resolved once per extractor, when the extractor is built, not on
 every call. A long-lived caller builds a new extractor per unit of work (a
 turn, a run, a batch), so a config change reaches the next unit. The span
 attribute `agnes.route_source` records why a model was chosen: `agent_pin`,
-`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`.
+`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`. The
+routes view also shows `derived:<key>` for a call whose model is computed from
+another call's (see the guardrails second opinion below).
 
 ### Cascade
 
@@ -623,7 +625,11 @@ sum of the two.
   has a price the configured second-opinion model runs. With the switch off,
   the configured second-opinion model runs, as before. The second opinion is
   never routed: a `store_guardrails/llm_review_second_opinion` key is refused
-  on save. A verdict records the model the first review ran on as its
+  on save. The routes view shows the model it would run now, computed from the
+  first review's route as above, with source
+  `derived:store_guardrails/llm_review`, and a route or cascade left on its key
+  carries the `route_not_followed` warning. `DERIVED_CALL_SITES` in
+  `connectors/llm/routing.py` lists such calls. A verdict records the model the first review ran on as its
   `review_model`, and an earlier verdict is reused only when that matches the
   model the first review would run on now. The audit records the model that
   ran.

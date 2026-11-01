@@ -1,0 +1,2 @@
+### Fixed
+- **The LLM routes view shows the model the guardrails second opinion runs.** With the `llm_model_routing` switch on, `agnes admin telemetry llm-routes` showed `store_guardrails/llm_review_second_opinion` with the model of the `store_guardrails` route or `ai.model`, while the second opinion runs a stronger model derived from the first review. The row now shows that derived model with source `derived:store_guardrails/llm_review`, and a route or cascade on the key warns `route_not_followed`.

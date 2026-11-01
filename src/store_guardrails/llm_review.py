@@ -126,6 +126,20 @@ def review_bundle(
     return {**second, "review_model": first_model, "first_opinion": first_opinion}
 
 
+def second_opinion_route(ai_config: dict | None, *, enabled: bool) -> routing.RouteDecision:
+    from app.instance_config import get_guardrails_review_model
+
+    legacy_model = get_guardrails_review_model()
+    first = routing.resolve_route(
+        "store_guardrails", "llm_review", ai_config=ai_config, legacy_model=legacy_model, enabled=enabled
+    )
+    return routing.RouteDecision(
+        _second_review_model(first.model, legacy_model, ai_config, enabled=enabled),
+        None,
+        "derived:store_guardrails/llm_review",
+    )
+
+
 def _second_review_model(first_model: str, legacy_model: str, ai_config: dict | None, *, enabled: bool) -> str:
     fallback = second_opinion_model(legacy_model)
     if not enabled:
