@@ -7,22 +7,24 @@ export interface FitGuideProps {
   misfits: ReactNode[]
   fitsLabel?: string
   misfitsLabel?: string
+  labelAs?: 'h3' | 'h4'
 }
 
 function Panel({
   tone,
   label,
   items,
+  labelAs: Label,
 }: {
   tone: 'fit' | 'misfit'
   label: string
   items: ReactNode[]
+  labelAs: 'h3' | 'h4'
 }) {
   const Icon = tone === 'fit' ? CheckIcon : XIcon
-  const Subheading = useSectionSubheadingTag()
   return (
     <section className="fit-guide__panel" data-tone={tone} aria-label={label}>
-      <Subheading className="fit-guide__label">{label}</Subheading>
+      <Label className="fit-guide__label">{label}</Label>
       <ul className="fit-guide__items">
         {items.map((item, i) => (
           <li key={i}>
@@ -40,12 +42,17 @@ export function FitGuide({
   misfits,
   fitsLabel = 'Good fit for',
   misfitsLabel = 'Not a fit for',
+  labelAs,
 }: FitGuideProps) {
+  const sectionSubheading = useSectionSubheadingTag()
+  const tag = labelAs ?? sectionSubheading
   if (fits.length === 0 && misfits.length === 0) return null
   return (
     <div className="fit-guide">
-      {fits.length > 0 && <Panel tone="fit" label={fitsLabel} items={fits} />}
-      {misfits.length > 0 && <Panel tone="misfit" label={misfitsLabel} items={misfits} />}
+      {fits.length > 0 && <Panel tone="fit" label={fitsLabel} items={fits} labelAs={tag} />}
+      {misfits.length > 0 && (
+        <Panel tone="misfit" label={misfitsLabel} items={misfits} labelAs={tag} />
+      )}
     </div>
   )
 }

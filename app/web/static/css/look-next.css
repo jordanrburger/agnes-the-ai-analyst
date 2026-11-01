@@ -262,13 +262,13 @@
     font-feature-settings: "cv05", "ss03";
 }
 
-:root[data-look="next"][data-palette="next"] :is(h1, h2, h3, .page-title, .ds-page-title, [data-page-title], .library-home__sentence, .cloud-chat-agent-select-label) {
+:root[data-look="next"][data-palette="next"] :is(h1, h2, h3, .page-title, .ds-page-title, [data-page-title], .library-home__sentence, .cloud-chat-agent-select-label, .section-subheading, .fit-guide__label) {
     font-family: var(--ln-display);
     font-weight: var(--fw-600, 600);
     letter-spacing: -0.025em;
 }
 
-:root[data-look="next"][data-palette="next"] :is(h3) {
+:root[data-look="next"][data-palette="next"] :is(h3, .section-subheading, .fit-guide__label) {
     letter-spacing: -0.012em;
 }
 

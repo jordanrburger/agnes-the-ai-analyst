@@ -56,7 +56,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.expression && (
         <>
-          <Subheading className="tw:text-sm">Expression</Subheading>
+          <Subheading className="tw:text-sm section-subheading">Expression</Subheading>
           <pre className="tw:m-0 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.expression}
           </pre>
@@ -64,7 +64,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.sql && (
         <>
-          <Subheading className="tw:text-sm">Canonical SQL</Subheading>
+          <Subheading className="tw:text-sm section-subheading">Canonical SQL</Subheading>
           <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.sql}
           </pre>
@@ -72,7 +72,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {Object.keys(variants).length > 0 && (
         <>
-          <Subheading className="tw:text-sm">Variants</Subheading>
+          <Subheading className="tw:text-sm section-subheading">Variants</Subheading>
           {Object.entries(variants).map(([variant, sql]) => (
             <div key={variant} className="tw:flex tw:flex-col tw:gap-1">
               <code>{variant}</code>
@@ -85,7 +85,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.filters && def.filters.length > 0 && (
         <>
-          <Subheading className="tw:text-sm">Filters</Subheading>
+          <Subheading className="tw:text-sm section-subheading">Filters</Subheading>
           <ul>
             {def.filters.map((filter) => (
               <li key={filter}>

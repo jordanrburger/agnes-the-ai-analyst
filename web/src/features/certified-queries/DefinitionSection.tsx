@@ -30,9 +30,9 @@ export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       <FactList facts={facts} />
-      <Subheading className="tw:text-sm">SQL</Subheading>
+      <Subheading className="tw:text-sm section-subheading">SQL</Subheading>
       <CodeBlock code={row.sql} label="SQL of the certified query" />
-      <Subheading className="tw:text-sm">Parameters</Subheading>
+      <Subheading className="tw:text-sm section-subheading">Parameters</Subheading>
       {params.length === 0 ? (
         <p>This query takes no parameters.</p>
       ) : (
