@@ -323,7 +323,7 @@ A thematic published space with its own stable link, connecting independently sh
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
 
 **Artifact Collection map**:
-A reader's navigation view of an Artifact Collection, showing its nested collections, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the collection context used to reach it. The collection's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the collection's settings.
+A reader's navigation view of an Artifact Collection, showing its nested collections, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the collection context used to reach it. The collection's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the collection's settings. Navigation names, roles and structure are also available to authored Artifact scripts that render the map; document contents and live data keep their independent access rules.
 _Avoid_: Knowledge Graph, Artifact connections (different features)
 
 **Collection navigation**:

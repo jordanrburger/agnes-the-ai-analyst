@@ -5396,11 +5396,6 @@ the original cover response.
 
 #### Artifact Collection map
 
-The current rollout candidate exposes only the separate native map and a
-generic link from authored documents. The inline tree described below is
-the intended reader experience, pending a trusted-host implementation. It
-must not place viewer-authorized hierarchy data in authored HTML.
-
 The additional `artifact_collection_map` rollout requires both
 `artifact_knowledge_spaces` and `artifact_collection_reader`. It adds an
 optional reader navigation tree and a full-screen visual map of the same
@@ -5441,19 +5436,23 @@ inventory. Ordinary reference/related edges start hidden and connect only
 readable Artifacts already loaded in the current map. They use the existing
 Artifact reference index, which does not index Page body links.
 
-Author content retains the same opaque sandbox and receives no reader
-session, CSRF, map bearer token or viewer-authorized map snapshot. Author
-JavaScript can read its entire document, including Shadow DOM bootstrap
-data; encoding or a closed shadow root does not isolate that metadata. A
-faithful inline tree requires trusted outer reader chrome with authored
-content isolated in a sandboxed frame. Until that host is implemented, the
-authored document receives only a generic map link using its current public
-identity and arrival context already present in its URL. The separate
-Agnes-owned map resolves hierarchy and collection choices through ordinary
-first-party reads. Native map assets are served only from the trusted build
-manifest, and untrusted titles are rendered as text. Existing breadcrumb and
-menu parent-title embedding predates this rollout and remains part of the
-trusted-host compatibility work; the map fix alone does not isolate it.
+Navigation metadata is intentionally available to the JavaScript of authored
+Artifacts that render the map, even when that Artifact's author cannot read
+the collection through their own account. This includes names, roles,
+hierarchy, Page titles, identifiers, links, groups and order. Collection
+participation authorizes that metadata presentation; it does not add grants
+to the author's account. A reader-visible map is not confidential from code
+running in that document, whether the navigation is open or closed.
+
+The snapshot contains no document bodies, Markdown, Page bodies, summaries,
+query SQL, live-data results, reader sessions, CSRF values or map bearer
+tokens. Author content retains the same opaque sandbox and content/live-data
+routes keep their independent authorization. Knowing a navigation URL does
+not authorize reading its contents. The sidebar uses embedded metadata
+without credentialed fetch or browser storage. The separate Agnes-owned map
+pages through authorized branches using ordinary first-party reads. Native
+assets are served only from the trusted build manifest, and untrusted titles
+are rendered as text.
 
 ### Knowledge bundle
 

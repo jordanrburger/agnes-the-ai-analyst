@@ -389,6 +389,9 @@ in, unlocking it or requesting access. Its children stay hidden. Everyone who
 can open a collection's map can see its direct member titles, even when they
 cannot read those documents. This also applies to a public collection's
 audience; adding a document to that collection makes its title discoverable.
+Authored HTML scripts can also read the navigation names, roles and structure,
+even if their author cannot open the collection. The map does not give those
+scripts document contents or additional access to live data.
 
 The author can choose whether the map starts open, but you can always open or
 close it yourself. That choice is separate from the navigation header and

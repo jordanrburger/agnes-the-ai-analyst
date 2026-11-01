@@ -141,6 +141,10 @@ Collection maps additionally require the default-off
 titles, including locked members; a public collection makes those titles
 discoverable to its public readers. This does not change ordinary filtered
 indexes or permit content reads behind a lock.
+Navigation names, roles and structure are intentionally visible to scripts
+in authored Artifacts, even when the author cannot independently read the
+collection. Never include document bodies, query SQL, live results or reader
+credentials in navigation metadata.
 Respect available tools and disabled-feature errors; do not enable switches
 to complete an authoring request. Existing APIs remain available under their
 existing gates. Full workflow, exact tokens and limits:

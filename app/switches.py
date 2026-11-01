@@ -3154,6 +3154,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
             "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
             "Requires Artifact knowledge for agents and published Artifact Collections."
         ),
     ),

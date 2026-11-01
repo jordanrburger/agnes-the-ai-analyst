@@ -99,7 +99,7 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
     return authorize
 
 
-def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, version: int | None) -> dict | None:
+def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, version: int | None, native: bool = False) -> dict | None:
     from src.repositories import artifact_collections_repo, artifacts_repo
 
     offset = _number(request, "parents_offset", 0, 100000)
@@ -116,16 +116,19 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
         {
             "title": str(member.artifact["title"]),
             "share_id": member.share_id,
-            "url": "/p/"
-            + quote(ctx.share_id, safe="")
-            + "/map?"
-            + urlencode(
-                {
+            "url": (
+                "/p/" + quote(ctx.share_id, safe="") + "/map?" + urlencode({
                     "collection": member.share_id,
                     "collection_path": member.share_id,
                     **({"current_page_id": page_id} if page_id else {}),
                     **({"current_version": version} if version is not None else {}),
-                }
+                })
+                if native
+                else path + "?" + urlencode({
+                    "collection": member.share_id,
+                    "collection_path": member.share_id,
+                    "collection_map": "open",
+                })
             ),
         }
         for member in readable.values()
@@ -173,6 +176,7 @@ def project(
             ctx,
             page_id=request.query_params.get("current_page_id"),
             version=_number(request, "current_version", 0, 100000) or None,
+            native=True,
         )
     if native:
         current_path = _path(request, "current_path")
@@ -199,7 +203,7 @@ def project(
             root = ctx.artifact
             current_path = [ctx.share_id]
         else:
-            choices = _choices(request, ctx, page_id=page_id, version=version)
+            choices = _choices(request, ctx, page_id=page_id, version=version, native=native)
             if choices is None or len(choices["choices"]) != 1 or choices["choices_next_url"]:
                 return choices
             root = repo.get_by_share_id(choices["choices"][0]["share_id"])
@@ -252,30 +256,11 @@ def project(
 
 
 def script(request: Request, ctx: ReaderContext, *, page_id: str | None = None, version: int | None = None) -> bytes:
-    from src.artifacts.collection_map import map_enabled
-
-    if not map_enabled():
+    value = project(request, ctx, page_id=page_id, version=version)
+    if value is None:
         return b""
-    query: dict[str, str | int] = {}
-    for name, pattern in (
-        ("collection", r"[A-Za-z0-9_-]{1,128}"),
-        ("collection_path", r"[A-Za-z0-9_-]{1,128}(?:,[A-Za-z0-9_-]{1,128}){0,7}"),
-    ):
-        values = request.query_params.getlist(name)
-        if len(values) == 1 and re.fullmatch(pattern, values[0]):
-            query[name] = values[0]
-    if page_id is not None:
-        query["current_page_id"] = page_id
-    if version is not None:
-        query["current_version"] = version
-    url = "/p/" + quote(ctx.share_id, safe="") + "/map"
-    if query:
-        url += "?" + urlencode(query)
-    return (
-        '<script src="/_static/collection-map.js" data-collection-map-url="'
-        + html.escape(url, quote=True)
-        + '" defer></script>'
-    ).encode()
+    payload = html.escape(json.dumps(value, separators=(",", ":")), quote=True)
+    return f'<script src="/_static/collection-map.js" data-collection-map="{payload}" defer></script>'.encode()
 
 
 def native_html(value: dict) -> str:

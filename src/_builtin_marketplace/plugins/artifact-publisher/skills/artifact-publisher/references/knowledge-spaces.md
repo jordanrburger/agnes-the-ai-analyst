@@ -165,6 +165,12 @@ index APIs retain their existing private-title filtering. A missing permission,
 sign-in requirement and password challenge have different next steps. Use the
 returned access link; do not create requests automatically.
 
+Navigation metadata is deliberately available to authored scripts rendering
+the map, including names, roles, hierarchy, Page titles, identifiers and
+ordering. The script author need not have independent collection access.
+This does not authorize document bodies, Markdown, Page bodies, query SQL,
+live results or reader credentials; never include those in a map snapshot.
+
 The same Artifact can appear under different membership paths. Preserve the
 current occurrence and collection context rather than inventing one permanent
 parent. Pages stay beneath their owning Artifact and share its access. The
