@@ -356,7 +356,7 @@ def _live_agent(agent_id: str) -> bool:
     from src.repositories import agents_repo
 
     row = agents_repo().get_by_id(agent_id, include_managed=True)
-    return bool(row) and not row.get("deleted_at")
+    return bool(row) and not row.get("deleted_at") and row.get("status") != "scratch"
 
 
 def _live_memory_domain(domain_id: str) -> bool:
@@ -371,7 +371,8 @@ def _live_marketplace_plugin(plugin_path: str) -> bool:
     marketplace_id, _, name = plugin_path.partition("/")
     if not marketplace_id or not name:
         return False
-    return marketplace_plugins_repo().get(marketplace_id, name) is not None
+    row = marketplace_plugins_repo().get(marketplace_id, name)
+    return bool(row) and not row.get("admin_disabled")
 
 
 _TAG_RESOURCE_EXISTS = {
