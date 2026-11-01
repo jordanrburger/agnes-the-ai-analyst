@@ -25,6 +25,13 @@ REPOSITORY_HINT = (
 )
 
 
+SHARED_READ_HINT = (
+    "Notes other people share with you are read only in a conversation that is yours alone, with no agent or "
+    "with an agent you own. They are not read in a Slack direct message, a shared conversation or a channel. "
+    "Ask in a conversation of your own."
+)
+
+
 def _legacy_allowed_surfaces() -> list[str]:
     return sorted(surface for surface, origin in LEGACY_SURFACE_ORIGINS.items() if origin in ALLOWED_ORIGINS)
 
@@ -113,6 +120,58 @@ def may_read_repository(session_id: str, user_id: str) -> bool:
             allowed_origins=repository_origins(),
             legacy_surfaces=_repository_legacy_surfaces(),
             legacy_slack=_LEGACY_SLACK,
+            refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
+        )
+    )
+
+
+def shared_read_origins() -> list[str]:
+    return sorted(REPOSITORY_FULL_ORIGINS - AGENT_TO_AGENT_ORIGINS)
+
+
+def _shared_read_legacy_surfaces() -> list[str]:
+    allowed = set(shared_read_origins())
+    return sorted(surface for surface, origin in LEGACY_SURFACE_ORIGINS.items() if origin in allowed)
+
+
+def session_not_private_for_shared_read(session_id: str, user_id: str | None) -> SourceAccessRefusal:
+    return SourceAccessRefusal(
+        "session_not_private",
+        connection="knowledge_repository_shared",
+        hint=SHARED_READ_HINT,
+        user_id=user_id,
+        session_id=session_id,
+    )
+
+
+def claim_private_for_shared_read(session_id: str, user_id: str) -> None:
+    from src.repositories import chat_session_repo
+
+    newly = chat_session_repo().claim_private(
+        session_id,
+        user_id,
+        allowed_origins=shared_read_origins(),
+        legacy_surfaces=_shared_read_legacy_surfaces(),
+        legacy_slack="",
+        refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
+        mark_repository=True,
+    )
+    if newly is None:
+        raise session_not_private_for_shared_read(session_id, user_id)
+    _audit_claimed(user_id, newly, "knowledge_repository_shared")
+    _scrub_shadow_runs([session_id, *newly])
+
+
+def may_read_shared(session_id: str, user_id: str) -> bool:
+    from src.repositories import chat_session_repo
+
+    return bool(
+        chat_session_repo().may_claim_private(
+            session_id,
+            user_id,
+            allowed_origins=shared_read_origins(),
+            legacy_surfaces=_shared_read_legacy_surfaces(),
+            legacy_slack="",
             refused_origins=sorted(AGENT_TO_AGENT_ORIGINS),
         )
     )

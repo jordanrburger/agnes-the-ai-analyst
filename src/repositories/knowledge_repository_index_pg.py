@@ -10,7 +10,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.knowledge_repository.reader import RepositoryReader
+from src.knowledge_repository.privacy import scope_text
+from src.knowledge_repository.reader import SHARED, RepositoryReader
 
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
@@ -27,8 +28,18 @@ def _like_prefix(prefix: str) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def _admitted(alias: str) -> str:
+    return f"jsonb_exists_any({alias}.label->'federation_scope', CAST(:principals AS text[]))"
+
+
 def _visible(alias: str, reader: RepositoryReader) -> str:
+    if reader.kind == SHARED:
+        return f" AND {alias}.visibility = 'normal' AND {_admitted(alias)}"
     return f" AND {alias}.visibility = 'normal'" if reader.normal_notes_only else ""
+
+
+def _visible_params(reader: RepositoryReader) -> dict[str, Any]:
+    return {"principals": list(reader.principals)} if reader.kind == SHARED else {}
 
 
 def _json(value: Any) -> Any:
@@ -178,12 +189,17 @@ class KnowledgeRepositoryIndexPgRepository:
         path_prefix: str | None = None,
         note_type: str | None = None,
     ) -> list[dict[str, Any]]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         terms = _terms(query)
         if not terms:
             return []
         tsquery = " || ".join(f"plainto_tsquery('{_FTS_CONFIG}', :t{i})" for i in range(len(terms)))
-        params: dict[str, Any] = {"u": user_id, "cap": _CANDIDATE_CAP, **{f"t{i}": t for i, t in enumerate(terms)}}
+        params: dict[str, Any] = {
+            "u": user_id,
+            "cap": _CANDIDATE_CAP,
+            **_visible_params(reader),
+            **{f"t{i}": t for i, t in enumerate(terms)},
+        }
         filters = _visible("f", reader)
         if path_prefix:
             filters += " AND c.path LIKE :prefix ESCAPE '\\'"
@@ -211,7 +227,7 @@ class KnowledgeRepositoryIndexPgRepository:
         return [dict(row) for row in rows]
 
     def file(self, *, reader: RepositoryReader, path: str) -> dict[str, Any] | None:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -220,7 +236,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         "frontmatter, size_bytes, updated_at FROM knowledge_repository_files f "
                         f"WHERE f.user_id = :u AND f.path = :p{_visible('f', reader)}"
                     ),
-                    {"u": user_id, "p": path},
+                    {"u": user_id, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .first()
@@ -233,7 +249,7 @@ class KnowledgeRepositoryIndexPgRepository:
         return out
 
     def link_rows(self, *, reader: RepositoryReader, path: str, keys: list[str]) -> dict[str, list[dict[str, Any]]]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             outgoing = (
                 conn.execute(
@@ -243,7 +259,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         f"WHERE l.user_id = :u AND l.from_path = :p{_visible('f', reader)} "
                         "ORDER BY l.to_path, l.link_text"
                     ),
-                    {"u": user_id, "p": path},
+                    {"u": user_id, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .all()
@@ -256,7 +272,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         f"WHERE l.user_id = :u AND l.to_path = ANY(:k) AND l.from_path <> :p{_visible('f', reader)} "
                         "ORDER BY l.from_path, l.link_text"
                     ),
-                    {"u": user_id, "k": keys, "p": path},
+                    {"u": user_id, "k": keys, "p": path, **_visible_params(reader)},
                 )
                 .mappings()
                 .all()
@@ -264,16 +280,43 @@ class KnowledgeRepositoryIndexPgRepository:
         return {"outgoing": [dict(r) for r in outgoing], "incoming": [dict(r) for r in incoming]}
 
     def all_paths(self, *, reader: RepositoryReader) -> list[str]:
-        user_id = reader.require_content()
+        user_id = reader.require_index_read()
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     f"SELECT f.path FROM knowledge_repository_files f WHERE f.user_id = :u{_visible('f', reader)} "
                     "ORDER BY f.path"
                 ),
-                {"u": user_id},
+                {"u": user_id, **_visible_params(reader)},
             ).all()
         return [row.path for row in rows]
+
+    def shared_owner_ids(self, *, reader: RepositoryReader) -> list[str]:
+        me = reader.require_shared_directory()
+        if not reader.principals:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT f.user_id FROM knowledge_repository_files f "
+                    "WHERE f.federation_scope <> 'none' AND f.visibility = 'normal' AND f.user_id <> :me "
+                    f"AND {_admitted('f')} ORDER BY f.user_id"
+                ),
+                {"me": me, "principals": list(reader.principals)},
+            ).all()
+        return [row.user_id for row in rows]
+
+    def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u "
+                    "AND label->>'classifier_version' IS DISTINCT FROM :v LIMIT 1"
+                ),
+                {"u": user_id, "v": str(classifier_version)},
+            ).first()
+        return row is not None
 
     def capture_files(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
         user_id = reader.require_capture()
@@ -295,7 +338,7 @@ class KnowledgeRepositoryIndexPgRepository:
     def page_label(self, *, reader: RepositoryReader, path: str, conn: Any = None) -> tuple[str, str | None] | None:
         user_id = reader.require_privacy()
         query = sa.text(
-            "SELECT visibility, label->>'federation_scope_declared' FROM knowledge_repository_files "
+            "SELECT visibility, label->>'federation_scope' FROM knowledge_repository_files "
             "WHERE user_id = :u AND path = :p FOR SHARE"
         )
         if conn is None:
@@ -329,7 +372,7 @@ class KnowledgeRepositoryIndexPgRepository:
                         "u": user_id,
                         "p": path,
                         "v": label["visibility"],
-                        "fs": label["federation_scope"],
+                        "fs": scope_text(label["federation_scope"]),
                         "label": json.dumps(label),
                         "c": commit_sha,
                     },

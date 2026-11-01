@@ -150,7 +150,7 @@ def _is_markdown(path: str) -> bool:
 
 
 def _label_json(label: privacy.Label) -> dict[str, Any]:
-    return label.to_json()
+    return {**label.to_json(), "classifier_version": privacy.CLASSIFIER_VERSION}
 
 
 def _index_file(
@@ -172,7 +172,7 @@ def _index_file(
             "type": _scalar(fm.get("type")),
             "title": _title(path, fm, sections),
             "visibility": label.visibility,
-            "federation_scope": label.federation_scope,
+            "federation_scope": privacy.scope_text(label.federation_scope),
             "label": _label_json(label),
             "frontmatter": _safe_frontmatter(fm),
             "size_bytes": size,
@@ -247,7 +247,8 @@ def index_once(user_id: str) -> dict[str, Any]:
     for path in changed:
         sha, size = wanted[path]
         _index_file(index, user_id, path, sha, head, size, policy)
-    if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved:
+    stale = index.has_stale_labels(reader=reader, classifier_version=privacy.CLASSIFIER_VERSION)
+    if policy_sha != _policy_sha(user_id, state["indexed_sha"]) or moved or stale:
         untouched = [p for p in wanted if p not in changed]
         relabels: dict[str, dict[str, Any]] = {}
         for path in untouched:
