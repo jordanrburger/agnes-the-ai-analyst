@@ -1,3 +1,3 @@
 ### Fixed
 
-- Collection maps initially fit the loaded hierarchy instead of centering the current document and clipping nearby branches. The current Artifact or Page stays highlighted.
+- Collection maps open with an overview when the hierarchy fits, and keep the current Artifact or Page visible in large maps and on narrow screens. Highlighting and panning remain available.
