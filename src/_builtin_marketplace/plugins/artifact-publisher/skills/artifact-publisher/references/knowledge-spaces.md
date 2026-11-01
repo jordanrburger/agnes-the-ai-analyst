@@ -7,9 +7,10 @@ stable reader URL, retained agent Markdown/source, its own versions, comments
 and permissions. A collection is an ordinary Artifact used as its own
 homepage, linked to independent member Artifacts. A member keeps its URL,
 content, design/content system, history and permissions and may belong to
-several collections. Membership grants no access. Removing membership never
+several collections. Membership grants no content access. Removing membership never
 deletes the source or revokes its independent grants. Collection members are
-links; no member-content copying, recursive expansion or live embeds.
+links; no member-content copying or live embeds. The optional navigation map
+can expand the authorized hierarchy without embedding member contents.
 
 Use the homepage for the introduction. Choose **authored** mode for a fully
 authored HTML/Markdown introduction with the ordinary design/content systems
@@ -136,7 +137,8 @@ authorize collection curation.
   falls back to the authorized standalone member without exposing the parent.
 - A member's canonical URL stays standalone. Contextual navigation returns to
   the supplied collection route; it never chooses a parent implicitly or
-  traverses a recursive collection tree. `collection_path` carries at most
+  traverses a recursive collection tree just to resolve a link. The separate
+  Collection map is the bounded hierarchy-reading surface. `collection_path` carries at most
   eight root-to-parent share IDs, validated edge by edge. Rejected prefixes
   disappear; access is never inherited. Ancestor links truncate the route. No management shell/modal is required
   for published member reading. Copy/new-tab/deep-link navigation uses the
@@ -146,6 +148,42 @@ authorize collection curation.
   historical membership snapshots or aliases for the effective index.
   The effective current index carries curation revision; it does not rewrite
   a stored document or claim to reconstruct past membership.
+
+## Read the Collection map
+
+When the instance exposes `artifact_collection_map`, use that bounded
+projection to inspect collection structure, current paths and your own roles.
+It requires the additional `artifact_collection_map` rollout as well as the
+knowledge-space and published-reader rollouts. Follow returned continuation
+and branch links as needed; never load all content to draw the hierarchy.
+
+The map may show a live direct member's title even when its contents are
+unavailable. This is an explicit collection-audience metadata policy, including
+public readers of a public collection. A locked branch is terminal: do not
+request its descendants, Pages, source or grants. Ordinary member and effective
+index APIs retain their existing private-title filtering. A missing permission,
+sign-in requirement and password challenge have different next steps. Use the
+returned access link; do not create requests automatically.
+
+Navigation metadata is deliberately available to authored scripts rendering
+the map, including names, roles, hierarchy, Page titles, identifiers and
+ordering. The script author need not have independent collection access.
+This does not authorize document bodies, Markdown, Page bodies, query SQL,
+live results or reader credentials; never include those in a map snapshot.
+
+The same Artifact can appear under different membership paths. Preserve the
+current occurrence and collection context rather than inventing one permanent
+parent. Pages stay beneath their owning Artifact and share its access. The
+map has a maximum of 400 occurrences per view, with explicit links to continue
+large branches. The focus limit and offset apply independently to Pages and
+members, advancing both slices until both lists end, within that global cap.
+The author controls only the initial open state; readers can
+always open or close navigation. Existing header/menu preferences are separate.
+
+Optional reference edges use the existing index between readable Artifacts
+already in the view. They start hidden and do not include Page body links or
+imply a global knowledge-graph crawl. The map is read-only; collection editing
+remains in its settings.
 
 ## Publish a Page and keep its identity
 

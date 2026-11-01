@@ -319,8 +319,12 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of an Artifact Collection.
 
 **Artifact Collection**:
-A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to the other Artifacts.
+A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to their contents.
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
+
+**Artifact Collection map**:
+A reader's navigation view of an Artifact Collection, showing its nested collections, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the collection context used to reach it. The collection's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the collection's settings. Navigation names, roles and structure are also available to authored Artifact scripts that render the map; document contents and live data keep their independent access rules.
+_Avoid_: Knowledge Graph, Artifact connections (different features)
 
 **Collection navigation**:
 An optional header showing the route through Artifact Collections to the current Artifact or Artifact Page. Its breadcrumbs follow the route the reader used, rather than assigning one permanent parent to a document. The outer collection controls the header for that route; opening a nested collection directly uses that collection's choice.

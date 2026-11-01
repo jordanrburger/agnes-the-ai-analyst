@@ -363,7 +363,7 @@ Collection. A Library Collection, which contains Documents, is a separate
 concept.
 
 You need access to each linked artifact separately. Opening a collection does
-not grant access to its members, and a membership list can say that some parts
+not grant access to its members' contents, and an ordinary membership list can say that some parts
 are unavailable without revealing them. Links open the source artifacts;
 their live content is not embedded in the homepage.
 
@@ -371,6 +371,37 @@ An Editor of the homepage can organize members they can read. To give someone
 missing source access, open that source's sharing controls or request access
 from its owner. Only the source owner or an admin can grant it. Removing a
 member from a collection does not delete it or change anyone's access.
+
+### Finding your way with the collection map
+
+When Collection map is enabled on your instance, open it while reading to see
+the collection's structure and where you are. Expand the tree to find nested
+collections, their Artifacts and the Pages inside each Artifact. You can also
+open the full-screen visual map. The current document or Page is highlighted;
+your role appears beside items you can read.
+
+The map follows the collection you came through. If you open an ordinary
+Artifact directly and it belongs to several collections you can open, choose
+which collection to explore. This does not change the document's sharing.
+
+A locked item shows its title and the appropriate next step, such as signing
+in, unlocking it or requesting access. Its children stay hidden. Everyone who
+can open a collection's map can see its direct member titles, even when they
+cannot read those documents. This also applies to a public collection's
+audience; adding a document to that collection makes its title discoverable.
+Authored HTML scripts can also read the navigation names, roles and structure,
+even if their author cannot open the collection. The map does not give those
+scripts document contents or additional access to live data.
+
+The author can choose whether the map starts open, but you can always open or
+close it yourself. That choice is separate from the navigation header and
+document menu. Your content keeps its own design. The map has no move or edit
+controls; owners can follow its link to the collection's settings.
+
+Large branches have links to explore more in the full-screen map. The current
+view says when more items remain. Ordinary links between loaded Artifacts can
+be shown separately and start hidden. This view uses the existing Artifact
+reference index; it does not claim to include links written inside Pages.
 
 ### Publishing a collection homepage
 

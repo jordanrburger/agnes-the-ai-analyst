@@ -206,6 +206,8 @@ class Collections:
             self.repo.remove_member(artifact_id, member_artifact_id, conn=conn)
 
     def curation(self, *, user: Any, artifact_id: str) -> dict:
+        from src.artifacts.collection_map import map_enabled
+
         require_reader_enabled()
         self._require(user, artifact_id)
         with self.repo.engine.connect() as conn:
@@ -221,6 +223,8 @@ class Collections:
             "home_mode": current["home_mode"],
             "index_layout": current["index_layout"],
             "navigation_enabled": current["navigation_enabled"],
+            "map_enabled": map_enabled(),
+            "map_initially_open": current["map_initially_open"],
             "revision": current["revision"],
             "incarnation": incarnation(current),
             "partial": partial,
@@ -238,6 +242,7 @@ class Collections:
         index_layout: str,
         members: list[dict],
         navigation_enabled: bool | None = None,
+        map_initially_open: bool | None = None,
     ) -> dict:
         from app.artifacts.access import effective_level, human_id
 
@@ -246,6 +251,12 @@ class Collections:
             raise InvalidContent("Choose authored or index mode and cards, compact or list layout")
         if navigation_enabled is not None and not isinstance(navigation_enabled, bool):
             raise InvalidContent("navigation_enabled must be a boolean")
+        if map_initially_open is not None:
+            from src.artifacts.collection_map import require_map_enabled
+
+            require_map_enabled()
+            if not isinstance(map_initially_open, bool):
+                raise InvalidContent("map_initially_open must be a boolean")
         if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
             raise InvalidContent("base_revision must be a non-negative integer")
         if len(members) > 1000:
@@ -277,6 +288,7 @@ class Collections:
                 home_mode=home_mode,
                 index_layout=index_layout,
                 navigation_enabled=navigation_enabled,
+                map_initially_open=map_initially_open,
                 members=normalized,
                 created_by=human_id(user),
                 conn=conn,
@@ -364,6 +376,12 @@ class Collections:
         if capped:
             projection.update(index_error="collection_index_too_large", partial=True, next_offset=None)
         return projection
+
+    def map(self, *, user: Any, artifact_id: str, **options: Any) -> dict:
+        from src.artifacts.collection_map import snapshot
+
+        artifact = self._require(user, artifact_id)
+        return snapshot(user=user, root=artifact, **options)
 
 
 def service() -> Collections:

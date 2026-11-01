@@ -3236,6 +3236,24 @@ class ArtifactsPgRepository:
                 )
         return out
 
+    def navigation_links(self, artifact_ids: list[str], *, limit: int = 800) -> list[dict[str, Any]]:
+        if len(artifact_ids) > 400 or not 1 <= limit <= 1000:
+            raise ValueError("Invalid collection navigation link limit")
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT source_artifact_id AS source_id, target_artifact_id AS target_id, kind "
+                        "FROM artifact_links WHERE source_artifact_id = ANY(:ids) AND target_artifact_id = ANY(:ids) "
+                        "ORDER BY created_at DESC, id LIMIT :limit"
+                    ),
+                    {"ids": artifact_ids, "limit": limit},
+                ).mappings()
+            ]
+
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
             sa.text(

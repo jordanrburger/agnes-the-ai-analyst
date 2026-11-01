@@ -51,15 +51,21 @@ app-state; it does not change authored versions or independent sharing.
 | MCP tool and required arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` | Who |
 |---|---|---|---|
 | `artifact_collection_curation(artifact_id=ID)` | `collection curation ID --json` | `GET /collection-curation` | readers |
-| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
+| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL, map_initially_open=BOOL)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
 | `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+| `artifact_collection_map(artifact_id=ID, focus_path="", current_path="", current_page_id=PAGE, current_version=N, limit=50, offset=0, include_links=False)` | `collection map ID [--focus-path PATH] [--current-path PATH] [--current-page-id PAGE] [--current-version N] [--limit N] [--offset N] [--include-links] [--json]` | `GET /collection-map` | readers; additional map rollout; locked direct-member titles are visible without content access |
 
-Curation GET returns `{home_mode, index_layout, navigation_enabled, revision, incarnation,
+Curation GET returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation,
 members: [{id, group_label}], partial}`. PUT JSON is
 `{base_revision, base_incarnation, home_mode, index_layout, members}`.
 Copy both returned tokens unchanged. `home_mode` is `authored` or `index`;
 `index_layout` is `cards`, `compact` or `list`. Optional `navigation_enabled`
 changes the root collection header; omission preserves its stored value.
+`map_enabled` reports availability and is not a write input. Optional
+`map_initially_open` changes only the initial map state; omission preserves
+the value, and an explicit write requires the map rollout. It never disables
+the reader's map control. Map paths are comma-separated share IDs including
+the root; use returned URLs and bounded continuations. Cross-links start off.
 The complete member-array order defines
 global order; `group_label` is null or at most 200 characters. Maximum 1000
 members. Never submit replacement from `partial=true`; stale tokens or

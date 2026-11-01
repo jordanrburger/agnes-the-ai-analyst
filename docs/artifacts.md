@@ -5261,10 +5261,10 @@ sharing, linked to several independently permissioned artifacts. An artifact
 may belong to several Artifact Collections. This is distinct from a Library
 Collection, which contains Documents.
 
-Membership grants no access to the homepage or its members. Editors of the
+Membership grants no content access to the homepage or its members. Editors of the
 homepage can add artifacts they can read, remove membership and set its order.
 Each read checks current access to every member and parent collection. The
-listing returns readable items and a `partial` flag when something is
+ordinary listing returns readable items and a `partial` flag when something is
 unavailable, without exposing unavailable titles, identifiers or contents.
 Initial collections use links, with no live embeds. Authored homepage text is
 shared under the homepage's own permissions.
@@ -5393,6 +5393,68 @@ Reader cover requests support allowlisted 480/960-pixel WebP variants when
 the collection reader rollout is enabled. Authorization precedes both source
 and cached-variant reads. Invalid widths and rollout-off requests preserve
 the original cover response.
+
+#### Artifact Collection map
+
+The additional `artifact_collection_map` rollout requires both
+`artifact_knowledge_spaces` and `artifact_collection_reader`. It adds an
+optional reader navigation tree and a full-screen visual map of the same
+current hierarchy. The map follows membership and Page ownership; it is not
+the Artifact connections graph or a global Knowledge Graph.
+
+The author controls only whether the map starts open. Readers can open or
+close it independently of the breadcrumb header and document menu, including
+on an authored HTML homepage. The sidebar leaves authored content intact.
+Opening a direct ordinary Artifact offers its independently readable parent
+collections when more than one is available; it does not disclose private
+parent names merely because the Artifact itself is readable. A direct
+collection can use itself as the map root. Explicit validated arrival context
+takes precedence.
+
+This projection has an explicit metadata-sharing policy: anyone who can open
+a collection's map may see the current titles of its live direct members,
+including locked members. This includes anonymous readers of an intentionally
+public collection. Membership still grants no content access. A locked branch
+is terminal: no descendant titles, Pages, source, grants or descendant counts
+are read or returned. Password and sign-in challenges remain distinct from
+missing permission; eligible readers use the existing access-request page.
+Opening a map never sends a request or changes a grant. Existing member/index
+APIs retain their filtered-title behavior.
+
+An occurrence is identified by its membership path, so the same Artifact can
+appear under different branches without receiving a permanent parent. The
+actual current Artifact or Page and its route are highlighted. Cycles stop on
+the current path. The synthetic Home Page is not duplicated beneath its own
+Artifact. The map is read-only; a real owner can follow a link to settings.
+
+Each snapshot contains at most 400 occurrences, with SQL-bounded membership,
+Page and reference reads. A focused branch applies its limit and offset
+independently to its Pages and members; each continuation advances both
+slices until both lists are exhausted. The limit is not a combined row count. Current ancestors have priority, and clipped
+branches or pages have explicit continuation links in the full-screen map.
+The existing eight-ancestor route bound remains; a deeper collection can be
+opened as a new root. A limited snapshot is never presented as a complete
+inventory. Ordinary reference/related edges start hidden and connect only
+readable Artifacts already loaded in the current map. They use the existing
+Artifact reference index, which does not index Page body links.
+
+Navigation metadata is intentionally available to the JavaScript of authored
+Artifacts that render the map, even when that Artifact's author cannot read
+the collection through their own account. This includes names, roles,
+hierarchy, Page titles, identifiers, links, groups and order. Collection
+participation authorizes that metadata presentation; it does not add grants
+to the author's account. A reader-visible map is not confidential from code
+running in that document, whether the navigation is open or closed.
+
+The snapshot contains no document bodies, Markdown, Page bodies, summaries,
+query SQL, live-data results, reader sessions, CSRF values or map bearer
+tokens. Author content retains the same opaque sandbox and content/live-data
+routes keep their independent authorization. Knowing a navigation URL does
+not authorize reading its contents. The sidebar uses embedded metadata
+without credentialed fetch or browser storage. The separate Agnes-owned map
+pages through authorized branches using ordinary first-party reads. Native
+assets are served only from the trusted build manifest, and untrusted titles
+are rendered as text.
 
 ### Knowledge bundle
 

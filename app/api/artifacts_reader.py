@@ -106,6 +106,7 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
+from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
@@ -149,6 +150,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
+    "collection-map.js": ("artifacts/collection-map.js", "application/javascript; charset=utf-8"),
     "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
@@ -210,11 +212,12 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
-_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page"})
+_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page", "reader_collection_map"})
 
 _DOCUMENT_ENDPOINTS = frozenset(
     {
         "head_document",
+        "reader_collection_map",
         "raw_document",
         "one_version",
         "version_embed",
@@ -2294,6 +2297,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
         part
         for part in (
             _collection_tail(ctx, parent=parent, home=home),
+            _map_tail(ctx, request, version=number),
             _menu_tail(ctx, request, number, head=head, collection_parent=parent, collection_home=home is not None),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
@@ -2302,6 +2306,12 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
         if part
     ]
     return b"".join(parts) if parts else None
+
+
+def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = None, version: int | None = None) -> bytes:
+    from app.artifacts.collection_map_reader import script
+
+    return script(request, ctx, page_id=page_id, version=version)
 
 
 def _collection_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -> bytes | None:
@@ -2427,7 +2437,7 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             copy_path=url(values["offset"], "html"),
             presentation="off",
         )
-        response = HTMLResponse(body + (menu.decode("utf-8") if menu else ""))
+        response = HTMLResponse(body + (menu.decode("utf-8") if menu else "") + _map_tail(ctx, request).decode("utf-8"))
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = (
         "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; "
@@ -2543,8 +2553,45 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         + '">'
         + pages.favicon_link()
     ).encode("utf-8")
-    tail = header + (menu or b"") + (_present_tail(ctx, head=False) or b"")
+    tail = (
+        header
+        + (menu or b"")
+        + (_present_tail(ctx, head=False) or b"")
+        + _map_tail(ctx, request, page_id=page_id, version=number)
+    )
     return _document_response(stream, request=request, tail=tail, head=snippet)
+
+
+@router.get("/p/{share_id}/map", dependencies=[Depends(_require_host_scope)])
+def reader_collection_map(request: Request, ctx: ReaderContext = _READ) -> Response:
+    from app.artifacts.collection_map_reader import native_html, project
+    from src.artifacts.collection_map import require_map_enabled
+
+    require_map_enabled()
+    value = project(request, ctx, native=True)
+    if value is None:
+        raise NotFound("Collection map not found")
+    response = HTMLResponse(native_html(value))
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
+def reader_map_asset(asset: str) -> Response:
+    from app.artifacts.collection_map_reader import STATIC, bundle
+    from src.artifacts.collection_map import require_map_enabled
+
+    require_map_enabled()
+    _, allowed = bundle()
+    if asset not in allowed:
+        raise NotFound("Map asset not found")
+    target = STATIC / "spa" / asset
+    if not target.is_file():
+        raise NotFound("Map asset not found")
+    response = DisconnectAwareFileResponse(target)
+    apply_static_headers(response)
+    return response
 
 
 @router.get("/p/{share_id}/pages", dependencies=[Depends(_require_host_scope)])
