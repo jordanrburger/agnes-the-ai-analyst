@@ -56012,6 +56012,17 @@
             ],
             "title": "Created By Email"
           },
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueDuplicateOf"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The original report, when this one was marked its duplicate: tracked there."
+          },
           "external_attempts": {
             "title": "External Attempts",
             "type": "integer"
@@ -56274,6 +56285,148 @@
           "max_upload_bytes"
         ],
         "title": "IssueDetail",
+        "type": "object"
+      },
+      "IssueDuplicateLeftOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "reason": {
+            "description": "`limit` (the original already had 20 participants) or `no_access` (they cannot see it).",
+            "title": "Reason",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "reason"
+        ],
+        "title": "IssueDuplicateLeftOut",
+        "type": "object"
+      },
+      "IssueDuplicateMark": {
+        "properties": {
+          "of": {
+            "description": "The original report: its number (`#12` or `12`) or its id.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Of",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the duplicate, so it is kept short enough to arrive whole.",
+            "maxLength": 700,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "of",
+          "reason",
+          "version"
+        ],
+        "title": "IssueDuplicateMark",
+        "type": "object"
+      },
+      "IssueDuplicateOf": {
+        "properties": {
+          "can_open": {
+            "default": true,
+            "description": "The caller can open the original.",
+            "title": "Can Open",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The original's id; left out when the caller cannot open it.",
+            "title": "Id"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "IssueDuplicateOf",
+        "type": "object"
+      },
+      "IssueDuplicateResult": {
+        "properties": {
+          "added": {
+            "description": "User ids who joined the original as participants.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "duplicate_of": {
+            "$ref": "#/components/schemas/IssueReportRef"
+          },
+          "left_out": {
+            "description": "People of the duplicate who did not join the original, and why.",
+            "items": {
+              "$ref": "#/components/schemas/IssueDuplicateLeftOut"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "withdrawn_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The support tracker key the duplicate was withdrawn from, when it was.",
+            "title": "Withdrawn Key"
+          }
+        },
+        "required": [
+          "number",
+          "version",
+          "duplicate_of",
+          "added",
+          "left_out"
+        ],
+        "title": "IssueDuplicateResult",
         "type": "object"
       },
       "IssueMirrorGap": {
@@ -57075,6 +57228,24 @@
         "title": "IssueRelinkView",
         "type": "object"
       },
+      "IssueReportRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number"
+        ],
+        "title": "IssueReportRef",
+        "type": "object"
+      },
       "IssueResolve": {
         "properties": {
           "resolution_note": {
@@ -57170,6 +57341,18 @@
             ],
             "title": "Reason"
           },
+          "related_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).",
+            "title": "Related Number"
+          },
           "to_kind": {
             "title": "To Kind",
             "type": "string"
@@ -57214,6 +57397,12 @@
       "IssueTriageView": {
         "description": "Who has the report and how it got there. Only the report's responders and admins get it.",
         "properties": {
+          "marks_duplicate": {
+            "default": false,
+            "description": "The caller can mark it a duplicate of another report now.",
+            "title": "Marks Duplicate",
+            "type": "boolean"
+          },
           "moves": {
             "items": {
               "$ref": "#/components/schemas/IssueResponderMoveView"
@@ -85524,6 +85713,18 @@
               }
             ],
             "title": "Reason"
+          },
+          "related_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).",
+            "title": "Related Number"
           },
           "report_id": {
             "title": "Report Id",
@@ -131586,7 +131787,9 @@
                   "resolve",
                   "support_resolve",
                   "support_reopen",
-                  "support_follow_up"
+                  "support_follow_up",
+                  "duplicate",
+                  "duplicate_received"
                 ],
                 "type": "string"
               },
@@ -184690,6 +184893,81 @@
           }
         },
         "summary": "Post Comment Upload",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/duplicate": {
+      "post": {
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not\nwith the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and\nduplicates on (`404 not_found`).",
+        "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueDuplicateMark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueDuplicateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Duplicate",
         "tags": [
           "issues"
         ]

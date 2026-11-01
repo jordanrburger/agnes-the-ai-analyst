@@ -22,6 +22,20 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.issue_duplicates import (
+    MOVE_DUPLICATE,
+    MOVE_DUPLICATE_RECEIVED,
+    REFUSED_HAS_DUPLICATES,
+    REFUSED_ORIGINAL_IS_DUPLICATE,
+    REFUSED_ORIGINAL_RESOLVED,
+    REFUSED_SAME_REPORT,
+    SKIPPED_LIMIT,
+    SKIPPED_NO_ACCESS,
+    DuplicateRefused,
+    LeftOut,
+    MarkedDuplicate,
+    resolution_note,
+)
 from src.issue_participants import (
     EVENT_ADDED,
     EVENT_LEFT,
@@ -42,8 +56,14 @@ from src.issue_triage import (
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
     RECEIVED_MOVES,
+    REFUSED_CHANGED,
+    REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
+    REFUSED_RESOLVED,
+    REFUSED_WITHDRAW,
     RESOLVED_MOVES,
     Decline,
+    Responder,
 )
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
@@ -54,9 +74,13 @@ from src.models.issue_reports import (
 from src.repositories.issue_triage_pg import (
     KEY_NOT_RELEASED_SQL,
     NOT_HELD_FROM_TRACKER_SQL,
+    insert_move,
+    lock_triage,
     record_decline,
     record_status_move,
+    release_for_withdraw,
     responder_scope_sql,
+    set_responder,
     tracker_triage,
     write_initial_triage,
 )
@@ -225,6 +249,20 @@ class IssueParticipantsFull(Exception):
 
 class IssueParticipantIsReporter(Exception):
     pass
+
+
+_ORIGINAL_OF_SQL = "FROM issue_duplicates d JOIN issue_reports o ON o.id = d.original_id WHERE d.issue_id = "
+
+_RESOLVED_SET_SQL = (
+    "status = 'resolved', resolved_at = current_timestamp, resolved_by = :by, resolution_note = :note, "
+    "updated_at = current_timestamp, last_activity_at = current_timestamp"
+)
+
+
+class IssueMarkedDuplicate(IssueRepliesClosed):
+    def __init__(self, original_number: int):
+        super().__init__(original_number)
+        self.original_number = original_number
 
 
 def _without_surface(
@@ -493,7 +531,9 @@ class IssueReportsPgRepository:
                     sa.text(
                         f"""SELECT m.id, m.issue_id, r.number, r.title, m.move, m.from_responder_id,
                                    m.to_responder_id, m.to_responder_kind, m.confidence, m.reason, m.actor_id,
-                                   m.actor_name, m.created_at
+                                   m.actor_name, m.created_at,
+                                   (SELECT o.number FROM issue_reports o WHERE o.id = m.related_issue_id)
+                                     AS related_number
                               {source}
                              ORDER BY m.created_at DESC, m.id DESC
                              LIMIT :limit"""
@@ -526,9 +566,11 @@ class IssueReportsPgRepository:
                                      AS passed_on,
                                    count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :decline)
                                      AS declined,
-                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND m.move = :withdraw)
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'from' AND (m.move = :withdraw
+                                     OR (m.move = :duplicate AND EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
                                      AS withdrawn,
-                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND m.move = ANY(:resolved))
+                                   count(DISTINCT m.issue_id) FILTER (WHERE x.side = 'to' AND (m.move = ANY(:resolved)
+                                     OR (m.move = :duplicate AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.move_id = m.id))))
                                      AS resolved
                               {_HISTORY_FROM}
                              CROSS JOIN LATERAL (
@@ -543,6 +585,7 @@ class IssueReportsPgRepository:
                         "passed": list(PASSED_ON_MOVES),
                         "decline": MOVE_DECLINE,
                         "withdraw": MOVE_WITHDRAW,
+                        "duplicate": MOVE_DUPLICATE,
                         "resolved": list(RESOLVED_MOVES),
                     },
                 )
@@ -594,16 +637,203 @@ class IssueReportsPgRepository:
                 return False
             if len(present) >= cap:
                 raise IssueParticipantsFull(cap)
+            self._insert_participant(conn, issue_id, user_id, added_by=added_by)
+        return True
+
+    @classmethod
+    def _insert_participant(cls, conn: Any, issue_id: str, user_id: str, *, added_by: str) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
+                "VALUES (:id, :uid, :by, current_timestamp)"
+            ),
+            {"id": issue_id, "uid": user_id, "by": added_by},
+        )
+        cls._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
+        cls._queue_participant_send(conn, issue_id, user_id, "add")
+
+    def duplicate_of(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT o.id, o.number {_ORIGINAL_OF_SQL}:id"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def mark_duplicate(
+        self,
+        issue_id: str,
+        *,
+        original_id: str,
+        reason: str,
+        actor_id: str,
+        resolved_by: str,
+        version: int,
+        default_responder: Responder,
+        allow_withdraw: bool,
+        cap: int = MAX_PARTICIPANTS,
+    ) -> MarkedDuplicate:
+        if issue_id == original_id:
+            raise DuplicateRefused(REFUSED_SAME_REPORT)
+        with self._engine.begin() as conn:
+            reports = {
+                row["id"]: dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT id, number, status, external_key, created_by, source_surface, page_url "
+                        "FROM issue_reports WHERE id IN (:d, :n) ORDER BY id FOR UPDATE"
+                    ),
+                    {"d": issue_id, "n": original_id},
+                ).mappings()
+            }
+            duplicate, original = reports.get(issue_id), reports.get(original_id)
+            if duplicate is None or original is None:
+                raise KeyError(issue_id if duplicate is None else original_id)
+            triage = {rid: lock_triage(conn, rid) for rid in sorted(reports)}
+            current = triage[issue_id]
+            if current is None or current["state"] == "waiting":
+                raise DuplicateRefused(REFUSED_NOT_TRIAGED)
+            if current["version"] != version:
+                raise DuplicateRefused(REFUSED_CHANGED)
+            if duplicate["status"] == "resolved":
+                raise DuplicateRefused(REFUSED_RESOLVED)
+            root = conn.execute(sa.text(f"SELECT o.number {_ORIGINAL_OF_SQL}:id"), {"id": original_id}).scalar()
+            if root is not None:
+                raise DuplicateRefused(REFUSED_ORIGINAL_IS_DUPLICATE, original_number=int(root))
+            if original["status"] == "resolved":
+                raise DuplicateRefused(REFUSED_ORIGINAL_RESOLVED)
+            if conn.execute(
+                sa.text("SELECT 1 FROM issue_duplicates WHERE original_id = :id LIMIT 1"), {"id": issue_id}
+            ).first():
+                raise DuplicateRefused(REFUSED_HAS_DUPLICATES)
+            relinking = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND error IS NULL "
+                    "FOR UPDATE"
+                ),
+                {"id": issue_id},
+            ).first()
+            if relinking is not None:
+                raise DuplicateRefused(REFUSED_RELINK_PENDING)
+            key = duplicate["external_key"]
+            released = key is not None and (
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM issue_released_keys WHERE issue_id = :id AND external_key = :key FOR UPDATE"
+                    ),
+                    {"id": issue_id, "key": key},
+                ).first()
+                is not None
+            )
+            withdraws = key is not None and not released
+            on_tracker = current["responder_kind"] == "support_tracker"
+            if withdraws and not (allow_withdraw and on_tracker):
+                raise DuplicateRefused(REFUSED_WITHDRAW)
+            target = (
+                default_responder
+                if on_tracker
+                else Responder(
+                    id=str(current["responder_id"]), name="", description="", kind=str(current["responder_kind"])
+                )
+            )
+            new_version, move_id = set_responder(
+                conn,
+                issue_id,
+                current,
+                state="decided",
+                responder=target,
+                confidence=None,
+                reason=reason,
+                actor_id=actor_id,
+                move=MOVE_DUPLICATE,
+                related_issue_id=original_id,
+            )
+            if withdraws:
+                release_for_withdraw(conn, issue_id, str(key), move_id)
+            conn.execute(
+                sa.text(f"UPDATE issue_reports SET {_RESOLVED_SET_SQL} WHERE id = :id"),
+                {"id": issue_id, "by": resolved_by, "note": resolution_note(int(original["number"]))},
+            )
             conn.execute(
                 sa.text(
-                    "INSERT INTO issue_participants (issue_id, user_id, added_by, added_at) "
-                    "VALUES (:id, :uid, :by, current_timestamp)"
+                    "INSERT INTO issue_duplicates (issue_id, original_id, move_id, marked_at) "
+                    "VALUES (:id, :original, :move_id, current_timestamp) "
+                    "ON CONFLICT (issue_id) DO UPDATE SET original_id = EXCLUDED.original_id, "
+                    "move_id = EXCLUDED.move_id, marked_at = EXCLUDED.marked_at"
                 ),
-                {"id": issue_id, "uid": user_id, "by": added_by},
+                {"id": issue_id, "original": original_id, "move_id": move_id},
             )
-            self._participant_event(conn, issue_id, EVENT_ADDED, user_id=user_id, actor_id=added_by)
-            self._queue_participant_send(conn, issue_id, user_id, "add")
-        return True
+            merged_into = triage[original_id]
+            if merged_into is not None and merged_into["responder_id"] is not None:
+                insert_move(
+                    conn,
+                    original_id,
+                    move=MOVE_DUPLICATE_RECEIVED,
+                    from_responder_id=None,
+                    to_id=merged_into["responder_id"],
+                    to_kind=merged_into["responder_kind"],
+                    confidence=None,
+                    reason=reason,
+                    actor_id=actor_id,
+                    related_issue_id=issue_id,
+                )
+            added, left_out = self._merge_people(conn, duplicate, original, actor_id=actor_id, cap=cap)
+        return MarkedDuplicate(
+            version=new_version,
+            withdrawn_key=str(key) if withdraws else None,
+            added=tuple(added),
+            left_out=tuple(left_out),
+        )
+
+    def _merge_people(
+        self, conn: Any, duplicate: Mapping[str, Any], original: Mapping[str, Any], *, actor_id: str, cap: int
+    ) -> tuple[list[str], list[LeftOut]]:
+        people = (
+            conn.execute(
+                sa.text(
+                    """SELECT u.id, u.email FROM (
+                              SELECT :reporter AS user_id, 0 AS rank, CAST(NULL AS timestamptz) AS added_at
+                              UNION ALL
+                              SELECT p.user_id, 1, p.added_at FROM issue_participants p WHERE p.issue_id = :d
+                           ) c
+                           JOIN users u ON u.id = c.user_id
+                          WHERE u.active
+                          ORDER BY c.rank, c.added_at, c.user_id"""
+                ),
+                {"reporter": duplicate["created_by"], "d": duplicate["id"]},
+            )
+            .mappings()
+            .all()
+        )
+        present = set(
+            conn.execute(
+                sa.text("SELECT user_id FROM issue_participants WHERE issue_id = :id"), {"id": original["id"]}
+            ).scalars()
+        )
+        added: list[str] = []
+        left_out: list[LeftOut] = []
+        for person in people:
+            user_id = str(person["id"])
+            if user_id == original["created_by"] or user_id in present:
+                continue
+            if not may_see(original, user_id):
+                reason = SKIPPED_NO_ACCESS
+            elif len(present) >= cap:
+                reason = SKIPPED_LIMIT
+            else:
+                self._insert_participant(conn, original["id"], user_id, added_by=actor_id)
+                present.add(user_id)
+                added.append(user_id)
+                continue
+            left_out.append(LeftOut(user_id=user_id, email=person["email"], reason=reason))
+            self._participant_event(
+                conn, original["id"], EVENT_SKIPPED, user_id=user_id, actor_id=actor_id, reason=reason
+            )
+        return added, left_out
 
     def remove_participant(self, issue_id: str, user_id: str, *, actor_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -1242,8 +1472,9 @@ class IssueReportsPgRepository:
             report = (
                 conn.execute(
                     sa.text(
-                        "SELECT created_by, external_replies_closed, external_key FROM issue_reports "
-                        "WHERE id = :id FOR UPDATE"
+                        "SELECT r.created_by, r.external_replies_closed, r.external_key, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
+                        "WHERE r.id = :id FOR UPDATE OF r"
                     ),
                     {"id": issue_id},
                 )
@@ -1252,6 +1483,8 @@ class IssueReportsPgRepository:
             )
             if report is None:
                 raise KeyError(issue_id)
+            if report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             if not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
@@ -1331,8 +1564,7 @@ class IssueReportsPgRepository:
                 sa.text(
                     f"""
                     UPDATE issue_reports r
-                       SET status = 'resolved', resolved_at = current_timestamp, resolved_by = :by,
-                           resolution_note = :note, updated_at = current_timestamp, last_activity_at = current_timestamp
+                       SET {_RESOLVED_SET_SQL}
                      WHERE id = :id AND status <> 'resolved'
                        AND (external_key IS NULL OR NOT {KEY_NOT_RELEASED_SQL})
                        AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id
@@ -1996,12 +2228,18 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text("SELECT external_replies_closed, external_key FROM issue_reports WHERE id = :id FOR SHARE"),
+                    sa.text(
+                        "SELECT r.external_replies_closed, r.external_key, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of "
+                        "FROM issue_reports r WHERE r.id = :id FOR SHARE OF r"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
                 .first()
             )
+            if report and report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],

@@ -3360,6 +3360,11 @@ CATALOG: dict[str, AuditEvent] = {
     "issue.reassigned": AuditEvent(
         "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
     ),
+    "issue.marked_duplicate": AuditEvent(
+        "issue.marked_duplicate",
+        "mutation",
+        "An admin or a responder marked an issue report a duplicate of another; its people joined the original",
+    ),
     "issue.participant_added": AuditEvent(
         "issue.participant_added",
         "mutation",

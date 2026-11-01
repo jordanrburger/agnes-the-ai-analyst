@@ -3576,6 +3576,20 @@ class TestIssueReportsSmoke:
         gone = s["client"].delete(f"/api/issues/{row['id']}/participants/admin@test.com", headers=h)
         assert gone.status_code == 204, gone.text
 
+    def test_duplicate(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        real = switches.switch_value
+        on = {"issue_participants", "issue_duplicates"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        body = {"of": "1", "reason": "same", "version": 1}
+        r = s["client"].post("/api/issues/iss_x/duplicate", json=body, headers=_admin_headers(s))
+        if s["backend"] != "pg":
+            _assert_issue_501(r)
+            return
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
+
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

@@ -210,6 +210,7 @@ function AdminIssuesRoute() {
           composer={composer}
           viewer="admin"
           participantsPanel={participantsPanel}
+          onOpenReport={openReport}
           adminPanel={
             detail.data ? (
               <>

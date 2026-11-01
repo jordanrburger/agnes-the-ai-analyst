@@ -8,4 +8,4 @@
 
 ### Internal
 
-- Postgres migration `0456_artifact_navigation_pages` adds collection navigation preferences and Page source metadata, and extends the collection layout constraint.
+- Postgres migration `0457_artifact_navigation_pages` adds collection navigation preferences and Page source metadata, and extends the collection layout constraint.

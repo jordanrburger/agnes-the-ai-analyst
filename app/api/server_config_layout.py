@@ -2397,6 +2397,16 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.issue_duplicates": {
+        "label": "Mark issue reports as duplicates",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
+        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
+        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",

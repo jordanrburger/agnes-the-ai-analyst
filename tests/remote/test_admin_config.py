@@ -356,6 +356,9 @@ SWEEP: dict[str, SweptFlag] = {
     "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
     "issue_participants": SweptFlag(("features", "issue_participants")),
+    "issue_duplicates": SweptFlag(
+        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
+    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),

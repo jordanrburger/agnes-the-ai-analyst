@@ -271,6 +271,7 @@ def test_navigation_pages_migration_downgrade_preserves_markdown_companions(pg_e
 
     from alembic import command
     from alembic.config import Config
+    from alembic.script import ScriptDirectory
 
     from tests.db_pg._schema_replay import migrate_to_head
 
@@ -303,7 +304,11 @@ def test_navigation_pages_migration_downgrade_preserves_markdown_companions(pg_e
                 "INSERT INTO artifact_page_versions (page_id, number, title, html_key, source_key, source_type) VALUES ('nav-migration-page', 1, 'HTML', 'page/index.html', 'page/source.md', 'html')"
             )
         )
-    command.downgrade(cfg, "0455_issue_participants")
+    navigation_revision = ScriptDirectory.from_config(cfg).get_revision("0457_artifact_navigation_pages")
+    assert navigation_revision is not None
+    parent_revision = navigation_revision.down_revision
+    assert isinstance(parent_revision, str)
+    command.downgrade(cfg, parent_revision)
     with pg_engine.connect() as conn:
         assert (
             conn.execute(

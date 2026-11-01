@@ -1672,6 +1672,10 @@ _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
 A user of this instance who takes part in an issue report besides its reporter: they see it as the reporter does, reply on it and get its notifications, but do not resolve or reassign it.
 _Avoid_: Watcher, follower (a participant also replies), collaborator, CC, member (a member belongs to a group)
 
+**Duplicate**:
+An issue report a responder of it, or an admin, marked as the same problem as another report, its original. The duplicate is resolved and reads "Tracked in #N" to its reporter, takes no more replies, and its reporter and participants join the original as participants; one the support tracker holds is withdrawn from it. Shown in both reports' responder history.
+_Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
+
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.
 _Avoid_: Triage dashboard, triage stats

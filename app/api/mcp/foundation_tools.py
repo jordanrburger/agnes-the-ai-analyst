@@ -1151,6 +1151,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "assigned_issues_list",
     "resolve_assigned_issue",
     "issue_reassign",
+    "issue_mark_duplicate",
     "shared_issues_list",
     "issue_participant_add",
     "issue_participant_remove",
@@ -2206,6 +2207,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         participants_switch_on = False
     if not participants_switch_on:
         hidden |= PARTICIPANT_TOOL_NAMES
+    try:
+        from src.issue_duplicates import duplicates_on
+
+        duplicates_switch_on = responder_queues_on and duplicates_on()
+    except Exception:  # noqa: BLE001
+        duplicates_switch_on = False
+    if not duplicates_switch_on:
+        hidden.add("issue_mark_duplicate")
     try:
         from app.api.admin_session_taxonomy_health import hierarchy_enabled
 
@@ -8570,6 +8579,34 @@ def register_foundation_tools(
             r = await c.post(
                 f"{base_url}/api/issues/{_issue_ref(issue_id)}/reassign",
                 json={"to": to, "reason": reason, "version": version},
+                headers={**headers_fn(), **_ISSUE_HEADERS},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def issue_mark_duplicate(issue_id: str, of: str, reason: str, version: int) -> dict:
+        """Mark an issue report a duplicate of another report, the original.
+
+        Args:
+            issue_id: The duplicate: its id, or its number.
+            of: The original report: its id, or its number.
+            reason: Why it is a duplicate. Required; only staff see it.
+            version: The duplicate's ``triage.version`` from ``get_issue``.
+
+        Mirrors ``POST /api/issues/{issue_id}/duplicate`` and ``agnes issue duplicate``. Only a responder of the
+        duplicate or an admin can mark it (``triage.marks_duplicate`` says whether you can now). The duplicate is
+        resolved ("Tracked in #N" to its reporter) and takes no more replies; its reporter and participants join the
+        original as participants, up to 20 (``left_out`` lists who did not, and why). A duplicate the support tracker
+        holds is withdrawn from it (``withdrawn_key``). ``409 changed_meanwhile``: read it again and decide again.
+        ``409 original_is_duplicate``: mark it a duplicate of that report's original instead.
+        ``409 withdraw_not_available``: the support tracker holds it and withdraw is off.
+        """
+        async with _self_call_client() as c:
+            r = await c.post(
+                f"{base_url}/api/issues/{_issue_ref(issue_id)}/duplicate",
+                json={"of": of, "reason": reason, "version": version},
                 headers={**headers_fn(), **_ISSUE_HEADERS},
                 timeout=30,
             )
