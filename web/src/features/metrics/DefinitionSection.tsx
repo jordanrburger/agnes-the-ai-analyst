@@ -1,6 +1,5 @@
-import { AppLink, FactList, type Fact } from '../../patterns'
+import { AppLink, FactList, type Fact, useSectionSubheadingTag } from '../../patterns'
 import { definitionOf, type MetricRow } from './types'
-import { useSectionSubheadingTag } from '../../patterns/PaneHost'
 
 const list = (values: readonly string[] | undefined) =>
   values && values.length > 0 ? values.join(', ') : ''

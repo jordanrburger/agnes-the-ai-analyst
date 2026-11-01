@@ -1,8 +1,14 @@
-import { AppLink, CodeBlock, FactList, Timestamp, type Fact } from '../../patterns'
+import {
+  AppLink,
+  CodeBlock,
+  FactList,
+  Timestamp,
+  type Fact,
+  useSectionSubheadingTag,
+} from '../../patterns'
 import { metricPath } from '../metrics/url'
 import { declarationsOf, describeDeclaration } from './state'
 import type { CertifiedQueryDetail } from './types'
-import { useSectionSubheadingTag } from '../../patterns/PaneHost'
 
 export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
   const Subheading = useSectionSubheadingTag()

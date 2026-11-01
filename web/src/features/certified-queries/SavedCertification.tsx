@@ -1,9 +1,15 @@
 import type { ReactNode } from 'react'
-import { CodeBlock, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import {
+  CodeBlock,
+  FactList,
+  Note,
+  Timestamp,
+  type Fact,
+  useSectionSubheadingTag,
+} from '../../patterns'
 import { StateBadge } from './columns'
 import { staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
-import { useSectionSubheadingTag } from '../../patterns/PaneHost'
 
 function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): ReactNode {
   if (!check.last_check_at) return 'Not checked yet'
