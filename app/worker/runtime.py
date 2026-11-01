@@ -676,6 +676,14 @@ def _legacy_agent_core(job: dict) -> bool:
     return legacy_core_applies(job)
 
 
+def _stored_result(kind_name: str, result: Any) -> Any:
+    if kind_name != "agent_response" or not isinstance(result, dict):
+        return result
+    from app.chat.agent_jobs import without_run_report
+
+    return without_run_report(result)
+
+
 def _finalize_legacy_agent_response(job: dict, lease_token: str, status: str, **kwargs) -> str:
     from app.chat.agent_run_cancel import finalize_legacy
     from app.chat.agent_run_close import notify_after_run_close
@@ -915,7 +923,7 @@ async def _run_one(
                 job["id"],
                 worker_id,
                 lease_token,
-                handler_result,
+                _stored_result(job["kind"], handler_result),
             )
             if mutated:
                 # `complete()` returns `False` for the same stale-lease
@@ -1309,7 +1317,7 @@ async def _drain_in_flight(
                         job_id,
                         entry.worker_id,
                         entry.lease_token,
-                        handler_result,
+                        _stored_result(entry.kind_name, handler_result),
                     )
                     if entry.kind_name == "agent_response" and mutated:
                         await _notify_in_flight_agent_response(job_id, "completed")

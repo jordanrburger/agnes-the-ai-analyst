@@ -143,7 +143,7 @@ def _run_terms(job: Mapping[str, Any], status: str, *, result: dict | None, erro
     return terms if terms is not None else (None, None)
 
 
-def _without_run_report(result: dict | None) -> dict | None:
+def without_run_report(result: dict | None) -> dict | None:
     answer = result.get("answer") if result else None
     if not isinstance(answer, str):
         return result
@@ -169,7 +169,7 @@ def finalize_job(
         job["id"],
         generation,
         status,
-        result=_without_run_report(result),
+        result=without_run_report(result),
         error=error,
         run_status=run_status,
         run_fields=run_fields,
