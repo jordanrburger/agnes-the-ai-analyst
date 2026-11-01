@@ -521,7 +521,15 @@ function Canvas({
   width,
 }: Pick<
   FlowDiagramProps,
-  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'focusSelected' | 'panOnDrag' | 'onOpen'
+  | 'label'
+  | 'nodes'
+  | 'edges'
+  | 'lanes'
+  | 'statuses'
+  | 'selectedId'
+  | 'focusSelected'
+  | 'panOnDrag'
+  | 'onOpen'
 > & {
   height: number
   width: number
