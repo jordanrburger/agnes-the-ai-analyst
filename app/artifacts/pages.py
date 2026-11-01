@@ -794,7 +794,8 @@ def collection_reader_script_tag(
     chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
     attrs += f' data-collection-path="{html.escape(",".join(chain), quote=True)}"'
     if parent:
-        attrs += f' data-collection-query="{html.escape(urlencode(collection_context_query(parent)), quote=True)}"'
+        context_query = urlencode(collection_context_query(parent))
+        attrs += f' data-collection-query="{html.escape(context_query, quote=True)}"'
     if collection_scope:
         attrs += ' data-collection-scope="1"'
     if page_title is not None:
