@@ -117983,6 +117983,9 @@ export interface operations {
             query?: {
                 owner?: string | null;
                 q?: string | null;
+                limit?: number;
+                order?: "updated" | "id";
+                after?: string | null;
             };
             header?: {
                 authorization?: string | null;
