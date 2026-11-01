@@ -1527,6 +1527,8 @@ def _collection_curate(ctx: _Ctx) -> None:
     ctx.fact("Index layout", _str(ctx.get("index_layout")))
     if ctx.get("navigation_enabled") is not None:
         ctx.fact("Navigation header", "enabled" if ctx.get("navigation_enabled") else "disabled")
+    if ctx.get("map_initially_open") is not None:
+        ctx.fact("Collection map on arrival", "open" if ctx.get("map_initially_open") else "closed")
     ctx.fact("Base revision", _raw(ctx.get("base_revision")))
     ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
     members = ctx.get("members")
