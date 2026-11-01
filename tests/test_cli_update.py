@@ -182,7 +182,7 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     report: list[dict] = []
     upd._step_marketplace(report=report)
-    assert seq == [(True, False), (False, True)]  # check, then full on drift
+    assert seq == [(True, False), (False, True)]
     assert report[0]["status"] == "reconciled"
 
 
