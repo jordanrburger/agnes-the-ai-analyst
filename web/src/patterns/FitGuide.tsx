@@ -1,5 +1,6 @@
 import { CheckIcon, XIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
+import { useSectionSubheadingTag } from './PaneHost'
 
 export interface FitGuideProps {
   fits: ReactNode[]
@@ -18,9 +19,10 @@ function Panel({
   items: ReactNode[]
 }) {
   const Icon = tone === 'fit' ? CheckIcon : XIcon
+  const Subheading = useSectionSubheadingTag()
   return (
     <section className="fit-guide__panel" data-tone={tone} aria-label={label}>
-      <h3 className="fit-guide__label">{label}</h3>
+      <Subheading className="fit-guide__label">{label}</Subheading>
       <ul className="fit-guide__items">
         {items.map((item, i) => (
           <li key={i}>

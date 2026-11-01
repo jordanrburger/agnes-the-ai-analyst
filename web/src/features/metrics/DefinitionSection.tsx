@@ -1,5 +1,6 @@
 import { AppLink, FactList, type Fact } from '../../patterns'
 import { definitionOf, type MetricRow } from './types'
+import { useSectionSubheadingTag } from '../../patterns/PaneHost'
 
 const list = (values: readonly string[] | undefined) =>
   values && values.length > 0 ? values.join(', ') : ''
@@ -19,6 +20,7 @@ function variantsOf(raw: unknown): Record<string, string> {
 }
 
 export function DefinitionSection({ row }: { row: MetricRow }) {
+  const Subheading = useSectionSubheadingTag()
   const def = definitionOf(row)
   const variants = variantsOf(def.sql_variants)
   const tables =
@@ -55,7 +57,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.expression && (
         <>
-          <h3 className="tw:text-sm">Expression</h3>
+          <Subheading className="tw:text-sm">Expression</Subheading>
           <pre className="tw:m-0 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.expression}
           </pre>
@@ -63,7 +65,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.sql && (
         <>
-          <h3 className="tw:text-sm">Canonical SQL</h3>
+          <Subheading className="tw:text-sm">Canonical SQL</Subheading>
           <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
             {def.sql}
           </pre>
@@ -71,7 +73,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {Object.keys(variants).length > 0 && (
         <>
-          <h3 className="tw:text-sm">Variants</h3>
+          <Subheading className="tw:text-sm">Variants</Subheading>
           {Object.entries(variants).map(([variant, sql]) => (
             <div key={variant} className="tw:flex tw:flex-col tw:gap-1">
               <code>{variant}</code>
@@ -84,7 +86,7 @@ export function DefinitionSection({ row }: { row: MetricRow }) {
       )}
       {def.filters && def.filters.length > 0 && (
         <>
-          <h3 className="tw:text-sm">Filters</h3>
+          <Subheading className="tw:text-sm">Filters</Subheading>
           <ul>
             {def.filters.map((filter) => (
               <li key={filter}>

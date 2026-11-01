@@ -3,6 +3,7 @@ import { CodeBlock, FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { StateBadge } from './columns'
 import { staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
+import { useSectionSubheadingTag } from '../../patterns/PaneHost'
 
 function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): ReactNode {
   if (!check.last_check_at) return 'Not checked yet'
@@ -20,6 +21,7 @@ function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): ReactN
 }
 
 export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
+  const Subheading = useSectionSubheadingTag()
   const { certification, reference } = row
   const facts: Fact[] = [{ label: 'State', value: <StateBadge state={certification.state} /> }]
   if (certification.certified_at) {
@@ -65,7 +67,7 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
       )}
       {reference && (
         <>
-          <h3 className="tw:text-sm">Reference run</h3>
+          <Subheading className="tw:text-sm">Reference run</Subheading>
           <FactList
             facts={[
               { label: 'Parameters', value: <code>{JSON.stringify(reference.params)}</code> },
