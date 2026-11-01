@@ -37,9 +37,14 @@ export async function listAllDesignSystems(api: ApiClient): Promise<DesignSystem
   const rows = [...first.data]
   let last = first.data
   let cursor = last.at(-1)?.id
+  const seen = new Set(rows.map((row) => row.id))
   while (cursor && last.length >= DESIGN_SYSTEMS_PAGE) {
     last = (await page(cursor)).data
-    rows.push(...last)
+    const fresh = last.filter((row) => !seen.has(row.id))
+    if (last.length && !fresh.length)
+      throw new Error('The server did not page the design system list; reload the page.')
+    for (const row of fresh) seen.add(row.id)
+    rows.push(...fresh)
     cursor = last.at(-1)?.id
   }
   return { ...first, data: rows.sort(newestFirst) }

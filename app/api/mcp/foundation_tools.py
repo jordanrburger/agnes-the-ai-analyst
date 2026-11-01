@@ -14411,6 +14411,7 @@ def register_foundation_tools(
         """
         page_size = 200
         rows: list[dict[str, Any]] = []
+        seen: set[Any] = set()
         first: dict[str, Any] = {}
         query: dict[str, Any] = {"order": "id", "limit": page_size}
         async with _self_call_client() as c:
@@ -14425,7 +14426,11 @@ def register_foundation_tools(
                 body = r.json()
                 first = first or body
                 page = body.get("data") or []
-                rows.extend(page)
+                fresh = [row for row in page if row.get("id") not in seen]
+                if page and not fresh:
+                    raise RuntimeError("the server did not page the design-system list; it may be older than this tool")
+                seen.update(row.get("id") for row in fresh)
+                rows.extend(fresh)
                 if len(page) < page_size:
                     break
                 query["after"] = page[-1]["id"]
