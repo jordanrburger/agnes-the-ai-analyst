@@ -282,8 +282,8 @@ _Avoid_: Group sync, directory sync, change feed
 ## Store
 
 **Store**:
-The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
-_Avoid_: Flea Market
+The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them. Where a Store Item's source marketplace is named next to curated marketplaces (the Marketplace filter on the Plugins page, an item's detail page), the Store is shown as **Flea Market**, the name its members know.
+_Avoid_: Flea Market (anywhere else)
 
 **Plugins (page)**:
 The page where a person sees and turns on what their agents can use: skills, plugins and connections, each with one button saying whether it is added, always on or needs a sign-in. Not the Store, where items are uploaded and reviewed, and not the Library, which holds data and files.
