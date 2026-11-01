@@ -430,7 +430,7 @@ def capture_backfill(as_json: bool = typer.Option(False, "--json", help="Emit ra
 
 shared_app = typer.Typer(
     help="Notes other people share with you from their repositories.\n\n"
-    "Only what its owner shared with you, read-only. The owner can see which notes you were shown.",
+    "Only what its owner shared with you, read-only. Which notes you were shown is recorded for the owner.",
     invoke_without_command=True,
 )
 knowledge_repo_app.add_typer(shared_app, name="shared")

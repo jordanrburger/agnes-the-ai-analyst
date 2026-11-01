@@ -566,3 +566,6 @@ apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commi
 apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"
 apiKnowledgeRepository -> wkKnowledgeRepositoryIndex "Queues knowledge-repository-index after every change of HEAD, and the person's capture backfill" "job queue"
 apiMcp -> apiKnowledgeRepository "knowledge_repository_search, _read and _links, listed only where the caller may read their own repository" "HTTP"
+apiMcp -> apiSharedKnowledge "shared_with_me, shared_knowledge_search and _read, listed only for a caller with shared notes" "HTTP"
+apiSharedKnowledge -> appState "knowledge_repository_files, _chunks and _links filtered by effective federation_scope; chat_sessions.shared_reads" "SQL"
+apiSharedKnowledge -> stateDisk "Reads shared notes and live labels at the owner's latest commit" "git"

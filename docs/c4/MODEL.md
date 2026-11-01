@@ -986,6 +986,18 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 - Used by:
   - ← `apiBroker` Secret broker — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
 
+##### Shared With Me API — `apiSharedKnowledge`
+
+*Component · FastAPI*
+
+/api/v1/me/shared-knowledge: list, search and read the notes other people share with the caller from their Personal Knowledge Repositories, through RepositoryReader.shared. Admits only a named person or a member of a group the reader and owner both belong to, rechecked on every read; no admin branch. Inside chat only in a session claimed private to the reader. Rewrites links to notes the reader cannot see, and records every read and search hit, never the query.
+
+- Uses:
+  - → `appState` App state — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
+  - → `stateDisk` Instance data disk — Reads shared notes and live labels at the owner's latest commit [git]
+- Used by:
+  - ← `apiMcp` MCP server — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
+
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
 *Component · FastAPI*
@@ -1119,6 +1131,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
+  - → `apiSharedKnowledge` Shared With Me API — shared_with_me, shared_knowledge_search and \_read, listed only for a caller with shared notes [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
@@ -3210,6 +3223,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
+  - ← `apiSharedKnowledge` Shared With Me API — knowledge_repository_files, \_chunks and \_links filtered by effective federation_scope; chat_sessions.shared_reads [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3336,6 +3350,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `apiNotify` Notifications and operator mirrors — Reads report files to send; stores attachments fetched from the tracker [File]
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — One bare repository per person under DATA_DIR/knowledge-repositories [git]
   - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+  - ← `apiSharedKnowledge` Shared With Me API — Reads shared notes and live labels at the owner's latest commit [git]
   - ← `gwChatApi` Chat API — Stores chat uploads; serves session files from the user's workspace [File]
   - ← `gwProvider` Sandbox providers — Bind-mounts the user's workspace into the docker sandbox [File]
   - ← `gwWorkspace` Workspace and profile staging — Per-user workspace and session directories [File]

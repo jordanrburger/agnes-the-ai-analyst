@@ -196,7 +196,7 @@ def search_shared_with_me(
     The same rule as listing them: only you, on your own token or in a conversation that is yours alone,
     which the first hit makes private. Every hit is labelled `<owner>'s repository, shared with you` and
     names the others it is shared with. Links in a snippet to notes you cannot see show their text only.
-    The owner can see which notes were shown to you, never what you searched for.
+    Which notes you were shown is recorded for the owner, never what you searched for.
     """
     try:
         found = shared.search_shared(
@@ -225,7 +225,7 @@ def read_shared_with_me(
     """Read one note another person shares with you, 20,000 characters at a time.
 
     `owner` is their email or user id, `path` the note's path as search returns it. A note that is not
-    shared with you answers `404 file_not_found`, whether or not it exists. The owner can see that you read it.
+    shared with you answers `404 file_not_found`, whether or not it exists. Your read is recorded for the owner.
     """
     try:
         found = shared.read_shared(
