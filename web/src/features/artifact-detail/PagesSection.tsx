@@ -130,7 +130,7 @@ function PageDraft({
                   kind: 'code',
                   name: 'html',
                   label: 'HTML source',
-                  mode: 'text/html',
+                  mode: 'text/plain',
                   inputLocked: busy,
                 },
               ],

@@ -550,7 +550,7 @@ function EmbeddedHtmlDraft() {
               kind: 'code',
               name: 'html',
               label: 'HTML source',
-              mode: 'text/html',
+              mode: 'text/plain',
               inputLocked: locked,
             },
           ],
