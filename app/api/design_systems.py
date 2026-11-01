@@ -27,7 +27,7 @@ import json
 import logging
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
@@ -45,7 +45,6 @@ from app.api.artifacts_models import (
 from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
-from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
@@ -273,17 +272,25 @@ def list_design_systems(
     owner: str | None = None,
     q: str | None = None,
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0, le=MAX_OFFSET),
+    order: Literal["updated", "id"] = "updated",
+    after: str | None = Query(None, max_length=200),
     user: Any = Depends(get_current_user),
     repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
+    if after is not None and order != "id":
+        raise HTTPException(status_code=422, detail={"error": "invalid_request", "message": "after needs order=id"})
     owner_id = human_id(user) if owner == "me" else None
     if _fold(q or "").split():
-        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[offset : offset + limit]
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")
+        if order == "id":
+            found = sorted((row for row in found if row["id"] > (after or "")), key=lambda row: row["id"])
+        found = found[:limit]
+    elif order == "id":
+        found = repo.list_by_id(owner_user_id=owner_id, after=after, limit=limit)
     else:
-        found = repo.list(owner_user_id=owner_id, limit=limit, offset=offset)
+        found = repo.list(owner_user_id=owner_id, limit=limit)
     return {
         "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),

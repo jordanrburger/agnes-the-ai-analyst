@@ -81,9 +81,7 @@ class DesignSystemsPgRepository:
             )
         return _row(row)
 
-    def list(
-        self, *, owner_user_id: str | None = None, limit: int = 200, offset: int = 0
-    ) -> builtins.list[dict[str, Any]]:
+    def list(self, *, owner_user_id: str | None = None, limit: int = 200) -> builtins.list[dict[str, Any]]:
         # NOTE: this method is named ``list`` per the design's interface, which
         # shadows the builtin for every annotation in this class body — hence
         # ``builtins.list[...]`` wherever a real list is meant.
@@ -95,11 +93,27 @@ class DesignSystemsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(
-                        f"SELECT * FROM design_systems WHERE {where} "
-                        "ORDER BY updated_at DESC, id LIMIT :limit OFFSET :offset"
-                    ),
-                    {**params, "limit": max(1, min(int(limit), 1000)), "offset": max(0, int(offset))},
+                    sa.text(f"SELECT * FROM design_systems WHERE {where} ORDER BY updated_at DESC, id LIMIT :limit"),
+                    {**params, "limit": max(1, min(int(limit), 1000))},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row(r) for r in rows]  # type: ignore[misc]
+
+    def list_by_id(
+        self, *, owner_user_id: str | None = None, after: str | None = None, limit: int = 200
+    ) -> builtins.list[dict[str, Any]]:
+        where = ["id > :after"]
+        params: dict[str, Any] = {"after": after or "", "limit": max(1, min(int(limit), 1000))}
+        if owner_user_id:
+            where.append("owner_user_id = :owner")
+            params["owner"] = owner_user_id
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT * FROM design_systems WHERE {' AND '.join(where)} ORDER BY id LIMIT :limit"),
+                    params,
                 )
                 .mappings()
                 .all()

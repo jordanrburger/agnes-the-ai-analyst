@@ -11,6 +11,7 @@ starter bundles under `docs/examples/design-systems/*.json` (shape
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -59,20 +60,29 @@ def _load_json(path: Path) -> dict:
 _PAGE = 200
 
 
+def _updated_at(row: dict) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(str(row.get("updated_at")))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
 def _list_all(params: dict) -> list[dict]:
-    by_id: dict[str, dict] = {}
-    offset = 0
+    rows: list[dict] = []
+    query = {**params, "order": "id", "limit": _PAGE}
     while True:
-        resp = api_get(_BASE, params={**params, "limit": _PAGE, "offset": offset})
+        resp = api_get(_BASE, params=query)
         if resp.status_code != 200:
             _fail(resp)
         page = resp.json().get("data", [])
-        before = len(by_id)
-        for row in page:
-            by_id[row.get("id", "")] = row
-        if len(page) < _PAGE or len(by_id) == before:
-            return list(by_id.values())
-        offset += _PAGE
+        rows.extend(page)
+        if len(page) < _PAGE:
+            break
+        query["after"] = page[-1]["id"]
+    rows.sort(key=lambda r: r.get("id", ""))
+    rows.sort(key=_updated_at, reverse=True)
+    return rows
 
 
 @design_system_app.command("list")

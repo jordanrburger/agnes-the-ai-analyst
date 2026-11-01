@@ -20,28 +20,29 @@ const CONTENT_SYSTEMS_PAGE = 200
 const DESIGN_SYSTEMS_PAGE = 200
 
 type DesignSystemsList = components['schemas']['DesignSystemsListResponse']
+type DesignSystemRow = DesignSystemsList['data'][number]
+
+const newestFirst = (a: DesignSystemRow, b: DesignSystemRow) =>
+  Date.parse(b.updated_at ?? '') - Date.parse(a.updated_at ?? '') ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 export async function listAllDesignSystems(api: ApiClient): Promise<DesignSystemsList> {
-  const page = (offset: number) =>
+  const page = (after?: string) =>
     unwrap(
       api.GET('/api/design-systems', {
-        params: { query: { limit: DESIGN_SYSTEMS_PAGE, offset } },
+        params: { query: { order: 'id', limit: DESIGN_SYSTEMS_PAGE, after } },
       }),
     )
-  const first = await page(0)
-  const byId = new Map(first.data.map((row) => [row.id, row]))
-  let last = first
-  for (
-    let offset = DESIGN_SYSTEMS_PAGE;
-    last.data.length >= DESIGN_SYSTEMS_PAGE;
-    offset += DESIGN_SYSTEMS_PAGE
-  ) {
-    last = await page(offset)
-    const before = byId.size
-    for (const row of last.data) byId.set(row.id, row)
-    if (byId.size === before) break
+  const first = await page()
+  const rows = [...first.data]
+  let last = first.data
+  let cursor = last.at(-1)?.id
+  while (cursor && last.length >= DESIGN_SYSTEMS_PAGE) {
+    last = (await page(cursor)).data
+    rows.push(...last)
+    cursor = last.at(-1)?.id
   }
-  return { ...first, data: [...byId.values()] }
+  return { ...first, data: rows.sort(newestFirst) }
 }
 
 export const KEYS = {
