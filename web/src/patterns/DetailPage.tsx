@@ -19,6 +19,8 @@ export interface DetailSection {
   body: ReactNode
   footer?: ReactNode
   collapsible?: 'open' | 'closed'
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
@@ -178,9 +180,11 @@ export function DetailPage<T>({
   const single = mainSections.length === 0
   const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
   const isOpen = (s: DetailSection) =>
-    openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
-  const setAll = (open: boolean) =>
+    s.open ?? openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
+  const setAll = (open: boolean) => {
+    foldable.forEach((section) => section.onOpenChange?.(open))
     setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
+  }
   return withSideNav(
     nav,
     <>
@@ -219,7 +223,10 @@ export function DetailPage<T>({
                 key={s.id}
                 section={s}
                 open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
+                onOpenChange={(next) => {
+                  s.onOpenChange?.(next)
+                  setOpenIds((prev) => ({ ...prev, [s.id]: next }))
+                }}
               />
             ))}
           </div>

@@ -324,6 +324,10 @@ An Artifact whose content can still be changed. Draft describes work in progress
 **Final Artifact**:
 An Artifact whose current published version has completed a creation phase and is considered valid for use. It remains a living document that can receive updates; the transition from Draft can notify downstream publication processes. Final does not change its sharing, freeze live data or finalize the independent members of an Artifact Collection.
 
+**Artifact reader experience**:
+How an Artifact opens and which presentation choices, reader-menu shortcuts and companion chat it offers. These display choices do not grant or revoke access to the Artifact, its data or commenting.
+_Avoid_: Reader permissions (when only display choices are meant)
+
 **Artifact Collection**:
 A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to the other Artifacts.
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.

@@ -13,7 +13,7 @@ and its content can be read back.
 - `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
 - `artifact-collections` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
-- `artifact-settings` configures reader tools in a focused panel, preserves unsaved changes and keeps Final artifacts editable.
+- `artifact-settings` configures reader tools inline, preserves unsaved changes and keeps Final artifacts editable.
 - `artifact-sharing` stages audience, people and group roles inline, preserves existing access when adding a recipient, and distinguishes saved access from proposed changes.
 
 ## How to get to it (user POV)
