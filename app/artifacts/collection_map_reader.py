@@ -116,15 +116,21 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
         {
             "title": str(member.artifact["title"]),
             "share_id": member.share_id,
-            "url": "/p/" + quote(ctx.share_id, safe="") + "/map?" + urlencode({
-                "collection": member.share_id,
-                "collection_path": member.share_id,
-                **({"current_page_id": page_id} if page_id else {}),
-                **({"current_version": version} if version is not None else {}),
-            }),
+            "url": "/p/"
+            + quote(ctx.share_id, safe="")
+            + "/map?"
+            + urlencode(
+                {
+                    "collection": member.share_id,
+                    "collection_path": member.share_id,
+                    **({"current_page_id": page_id} if page_id else {}),
+                    **({"current_version": version} if version is not None else {}),
+                }
+            ),
         }
         for member in readable.values()
     ]
+
     def url(start: int) -> str:
         query: dict[str, str | int] = {"choose_collection": "1", "parents_offset": start}
         if page_id:

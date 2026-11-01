@@ -86,7 +86,11 @@ function Outline({ data }: { data: MapData }) {
       })}
     </ul>
   )
-  return <nav className="collection-map-navigation" aria-label="Collection structure">{branch(null, new Set())}</nav>
+  return (
+    <nav className="collection-map-navigation" aria-label="Collection structure">
+      {branch(null, new Set())}
+    </nav>
+  )
 }
 
 function CollectionMap({ data }: { data: MapData }) {
@@ -211,7 +215,9 @@ function CollectionChooser({ data }: { data: Chooser }) {
           title: 'Collections containing this artifact',
           body: (
             <nav className="collection-map-navigation" aria-label="Choose collection">
-              {data.choices.length === 0 && <p>No accessible collections are available on this page.</p>}
+              {data.choices.length === 0 && (
+                <p>No accessible collections are available on this page.</p>
+              )}
               <ul>
                 {data.choices.map((choice) => (
                   <li key={choice.url}>
