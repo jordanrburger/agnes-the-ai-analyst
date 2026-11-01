@@ -18,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
 
-from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
 from app.api.chat_models import (
     ChatCost,
     ChatLanding,
@@ -130,6 +129,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.plain_text import is_plain_text
 from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
@@ -2062,7 +2062,7 @@ def _validated_title(raw: str) -> str:
             status_code=400,
             detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
         )
-    if _NAME_CONTROL_RE.search(title) or _has_invisible_format(title):
+    if not is_plain_text(title):
         raise HTTPException(
             status_code=400,
             detail={
