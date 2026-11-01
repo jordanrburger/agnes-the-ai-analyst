@@ -341,4 +341,4 @@ These have no pattern today. Ask before building, and build the pattern, not
 the page: a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.
 
-`FlowDiagram` also supports read-only Collection navigation with neutral Collection, Artifact, Page and locked glyphs, native `href` cards, dashed optional reference edges and `focusSelected` for a legible initial current-location view. See `CollectionNavigation`.
+`FlowDiagram` also supports read-only Collection navigation with neutral Collection, Artifact, Page and locked glyphs, native `href` cards, dashed optional reference edges and `focusSelected` for a legible initial current-location view. Set `focusSelected="auto"` to fit a readable overview or focus the current node when the layout is too large or narrow. Use `panOnDrag` to keep a navigation canvas pannable independently of its initial focus. See `CollectionNavigation`.
