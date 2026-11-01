@@ -830,6 +830,7 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     client, published, reader_collection, pg_engine_at_head, monkeypatch
 ):
     from bs4 import BeautifulSoup
+
     from src.artifacts.pages import ArtifactPagesService
     from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
 
