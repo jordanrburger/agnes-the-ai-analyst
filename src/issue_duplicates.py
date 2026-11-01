@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 SWITCH = "issue_duplicates"
 MOVE_DUPLICATE = "duplicate"
+MAX_DUPLICATE_REASON_CHARS = 700
 MOVE_DUPLICATE_RECEIVED = "duplicate_received"
 
 REFUSED_SAME_REPORT = "same_report"

@@ -964,8 +964,9 @@ reassign.
   report moves to the coordinators. Nothing else is sent for that key. This
   needs `issue_withdraw` on; with it off the mark answers
   `409 withdraw_not_available` and changes nothing. A duplicate with the
-  support tracker but not yet filed also moves to the coordinators, so a filing
-  in flight is withdrawn as an orphan ticket.
+  support tracker but not yet filed also moves to the coordinators, so a ticket
+  filed while the mark landed is withdrawn as an orphan ticket. The reason is
+  at most 700 characters, so it arrives whole.
 
 **Crossing a decline.** A decline push that lands before the mark bumps the
 version, so a mark read before it answers `409 changed_meanwhile`; marked again,

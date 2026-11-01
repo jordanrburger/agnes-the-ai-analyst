@@ -5276,7 +5276,8 @@ See `docs/issue-reporting.md` (Participants).
 
 Duplicates, behind the `issue_duplicates` switch, which also needs responder
 queues and `issue_participants` on (`404 not_found` otherwise). `POST
-/api/issues/{issue_id}/duplicate` with `{of, reason, version}` marks a report a
+/api/issues/{issue_id}/duplicate` with `{of, reason, version}` (`reason` at most 700
+characters, so it reaches the support tracker whole) marks a report a
 duplicate of the original `of` (a number or an id), by a responder of the
 duplicate or an admin who can also see the original, answering `{number,
 version, duplicate_of, withdrawn_key, added, left_out}`. In one transaction the

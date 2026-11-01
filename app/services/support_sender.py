@@ -928,7 +928,9 @@ def _triage_lines(row: dict[str, Any]) -> dict[str, str]:
 
 
 def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool:
-    if current.get("external_key") or current.get("status") == "resolved":
+    if current.get("external_key"):
+        return False
+    if current.get("status") == "resolved" and _repo().duplicate_of(issue_id) is None:
         return False
     from src.issue_triage import withdraw_on
     from src.repositories import issue_triage_repo

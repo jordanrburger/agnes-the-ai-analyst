@@ -2228,7 +2228,11 @@ class IssueReportsPgRepository:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text("SELECT external_replies_closed, external_key FROM issue_reports WHERE id = :id FOR SHARE"),
+                    sa.text(
+                        "SELECT r.external_replies_closed, r.external_key, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of "
+                        "FROM issue_reports r WHERE r.id = :id FOR SHARE OF r"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -2240,6 +2244,8 @@ class IssueReportsPgRepository:
                 follow_up=replies_on_closed,
             ):
                 raise IssueRepliesClosed(issue_id)
+            if report and report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()

@@ -56271,8 +56271,8 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it is a duplicate. Required; staff-only.",
-            "maxLength": 2000,
+            "description": "Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the duplicate, so it is kept short enough to arrive whole.",
+            "maxLength": 700,
             "title": "Reason",
             "type": "string"
           },

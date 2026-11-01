@@ -1238,3 +1238,34 @@ def test_a_decline_crossing_a_duplicate_mark_ends_resolved_with_the_ticket_relea
     stored = repo().get(duplicate["id"])
     assert (stored["status"], stored["external_key"], stored["external_key_history"]) == ("resolved", None, ["SUP-1"])
     assert [m["move"] for m in _staff_triage(env, duplicate["id"])["moves"]] == moves
+
+
+def test_a_ticket_filed_while_the_report_was_marked_a_duplicate_is_withdrawn(env, monkeypatch):
+    from src.issue_triage import default_responder, load_rubric
+    from src.repositories import issue_triage_repo
+
+    env["flags"].update(issue_participants=True, issue_duplicates=True, issue_withdraw=True)
+    original = _triaged(env)
+    env["picks"].responder_id = "support"
+    sent = _wire(monkeypatch, {"withdraw": WITHDRAWN})
+
+    def _mark_meanwhile(report):
+        repo().mark_duplicate(
+            report["id"],
+            original_id=original["id"],
+            reason="same",
+            actor_id="coord1",
+            resolved_by="coord@test.com",
+            version=issue_triage_repo().get(report["id"])["version"],
+            default_responder=default_responder(load_rubric()),
+            allow_withdraw=True,
+        )
+
+    env["during_filing"].append(_mark_meanwhile)
+    row = _triaged(env)
+
+    stored = repo().get(row["id"])
+    assert (stored["status"], stored["external_key"]) == ("resolved", None)
+    assert [(op, p["key"], p["reason"]) for op, p in sent] == [
+        ("withdraw", "SUP-1", f"Duplicate of #{original['number']}: same")
+    ]

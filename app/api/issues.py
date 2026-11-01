@@ -61,6 +61,7 @@ from app.services.issue_file_links import (
 from app.utils import get_data_dir
 from src import url_safety
 from src.issue_duplicates import (
+    MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
     REFUSED_ORIGINAL_IS_DUPLICATE,
     REFUSED_ORIGINAL_RESOLVED,
@@ -282,7 +283,9 @@ class IssueDuplicateMark(BaseModel):
         min_length=1, max_length=64, description="The original report: its number (`#12` or `12`) or its id."
     )
     reason: str = Field(
-        max_length=MAX_REASSIGN_REASON_CHARS, description="Why it is a duplicate. Required; staff-only."
+        max_length=MAX_DUPLICATE_REASON_CHARS,
+        description="Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the "
+        "duplicate, so it is kept short enough to arrive whole.",
     )
     version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
 
@@ -625,12 +628,14 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
 
 
 def _create_upload(repo: Any, **fields: Any) -> dict | None:
-    from src.repositories.issue_reports_pg import IssueRepliesClosed
+    from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
         return repo.create_upload(replies_on_closed=_follow_up_on(), **fields)
-    except IssueRepliesClosed:
+    except IssueRepliesClosed as closed:
         (upload_dir(fields["issue_id"]) / fields["upload_id"]).unlink(missing_ok=True)
+        if isinstance(closed, IssueMarkedDuplicate):
+            raise _marked_duplicate(closed.original_number) from None
         raise _replies_closed() from None
 
 

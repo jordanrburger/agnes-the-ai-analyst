@@ -54309,7 +54309,7 @@ export interface components {
             of: string;
             /**
              * Reason
-             * @description Why it is a duplicate. Required; staff-only.
+             * @description Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the duplicate, so it is kept short enough to arrive whole.
              */
             reason: string;
             /**

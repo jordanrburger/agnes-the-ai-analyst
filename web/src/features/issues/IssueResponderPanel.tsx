@@ -6,6 +6,7 @@ import { PANEL } from './styles'
 import type { IssueDetail } from './types'
 
 const REASSIGN_REASON_MAX_LENGTH = 2000
+const DUPLICATE_REASON_MAX_LENGTH = 700
 
 type Triage = NonNullable<IssueDetail['triage']>
 
@@ -115,7 +116,7 @@ function MarkDuplicate({
         value={reason}
         onValueChange={setReason}
         placeholder="Why it is the same problem, in a sentence. Only staff see it."
-        maxLength={REASSIGN_REASON_MAX_LENGTH}
+        maxLength={DUPLICATE_REASON_MAX_LENGTH}
       />
       <div>
         <Button
