@@ -238,7 +238,7 @@ def test_budget_admission_defers_without_a_wake_and_notifies_once(world, pg_engi
     settings["autonomous_budget_usd"] = 0.000001
     pub = make_artifact(world)
     share_event(pg_engine, pub["id"])
-    now = datetime.now(UTC).replace(day=15, hour=9, minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
     period = now.strftime("%Y-%m")
 
     assert sweep(now) == 0
