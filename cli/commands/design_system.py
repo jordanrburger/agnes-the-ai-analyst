@@ -69,18 +69,19 @@ def _updated_at(row: dict) -> datetime:
 
 
 def _list_all(params: dict) -> list[dict]:
-    rows: list[dict] = []
+    by_id: dict[str, dict] = {}
     query = {**params, "order": "id", "limit": _PAGE}
     while True:
         resp = api_get(_BASE, params=query)
         if resp.status_code != 200:
             _fail(resp)
         page = resp.json().get("data", [])
-        rows.extend(page)
-        if len(page) < _PAGE:
+        before = len(by_id)
+        by_id.update((row.get("id", ""), row) for row in page)
+        if len(page) < _PAGE or len(by_id) == before:
             break
         query["after"] = page[-1]["id"]
-    rows.sort(key=lambda r: r.get("id", ""))
+    rows = sorted(by_id.values(), key=lambda r: r.get("id", ""))
     rows.sort(key=_updated_at, reverse=True)
     return rows
 
