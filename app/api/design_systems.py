@@ -219,6 +219,23 @@ class ForkRequest(BaseModel):
     _name_visible = field_validator("name")(_visible_name)
 
 
+@functools.cache
+def _fixed_route_segments() -> frozenset[str]:
+    first_segments = (route.path.removeprefix(router.prefix).strip("/").split("/")[0] for route in router.routes)
+    return frozenset(segment for segment in first_segments if segment and "{" not in segment)
+
+
+def _refuse_reserved_slug(slug: str) -> None:
+    if slug in _fixed_route_segments():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "slug_reserved",
+                "message": f"slug '{slug}' is reserved because /api/design-systems/{slug} is a fixed route",
+            },
+        )
+
+
 def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
     """Queue bundle keys on the SAME durable outbox artifacts use.
 
@@ -324,6 +341,7 @@ def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     limits = _limits()
     if repo.count_for_owner(uid) >= limits.max_per_owner:
         raise HTTPException(
@@ -411,6 +429,7 @@ def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     source = _get_or_404(repo, ref)
     if source.get("head_version") is None:
         raise HTTPException(
