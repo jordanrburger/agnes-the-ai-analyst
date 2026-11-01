@@ -4789,7 +4789,10 @@ connection.
 `DELETE …/coverage/tags/{tag_id}` maintain the one input the report cannot
 derive: which skill (`marketplace_plugin`), agent (`agent`) or knowledge base
 (`memory_domain`) is *about* a source. 409 when the triple is already tagged,
-404 when the source or tag does not exist.
+404 when the source (`unknown_source`), the tagged resource (`unknown_resource`)
+or the tag does not exist. The report counts only tags whose resource still
+exists, so a tag left behind by a deleted agent, plugin or memory domain does
+not report coverage.
 
 **Postgres-only.** All three routes read `resource_source_tags`, which exists
 on Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on

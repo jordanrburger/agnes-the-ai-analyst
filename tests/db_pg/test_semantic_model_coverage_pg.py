@@ -56,6 +56,23 @@ def _connection(conn_id: str, *, source_type: str, name: str, is_default: bool =
     return conn_id
 
 
+def _agent(agent_id: str) -> str:
+    from src.repositories import agents_repo
+
+    agents_repo().create(id=agent_id, owner_user_id="owner1", name=agent_id, slug=agent_id)
+    return agent_id
+
+
+def _plugin(marketplace_id: str, name: str) -> str:
+    from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
+
+    marketplace_registry_repo().register(
+        id=marketplace_id, name=marketplace_id, url=f"https://example.test/{marketplace_id}.git"
+    )
+    marketplace_plugins_repo().replace_for_marketplace(marketplace_id, [{"name": name, "version": "1.0"}])
+    return f"{marketplace_id}/{name}"
+
+
 def _table(table_id: str, *, connection_id, source_type: str = "keboola") -> None:
     from src.repositories import table_registry_repo
 
@@ -450,6 +467,7 @@ class TestTagBackedDomains:
         from src.semantic.coverage import compute_cross_domain_coverage
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _plugin("mkt-1", "revenue-skill")
         resource_source_tags_repo().create(
             resource_type="marketplace_plugin",
             resource_id="mkt-1/revenue-skill",
@@ -469,6 +487,7 @@ class TestTagBackedDomains:
 
         _connection("conn-a", source_type="bigquery", name="A")
         _connection("conn-b", source_type="bigquery", name="B")
+        _agent("ag-1")
         resource_source_tags_repo().create(resource_type="agent", resource_id="ag-1", source_id="conn-a", tagged_by="x")
 
         report = compute_cross_domain_coverage()
@@ -554,6 +573,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
 
@@ -576,6 +596,7 @@ class TestTheEndpointOnPostgres:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
         auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
         client = seeded_app_both["client"]
         payload = {"resource_type": "agent", "resource_id": "ag-1", "source_id": "conn-a"}
@@ -693,6 +714,7 @@ class TestTheCli:
         import json
 
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         tagged = cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"])
         assert tagged.exit_code == 0, tagged.output
@@ -725,6 +747,7 @@ class TestTheCli:
         if state_backend != "pg":
             pytest.skip("PG-only surface")
         _connection("conn-a", source_type="bigquery", name="Warehouse")
+        _agent("ag-1")
 
         assert (
             cli_client_both["invoke"](["admin", "semantic", "coverage", "tag", "agent", "ag-1", "conn-a"]).exit_code == 0

@@ -767,6 +767,10 @@ def coverage_tag(
         typer.echo(f"Already tagged: {resource_type} {resource_id!r} → {source_id}", err=True)
         typer.echo("  See the current tags: agnes admin semantic coverage --json", err=True)
         raise typer.Exit(1)
+    if resp.status_code == 404 and _detail(resp).get("error") == "unknown_resource":
+        typer.echo(f"No {resource_type} {resource_id!r}.", err=True)
+        typer.echo("  Pass its id, not its name: <marketplace_id>/<plugin_name> for a plugin.", err=True)
+        raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"No source connection {source_id!r}.", err=True)
         typer.echo("  List them: agnes admin connection list", err=True)
