@@ -43,6 +43,7 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
     "artifact_collections": "collection titles, IDs, status and position; untrusted notice, no document text",
     "artifact_collection_curation": "curation settings and member metadata; untrusted notice, no document body",
     "artifact_collection_index": "member titles and summaries with an untrusted notice; generated Markdown is fenced",
+    "artifact_collection_map": "navigation titles, roles and structure with an untrusted notice; no document text",
 }
 
 KNOWN_UNFENCED: dict[str, str] = {

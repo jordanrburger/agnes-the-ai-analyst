@@ -106,6 +106,7 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
+from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
@@ -2588,7 +2589,7 @@ def reader_map_asset(asset: str) -> Response:
     target = STATIC / "spa" / asset
     if not target.is_file():
         raise NotFound("Map asset not found")
-    response = FileResponse(target)
+    response = DisconnectAwareFileResponse(target)
     apply_static_headers(response)
     return response
 
