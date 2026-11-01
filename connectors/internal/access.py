@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
+from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.result_rows import cursor_rows
@@ -92,9 +93,16 @@ class InternalTable:
     private_rows: str | None = None
     transcript_derived_columns: tuple[str, ...] = ()
     columns: tuple[str, ...] = ()
+    participant_rows: str | None = None
 
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
+_PARTICIPANT = "<participant>"
+_PARTICIPANT_ISSUES = (
+    "(SELECT p.issue_id FROM issue_participants p JOIN issue_reports r ON r.id = p.issue_id "
+    f"WHERE p.user_id = '{_PARTICIPANT}' AND r.source_surface <> '{SESSION_ANALYSIS_SURFACE}' "
+    f"AND NOT COALESCE({restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT), 'r.page_url')}, FALSE))"
+)
 
 
 def _personal_purpose_rows() -> str:
@@ -490,11 +498,14 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_column="created_by",
         filter_kind="user_id",
         transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}' OR {_RESTRICTED_ISSUE_PAGES}",
+        participant_rows=f"id IN {_PARTICIPANT_ISSUES}",
         display_name="My issue reports",
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
+            "in as a participant (except the restricted ones below); an admin sees all from the browser or "
+            "`agnes init --as-admin`, "
             "except the issues session analysis files automatically and reports filed from a transcript or "
             "audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
@@ -550,16 +561,18 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_comments",
         filter_column="issue_owner_id",
         filter_kind="user_id",
+        participant_rows=f"issue_id IN {_PARTICIPANT_ISSUES}",
         transcript_derived_rows=(
             f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
             f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
         ),
         display_name="Comments on my issue reports",
         description=(
-            "Public replies on issue reports — by the reporter or an admin. Own rows only: "
-            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "Public replies on issue reports — by the reporter, a participant, a responder or an admin. Own rows only: "
+            "a reporter sees every comment on the issues they filed, and a participant every comment on the issues they "
+            "take part in; an admin sees all from the browser or `agnes init --as-admin`, "
             "except the comments on issues session analysis files automatically, which need the transcript access right. "
+            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -569,9 +582,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
             "author_kind": (
-                "reporter | admin | support. reporter filed the issue; admin is another user "
-                "of this instance; support wrote it on the external support tracker and it "
-                "was synced in (those rows have no author_id or author_email)."
+                "reporter | admin | participant | support. reporter filed the issue; admin is an "
+                "admin of this instance or a member of the group that responds to the issue; "
+                "participant is another person who takes part in the issue (a user of this instance, "
+                "or someone on the support tracker's ticket, whose rows have no author_id); support "
+                "wrote it on the external support tracker and it was synced in (those rows have no "
+                "author_id or author_email)."
             ),
             "body": "The comment text.",
             "created_at": "When it was written.",
@@ -1312,6 +1328,8 @@ def build_filter_clause(
         own = f"({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
     else:
         own = f"{table.filter_column} = '{safe}'"
+    if table.participant_rows is not None and participants_on():
+        own = f"({own} OR {table.participant_rows.replace(_PARTICIPANT, safe)})"
     if shared:
         return _shared_filter_clause(table, own)
     if viewing_as:

@@ -356,3 +356,22 @@ function FilteredDraftExample() {
 export const FilteredDraft: Story = {
   render: () => <FilteredDraftExample />,
 }
+
+export const IndependentRowActions: Story = {
+  render: () => (
+    <EditableRows
+      label="Collection documents"
+      rows={SOURCE.proposals}
+      rowKey={(row) => row.name}
+      rowLabel={(row) => row.name}
+      describe={{ header: 'Document', cell: (row) => row.description }}
+      columns={COLUMNS}
+      initial={(row) => ({ mode: row.suggested, exposed: row.name, schedule: '' })}
+      disabled
+      rowActions={{
+        label: (row) => `Actions for ${row.name}`,
+        menu: (row) => [{ label: 'Manage', href: `/sources/${encodeURIComponent(row.name)}` }],
+      }}
+    />
+  ),
+}

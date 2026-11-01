@@ -237,9 +237,18 @@ def test_budget_admission_defers_without_a_wake_and_notifies_once(world, pg_engi
     settings = setting_overrides(monkeypatch)
     settings["autonomous_budget_usd"] = 0.000001
     pub = make_artifact(world)
-    share_event(pg_engine, pub["id"])
-    now = datetime.now(UTC).replace(day=15, hour=9, minute=0, second=0, microsecond=0)
+    event_id = share_event(pg_engine, pub["id"])
+    now = datetime(2026, 10, 15, 9, 0, tzinfo=UTC)
     period = now.strftime("%Y-%m")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_events SET created_at = :t, positioned_at = :t WHERE event_id = :id"),
+            {"t": now - timedelta(minutes=1), "id": event_id},
+        )
+        conn.execute(
+            sa.text("UPDATE personal_agent_notices SET due_at = :d WHERE event_id = :id"),
+            {"d": now + timedelta(hours=2), "id": event_id},
+        )
 
     assert sweep(now) == 0
     held = rows(pg_engine, "SELECT * FROM personal_agent_batches")[0]

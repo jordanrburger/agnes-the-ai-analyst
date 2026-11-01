@@ -57,6 +57,19 @@ beforeEach(() => {
     }
     if (req.method === 'GET' && pathname === '/api/sharing/agent/a3')
       return json({ resource_type: 'agent', resource_id: 'a3', group_ids: sharedWith, declined })
+    if (req.method === 'GET' && pathname === '/api/sharing/artifact/x1')
+      return json({
+        resource_type: 'artifact',
+        resource_id: 'x1',
+        visibility: 'private',
+        group_ids: [],
+        users: [{ user_id: 'u1', email: 'ana@x.io', name: 'Ana', level: 'contribute' }],
+      })
+    if (req.method === 'PUT' && pathname === '/api/sharing/artifact/x1') {
+      const body = await req.json()
+      calls.push({ method: 'PUT', path: pathname, body })
+      return json({ resource_type: 'artifact', resource_id: 'x1', visibility: 'private' })
+    }
     if (req.method === 'PUT' && pathname === '/api/v1/agents/a3') {
       calls.push({ method: 'PUT', path: pathname, body: await req.json() })
       return readyResponse()
@@ -108,7 +121,7 @@ async function addFinance() {
   await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
 }
 
-function mountArtifact(canShare = true, showPeopleSummary = false) {
+function mountArtifact(canShare = true) {
   const api = createApiClient('', 'http://localhost')
   return render(
     <QueryClientProvider
@@ -124,25 +137,26 @@ function mountArtifact(canShare = true, showPeopleSummary = false) {
           instance_audience: 'shared',
         }}
         groups={[]}
+        people={[{ user_id: 'u1', name: 'Ann', level: 'read' }]}
+        peopleCount={1}
         ownerLabel="Owner"
         brand="Agnes"
         publicLinks
         canShare={canShare}
         canEditRules={canShare}
-        showPeopleSummary={showPeopleSummary}
       />
     </QueryClientProvider>,
   )
 }
 
 describe('artifact sharing panels', () => {
-  it('retains people, link and comment drafts after group save and guards closing them', async () => {
+  it('saves people and groups together while retaining independent link and comment drafts', async () => {
     shareResponse = () =>
       json({ resource_type: 'artifact', resource_id: 'a3', group_ids: ['g_fin'] })
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
-    await userEvent.click(await dialog.findByRole('button', { name: 'Remove' }))
+    await userEvent.click(await dialog.findByRole('button', { name: 'Remove Ann' }))
     await userEvent.click(
       dialog.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
     )
@@ -151,7 +165,7 @@ describe('artifact sharing panels', () => {
     await userEvent.click(await screen.findByRole('option', { name: 'Finance' }))
     await userEvent.click(dialog.getByRole('button', { name: /^Save( groups)?$/ }))
     await waitFor(() => expect(calls).toHaveLength(1))
-    expect(await screen.findByRole('button', { name: 'Save people' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save people' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save comment rules' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save link access' })).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^Everyone/ })).toBeChecked()
@@ -159,22 +173,27 @@ describe('artifact sharing panels', () => {
       screen.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
     ).toBeChecked()
     expect(screen.getByRole('button', { name: /^Save( groups)?$/ })).toBeDisabled()
-    expect(calls[0]?.body).toEqual({ group_ids: ['g_fin'], confirm_broad_share: false, levels: {} })
+    expect(calls[0]?.body).toEqual({
+      group_ids: ['g_fin'],
+      confirm_broad_share: false,
+      levels: {},
+      users: [],
+    })
     await userEvent.click(screen.getByRole('button', { name: /^(Cancel|Done)$/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
-    expect(screen.getByRole('button', { name: 'Save people' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Everyone/ })).toBeChecked()
   })
 
-  it.each(['empty', 'failed'])('keeps non-group controls when groups are %s', async (mode) => {
-    groupsResponse = () => (mode === 'empty' ? json([]) : json({ detail: 'unavailable' }, 500))
+  it('allows people sharing without any available groups', async () => {
+    groupsResponse = () => json([])
     mountArtifact()
     await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     const dialog = within(await screen.findByRole('dialog'))
     expect(await dialog.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
-    expect(
-      dialog.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
-    ).toBeInTheDocument()
-    expect(dialog.getByRole('radiogroup', { name: 'Who can open the link' })).toBeInTheDocument()
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove Ann' }))
+    await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({ confirm_broad_share: false, users: [] })
   })
 
   it('retains the group draft after a failed save so it can be retried', async () => {
@@ -194,20 +213,11 @@ describe('artifact sharing panels', () => {
     expect(calls[1]?.body).toEqual(calls[0]?.body)
   })
 
-  it('shows the opted-in owner a direct-access count and opens people management', async () => {
-    const owner = mountArtifact(true, true)
-    expect(await screen.findByText('1 person has direct access.')).toBeInTheDocument()
-    expect(screen.queryByText('Ann')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Manage people' }))
+  it('shows direct access from page context and opens its shared people editor', async () => {
+    mountArtifact()
+    expect(screen.getByText('Ann')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Share' }))
     expect(await screen.findByRole('combobox', { name: 'Add a person' })).toBeInTheDocument()
-    owner.unmount()
-    const disabled = mountArtifact(true, false)
-    expect(screen.queryByText('People with access')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Manage people' })).not.toBeInTheDocument()
-    disabled.unmount()
-    mountArtifact(false, true)
-    expect(screen.queryByText('People with access')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Manage people' })).not.toBeInTheDocument()
   })
 })
 
@@ -382,5 +392,73 @@ describe('ShareDialog Got it on a declined group', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(onSaved).not.toHaveBeenCalled()
     expect(onDeclinesSeen).not.toHaveBeenCalled()
+  })
+})
+
+describe('ShareDialog on an artifact that edits its own people', () => {
+  function mountArtifact() {
+    const onSaved = vi.fn()
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ShareDialog
+          api={createApiClient('', 'http://localhost')}
+          request={{ resourceType: 'artifact', resourceId: 'x1', title: 'Q3', editPeople: true }}
+          onClose={vi.fn()}
+          onSaved={onSaved}
+          onDeclinesSeen={vi.fn()}
+          extra={(people) => (
+            <div>
+              {people.people.map((p) => (
+                <span key={p.id}>{`${p.name} as ${p.level}`}</span>
+              ))}
+              <button
+                type="button"
+                onClick={() =>
+                  people.add({ id: 'u2', email: 'bo@x.io', name: 'Bo', level: 'read' })
+                }
+              >
+                Add Bo
+              </button>
+              <button type="button" onClick={() => people.setLevel('u2', 'contribute')}>
+                Make Bo a commenter
+              </button>
+            </div>
+          )}
+        />
+      </QueryClientProvider>,
+    )
+    return { onSaved }
+  }
+
+  it('lists each person once, editable, and not as a locked row', async () => {
+    mountArtifact()
+    expect(await screen.findByText('Ana as contribute')).toBeInTheDocument()
+    expect(screen.queryByText(/Shared with them directly/)).toBeNull()
+  })
+
+  it('counts added people and role changes as changes and saves them in one request', async () => {
+    const { onSaved } = mountArtifact()
+    await screen.findByText('Ana as contribute')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Add Bo' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Make Bo a commenter' }))
+    expect(screen.getByText('Saving adds 1 person.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(calls).toEqual([
+      {
+        method: 'PUT',
+        path: '/api/sharing/artifact/x1',
+        body: {
+          confirm_broad_share: false,
+          users: [
+            { email: 'ana@x.io', level: 'contribute' },
+            { email: 'bo@x.io', level: 'contribute' },
+          ],
+        },
+      },
+    ])
   })
 })

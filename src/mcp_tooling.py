@@ -965,6 +965,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "artifact_collection_curate": "Update Artifact Collection Organization",
+    "artifact_collection_map": "Read Artifact Collection Map",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
@@ -1101,6 +1102,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_resolve": "Close Issue Report",
     "resolve_assigned_issue": "Close Assigned Issue Report",
     "issue_reassign": "Reassign Issue Report",
+    "issue_mark_duplicate": "Mark Issue Report as Duplicate",
     # An agent run's generated output files (TEAG-234) — "files" and
     # "download" are bare nouns/verbs the derived-title scheme alone
     # wouldn't flag as an action clearly enough on their own for the first.

@@ -1,11 +1,12 @@
-import { Button, FormGroup, Label, Select } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
+import { collectionManageHref, collectionReaderHref } from './model'
 
 type Curation = Awaited<ReturnType<ArtifactDetailApi['collectionCuration']>>
 type Members = Awaited<ReturnType<ArtifactDetailApi['collectionMembers']>>
@@ -14,12 +15,26 @@ export function CollectionCuration({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
+  memberPath,
+  ancestorPath,
   members,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
+  errorFallback,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
+  memberPath: string[]
+  ancestorPath: string[]
   members: Members | undefined
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
+  errorFallback: ReactNode
 }) {
   const curation = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collection-curation'],
@@ -28,14 +43,18 @@ export function CollectionCuration({
   if (curation.isPending) return <StateView state="loading" message="Loading collection settings" />
   if (curation.error && !curation.data)
     return (
-      <Note
-        tone="neutral"
-        icon="danger"
-        details={{ summary: 'Technical details', body: curation.error.message }}
-        actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
-      >
-        Could not load collection settings. Retry to continue.
-      </Note>
+      <>
+        <Note
+          tone="neutral"
+          icon="danger"
+          details={{ summary: 'Technical details', body: curation.error.message }}
+          actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
+        >
+          Could not load collection settings. You can still open, manage or remove accessible
+          members below, then retry.
+        </Note>
+        {errorFallback}
+      </>
     )
   if (!curation.data) return null
   return (
@@ -44,7 +63,13 @@ export function CollectionCuration({
       client={client}
       artifactId={artifactId}
       readerUrl={readerUrl}
+      collectionShareId={collectionShareId}
+      memberPath={memberPath}
+      ancestorPath={ancestorPath}
       members={members}
+      onRemove={onRemove}
+      onDirtyChange={onDirtyChange}
+      membershipBusy={membershipBusy}
       reload={async () => {
         const result = await curation.refetch()
         if (result.error) throw result.error
@@ -59,15 +84,27 @@ function CurationDraft({
   client,
   artifactId,
   readerUrl,
+  collectionShareId,
+  memberPath,
+  ancestorPath,
   members,
   reload,
+  onRemove,
+  onDirtyChange,
+  membershipBusy,
 }: {
   latest: Curation
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
+  collectionShareId?: string | null
+  memberPath: string[]
+  ancestorPath: string[]
   members: Members | undefined
   reload: () => Promise<Curation>
+  onRemove: (member: { id: string; title: string }) => void
+  onDirtyChange: (dirty: boolean) => void
+  membershipBusy: boolean
 }) {
   const id = useId()
   const cache = useQueryClient()
@@ -82,7 +119,13 @@ function CurationDraft({
   const dirty =
     rowDirty ||
     draft.home_mode !== baseline.home_mode ||
-    draft.index_layout !== baseline.index_layout
+    draft.index_layout !== baseline.index_layout ||
+    draft.navigation_enabled !== baseline.navigation_enabled ||
+    draft.map_initially_open !== baseline.map_initially_open
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const stale =
     conflict || latest.revision !== baseline.revision || latest.incarnation !== baseline.incarnation
   const partial =
@@ -112,7 +155,9 @@ function CurationDraft({
         base_incarnation: baseline.incarnation,
         home_mode: draft.home_mode,
         index_layout: draft.index_layout,
+        navigation_enabled: draft.navigation_enabled,
         members: draft.members,
+        ...(latest.map_enabled ? { map_initially_open: draft.map_initially_open } : {}),
       }),
     onSuccess: async () => {
       toast.success('Collection saved')
@@ -128,12 +173,19 @@ function CurationDraft({
       }
     },
   })
-  const busy = save.isPending || refresh.isPending
+  const busy = save.isPending || refresh.isPending || membershipBusy
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
       {readerUrl && (
-        <AppLink href={readerUrl} target="_blank" rel="noopener noreferrer">
+        <AppLink
+          href={
+            collectionReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ??
+            readerUrl
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Preview Home Page
         </AppLink>
       )}
@@ -176,14 +228,52 @@ function CurationDraft({
             value={draft.index_layout}
             items={[
               { value: 'cards', label: 'Cards' },
+              { value: 'compact', label: 'Compact' },
               { value: 'list', label: 'List' },
             ]}
             onValueChange={(value) => {
-              if (value === 'cards' || value === 'list')
+              if (value === 'cards' || value === 'compact' || value === 'list')
                 setDraft((current) => ({ ...current, index_layout: value }))
             }}
           />
         </FormGroup>
+      )}
+      <Switch
+        checked={draft.navigation_enabled}
+        disabled={busy || partial}
+        onCheckedChange={(navigation_enabled) =>
+          setDraft((current) => ({ ...current, navigation_enabled }))
+        }
+        aria-label="Show collection navigation"
+      >
+        Show collection navigation
+      </Switch>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        The root collection’s setting controls navigation for the whole active path. When opened
+        directly, this collection uses its own setting. The artifact’s reader menu is controlled
+        separately.
+      </p>
+      {latest.map_enabled && (
+        <>
+          <Switch
+            checked={draft.map_initially_open}
+            disabled={busy || partial}
+            onCheckedChange={(map_initially_open) =>
+              setDraft((current) => ({ ...current, map_initially_open }))
+            }
+            aria-label="Open collection map on arrival"
+          >
+            Open collection map on arrival
+          </Switch>
+          <p className="tw:m-0 tw:text-muted-foreground">
+            Readers can always open or close the map, including on a custom Home Page. Anyone who
+            can open this collection can see its direct member titles in the map, including locked
+            members. This includes visitors to a public collection. Content access is unchanged;
+            children of locked members stay hidden. Scripts in authored HTML can also read the
+            navigation names, roles and structure, even if their author cannot open the collection.
+            Document contents and live data retain their own access rules.
+          </p>
+        </>
       )}
       <p className="tw:m-0 tw:text-muted-foreground">
         Changing the Home Page mode keeps the authored content and its version history. Set each
@@ -192,7 +282,8 @@ function CurationDraft({
       {partial && (
         <Note tone="neutral">
           Some members are unavailable. Group, order and Home Page settings cannot be saved until
-          you can access every member. Individual membership actions remain available below.
+          you can access every member. You can still open, manage or remove accessible members from
+          the rows below.
         </Note>
       )}
       <EditableRows
@@ -210,11 +301,35 @@ function CurationDraft({
             return member ? (
               <TitleCell
                 title={member.title}
-                href={member.url ?? `/artifacts/${encodeURIComponent(row.id)}`}
+                href={
+                  collectionReaderHref(member.url, readerUrl, collectionShareId, memberPath) ??
+                  collectionManageHref(row.id, collectionShareId, memberPath)
+                }
               />
             ) : (
               'Unavailable artifact'
             )
+          },
+        }}
+        rowActions={{
+          label: (row) =>
+            `Actions for ${members?.data.find((item) => item.id === row.id)?.title ?? 'artifact'}`,
+          menu: (row) => {
+            const member = members?.data.find((item) => item.id === row.id)
+            return member
+              ? [
+                  {
+                    label: 'Manage',
+                    href: collectionManageHref(member.id, collectionShareId, memberPath),
+                  },
+                  {
+                    label: 'Remove',
+                    danger: true,
+                    disabled: busy || dirty,
+                    onSelect: () => onRemove({ id: member.id, title: member.title }),
+                  },
+                ]
+              : []
           },
         }}
         columns={[
@@ -270,8 +385,13 @@ function CurationDraft({
           }))
         }}
         disabled={busy || partial}
-        empty="No artifacts added yet. Add an artifact below, then assign a group or change its order."
+        empty="No artifacts added yet. Use Add documents, then assign a group or change the order."
       />
+      {dirty && (
+        <Note tone="neutral">
+          Save or discard your changes before adding or removing documents.
+        </Note>
+      )}
       {(save.error || refresh.error) && (
         <Note
           tone="neutral"
@@ -303,7 +423,7 @@ function CurationDraft({
       <ConfirmAction
         open={confirmReload}
         title="Discard changes and reload?"
-        body="Your unsaved group, order and Home Page changes will be replaced by the latest saved settings."
+        body="Your unsaved group, order, navigation and Home Page changes will be replaced by the latest saved settings."
         confirmLabel="Discard and reload"
         busy={refresh.isPending}
         error={refresh.error?.message}

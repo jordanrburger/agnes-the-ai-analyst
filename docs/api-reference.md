@@ -897,7 +897,12 @@ opaque token segment) is omitted everywhere else too. The response's
 POST above into a round-trip: export the overlay to a file (the CLI prints
 a comment header + stderr note listing anything `omitted_keys` reported),
 review/edit it, commit it, and `apply` it to a new or existing instance
-through the exact same validated path an admin's form save would use. This
+through the exact same validated path an admin's form save would use. A
+partial file changes only what it names: a key left out keeps its current
+value and a key set to `null` is removed (a secret-named key is never sent,
+`null` included). `apply --dry-run` previews that merge on the exported
+overlay, showing a stored value the export leaves out (`omitted_keys`, or
+`hidden_retired_keys` for a stored retired key) as `<not exported>`. This
 is the "onboard a new client via a reviewed PR" building block — REST+CLI
 only, never MCP-exposed (same reasoning as the sections above: it is a
 one-call dump of the instance's editable config surface).
@@ -4952,11 +4957,16 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
 - /api/issues/{issue_id}/reassign
+- /api/issues/{issue_id}/duplicate
+- /api/issues/shared
+- /api/issues/{issue_id}/participants
+- /api/issues/{issue_id}/participants/{participant}
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
 - /api/admin/issue-triage/health
+- /api/admin/issue-triage/history
 
 A single gesture on every surface (web rail, `agnes issue …`, MCP) that files
 a report with page/session/version context attached automatically, keeps the
@@ -5190,6 +5200,32 @@ caller has no right to read are left out. `404` while the
 `issue_triage` switch is off. Audited `issue.triage_health_read`. CLI `agnes
 admin issue triage-health`; MCP `admin_issue_triage_health`.
 
+`GET /api/admin/issue-triage/history` (admin) answers `{since, until,
+responders: [{id, name, kind, received, passed_on, declined, withdrawn,
+resolved}], total, moves: [...], next_cursor}`: the responder history across
+reports over a period. Query: `since` and `until` (ISO 8601; `until`
+exclusive and default now, `since` default 30 days before `until`),
+`responder` (moves to or from one responder id), `move` (repeatable;
+`triage`, `triage_unsure`, `triage_failed`, `reassign`, `withdraw`, `relink`,
+`decline`, `resolve`, `support_resolve`, `support_reopen`,
+`support_follow_up`; another value answers `422`), `q` (reports whose title
+holds every word, ignoring case and accents; `#42` or `42` also matches report 42),
+`limit` (default 100, at most 500) and `cursor` (the previous page's
+`next_cursor`, null when no older move matches). `moves` are newest first, each
+the panel's move fields (`move`, `from_name`, `to_name`, `to_kind`, `reason`,
+`actor`, `actor_source`, `from_support`, `created_at`) plus `id`, `report_id`,
+`number`, `title`, `from_id` and `to_id`; `total` counts the moves the filters
+match. `responders` and `total` come on the first page only (empty and null
+with a `cursor`). `responders` ignores the `responder`, `move` and `q` filters: each live
+responder of the rubric, then any other responder a move in the period names,
+with counts of distinct reports it received (triaged, reassigned, withdrawn,
+relinked or declined to it), passed on (reassigned or relinked away from it),
+had declined or withdrawn (the support tracker), and resolved while holding
+them. Reports from a restricted page the caller has no right to read are left
+out. `400 invalid_period` or `400 invalid_cursor`; `404` while the
+`issue_triage` switch is off. Audited `issue.triage_history_read`. CLI `agnes
+admin issue triage-history`; MCP `admin_issue_triage_history`.
+
 `GET /api/issues/assigned` (a member of a responder group) lists the reports
 assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. `POST
@@ -5213,6 +5249,55 @@ switch, `issue_triage` or the rubric is off. CLI: `agnes issue assigned`,
 the admin queue tools): `assigned_issues_list`, `resolve_assigned_issue`,
 `issue_reassign`, hidden from `tools/list` while responder queues are off.
 See `docs/issue-reporting.md` (Responder queues).
+
+Participants, behind the `issue_participants` switch (all `404` while it is
+off). `POST /api/issues/{issue_id}/participants` with `{email}` adds a user of
+this instance to a report, by the reporter, a responder of the report or an
+admin, answering `{added, participant}` (`added: false` when they already take
+part); `403 cannot_add_participants` for anyone else who can see the report,
+`404 participant_user_not_found`, `409 participant_is_reporter`,
+`409 participant_cannot_see` (the report needs an access right they lack),
+`409 participants_full` past 20. `DELETE
+/api/issues/{issue_id}/participants/{participant}` (a user id, an email, or
+`me` to leave) answers `204`; removing someone else needs the reporter, a
+responder or an admin (`403 cannot_remove_participants`),
+`404 participant_not_found` when they take no part. A participant reads the
+report through `GET /api/issues/{issue_id}`, which carries `participants`
+(`people`, `max`, `can_invite`, `can_remove`) while the switch is on and, for
+responders and admins only, `participant_history`; comments with
+`author_kind: participant`. `GET /api/issues/shared` lists the reports the
+caller takes part in, as `/api/issues/mine` lists their own (audited
+`issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
+switch is on. Audited `issue.participant_added` and `issue.participant_removed`.
+CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
+MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
+`issue_participant_remove`, hidden from `tools/list` while the switch is off.
+See `docs/issue-reporting.md` (Participants).
+
+Duplicates, behind the `issue_duplicates` switch, which also needs responder
+queues and `issue_participants` on (`404 not_found` otherwise). `POST
+/api/issues/{issue_id}/duplicate` with `{of, reason, version}` (`reason` at most 700
+characters, so it reaches the support tracker whole) marks a report a
+duplicate of the original `of` (a number or an id), by a responder of the
+duplicate or an admin who can also see the original, answering `{number,
+version, duplicate_of, withdrawn_key, added, left_out}`. In one transaction the
+duplicate is resolved (`resolution_note` "Tracked in #N"), its reporter and
+participants join the original as participants up to 20 (`left_out` names the
+rest with `limit` or `no_access`), a `duplicate` move goes in its responder
+history and a `duplicate_received` move in the original's (`related_number` names
+the other report), and a duplicate the support tracker holds is withdrawn from it
+(`withdrawn_key`). Refusals: `400 missing_reason`, `404 issue_not_found`,
+`403 cannot_add_participants` (the caller may not add people to the original),
+`409 same_report`, `409 original_is_duplicate`, `409 has_duplicates`,
+`409 original_resolved`, `409 withdraw_not_available`
+(the tracker holds it and `issue_withdraw` is off), `409 relink_pending`,
+`409 changed_meanwhile`, `409 not_triaged`, `409 report_resolved`. `GET
+/api/issues/{issue_id}` carries `duplicate_of` (`id`, `number`, `can_open`; no
+`id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
+file on a marked report answers `409 marked_duplicate`. Audited
+`issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
+`issue_mark_duplicate`, hidden from `tools/list` while the switch or responder
+queues are off. See `docs/issue-reporting.md` (Duplicates).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
@@ -5671,8 +5756,9 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/agent-content-grants/{agent_id} — `PUT` explicitly grants content editing and `DELETE` revokes it, both `204`; human artifact owner only. Agent principals and agent PATs cannot grant themselves access. The agent still needs current read access to the artifact; this grant gives no sharing or settings authority. CLI `agnes artifact agent-access grant|revoke`; MCP `artifact_agent_content_grant|artifact_agent_content_revoke`. Postgres-only, behind `artifact_knowledge_spaces`.
 - /api/artifacts/{artifact_id}/collection — `PUT {enabled: bool}` marks an ordinary artifact as an Artifact Collection, or disables that marker; Editor required, `204`. Disable requires an empty collection (`409 invalid_state`). Its content, versions, comments and sharing stay independent of its membership.
 - /api/artifacts/{artifact_id}/collection-members — `GET` (Reader) returns `{data: [{id, title, share_id, status, position}], partial}` in membership order. Only independently readable members appear; `partial: true` indicates unavailable members without disclosing their identities or titles.
-- /api/artifacts/{artifact_id}/collection-curation — `GET` (Reader) returns `{home_mode, index_layout, revision, incarnation, members: [{id, group_label}], partial}`. `PUT` (Editor) accepts `{base_revision, base_incarnation, home_mode, index_layout, members}` and atomically saves the complete ordered membership, optional group labels and homepage settings. Modes are `authored` or `index`; layouts are `cards` or `list`. Copy both concurrency tokens unchanged. A stale token or inaccessible existing membership returns generic `409 collection_curation_conflict`; new members need independent read access. At most 1,000 members may be curated together. Existing authored content, versions and sharing are retained.
+- /api/artifacts/{artifact_id}/collection-curation — `GET` (Reader) returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation, members: [{id, group_label}], partial}`. `PUT` (Editor) accepts `{base_revision, base_incarnation, home_mode, index_layout, members, navigation_enabled?, map_initially_open?}` and atomically saves the complete ordered membership, optional group labels and homepage settings. Modes are `authored` or `index`; layouts are `cards`, `compact` or `list`. Omitted optional preferences retain their current value. `map_initially_open` controls only the initial map state and requires the map rollout when supplied; the reader can always toggle the map. Copy both concurrency tokens unchanged. A stale token or inaccessible existing membership returns generic `409 collection_curation_conflict`; new members need independent read access. At most 1,000 members may be curated together. Existing authored content, versions and sharing are retained.
 - /api/artifacts/{artifact_id}/collection-index — `GET` (Reader) returns the current independently readable member overview as JSON, or with `representation=markdown`. `limit` is 1–100, `offset` addresses visible items and `next_offset` signals continuation. Optional `q` (at most 200 characters) matches all terms against accessible titles, summaries and groups before pagination, with case and diacritic folding. More than 1,000 source memberships returns `409 collection_index_too_large`. This effective read does not change authored source, version or export semantics. Both new operations require `artifact_collection_reader` as well as `artifact_knowledge_spaces`; off returns `404 artifact_collection_reader_disabled`. MCP: `artifact_collection_curation`, `artifact_collection_curate`, `artifact_collection_index`; CLI: `agnes artifact collection curation|curate|index`.
+- /api/artifacts/{artifact_id}/collection-map — `GET` (Reader) returns a bounded hierarchy snapshot with `root`, `current_id`, `current_url`, `initially_open`, occurrence-based `nodes`, typed `edges`, `focus_path`, `offset`, `limit`, `has_more`, continuation URLs, `map_url`, `partial` and `source="server"`. Optional `focus_path` and `current_path` are comma-separated share IDs including the root, at most eight unique IDs and 1031 characters. `current_page_id` and positive `current_version` retain the shown Page/document identity. `limit` is 1–100 (default 50) independently for the focused branch’s Page and member lists; `offset` is 0–100000 and advances both slices until both are exhausted. The snapshot is capped at 400 occurrences with explicit branch continuations. `include_links=false` by default; enabled reference edges connect only readable loaded Artifacts. A readable collection exposes direct live member titles in this map even when locked, but no locked descendants or contents. Navigation metadata may also be rendered inside authored HTML and read by its scripts; no document bodies, query SQL, live results or reader credentials are included. Ordinary member/index APIs retain their filtered-title policy. Requires `artifact_collection_map` as well as the two existing knowledge-space/reader rollouts; off returns `404 artifact_collection_map_disabled`. MCP: `artifact_collection_map`; CLI: `agnes artifact collection map`. Audited as `artifact.read`.
 - /api/artifacts/{artifact_id}/collection-members/{member_id} — `PUT {position?: int|null}` (Editor on the Artifact Collection and independent read access to the member) adds or updates membership, `204`. Omitted position appends a new member or preserves an existing member's position; an explicit position is nonnegative. Self-membership is refused. `DELETE` (Editor on the Artifact Collection) removes membership idempotently, `204`, without deleting the member or changing grants.
 - /api/artifacts/{artifact_id}/collections — `GET` (Reader on the artifact) returns `{data: [{id, title, share_id, status, position}], partial}` for readable Artifact Collections containing it. The artifact can belong to several. These collection routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. Membership never grants access: use the existing source artifact sharing or access-request flow for an explicit grant by its owner or an admin. MCP: `artifact_collection_set`, `artifact_collection_members`, `artifact_collection_member_add`, `artifact_collection_member_remove`, `artifact_collections`; hidden while the switch is off. No live embeds.
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.

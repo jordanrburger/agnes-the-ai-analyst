@@ -60,6 +60,7 @@ def project_index(
         "title": str(artifact["title"])[:500],
         "home_mode": collection["home_mode"],
         "index_layout": collection["index_layout"],
+        "navigation_enabled": collection.get("navigation_enabled", True),
         "revision": collection["revision"],
         "groups": [{"label": label, "items": items} for label, items in page.items()],
         "partial": partial,

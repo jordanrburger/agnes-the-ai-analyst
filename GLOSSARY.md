@@ -316,7 +316,7 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 ## Artifacts
 
 **Artifact Page**:
-A page within an Artifact, with a stable identity and its own version history. Pages share the Artifact's access rules; its original document is the Home Page.
+A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of an Artifact Collection.
 
 **Draft Artifact**:
 An Artifact whose content can still be changed. Draft describes work in progress, not who may read it; a shared Draft remains shared.
@@ -329,14 +329,24 @@ How an Artifact opens and which presentation choices, reader-menu shortcuts and 
 _Avoid_: Reader permissions (when only display choices are meant)
 
 **Artifact Collection**:
-A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to the other Artifacts.
+A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to their contents.
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
+
+**Artifact Collection map**:
+A reader's navigation view of an Artifact Collection, showing its nested collections, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the collection context used to reach it. The collection's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the collection's settings. Navigation names, roles and structure are also available to authored Artifact scripts that render the map; document contents and live data keep their independent access rules.
+_Avoid_: Knowledge Graph, Artifact connections (different features)
+
+**Collection navigation**:
+An optional header showing the route through Artifact Collections to the current Artifact or Artifact Page. Its breadcrumbs follow the route the reader used, rather than assigning one permanent parent to a document. The outer collection controls the header for that route; opening a nested collection directly uses that collection's choice.
+
+**Compact collection overview**:
+A denser card view of an Artifact Collection, showing the same available documents, groups and order as the ordinary card and list views.
 
 **Home Page**:
 The introductory page of an Artifact or Artifact Collection. A collection can show a current overview of its available members or its authored document. The authored document keeps its own version history; the current member overview does not reconstruct historical membership.
 
 **Artifact**:
-A self-contained document published at a stable link, with a presentation for people and a Markdown representation for agents, versions, sharing levels and comments. Optional Markdown Pages belong to the Artifact and share its access rules. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A document with a Home Page and optional additional Artifact Pages, published at a stable link, with presentations for people and Markdown representations for agents, versions, sharing levels and comments. Its Pages share its access rules and retain their own histories. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Current version**:
@@ -1669,8 +1679,16 @@ Moving an issue report from its responder to another one of the rubric, with a r
 _Avoid_: Transfer, forward, route (routing is what triage does)
 
 **Responder History**:
-The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it.
+The ordered record of an issue report's responders: each triage, reassign, decline, withdraw and relink, and each resolve and reopen, here or in the support tracker, with who and when. Only the report's responders and admins see it; admins also read it across reports, per responder, over a period on the Issue triage page.
 _Avoid_: Audit trail (that is the instance-wide audit log), timeline, activity
+
+**Participant**:
+A user of this instance who takes part in an issue report besides its reporter: they see it as the reporter does, reply on it and get its notifications, but do not resolve or reassign it.
+_Avoid_: Watcher, follower (a participant also replies), collaborator, CC, member (a member belongs to a group)
+
+**Duplicate**:
+An issue report a responder of it, or an admin, marked as the same problem as another report, its original. The duplicate is resolved and reads "Tracked in #N" to its reporter, takes no more replies, and its reporter and participants join the original as participants; one the support tracker holds is withdrawn from it. Shown in both reports' responder history.
+_Avoid_: Merge (the two reports stay separate; only people move), close as duplicate, link
 
 **Triage Health**:
 The admin view of issue triage: each responder's open reports and how long the oldest has waited, the reports still waiting for triage, and how often triage was unsure or failed over the last 7 days.

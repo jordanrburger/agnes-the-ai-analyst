@@ -41,6 +41,26 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
+    def navigation_pages(
+        self, artifact_id: str, *, limit: int = 50, offset: int = 0
+    ) -> tuple[builtins.list[dict[str, Any]], bool]:
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
+            raise ValueError("Invalid artifact page navigation page")
+        with self.engine.connect() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT p.id, p.artifact_id, p.title, p.position, p.head_version FROM artifact_pages p "
+                        "JOIN artifact_page_versions v ON v.page_id = p.id AND v.number = p.head_version "
+                        "WHERE p.artifact_id = :id AND p.trashed_at IS NULL AND v.state = 'live' "
+                        "ORDER BY p.position, p.created_at, p.id LIMIT :limit OFFSET :offset"
+                    ),
+                    {"id": artifact_id, "limit": limit + 1, "offset": offset},
+                ).mappings()
+            ]
+        return rows[:limit], len(rows) > limit
+
     def create(
         self, artifact_id: str, title: str, *, page_id: str | None = None, conn: Connection | None = None
     ) -> dict[str, Any]:
@@ -129,6 +149,7 @@ class ArtifactPagesPgRepository:
         html_key: str,
         source_key: str,
         publish_token: str | None,
+        source_type: str = "markdown",
     ) -> None:
         conn.execute(
             sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page"),
@@ -136,7 +157,7 @@ class ArtifactPagesPgRepository:
         )
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :publish_token)"
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token)"
             ),
             {
                 "page_id": page_id,
@@ -148,6 +169,7 @@ class ArtifactPagesPgRepository:
                 "author_agent_id": author_agent_id,
                 "html_key": html_key,
                 "source_key": source_key,
+                "source_type": source_type,
                 "publish_token": publish_token,
             },
         )

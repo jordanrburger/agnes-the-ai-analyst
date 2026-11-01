@@ -1377,7 +1377,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   shows how many open reports each team has and how long the oldest has
   waited, the reports still waiting for triage, and how often triage was
   unsure or failed over the last 7 days (also `agnes admin issue
-  triage-health`).
+  triage-health`). Below that, **Responder history** shows, for a period you
+  pick, how many reports each team and the support team received, passed on,
+  declined or had withdrawn, and resolved, and every move with who made it
+  and when; search the moves by report title or `#number`, and filter them by
+  team or by kind of move (also `agnes admin issue triage-history`).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and

@@ -6,6 +6,9 @@ Subcommand → route (all accept the default `agnes auth login` credential):
     issue list               GET  /api/issues/mine
     issue show ID            GET  /api/issues/{id}
     issue comment ID TEXT    POST /api/issues/{id}/comments
+    issue shared             GET  /api/issues/shared
+    issue participants …     GET  /api/issues/{id}, POST /api/issues/{id}/participants,
+                             DELETE /api/issues/{id}/participants/{who}
 
 ID is `42`, `#42`, `iss_…`, or the support tracker's key (`TEAG-123`,
 case-insensitive) — every subcommand accepts any of them, because one
@@ -25,7 +28,8 @@ from pathlib import Path
 import typer
 
 from cli import issue_status_filter
-from cli.client import api_get, api_post, api_put
+from cli.api_paths import encode_segment
+from cli.client import api_delete, api_get, api_post, api_put
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -37,6 +41,7 @@ _CLIENT_HEADER = {"X-Agnes-Client": "cli"}
 _ISSUES_PATH = "/api/issues"
 _MINE_PATH = "/api/issues/mine"
 _ASSIGNED_PATH = "/api/issues/assigned"
+_SHARED_PATH = "/api/issues/shared"
 #: Mirrors `_MAX_SCREENSHOT_BYTES` in app/api/issues.py — checked client-side
 #: so an oversized file is refused before it is read, not after.
 _MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024
@@ -268,6 +273,10 @@ def show_issue(
     if row.get("body"):
         typer.echo("")
         typer.echo(row["body"])
+    people = (row.get("participants") or {}).get("people") or []
+    if people:
+        typer.echo("")
+        typer.echo("Participants: " + ", ".join(p.get("email") or p.get("user_id") for p in people))
     comments = row.get("comments") or []
     typer.echo("")
     typer.echo(f"--- {len(comments)} comment{'' if len(comments) == 1 else 's'}")
@@ -304,7 +313,11 @@ def list_assigned(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Issue reports assigned to your teams, most recently active first."""
-    resp = issue_status_filter.get(api_get, _ASSIGNED_PATH, status, limit)
+    _list_queue(_ASSIGNED_PATH, status, limit, as_json, "Nothing is assigned to your teams.")
+
+
+def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -> None:
+    resp = issue_status_filter.get(api_get, path, status, limit)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -313,7 +326,7 @@ def list_assigned(
         return
     rows = body.get("data", [])
     if not rows:
-        typer.echo("Nothing is assigned to your teams.")
+        typer.echo(empty)
         return
     typer.echo(f"{'#':<6} {'STATUS':<10}{'REPORTER':<28}{'AGE':<6}TITLE")
     for r in rows:
@@ -370,3 +383,119 @@ def reassign(
         typer.echo(f"Withdrawn from support: {body['withdrawn_key']} is closed as withdrawn")
     if body.get("relinked_key"):
         typer.echo(f"Sent to support again: support reopens {body['relinked_key']}, or opens a new ticket")
+
+
+@issue_app.command("duplicate")
+def mark_duplicate(
+    issue_id: str = typer.Argument(..., help="The duplicate: id (iss_…), number (42) or #number"),
+    of: str = typer.Option(..., "--of", help="The original report: id, number or #number"),
+    reason: str = typer.Option(..., "--reason", help="Why it is a duplicate. Only staff see it"),
+    version: int = typer.Option(..., "--version", help="The duplicate's triage version, from: agnes issue show --json"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark an issue report a duplicate of another report.
+
+    The duplicate is resolved and its reporter and participants join the original. A duplicate the support
+    tracker holds is withdrawn from it: the ticket is closed as withdrawn.
+    """
+    resp = api_post(f"{_ISSUES_PATH}/{_ref(issue_id)}/duplicate", json={"of": of, "reason": reason, "version": version})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Marked #{body['number']} a duplicate of #{body['duplicate_of']['number']}")
+    typer.echo(f"Joined #{body['duplicate_of']['number']}: {len(body['added'])}")
+    for person in body["left_out"]:
+        why = "the report is full" if person["reason"] == "limit" else "cannot see it"
+        typer.echo(f"Left out: {person.get('email') or person['user_id']} ({why})")
+    if body.get("withdrawn_key"):
+        typer.echo(f"Withdrawn from support: {body['withdrawn_key']} is closed as withdrawn")
+
+
+@issue_app.command("shared")
+def list_shared(
+    status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
+    limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Issue reports you take part in as a participant, most recently active first."""
+    _list_queue(_SHARED_PATH, status, limit, as_json, "Nobody has added you to a report yet.")
+
+
+participants_app = typer.Typer(help="Participants in an issue report besides the reporter.", no_args_is_help=True)
+issue_app.add_typer(participants_app, name="participants")
+
+_ISSUE_ARG_HELP = "Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"
+
+
+@participants_app.command("list")
+def list_participants(
+    issue_id: str = typer.Argument(..., help=_ISSUE_ARG_HELP),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Who takes part in a report, and who added them."""
+    resp = api_get(f"{_ISSUES_PATH}/{_ref(issue_id)}")
+    if resp.status_code != 200:
+        _fail(resp)
+    block = resp.json().get("participants")
+    if as_json:
+        typer.echo(json.dumps(block, indent=2, default=str))
+        return
+    if block is None:
+        typer.echo("Participants are off on this instance.")
+        return
+    people = block.get("people") or []
+    if not people:
+        typer.echo("Nobody besides the reporter takes part in this report.")
+        return
+    for p in people:
+        who = p.get("email") or p.get("user_id")
+        by = p.get("added_by_email") or p.get("added_by") or "—"
+        typer.echo(f"{who}{' (you)' if p.get('you') else ''}  added by {by} {_age(p.get('added_at'))} ago")
+    typer.echo(f"{len(people)} of {block.get('max')}")
+
+
+@participants_app.command("add")
+def add_participant(
+    issue_id: str = typer.Argument(..., help=_ISSUE_ARG_HELP),
+    email: str = typer.Argument(..., help="Email of a user of this instance"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Add someone to a report. They see it and get its notifications."""
+    ref = _ref(issue_id)
+    resp = api_post(f"{_ISSUES_PATH}/{ref}/participants", json={"email": email})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if body.get("added"):
+        typer.echo(f"Added {email} to {_display_ref(ref)}")
+    else:
+        typer.echo(f"{email} already takes part in {_display_ref(ref)}")
+
+
+def _remove(issue_id: str, who: str) -> str:
+    ref = _ref(issue_id)
+    resp = api_delete(f"{_ISSUES_PATH}/{ref}/participants/{encode_segment(who)}")
+    if resp.status_code != 204:
+        _fail(resp)
+    return _display_ref(ref)
+
+
+@participants_app.command("remove")
+def remove_participant(
+    issue_id: str = typer.Argument(..., help=_ISSUE_ARG_HELP),
+    who: str = typer.Argument(..., help="The participant's email or user id"),
+):
+    """Take someone off a report (the reporter, its responders and admins)."""
+    typer.echo(f"Removed {who} from {_remove(issue_id, who)}")
+
+
+@participants_app.command("leave")
+def leave(issue_id: str = typer.Argument(..., help=_ISSUE_ARG_HELP)):
+    """Stop taking part in a report someone added you to."""
+    typer.echo(f"You left {_remove(issue_id, 'me')}")

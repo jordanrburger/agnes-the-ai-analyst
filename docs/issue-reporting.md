@@ -836,15 +836,161 @@ saved): reports triaged, unsure and failed, with the rates. Reports from a
 restricted page the admin has no right to read are left out. CLI:
 `agnes admin issue triage-health`; MCP: `admin_issue_triage_health`.
 
+**Responder history across reports.** The same page, below, and
+`GET /api/admin/issue-triage/history` show the responder history of every
+report over a chosen period (the last 30 days by default): per responder, how
+many reports it received, passed on, had declined or withdrawn by the support
+tracker, and resolved; then every move, newest first, with who made it and
+when, each linking to its report, filtered by responder (the support tracker
+included) and by move kind, and searchable by report title or `#number`. It reads the same `issue_responder_moves` rows as
+the per-report history, so it is staff-only like them and never reaches the
+analyst tables. CLI: `agnes admin issue triage-history`; MCP:
+`admin_issue_triage_history`.
+
+## Participants: people besides the reporter
+
+Behind the `issue_participants` rollout switch (off by default). A
+**participant** is a user of this instance who takes part in a report besides
+its reporter. The reporter, a responder of the report or an admin adds one by
+email (`POST /api/issues/{id}/participants`, `agnes issue participants add`,
+MCP `issue_participant_add`, or the report's Participants section on `/me/issues`
+and the `/admin/issues` drawer); anyone else who can see the report gets
+`403 cannot_add_participants`. Only active users of this instance can be
+added (`404 participant_user_not_found`), never the reporter
+(`409 participant_is_reporter`), and on a report from a restricted page only
+someone who holds that page's access right (`409 participant_cannot_see`). A
+report takes at most 20 participants (`409 participants_full`). Adding someone
+already on the report answers `added: false`.
+
+**What a participant gets.** The report as the reporter sees it: its comments,
+the captured context (page, version, browser) and the screenshot, its files,
+and the same reply and status notifications the support tracker's pushes send
+the reporter, as kind `issue_participant` opening
+`/me/issues?scope=shared&report=<id>`, plus one when they are added. They reply
+on it as the reporter does: the same replies-closed rule applies, a reply is
+stored with `author_kind: participant`, and it may carry files. Their reports
+are listed under **Shared with me** on `/me/issues`
+(`GET /api/issues/shared`, `agnes issue shared`, MCP `shared_issues_list`).
+A participant does not resolve or reassign the report, and never gets its
+`triage` block or the participant history; those stay with responders and
+admins. While the switch is off a participant loses this access again;
+participants already added are kept and get it back when it is turned on.
+
+**The support tracker.** For a report the support tracker holds, a
+participant's reply goes to the ticket as `author_kind: "participant"` with
+their display name (their email when they have none), and reopens a resolved
+ticket as the reporter's does. Each add and removal made here is sent as
+`op: "participant"` (`action` `add` or `remove`, the person's email and
+display name, and on a remove the `external_participant_id` an earlier add
+answered), one person's changes in order and only once the report has a key,
+retried with backoff like the other operations (`issue_participant_sends`, the
+`support-sync` worker's participant phase). None is sent while a relink or a
+follow-up's rebind is unanswered, and a change made while the report has no key
+(support declined it, or it was withdrawn) waits for the key a relink answers.
+An add and a remove of someone who never reached the ticket cancel out locally. An answer `no_account` means the person is
+not on the ticket: it is recorded in the participant history as
+`not_on_ticket`. The tracker's own request participants arrive on each push
+as `participants` (the whole list): a listed person whose email is an active
+user of this instance becomes a participant (`source: support_tracker`, no
+send back), one the tracker dropped after listing them under that key is
+removed, and a listed email that is no user, or one past the limit of 20, is
+skipped and recorded once in the history as `skipped` (`not_a_user`,
+`limit`, or `no_access` for a report from a restricted page and a user without
+its right); the push answer names them in `skipped_participants`
+(`index`, `email`, `reason`). No user is ever created. While the switch is off
+the list is not applied and nobody is named back. A tracker comment
+whose author is a request participant arrives as `author_kind: "participant"`
+and shows as that person's comment.
+
+**Leaving and removing.** A participant leaves with
+`DELETE /api/issues/{id}/participants/me` (`agnes issue participants leave`);
+the reporter, a responder or an admin removes anyone with their user id or
+email (`agnes issue participants remove`, MCP `issue_participant_remove`). Every
+add, removal and leave is recorded in `issue_participant_events`, shown to the
+report's responders and admins as `participant_history` on
+`GET /api/issues/{id}` and as "Who was added and removed" in the Participants
+section.
+
+**Analyst tables.** With the switch on, `agnes_issues` and
+`agnes_issue_comments` also give a participant the rows of the reports they
+take part in, except reports from session analysis or a restricted page. The
+participant tables themselves are not exposed.
+
+## Duplicates: the same problem reported twice
+
+Behind the `issue_duplicates` rollout switch (off by default), which also needs
+responder queues (`issue_triage`, `issue_responders` and the rubric) and
+`issue_participants` on. A responder of a report, or an admin, marks it a
+**duplicate** of another report, its original, with a reason
+(`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
+panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
+--reason ... --version N`, MCP `issue_mark_duplicate`). The reporter cannot mark
+their own report. The caller must also see the original and be allowed to add
+people to it (its reporter, a responder of it, or an admin;
+`403 cannot_add_participants` otherwise), since the mark adds people there. The
+two must differ, the duplicate must be open and triaged, and the original must be
+open (`409 original_resolved`). No chain forms: an original that is itself a
+duplicate answers `409 original_is_duplicate` (naming its original when the
+caller can see it), and a report other duplicates are tracked in cannot become a
+duplicate itself (`409 has_duplicates`: mark the other report a duplicate of it
+instead). `version` is the duplicate's `triage.version`, checked like a
+reassign.
+
+**What happens, in one transaction.**
+- The duplicate is resolved here with the note "Tracked in #N". Its reporter
+  sees that note and a "tracked there" notice with a button to open the
+  original instead of the reply box (`duplicate_of` on `GET /api/issues/{id}`;
+  for a viewer who cannot open the original, only its number with
+  `can_open: false`, and the notice says they were not added). Every later reply
+  or file on it, by anyone, answers `409 marked_duplicate` naming the original,
+  so a reply never reopens it silently. There is no unmark: a wrong mark is fixed by replying on the
+  original or filing a new report, as after any resolve.
+- Its reporter, then its participants in the order they were added, join the
+  original as participants, as if the marker had added them, and reach the
+  support tracker through the original's participant sync. People already on
+  the original and its reporter are skipped. Past the original's 20, or for
+  someone without the access right a restricted original needs, the person is
+  left out: listed in the answer's `left_out` (`limit` or `no_access`) and in
+  the original's participant history as `skipped`. Each person added gets the
+  usual "You were added" notification.
+- The duplicate's responder history gets a `duplicate` move naming the
+  original, with the reason and actor; the original's gets a
+  `duplicate_received` move naming the duplicate. Both are staff-only, like
+  every move.
+- A duplicate the support tracker holds on a ticket is withdrawn through the
+  withdraw path: its key is released at once, the move's release row queues
+  `op: "withdraw"` with the reason "Duplicate of #N (KEY): <reason>" (the
+  original's own ticket key, when it has one), and the
+  report moves to the coordinators. Nothing else is sent for that key. This
+  needs `issue_withdraw` on; with it off the mark answers
+  `409 withdraw_not_available` and changes nothing. A duplicate with the
+  support tracker but not yet filed also moves to the coordinators, so a ticket
+  filed while the mark landed is withdrawn as an orphan ticket. The reason is
+  at most 700 characters, so it arrives whole.
+
+**Crossing a decline.** A decline push that lands before the mark bumps the
+version, so a mark read before it answers `409 changed_meanwhile`; marked again,
+the report has no key and nothing is withdrawn. A decline that lands after the
+mark is ignored as `released`. Either way the duplicate ends resolved with its
+old key in `external_key_history`.
+
+**Switch off.** The action and its route are gone (`404 not_found`); reports
+already marked stay resolved, keep `duplicate_of` and keep refusing replies, and
+a withdraw already recorded is still sent.
+
+**Analyst tables.** The mark lives in `issue_duplicates` and the moves table,
+neither of which the analyst tables expose.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
 sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_comment` — and, admin-only, `issue_queue_list`, `issue_reply`,
-`issue_resolve`, and on the HTTP server `admin_issue_triage_health` (listed
-only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
+`issue_resolve`, and on the HTTP server `admin_issue_triage_health` and
+`admin_issue_triage_history` (listed only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
-are on.
+are on; and `shared_issues_list`, `issue_participant_add` and
+`issue_participant_remove`, listed only while `issue_participants` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's

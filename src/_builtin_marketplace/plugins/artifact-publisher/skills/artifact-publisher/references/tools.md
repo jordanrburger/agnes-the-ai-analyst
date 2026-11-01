@@ -51,14 +51,22 @@ app-state; it does not change authored versions or independent sharing.
 | MCP tool and required arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` | Who |
 |---|---|---|---|
 | `artifact_collection_curation(artifact_id=ID)` | `collection curation ID --json` | `GET /collection-curation` | readers |
-| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
+| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL, map_initially_open=BOOL)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
 | `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+| `artifact_collection_map(artifact_id=ID, focus_path="", current_path="", current_page_id=PAGE, current_version=N, limit=50, offset=0, include_links=False)` | `collection map ID [--focus-path PATH] [--current-path PATH] [--current-page-id PAGE] [--current-version N] [--limit N] [--offset N] [--include-links] [--json]` | `GET /collection-map` | readers; additional map rollout; locked direct-member titles are visible without content access |
 
-Curation GET returns `{home_mode, index_layout, revision, incarnation,
+Curation GET returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation,
 members: [{id, group_label}], partial}`. PUT JSON is
 `{base_revision, base_incarnation, home_mode, index_layout, members}`.
 Copy both returned tokens unchanged. `home_mode` is `authored` or `index`;
-`index_layout` is `cards` or `list`. The complete member-array order defines
+`index_layout` is `cards`, `compact` or `list`. Optional `navigation_enabled`
+changes the root collection header; omission preserves its stored value.
+`map_enabled` reports availability and is not a write input. Optional
+`map_initially_open` changes only the initial map state; omission preserves
+the value, and an explicit write requires the map rollout. It never disables
+the reader's map control. Map paths are comma-separated share IDs including
+the root; use returned URLs and bounded continuations. Cross-links start off.
+The complete member-array order defines
 global order; `group_label` is null or at most 200 characters. Maximum 1000
 members. Never submit replacement from `partial=true`; stale tokens or
 unavailable existing members return `409 collection_curation_conflict`.
@@ -80,7 +88,8 @@ see `reader-host.md`. Existing MCP write approval still applies.
 ## Pages, collections and agent content editing grants
 
 All require `artifact_knowledge_spaces` and Postgres; use only available
-tools. These are server app-state, never local pulled files. See
+tools. HTML Page publication and Page reader URLs additionally require the
+collection-reader rollout. These are server app-state, never local pulled files. See
 `knowledge-spaces.md` for authority boundaries and conflict handling.
 `ID` is an artifact reference; `PAGE` is its stable page ID. All page tools
 take `artifact_id`; those targeting a page also require `page_id`.
@@ -89,9 +98,9 @@ take `artifact_id`; those targeting a page also require `page_id`.
 |---|---|---|
 | `artifact_page_list(include_trashed=False)` | `page list ID [--include-trashed] [--json]` | `GET /pages?include_trashed=false` |
 | `artifact_page_get(page_id=PAGE)` | `page show ID PAGE [--json]` | `GET /pages/{page_id}` |
-| `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000)` | `page read ID PAGE [--version N] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&offset=0&limit=40000` |
-| `artifact_page_create(title=TITLE, markdown=TEXT)` | `page create ID --title TITLE --markdown FILE [--json]` | `POST /pages`, body `{title, markdown}` |
-| `artifact_page_publish(page_id=PAGE, markdown=TEXT, base_version=N, title=TITLE, note=NOTE)` | `page update ID PAGE --markdown FILE --base-version N [--title TITLE] [--note NOTE] [--json]` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` |
+| `artifact_page_read(page_id=PAGE, version=N, offset=0, limit=40000, representation="source_markdown")` | `page read ID PAGE [--version N] [--representation source_html] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/content?version=N&representation=source_markdown&offset=0&limit=40000` |
+| `artifact_page_create(title=TITLE, markdown=TEXT)` or `artifact_page_create(title=TITLE, html=HTML, markdown_source=TEXT)` | `page create ID --title TITLE --markdown FILE` or `--html FILE --markdown-source FILE` | `POST /pages`, body `{title, markdown}` or `{title, html, markdown_source}` |
+| `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |

@@ -1,26 +1,34 @@
 import { Badge, Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Note, StateView } from '../../patterns'
+import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { AccessExtras } from './AccessExtras'
 import { CommentRules } from './CommentRules'
-import { KEYS, type ArtifactDetail, type ArtifactDetailApi, type SharedGroup } from './api'
+import {
+  KEYS,
+  type ArtifactDetail,
+  type ArtifactDetailApi,
+  type SharedGroup,
+  type SharedPerson,
+} from './api'
 import { RULES, reachChoices, reachOf, roleLabel, rulesOf } from './access'
+import { peopleCount as peopleCountText } from './model'
 
 export interface AccessSectionProps {
   api: ApiClient
   client: ArtifactDetailApi
   artifact: ArtifactDetail
   groups: SharedGroup[]
+  people: SharedPerson[]
+  peopleCount: number
   ownerLabel: string
   brand: string
   publicLinks: boolean
   canShare: boolean
   canEditRules: boolean
-  showPeopleSummary?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
@@ -33,12 +41,13 @@ export function AccessSection({
   client,
   artifact,
   groups,
+  people,
+  peopleCount,
   ownerLabel,
   brand,
   publicLinks,
   canShare,
   canEditRules,
-  showPeopleSummary = false,
   open: controlledOpen,
   onOpenChange,
 }: AccessSectionProps) {
@@ -55,11 +64,6 @@ export function AccessSection({
     queryKey: KEYS.shareGroups,
     queryFn: () => client.shareGroups(),
     enabled: canShare,
-  })
-  const people = useQuery({
-    queryKey: KEYS.share(artifact.id),
-    queryFn: () => client.shareState(artifact.id),
-    enabled: canShare && showPeopleSummary,
   })
   const foreign = (group: SharedGroup) =>
     canShare &&
@@ -122,43 +126,48 @@ export function AccessSection({
             Could not save the groups: {remove.error.message}
           </Note>
         )}
+        {people.length > 0 || canShare ? (
+          <>
+            <p className="tw:m-0 tw:font-semibold">People with access</p>
+            {people.length === 0 ? (
+              <p className="tw:m-0 tw:text-muted-foreground">
+                Not shared with any person directly yet.
+              </p>
+            ) : (
+              <LongList
+                rows={people}
+                noun={{ one: 'person', other: 'people' }}
+                searchFrom={QUICK_FILTER_THRESHOLD}
+                matches={(person, term) => matchesAllTerms(person.name, term)}
+              >
+                {(visible, state) =>
+                  state === 'nothing_found' ? (
+                    <StateView state="nothing_found" message="No person with access matches." />
+                  ) : (
+                    visible.map((person) => (
+                      <div key={person.user_id} className="tw:flex tw:items-center tw:gap-2">
+                        <span>{person.name}</span>
+                        <Badge
+                          variant="pill"
+                          color={person.level !== 'read' ? 'blue-inverse' : 'gray-inverse'}
+                        >
+                          {roleLabel(person.level)}
+                        </Badge>
+                      </div>
+                    ))
+                  )
+                }
+              </LongList>
+            )}
+          </>
+        ) : (
+          peopleCount > 0 && <p className="tw:m-0">{peopleCountText(peopleCount)}.</p>
+        )}
         <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
           <strong>Reader</strong> — reads. <strong>Commenter</strong> — reads and comments.{' '}
           <strong>Editor</strong> — publishes new versions and changes settings.
         </p>
       </div>
-      {canShare && showPeopleSummary && (
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <p className="tw:m-0 tw:font-semibold">People with access</p>
-          {people.data ? (
-            people.data.users?.length ? (
-              <p className="tw:m-0">
-                {people.data.users.length === 1
-                  ? '1 person has direct access.'
-                  : `${people.data.users.length} people have direct access.`}
-              </p>
-            ) : (
-              <p className="tw:m-0 tw:text-muted-foreground">
-                Not shared with any person directly yet.
-              </p>
-            )
-          ) : people.isError ? (
-            <Note tone="danger" role="alert">
-              Could not load the people with access.{' '}
-              <Button variant="secondary" size="small" onClick={() => void people.refetch()}>
-                Try again
-              </Button>
-            </Note>
-          ) : (
-            <StateView state="loading" message="Loading people…" />
-          )}
-          <div>
-            <Button variant="secondary" size="small" onClick={() => setOpen(true)}>
-              Manage people
-            </Button>
-          </div>
-        </div>
-      )}
       <div className="tw:flex tw:flex-col tw:gap-1">
         <p className="tw:m-0 tw:font-semibold">Who can open the link</p>
         <p className="tw:m-0">
@@ -191,6 +200,7 @@ export function AccessSection({
             resourceType: 'artifact',
             resourceId: artifact.id,
             title: artifact.title ?? '',
+            editPeople: true,
           }}
           extraDirty={extraDirty}
           onClose={() => {
@@ -201,15 +211,16 @@ export function AccessSection({
           onSaved={() => {
             void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
           }}
-          extra={
+          extra={(people) => (
             <AccessExtras
               client={client}
               artifact={artifact}
               brand={brand}
               publicLinks={publicLinks}
+              people={people}
               onDirtyChange={setExtraDirty}
             />
-          }
+          )}
         />
       )}
     </div>

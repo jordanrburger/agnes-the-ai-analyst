@@ -865,3 +865,78 @@ def test_agent_page_editor_grant_requires_live_scope_and_does_not_grant_manageme
         page_service.publish(
             actor=actor, artifact_id=parent["id"], page_id=page["id"], markdown="After revoke", base_version=1
         )
+
+
+def test_html_page_keeps_companion_and_independent_versions(page_service, repo, monkeypatch):
+    from src.artifacts.errors import BaseNotHead, InvalidContent
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name, **kwargs: True)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    page_service.artifacts.config = {"host": "reader.example"}
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    for content in (
+        {"html": "<h1>Missing</h1>"},
+        {"html": "<h1>Both</h1>", "markdown": "Both", "markdown_source": "Both"},
+        {"html": "<h1>Blank</h1>", "markdown_source": "  "},
+    ):
+        with pytest.raises(InvalidContent):
+            page_service.create(actor=actor, artifact_id=parent["id"], title="Rejected", **content)
+    html = '<html><head><style>h1{color:purple}</style></head><body><h1>Visual</h1><script>document.body.dataset.ready="yes"</script></body></html>'
+    page = page_service.create(
+        actor=actor, artifact_id=parent["id"], title="Visual", html=html, markdown_source="# Companion v1"
+    )
+    first = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])
+    assert (first["content"], first["source_type"], first["representation"]) == (
+        "# Companion v1",
+        "html",
+        "source_markdown",
+    )
+    raw = page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"], representation="source_html")
+    assert raw["content"] == html
+    assert raw["representation"] == "source_html"
+    assert page["reader_url"] == f"https://reader.example/p/{parent['share_id']}/pages/{page['id']}"
+    assert first["reader_url"] == f"{page['reader_url']}/v/1"
+    page_service.publish(
+        actor=actor,
+        artifact_id=parent["id"],
+        page_id=page["id"],
+        html="<h1>Second</h1>",
+        markdown_source="# Companion v2",
+        base_version=1,
+    )
+    with pytest.raises(BaseNotHead):
+        page_service.publish(
+            actor=actor,
+            artifact_id=parent["id"],
+            page_id=page["id"],
+            html=html,
+            markdown_source="Stale",
+            base_version=1,
+        )
+    assert (
+        page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"], version=1)["content"]
+        == "# Companion v1"
+    )
+    assert page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "# Companion v2"
+    assert [
+        row["source_type"] for row in page_service.versions(actor=actor, artifact_id=parent["id"], page_id=page["id"])
+    ] == ["html", "html"]
+
+
+def test_html_page_rollout_refusal_keeps_markdown_publication(page_service, repo, monkeypatch):
+    from src.artifacts.errors import ArtifactError
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name, **kwargs: name != "artifact_collection_reader")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
+    parent = _mk(repo)
+    actor = {"id": "u1"}
+    with pytest.raises(ArtifactError) as refused:
+        page_service.create(
+            actor=actor, artifact_id=parent["id"], title="Hidden", html="<h1>Hidden</h1>", markdown_source="Hidden"
+        )
+    assert refused.value.code == "artifact_collection_reader_disabled"
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Existing Markdown")
+    assert (
+        page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Existing Markdown"
+    )

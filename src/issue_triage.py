@@ -7,7 +7,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
@@ -40,6 +40,24 @@ SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOP
 MOVE_WITHDRAW = "withdraw"
 WITHDRAW_SEND_GRACE_SECONDS = 120
 MOVE_RELINK = "relink"
+HistoryMove = Literal[
+    "triage",
+    "triage_unsure",
+    "triage_failed",
+    "reassign",
+    "withdraw",
+    "relink",
+    "decline",
+    "resolve",
+    "support_resolve",
+    "support_reopen",
+    "support_follow_up",
+    "duplicate",
+    "duplicate_received",
+]
+RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
+PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
+RESOLVED_MOVES = (MOVE_RESOLVE, MOVE_SUPPORT_RESOLVE)
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"
@@ -55,7 +73,7 @@ REFUSED_RELINK_PENDING = "relink_pending"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
-TRIAGE_MAX_TOKENS = 300
+TRIAGE_MAX_TOKENS = 1024
 TRIAGE_TIMEOUT_S = 60.0
 MAX_TITLE_CHARS = 500
 MAX_BODY_CHARS = 8000

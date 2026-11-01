@@ -674,6 +674,13 @@ def test_page_context_describes_the_detail_page(client: TestClient, auth_headers
     assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
 
 
+def test_page_context_lists_people_shared_directly(client: TestClient, auth_headers, created_pub, fake_repo):
+    fake_repo.set_user_grant(created_pub["id"], "u-ana", "ana@x.io", "Ana", "contribute")
+    body = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers).json()
+    assert body["shared_people"] == [{"user_id": "u-ana", "name": "Ana", "level": "contribute"}]
+    assert body["shared_people_count"] == 1
+
+
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
     r = client.post(
         "/api/artifacts",

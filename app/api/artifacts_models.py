@@ -1190,6 +1190,8 @@ class ArtifactKnowledgeAsOf(_Out):
 
 
 class ArtifactKnowledgePage(_Out):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
     id: str
     title: str
     head_version: int | None = None
@@ -1212,12 +1214,13 @@ class ArtifactKnowledgeCollectionMember(_Out):
 
 
 class ArtifactKnowledgeCollection(_Out):
+    navigation_enabled: bool | None = None
     index_error: Literal["collection_index_too_large"] | None = Field(
         default=None,
         description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
     )
     home_mode: Literal["authored", "index"] | None = None
-    index_layout: Literal["cards", "list"] | None = None
+    index_layout: Literal["cards", "compact", "list"] | None = None
     revision: int | None = None
     index_mcp: str | None = None
     index_cli: str | None = None
@@ -1301,6 +1304,12 @@ class ArtifactSharedGroup(_Out):
     members: int | None = None
 
 
+class ArtifactSharedPerson(_Out):
+    user_id: str
+    name: str
+    level: str
+
+
 class ArtifactHeadSystem(_Out):
     label: str
     href: str | None = Field(
@@ -1379,6 +1388,10 @@ class ArtifactPageContext(_Out):
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
     data_panel: ArtifactDataPanel | None = None
     shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
+    shared_people: list[ArtifactSharedPerson] = Field(
+        default_factory=list, description="Direct (per-person) grants; named to the owner or an admin only."
+    )
+    shared_people_count: int = Field(default=0, description="How many people the artifact is shared with directly.")
     head_content_system: ArtifactHeadSystem | None = Field(
         default=None, description="The content system the head version was written with; null when it has none."
     )

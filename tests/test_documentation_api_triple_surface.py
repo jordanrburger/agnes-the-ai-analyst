@@ -463,7 +463,12 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
+    "/api/issues/shared": ("issue shared", "shared_issues_list"),
+    "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
+    "/api/issues/{issue_id}/participants/{participant}": ("issue participants remove", "issue_participant_remove"),
     "/api/admin/issue-triage/health": ("admin issue triage-health", "admin_issue_triage_health"),
+    "/api/admin/issue-triage/history": ("admin issue triage-history", "admin_issue_triage_history"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -548,6 +553,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
     "/api/artifacts/{artifact_id}/collection-curation": ("artifact collection curate", "artifact_collection_curate"),
     "/api/artifacts/{artifact_id}/collection-index": ("artifact collection index", "artifact_collection_index"),
+    "/api/artifacts/{artifact_id}/collection-map": ("artifact collection map", "artifact_collection_map"),
     "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
     "/api/artifacts/{artifact_id}/agent-content-grants": (
         "artifact agent-access list",
