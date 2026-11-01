@@ -65,6 +65,9 @@ RESOLVER_PURPOSES: dict[str, str | None] = {
     "extraction/facts_batch": None,
     "ocr/scan_ocr_retry": "scan_ocr",
 }
+DERIVED_CALL_SITES: dict[str, str] = {
+    "store_guardrails/llm_review_second_opinion": "src.store_guardrails.llm_review:second_opinion_route",
+}
 
 
 @dataclass(frozen=True)
@@ -153,6 +156,20 @@ def call_site_defaults(workload: str, purpose: str | None) -> tuple[str | None, 
         logger.warning("could not read the legacy model of %s from %s", key, path, exc_info=True)
         return None, tier
     return (model if isinstance(model, str) else None), tier
+
+
+def derived_route(workload: str, purpose: str | None, *, ai_config: dict | None, enabled: bool) -> RouteDecision | None:
+    key = route_key(workload, purpose)
+    path = DERIVED_CALL_SITES.get(key)
+    if not path:
+        return None
+    module, _, name = path.partition(":")
+    try:
+        decision = getattr(importlib.import_module(module), name)(ai_config, enabled=enabled)
+    except Exception:
+        logger.warning("could not derive the model of %s from %s", key, path, exc_info=True)
+        return None
+    return decision if isinstance(decision, RouteDecision) else None
 
 
 def _clean(value: object) -> str | None:
