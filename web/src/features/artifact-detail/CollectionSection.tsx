@@ -105,7 +105,10 @@ export function CollectionSection({
           menu: (row) =>
             canEdit
               ? [
-                  { label: 'Edit artifact', href: collectionManageHref(row.id, parentShareId, path) },
+                  {
+                    label: 'Edit artifact',
+                    href: collectionManageHref(row.id, parentShareId, path),
+                  },
                   {
                     label: 'Remove from collection',
                     danger: true,

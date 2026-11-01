@@ -45,7 +45,15 @@ export function CollectionContext({
             {readerUrl && (
               <>
                 {' '}
-                · <AppLink href={collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ?? readerUrl}>Open collection</AppLink>
+                ·{' '}
+                <AppLink
+                  href={
+                    collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ??
+                    readerUrl
+                  }
+                >
+                  Open collection
+                </AppLink>
               </>
             )}
             {' · '}
@@ -66,11 +74,31 @@ export function CollectionContext({
             {parent.url && (
               <>
                 {' '}
-                · <AppLink href={selected?.id === parent.id ? collectionReaderHref(parent.url, readerUrl, collectionPath.at(-2), collectionPath.slice(0, -1)) ?? parent.url : parent.url}>Open collection</AppLink>
+                ·{' '}
+                <AppLink
+                  href={
+                    selected?.id === parent.id
+                      ? (collectionReaderHref(
+                          parent.url,
+                          readerUrl,
+                          collectionPath.at(-2),
+                          collectionPath.slice(0, -1),
+                        ) ?? parent.url)
+                      : parent.url
+                  }
+                >
+                  Open collection
+                </AppLink>
               </>
             )}
             {' · '}
-            <AppLink href={collectionManageHref(parent.id, selected?.id === parent.id ? collectionPath.at(-2) : undefined, selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined)}>
+            <AppLink
+              href={collectionManageHref(
+                parent.id,
+                selected?.id === parent.id ? collectionPath.at(-2) : undefined,
+                selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined,
+              )}
+            >
               Manage collection
             </AppLink>
           </span>

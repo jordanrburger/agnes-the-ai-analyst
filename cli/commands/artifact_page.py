@@ -13,9 +13,17 @@ page_app = typer.Typer(help="Read and publish Markdown or HTML pages within an a
 
 
 def _content(markdown: Path | None, html: Path | None, markdown_source: Path | None) -> dict:
-    if (markdown is None) == (html is None) or (html is not None and markdown_source is None) or (markdown is not None and markdown_source is not None):
+    if (
+        (markdown is None) == (html is None)
+        or (html is not None and markdown_source is None)
+        or (markdown is not None and markdown_source is not None)
+    ):
         raise typer.BadParameter("Supply --markdown or --html with --markdown-source")
-    return {name: read_user_text(path) for name, path in (("markdown", markdown), ("html", html), ("markdown_source", markdown_source)) if path is not None}
+    return {
+        name: read_user_text(path)
+        for name, path in (("markdown", markdown), ("html", html), ("markdown_source", markdown_source))
+        if path is not None
+    }
 
 
 def _output(response, artifact_id: str, as_json: bool) -> None:
@@ -104,7 +112,9 @@ def create(
 ):
     """Create a Markdown or HTML subpage using its parent artifact's permissions."""
     _output(
-        api_post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, **_content(markdown, html, markdown_source)}),
+        api_post(
+            f"/api/artifacts/{artifact_id}/pages", json={"title": title, **_content(markdown, html, markdown_source)}
+        ),
         artifact_id,
         as_json,
     )
@@ -126,7 +136,12 @@ def update(
     _output(
         api_post(
             f"/api/artifacts/{artifact_id}/pages/{page_id}/versions",
-            json={**_content(markdown, html, markdown_source), "base_version": base_version, "title": title, "note": note},
+            json={
+                **_content(markdown, html, markdown_source),
+                "base_version": base_version,
+                "title": title,
+                "note": note,
+            },
         ),
         artifact_id,
         as_json,

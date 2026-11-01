@@ -1829,7 +1829,13 @@ def _menu_tail(
     # ...and only to a reader who could start that chat at all (chat on for
     # the instance, the `chat` grant through the same check the chat API
     # gates on) — otherwise the link lands on a no-access page.
-    if page is None and ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx) and _reader_may_chat(ctx, request):
+    if (
+        page is None
+        and ctx.actor is not None
+        and not ctx.read_only
+        and _agent_may_read(ctx)
+        and _reader_may_chat(ctx, request)
+    ):
         origin = main_origin()
         if origin:
             # The share id, never the internal id: only the share id opens a
@@ -1912,7 +1918,14 @@ def _menu_tail(
         collection_home=collection_home,
         copy_path=copy_path,
         page_id=str(page["id"]) if page is not None else None,
-        pages_url=("/p/" + quote(str(pub["share_id"]), safe="") + "/pages" + ("?" + urlencode(context_query) if context_query else "")) if collection_reader_enabled() else None,
+        pages_url=(
+            "/p/"
+            + quote(str(pub["share_id"]), safe="")
+            + "/pages"
+            + ("?" + urlencode(context_query) if context_query else "")
+        )
+        if collection_reader_enabled()
+        else None,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2296,7 +2309,9 @@ def _collection_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | No
         collection_scope=home is not None,
         home_title=str(ctx.artifact.get("title") or "Collection") if home is not None else None,
         current_title=str(ctx.artifact.get("title") or "Document"),
-        navigation_enabled=bool(parent.get("navigation_enabled", True) if parent else (home or {}).get("navigation_enabled", True)),
+        navigation_enabled=bool(
+            parent.get("navigation_enabled", True) if parent else (home or {}).get("navigation_enabled", True)
+        ),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -2501,13 +2516,19 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         collection_scope=collection_scope,
     ).encode("utf-8")
     menu = _menu_tail(
-        ctx, request, int(row["number"]), collection_parent=parent, copy_path=path,
-        page=page, presentation="available",
+        ctx,
+        request,
+        int(row["number"]),
+        collection_parent=parent,
+        copy_path=path,
+        page=page,
+        presentation="available",
     )
     markdown = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
     snippet = (
         '<link rel="alternate" type="text/markdown" href="'
-        + html_mod.escape(markdown, quote=True) + '">'
+        + html_mod.escape(markdown, quote=True)
+        + '">'
         + pages.favicon_link()
     ).encode("utf-8")
     tail = header + (menu or b"") + (_present_tail(ctx, head=False) or b"")
@@ -2540,13 +2561,15 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
         import unicodedata
 
         def fold(value: str) -> str:
-            return "".join(char for char in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(char))
+            return "".join(
+                char for char in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(char)
+            )
 
         terms = fold(q).split()
         rows = [row for row in rows if all(term in fold(str(row["title"])) for term in terms)]
     start = int(offset)
     items = [{"title": ctx.artifact["title"], "url": _context_path("/p/" + quote(ctx.share_id, safe=""), parent)}]
-    for page in rows[start:start + 50]:
+    for page in rows[start : start + 50]:
         if page.get("trashed_at") is None and page.get("head_version") is not None:
             items.append({"title": page["title"], "url": _context_path(_page_path(ctx, page["id"]), parent)})
     base = "/p/" + quote(ctx.share_id, safe="") + "/pages"
@@ -2556,10 +2579,16 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
         query["q"] = q
     previous = base + "?" + urlencode({**query, "offset": max(0, start - 50)}) if start else None
     following = base + "?" + urlencode({**query, "offset": start + 50}) if start + 50 < len(rows) else None
-    response = HTMLResponse(pages.reader_document_list(
-        str(ctx.artifact["title"]) + " · Pages", items, previous=previous, following=following,
-        filter_url=filter_url if filter_enabled else None, q=q,
-    ))
+    response = HTMLResponse(
+        pages.reader_document_list(
+            str(ctx.artifact["title"]) + " · Pages",
+            items,
+            previous=previous,
+            following=following,
+            filter_url=filter_url if filter_enabled else None,
+            q=q,
+        )
+    )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response
@@ -2573,7 +2602,9 @@ def reader_page(request: Request, page_id: str, raw: int = 0, ctx: ReaderContext
 
 @router.get("/p/{share_id}/pages/{page_id}/v/{number}", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def reader_page_version(request: Request, page_id: str, number: int, raw: int = 0, ctx: ReaderContext = _READ) -> Response:
+def reader_page_version(
+    request: Request, page_id: str, number: int, raw: int = 0, ctx: ReaderContext = _READ
+) -> Response:
     return _page_response(request, ctx, page_id, number, bool(raw))
 
 
@@ -2591,17 +2622,21 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
 
 @router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def reader_page_markdown(request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ) -> Response:
+def reader_page_markdown(
+    request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
+) -> Response:
     if page_id == "home":
         response = _page_home(request, ctx, suffix="/export/markdown")
         if version is not None:
-            response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode({"v": version})
+            response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode(
+                {"v": version}
+            )
         return response
     from app.auth.client_ip import trusted_client_ip
 
     _, row = _reader_page(ctx, page_id, version)
     client_key = str((ctx.actor or {}).get("id") or trusted_client_ip(request) or "anonymous")
-    _service().charge_export(ctx.artifact_id, client_key, once_per=f'page:{page_id}:{row["number"]}:markdown')
+    _service().charge_export(ctx.artifact_id, client_key, once_per=f"page:{page_id}:{row['number']}:markdown")
     response = _document_response(_page_stream(ctx, row, markdown=True), request=request)
     response.headers["content-type"] = "text/markdown; charset=utf-8"
     response.headers["content-disposition"] = f'attachment; filename="page-v{row["number"]}.md"'
@@ -2621,18 +2656,28 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     if len(formats) > 1 or (formats and formats[0] not in {"html", "json"}):
         raise InvalidContent("Use format html or json")
     versions = artifact_pages_repo().versions(page_id)
-    rows = [{
-        "number": row["number"], "title": row["title"], "note": row.get("note"),
-        "source_type": row.get("source_type", "markdown"),
-        "url": _context_path(_page_path(ctx, page_id, int(row["number"])), parent),
-    } for row in versions]
+    rows = [
+        {
+            "number": row["number"],
+            "title": row["title"],
+            "note": row.get("note"),
+            "source_type": row.get("source_type", "markdown"),
+            "url": _context_path(_page_path(ctx, page_id, int(row["number"])), parent),
+        }
+        for row in versions
+    ]
     if formats == ["json"]:
         response: Response = JSONResponse({"page_id": page_id, "head_version": page["head_version"], "versions": rows})
     else:
-        response = HTMLResponse(pages.reader_document_list(
-            str(page["title"]) + " · Version history",
-            [{"title": f'v{row["number"]} · {row["title"]}', "url": row["url"], "note": row["note"]} for row in rows],
-        ))
+        response = HTMLResponse(
+            pages.reader_document_list(
+                str(page["title"]) + " · Version history",
+                [
+                    {"title": f"v{row['number']} · {row['title']}", "url": row["url"], "note": row["note"]}
+                    for row in rows
+                ],
+            )
+        )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response

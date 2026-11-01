@@ -1244,7 +1244,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. Collection indexes use current independently authorized members; contextual artifact links preserve a validated return path without changing authored document versions.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host, and reader authorization never reads the main-origin cookie. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
@@ -1260,7 +1260,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 
 *Component · Python*
 
-ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation. A rule enforced in a router instead of here drifts across those four surfaces.
+ArtifactsService, the single place artifact state changes (publish and build, versions, diff, Markdown export, comment anchors, decisions, links, reader-host secrets, read access for Ask Agnes) for the REST API, the reader host, the CLI and the MCP tools; plus design-system bundle validation and atomic HTML or Markdown Page publication with an agent-readable companion. A rule enforced in a router instead of here drifts across those four surfaces.
 
 - Uses:
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Checks explicit content editing grants and publishes additional page versions [in-process]

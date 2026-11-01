@@ -89,7 +89,13 @@ export const artifactDetailApi = (api: ApiClient) => ({
     ).data,
   createPage: (id: string, body: PageSource) =>
     unwrap(api.POST('/api/artifacts/{artifact_id}/pages', { ...path(id), body })),
-  readPage: (id: string, pageId: string, version?: number, offset = 0, representation: 'source_markdown' | 'source_html' = 'source_markdown') =>
+  readPage: (
+    id: string,
+    pageId: string,
+    version?: number,
+    offset = 0,
+    representation: 'source_markdown' | 'source_html' = 'source_markdown',
+  ) =>
     unwrap(
       api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/content', {
         params: {
@@ -106,11 +112,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
         }),
       )
     ).data,
-  publishPage: (
-    id: string,
-    pageId: string,
-    body: PageSource & { base_version: number },
-  ) =>
+  publishPage: (id: string, pageId: string, body: PageSource & { base_version: number }) =>
     unwrap(
       api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
         params: { path: { artifact_id: id, page_id: pageId } },

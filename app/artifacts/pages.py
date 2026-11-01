@@ -827,7 +827,8 @@ def collection_reader_script_tag(
     crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
     header = (
         '<header class="pubcollection-return" data-agnes-chrome="">'
-        '<nav aria-label="Breadcrumb">' + '<span aria-hidden="true"> / </span>'.join(crumbs)
+        '<nav aria-label="Breadcrumb">'
+        + '<span aria-hidden="true"> / </span>'.join(crumbs)
         + '</nav><span data-reader-menu-slot=""></span></header>'
         if navigation_enabled
         else ""
@@ -835,30 +836,56 @@ def collection_reader_script_tag(
     return header + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
 
 
-def reader_document_list(title: str, items: list[dict], *, previous: str | None = None, following: str | None = None, filter_url: str | None = None, q: str = "") -> str:
+def reader_document_list(
+    title: str,
+    items: list[dict],
+    *,
+    previous: str | None = None,
+    following: str | None = None,
+    filter_url: str | None = None,
+    q: str = "",
+) -> str:
     rows = "".join(
-        '<li><a href="' + html.escape(item["url"], quote=True) + '">'
-        + html.escape(item["title"]) + '</a>'
-        + ('<p>' + html.escape(str(item["note"])) + '</p>' if item.get("note") else '') + '</li>'
+        '<li><a href="'
+        + html.escape(item["url"], quote=True)
+        + '">'
+        + html.escape(item["title"])
+        + "</a>"
+        + ("<p>" + html.escape(str(item["note"])) + "</p>" if item.get("note") else "")
+        + "</li>"
         for item in items
     )
     links = "".join(
-        '<a href="' + html.escape(url, quote=True) + '">' + label + '</a> '
-        for label, url in (("Previous", previous), ("Next", following)) if url
+        '<a href="' + html.escape(url, quote=True) + '">' + label + "</a> "
+        for label, url in (("Previous", previous), ("Next", following))
+        if url
     )
     filters = ""
     if filter_url is not None:
         target = urlsplit(filter_url)
         fields = "".join(
-            '<input type="hidden" name="' + html.escape(key, quote=True) + '" value="' + html.escape(value, quote=True) + '">'
+            '<input type="hidden" name="'
+            + html.escape(key, quote=True)
+            + '" value="'
+            + html.escape(value, quote=True)
+            + '">'
             for key, value in parse_qsl(target.query)
         )
         filters = (
             '<form method="get" action="' + html.escape(target.path, quote=True) + '">'
-            '<label>Filter Pages <input type="search" name="q" maxlength="200" value="' + html.escape(q, quote=True) + '"></label>'
-            + fields + '<button type="submit">Apply filter</button> <a href="' + html.escape(filter_url, quote=True) + '">Clear filter</a></form>'
+            '<label>Filter Pages <input type="search" name="q" maxlength="200" value="'
+            + html.escape(q, quote=True)
+            + '"></label>'
+            + fields
+            + '<button type="submit">Apply filter</button> <a href="'
+            + html.escape(filter_url, quote=True)
+            + '">Clear filter</a></form>'
         )
-    return _page(title, "", '<main><h1>' + html.escape(title) + '</h1>' + filters + '<ul>' + rows + '</ul><nav>' + links + '</nav></main>')
+    return _page(
+        title,
+        "",
+        "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
+    )
 
 
 def collection_index_page(
@@ -947,9 +974,15 @@ def collection_index_page(
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
         + collection_reader_script_tag(
-            share_id, parent=parent, authored_home=False, index_home=True, home_title=str(projection["title"]),
+            share_id,
+            parent=parent,
+            authored_home=False,
+            index_home=True,
+            home_title=str(projection["title"]),
             collection_scope=True,
-            navigation_enabled=bool(parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True))
+            navigation_enabled=bool(
+                parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
+            ),
         )
     )
     css = """

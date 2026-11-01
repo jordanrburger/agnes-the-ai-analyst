@@ -1124,11 +1124,14 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict 
             or not repo.has_member(parent.artifact_id, child)
         ):
             break
-        ancestors.insert(0, {
-            "share_id": str(parent.artifact["share_id"]),
-            "title": str(parent.artifact.get("title") or "Collection"),
-            "navigation_enabled": bool(collection.get("navigation_enabled", True)),
-        })
+        ancestors.insert(
+            0,
+            {
+                "share_id": str(parent.artifact["share_id"]),
+                "title": str(parent.artifact.get("title") or "Collection"),
+                "navigation_enabled": bool(collection.get("navigation_enabled", True)),
+            },
+        )
         child = parent.artifact_id
     if not ancestors:
         return None

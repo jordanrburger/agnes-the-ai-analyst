@@ -118,19 +118,38 @@ describe('artifact detail model', () => {
   })
 
   it('round trips Page and artifact identities without form fragments or unrelated query data', () => {
-    expect(collectionReaderHref(
-      'https://reader.example/p/document-share/pages/page-id/v/4?secret=discard#s=private',
-      'https://reader.example/p/document-share', 'B', ['A', 'B'],
-      collectionViewHints({ collection_offset: '12', collection_q: 'revenue', collection_limit: '101' }),
-    )).toBe('https://reader.example/p/document-share/pages/page-id/v/4?collection=B&collection_path=A%2CB&collection_offset=12&collection_q=revenue')
+    expect(
+      collectionReaderHref(
+        'https://reader.example/p/document-share/pages/page-id/v/4?secret=discard#s=private',
+        'https://reader.example/p/document-share',
+        'B',
+        ['A', 'B'],
+        collectionViewHints({
+          collection_offset: '12',
+          collection_q: 'revenue',
+          collection_limit: '101',
+        }),
+      ),
+    ).toBe(
+      'https://reader.example/p/document-share/pages/page-id/v/4?collection=B&collection_path=A%2CB&collection_offset=12&collection_q=revenue',
+    )
     expect(collectionManageHref('document-internal', 'B', ['A', 'B'])).toBe(
       '/artifacts/document-internal?collection=B&collection_path=A%2CB',
     )
     expect(collectionManageHref('B-internal', 'A', ['A'])).toBe(
       '/artifacts/B-internal?collection=A&collection_path=A',
     )
-    expect(collectionViewHints({ collection_q: ['a', 'b'], collection_offset: '-1', collection_position: '10000001' })).toEqual({})
-    expect(collectionViewHints({ collection_offset: 12, collection_limit: 20 })).toEqual({ collection_offset: '12', collection_limit: '20' })
+    expect(
+      collectionViewHints({
+        collection_q: ['a', 'b'],
+        collection_offset: '-1',
+        collection_position: '10000001',
+      }),
+    ).toEqual({})
+    expect(collectionViewHints({ collection_offset: 12, collection_limit: 20 })).toEqual({
+      collection_offset: '12',
+      collection_limit: '20',
+    })
     expect(readerVersion('7')).toBe(7)
     expect(readerVersion(['7', '8'])).toBeUndefined()
     expect(readerVersion('1e3')).toBeUndefined()

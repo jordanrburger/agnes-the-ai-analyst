@@ -94,9 +94,7 @@ def create_page(
     artifact_id: str, body: PageCreate, user: Any = Depends(_require_read), svc: Any = Depends(_pages)
 ) -> dict:
     try:
-        return svc.create(
-            actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump()
-        )
+        return svc.create(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, **body.model_dump())
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

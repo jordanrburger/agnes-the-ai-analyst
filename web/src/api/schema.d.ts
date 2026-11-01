@@ -39830,13 +39830,15 @@ export interface components {
              */
             index_error?: "collection_index_too_large" | null;
             /** Index Layout */
-            index_layout?: ("cards" | "list") | null;
+            index_layout?: ("cards" | "compact" | "list") | null;
             /** Index Mcp */
             index_mcp?: string | null;
             /** Is Collection */
             is_collection: boolean;
             /** Members */
             members: components["schemas"]["ArtifactKnowledgeCollectionMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Partial */
@@ -39995,6 +39997,14 @@ export interface components {
             id: string;
             /** Mcp */
             mcp: string;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
         };
@@ -44763,9 +44773,14 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
             /** Members */
             members: components["schemas"]["CollectionCurationMember"][];
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
             /** Partial */
             partial: boolean;
             /** Revision */
@@ -44786,9 +44801,11 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
             /** Members */
             members: components["schemas"]["CollectionCurationMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
         };
         /** CollectionCurationMember */
         CollectionCurationMember: {
@@ -44960,9 +44977,14 @@ export interface components {
              * Index Layout
              * @enum {string}
              */
-            index_layout: "cards" | "list";
+            index_layout: "cards" | "compact" | "list";
             /** Markdown */
             markdown?: string | null;
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
             /** Next Offset */
             next_offset: number | null;
             /** Partial */
@@ -61396,10 +61418,18 @@ export interface components {
             offset: number;
             /** Page Id */
             page_id: string;
+            /** Reader Url */
+            reader_url?: string | null;
             /** Representation */
             representation: string;
             /** Sha256 */
             sha256: string;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
             /** Total Chars */
@@ -61411,8 +61441,12 @@ export interface components {
         };
         /** PageCreate */
         PageCreate: {
+            /** Html */
+            html?: string | null;
             /** Markdown */
-            markdown: string;
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
             /** Title */
             title: string;
         };
@@ -61440,6 +61474,14 @@ export interface components {
              * @default 0
              */
             position: number;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
             /** Trashed At */
@@ -61454,8 +61496,12 @@ export interface components {
         PagePublish: {
             /** Base Version */
             base_version: number;
+            /** Html */
+            html?: string | null;
             /** Markdown */
-            markdown: string;
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
             /** Note */
             note?: string | null;
             /** Title */
@@ -61473,6 +61519,14 @@ export interface components {
             note?: string | null;
             /** Number */
             number: number;
+            /** Reader Url */
+            reader_url?: string | null;
+            /**
+             * Source Type
+             * @default markdown
+             * @enum {string}
+             */
+            source_type: "markdown" | "html";
             /** Title */
             title: string;
         };
@@ -107811,6 +107865,7 @@ export interface operations {
         parameters: {
             query?: {
                 version?: number | null;
+                representation?: "source_markdown" | "source_html";
                 offset?: number;
                 limit?: number;
             };

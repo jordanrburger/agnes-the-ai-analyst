@@ -72,7 +72,11 @@ class ArtifactPagesService:
         number = version or page.get("head_version")
         row = None
         if number is not None:
-            row = self.artifacts.repo.get_version(parent["id"], number) if page_id == "home" else self.repo.version(page_id, number)
+            row = (
+                self.artifacts.repo.get_version(parent["id"], number)
+                if page_id == "home"
+                else self.repo.version(page_id, number)
+            )
         return {**page, "reader_url": url, "source_type": (row or {}).get("source_type", "markdown")}
 
     @staticmethod
@@ -145,11 +149,17 @@ class ArtifactPagesService:
                     client_key=self.artifacts._actor_key(actor),
                 ),
                 "page_id": "home",
-                "source_type": self._metadata(parent, page, version or page["head_version"]).get("source_type", "markdown"),
+                "source_type": self._metadata(parent, page, version or page["head_version"]).get(
+                    "source_type", "markdown"
+                ),
                 "reader_url": self._metadata(parent, page, version or page["head_version"]).get("reader_url"),
             }
         number = version if version is not None else page["head_version"]
-        row = self.artifacts.repo.get_version(artifact_id, number) if page_id == "home" else self.repo.version(page_id, number)
+        row = (
+            self.artifacts.repo.get_version(artifact_id, number)
+            if page_id == "home"
+            else self.repo.version(page_id, number)
+        )
         if row is None or row["state"] != "live":
             raise NotFound("Page version not found")
         key = row["html_key"] if representation == "source_html" else row.get("source_key") or row["html_key"]
@@ -179,7 +189,16 @@ class ArtifactPagesService:
             "content": content[offset:end],
         }
 
-    def create(self, *, actor: Any, artifact_id: str, title: str, markdown: str | None = None, html: str | None = None, markdown_source: str | None = None) -> dict:
+    def create(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        title: str,
+        markdown: str | None = None,
+        html: str | None = None,
+        markdown_source: str | None = None,
+    ) -> dict:
         self._parent(actor, artifact_id, write=True)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
@@ -236,7 +255,11 @@ class ArtifactPagesService:
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         built = self.artifacts.validate_version_input(
-            title=selected_title, note=note, summary=None, keywords=None, content=self._content(markdown, html, markdown_source)
+            title=selected_title,
+            note=note,
+            summary=None,
+            keywords=None,
+            content=self._content(markdown, html, markdown_source),
         )["built"]
         return self.artifacts._write_version(
             artifact_id=artifact_id,

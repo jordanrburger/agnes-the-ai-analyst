@@ -13355,7 +13355,13 @@ def register_foundation_tools(
         return _artifact_page_data(body)
 
     @tool(read_only=False, title="Create Artifact Page")
-    async def artifact_page_create(artifact_id: str, title: str, markdown: str | None = None, html: str | None = None, markdown_source: str | None = None) -> dict:
+    async def artifact_page_create(
+        artifact_id: str,
+        title: str,
+        markdown: str | None = None,
+        html: str | None = None,
+        markdown_source: str | None = None,
+    ) -> dict:
         """Create a versioned Markdown or self-contained HTML page with a Markdown companion as an Editor or explicitly granted agent with current independent read access.
 
         Supply exactly markdown or html with a meaningful markdown_source companion.
@@ -13363,7 +13369,13 @@ def register_foundation_tools(
         Mirrors POST /api/artifacts/{id}/pages.
         """
         body = await _artifact_call(
-            "post", await _artifact_page_path(artifact_id), json={"title": title, **_artifact_content_payload(html, markdown, markdown_source), **({"markdown_source": markdown_source} if markdown_source is not None else {})}
+            "post",
+            await _artifact_page_path(artifact_id),
+            json={
+                "title": title,
+                **_artifact_content_payload(html, markdown, markdown_source),
+                **({"markdown_source": markdown_source} if markdown_source is not None else {}),
+            },
         )
         return _artifact_page_data(body)
 
@@ -13388,7 +13400,13 @@ def register_foundation_tools(
         body = await _artifact_call(
             "post",
             f"{await _artifact_page_path(artifact_id, page_id)}/versions",
-            json={**_artifact_content_payload(html, markdown, markdown_source), **({"markdown_source": markdown_source} if markdown_source is not None else {}), "base_version": base_version, "title": title, "note": note},
+            json={
+                **_artifact_content_payload(html, markdown, markdown_source),
+                **({"markdown_source": markdown_source} if markdown_source is not None else {}),
+                "base_version": base_version,
+                "title": title,
+                "note": note,
+            },
         )
         return _artifact_page_data(body)
 

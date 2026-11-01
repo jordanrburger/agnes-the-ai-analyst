@@ -726,8 +726,15 @@ def test_nested_collection_context_retains_only_authorized_direct_suffix(client,
 
     def collection(title):
         row = service.create(
-            actor={"id": OWNER}, title=title, content={"markdown": "# Overview"}, visibility="public",
-            instance_audience="shared", comments_open=False, reader_menu=False, password=None, design_system_ref=None,
+            actor={"id": OWNER},
+            title=title,
+            content={"markdown": "# Overview"},
+            visibility="public",
+            instance_audience="shared",
+            comments_open=False,
+            reader_menu=False,
+            password=None,
+            design_system_ref=None,
         )
         memberships.enable(row["id"], OWNER)
         return row
@@ -746,14 +753,20 @@ def test_nested_collection_context_retains_only_authorized_direct_suffix(client,
     assert [link.get_text() for link in links] == [root["title"], parent["title"]]
     assert links[0]["href"] == f"/p/{root['share_id']}"
     assert parse_qs(urlsplit(links[1]["href"]).query) == {
-        "collection": [root["share_id"]], "collection_path": [root["share_id"]],
+        "collection": [root["share_id"]],
+        "collection_path": [root["share_id"]],
     }
     assert alternate["title"] not in response.text
-    another_journey = client.get(path, params={**query, "collection_path": alternate["share_id"] + "," + parent["share_id"]})
+    another_journey = client.get(
+        path, params={**query, "collection_path": alternate["share_id"] + "," + parent["share_id"]}
+    )
     assert alternate["title"] in another_journey.text and root["title"] not in another_journey.text
     memberships.put_member(parent["id"], root["id"], position=1, created_by=OWNER)
     with memberships.engine.begin() as conn:
-        conn.execute(sa.text("UPDATE artifact_collections SET navigation_enabled = false WHERE artifact_id = :id"), {"id": root["id"]})
+        conn.execute(
+            sa.text("UPDATE artifact_collections SET navigation_enabled = false WHERE artifact_id = :id"),
+            {"id": root["id"]},
+        )
     disabled_root = client.get(path, params=query)
     assert not BeautifulSoup(disabled_root.text, "html.parser").select('nav[aria-label="Breadcrumb"]')
     for malformed in (
@@ -764,7 +777,14 @@ def test_nested_collection_context_retains_only_authorized_direct_suffix(client,
     ):
         fallback = client.get(path, params={**query, "collection_path": malformed})
         assert parent["title"] in fallback.text and root["title"] not in fallback.text
-    duplicated = client.get(path, params=[("collection", parent["share_id"]), ("collection_path", query["collection_path"]), ("collection_path", query["collection_path"])])
+    duplicated = client.get(
+        path,
+        params=[
+            ("collection", parent["share_id"]),
+            ("collection_path", query["collection_path"]),
+            ("collection_path", query["collection_path"]),
+        ],
+    )
     assert root["title"] not in duplicated.text and parent["title"] in duplicated.text
     service.set_visibility(actor={"id": OWNER}, artifact_id=root["id"], visibility="instance")
     denied_root = client.get(path, params=query)
@@ -782,12 +802,17 @@ def test_nested_collection_context_retains_only_authorized_direct_suffix(client,
 
 
 @pytest.mark.parametrize("navigation,menu", [(True, True), (True, False), (False, True), (False, False)])
-def test_collection_root_navigation_and_document_menu_are_independent(client, published, reader_collection, navigation, menu):
+def test_collection_root_navigation_and_document_menu_are_independent(
+    client, published, reader_collection, navigation, menu
+):
     from bs4 import BeautifulSoup
 
     parent, memberships = reader_collection
     with memberships.engine.begin() as conn:
-        conn.execute(sa.text("UPDATE artifact_collections SET navigation_enabled = :enabled WHERE artifact_id = :id"), {"enabled": navigation, "id": parent["id"]})
+        conn.execute(
+            sa.text("UPDATE artifact_collections SET navigation_enabled = :enabled WHERE artifact_id = :id"),
+            {"enabled": navigation, "id": parent["id"]},
+        )
     member = published["artifact"]
     published["repo"].update_settings(member["id"], reader_menu=menu, readership_enabled=True)
     response = client.get(f"/p/{member['share_id']}", params={"collection": parent["share_id"]})
@@ -801,7 +826,9 @@ def test_collection_root_navigation_and_document_menu_are_independent(client, pu
         assert notice is not None
 
 
-def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(client, published, reader_collection, pg_engine_at_head, monkeypatch):
+def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
+    client, published, reader_collection, pg_engine_at_head, monkeypatch
+):
     from bs4 import BeautifulSoup
     from src.artifacts.pages import ArtifactPagesService
     from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
@@ -813,10 +840,23 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(clien
     pages_service = ArtifactPagesService(service, repo)
     member = published["artifact"]
     published["repo"].update_settings(member["id"], reader_menu=True)
-    html_one = '<!doctype html><html><body><h1>Page unique one</h1><script>window.pageProof=1</script></body></html>'
-    html_two = '<!doctype html><html><body><h1>Page unique two</h1><script>window.pageProof=2</script></body></html>'
-    page = pages_service.create(actor={"id": OWNER}, artifact_id=member["id"], title="Visual Page", html=html_one, markdown_source="# Companion one")
-    pages_service.publish(actor={"id": OWNER}, artifact_id=member["id"], page_id=page["id"], html=html_two, markdown_source="# Companion two", base_version=1)
+    html_one = "<!doctype html><html><body><h1>Page unique one</h1><script>window.pageProof=1</script></body></html>"
+    html_two = "<!doctype html><html><body><h1>Page unique two</h1><script>window.pageProof=2</script></body></html>"
+    page = pages_service.create(
+        actor={"id": OWNER},
+        artifact_id=member["id"],
+        title="Visual Page",
+        html=html_one,
+        markdown_source="# Companion one",
+    )
+    pages_service.publish(
+        actor={"id": OWNER},
+        artifact_id=member["id"],
+        page_id=page["id"],
+        html=html_two,
+        markdown_source="# Companion two",
+        base_version=1,
+    )
     base = f"/p/{member['share_id']}/pages/{page['id']}"
     service.update_settings(actor={"id": OWNER}, artifact_id=member["id"], form_responses=True)
     parent_document = BeautifulSoup(client.get(f"/p/{member['share_id']}").text, "html.parser")
@@ -831,7 +871,9 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(clien
     assert menu["data-copy-path"] == base + "/v/1"
     assert not any(menu.has_attr(name) for name in ("data-ask", "data-discuss", "data-numbers", "data-edit"))
     assert menu["data-may-comment"] == "0"
-    assert not document.select('script[src="/_static/agnes-artifact.js"],script[data-token],script[data-public-snapshot],script[data-form-responses]')
+    assert not document.select(
+        'script[src="/_static/agnes-artifact.js"],script[data-token],script[data-public-snapshot],script[data-form-responses]'
+    )
     assert client.get(base + "/raw?version=1").content == html_one.encode()
     assert client.get(base + "/v/1/raw").content == html_one.encode()
     assert client.get(base + "/export/markdown?version=1").content == b"# Companion one"
@@ -858,8 +900,18 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(clien
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
     previous_viewer = reader_auth._viewer_user
     previous_level = reader_auth.reader_level
-    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": OWNER} if request.headers.get("x-test-user") == OWNER else previous_viewer(request, host))
-    monkeypatch.setattr(reader_auth, "reader_level", lambda user, artifact: "owner" if user.get("id") == OWNER else previous_level(user, artifact))
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": OWNER} if request.headers.get("x-test-user") == OWNER else previous_viewer(request, host)
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "reader_level",
+        lambda user, artifact: "owner" if user.get("id") == OWNER else previous_level(user, artifact),
+    )
     managed = client.get(base + "/v/1", headers={"x-test-user": OWNER})
     manage_menu = BeautifulSoup(managed.text, "html.parser").select_one('script[src="/_static/reader-menu.js"]')
     assert parse_qs(urlsplit(manage_menu["data-manage"]).query) == {"page": [page["id"]], "page_version": ["1"]}
@@ -869,7 +921,17 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(clien
     assert [link.get_text() for link in trail] == [parent["title"], member["title"]]
     home = client.get(f"/p/{member['share_id']}/pages/home/v/1", follow_redirects=False)
     assert home.headers["location"] == f"/p/{member['share_id']}/v/1"
-    other = service.create(actor={"id": OWNER}, title="Other", content={"markdown": "# Other"}, visibility="public", instance_audience="shared", comments_open=False, reader_menu=False, password=None, design_system_ref=None)
+    other = service.create(
+        actor={"id": OWNER},
+        title="Other",
+        content={"markdown": "# Other"},
+        visibility="public",
+        instance_audience="shared",
+        comments_open=False,
+        reader_menu=False,
+        password=None,
+        design_system_ref=None,
+    )
     foreign = client.get(f"/p/{other['share_id']}/pages/{page['id']}", headers={"Accept": "application/json"})
     assert foreign.status_code == 404
     assert client.get(base + "/v/999", headers={"Accept": "application/json"}).status_code == 404

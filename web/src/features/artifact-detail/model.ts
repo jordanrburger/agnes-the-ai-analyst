@@ -70,8 +70,11 @@ export const collectionPath = (
   if (parent === currentShareId) return []
   if (typeof value !== 'string' || value.length > 1031) return [parent]
   const ids = value.split(',')
-  return ids.length <= 8 && ids.every(hasCollectionShareId) &&
-    new Set(ids).size === ids.length && ids.at(-1) === parent && !ids.includes(currentShareId ?? '')
+  return ids.length <= 8 &&
+    ids.every(hasCollectionShareId) &&
+    new Set(ids).size === ids.length &&
+    ids.at(-1) === parent &&
+    !ids.includes(currentShareId ?? '')
     ? ids
     : [parent]
 }
@@ -109,8 +112,11 @@ export const collectionReaderHref = (
     if (
       !['https:', 'http:'].includes(homepage.protocol) ||
       member.origin !== homepage.origin ||
-      !/^\/p\/[A-Za-z0-9_-]+(?:\/pages\/[A-Za-z0-9_-]+)?(?:\/v\/[1-9]\d*)?\/?$/.test(member.pathname)
-    ) return memberUrl
+      !/^\/p\/[A-Za-z0-9_-]+(?:\/pages\/[A-Za-z0-9_-]+)?(?:\/v\/[1-9]\d*)?\/?$/.test(
+        member.pathname,
+      )
+    )
+      return memberUrl
     const ids = collectionPath(collectionShareId, path?.join(','), member.pathname.split('/')[2])
     const query = new URLSearchParams()
     for (const key of ['v', 'vs']) {
@@ -120,7 +126,8 @@ export const collectionReaderHref = (
     if (ids.length) {
       query.set('collection', ids.at(-1)!)
       if (path?.length) query.set('collection_path', ids.join(','))
-      for (const [key, value] of Object.entries(collectionViewHints(hints ?? {}))) query.set(key, value)
+      for (const [key, value] of Object.entries(collectionViewHints(hints ?? {})))
+        query.set(key, value)
     }
     member.search = query.toString()
     member.hash = ''
@@ -131,7 +138,12 @@ export const collectionReaderHref = (
 }
 
 export const readerVersion = (value: unknown): number | undefined => {
-  const number = typeof value === 'number' ? value : typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : NaN
+  const number =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value)
+        ? Number(value)
+        : NaN
   return Number.isSafeInteger(number) && number > 0 && number <= 999999999 ? number : undefined
 }
 
@@ -144,8 +156,13 @@ export const collectionViewHints = (raw: Record<string, unknown>): Record<string
   ] as const) {
     const input = raw[key]
     const value = typeof input === 'number' && Number.isSafeInteger(input) ? String(input) : input
-    if (typeof value === 'string' && /^\d{1,8}$/.test(value) &&
-      Number(value) >= minimum && Number(value) <= maximum) result[key] = String(Number(value))
+    if (
+      typeof value === 'string' &&
+      /^\d{1,8}$/.test(value) &&
+      Number(value) >= minimum &&
+      Number(value) <= maximum
+    )
+      result[key] = String(Number(value))
   }
   if (typeof raw.collection_q === 'string' && raw.collection_q.length <= 200)
     result.collection_q = raw.collection_q

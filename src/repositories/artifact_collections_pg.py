@@ -249,7 +249,12 @@ class ArtifactCollectionsPgRepository:
         before = [(row["member_artifact_id"], row["position"], row["group_label"]) for row in existing]
         after = [(row["id"], position, row.get("group_label")) for position, row in enumerate(members)]
         navigation = current["navigation_enabled"] if navigation_enabled is None else navigation_enabled
-        if current["home_mode"] == home_mode and current["index_layout"] == index_layout and current["navigation_enabled"] == navigation and before == after:
+        if (
+            current["home_mode"] == home_mode
+            and current["index_layout"] == index_layout
+            and current["navigation_enabled"] == navigation
+            and before == after
+        ):
             return False
         wanted = {row["id"] for row in members}
         for row in existing:

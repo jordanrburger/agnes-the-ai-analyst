@@ -14,7 +14,13 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
-import { artifactDetailApi, KEYS, type ArtifactDetail, type ArtifactDetailApi, type PageContext } from './api'
+import {
+  artifactDetailApi,
+  KEYS,
+  type ArtifactDetail,
+  type ArtifactDetailApi,
+  type PageContext,
+} from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
@@ -28,7 +34,18 @@ import { CollectionSection } from './CollectionSection'
 import { CollectionContext } from './CollectionContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
-import { atLeast, collectionPath, collectionManageHref, collectionReaderHref, collectionViewHints, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
+import {
+  atLeast,
+  collectionPath,
+  collectionManageHref,
+  collectionReaderHref,
+  collectionViewHints,
+  listHref,
+  metaLine,
+  plural,
+  reachLabel,
+  shareLinks,
+} from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
 import { useSettingsSections } from './useSettingsSections'
@@ -96,8 +113,14 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
-  const navigationEnabled = Boolean(page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled)
-  const requestedPath = collectionPath(search.collection, search.collection_path, page.data?.artifact.share_id)
+  const navigationEnabled = Boolean(
+    page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
+  )
+  const requestedPath = collectionPath(
+    search.collection,
+    search.collection_path,
+    page.data?.artifact.share_id,
+  )
   const ancestors = useQuery({
     queryKey: ['artifact-detail', artifactId, 'collection-path', requestedPath.join(',')],
     enabled: navigationEnabled && requestedPath.length > 0,
@@ -119,11 +142,13 @@ export function useArtifactDetailPage(
     },
   })
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
-  const activeAncestors = navigationEnabled ? ancestors.data ?? [] : []
+  const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
   const viewHints = collectionViewHints({ ...search })
   const contextualReaderUrl = (url: string | null | undefined) =>
-    navigationEnabled ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints) : url
+    navigationEnabled
+      ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
+      : url
   const pageTitle = page.data?.artifact.title
   useEffect(() => {
     if (pageTitle) document.title = `${pageTitle} — Artifacts — ${instanceName}`
@@ -270,9 +295,14 @@ export function useArtifactDetailPage(
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const entry = context.edit
-      const sourceUrl = navigationEnabled && search.version && artifact.url ? `${artifact.url}/v/${search.version}` : artifact.url
+      const sourceUrl =
+        navigationEnabled && search.version && artifact.url
+          ? `${artifact.url}/v/${search.version}`
+          : artifact.url
       const openUrl = contextualReaderUrl(sourceUrl)
-      const links = shareLinks(artifact).filter((link) => !contextPending || link.label !== 'reader').map((link) => link.label === 'reader' ? { ...link, url: openUrl ?? link.url } : link)
+      const links = shareLinks(artifact)
+        .filter((link) => !contextPending || link.label !== 'reader')
+        .map((link) => (link.label === 'reader' ? { ...link, url: openUrl ?? link.url } : link))
       const editAction =
         entry?.state === 'edit' && can.manage && !can.trashed ? (
           entry.route === 'agnes' && entry.agnes_url ? (
@@ -372,17 +402,19 @@ export function useArtifactDetailPage(
     notes: ({ artifact, context }) =>
       context.knowledge_spaces_enabled &&
       context.collection_reader_enabled &&
-      !abilities(artifact, context).trashed ? contextPending ? (
-        <StateView state="loading" message="Loading collection navigation" />
-      ) : (
-        <CollectionContext
-          client={client}
-          artifactId={artifactId}
-          collectionShareId={activePath.at(-1)}
-          collectionPath={activePath}
-          isCollection={context.is_collection}
-          readerUrl={artifact.url}
-        />
+      !abilities(artifact, context).trashed ? (
+        contextPending ? (
+          <StateView state="loading" message="Loading collection navigation" />
+        ) : (
+          <CollectionContext
+            client={client}
+            artifactId={artifactId}
+            collectionShareId={activePath.at(-1)}
+            collectionPath={activePath}
+            isCollection={context.is_collection}
+            readerUrl={artifact.url}
+          />
+        )
       ) : null,
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
@@ -428,7 +460,9 @@ export function useArtifactDetailPage(
                 id: 'pd-collection',
                 title: 'Artifact Collections',
                 collapsible: 'open' as const,
-                body: contextPending ? <StateView state="loading" message="Loading collection navigation" /> : (
+                body: contextPending ? (
+                  <StateView state="loading" message="Loading collection navigation" />
+                ) : (
                   <CollectionSection
                     client={client}
                     artifactId={artifactId}
@@ -446,7 +480,9 @@ export function useArtifactDetailPage(
                 title: 'Pages',
                 collapsible:
                   context.has_pages || search.page ? ('open' as const) : ('closed' as const),
-                body: contextPending ? <StateView state="loading" message="Loading collection navigation" /> : (
+                body: contextPending ? (
+                  <StateView state="loading" message="Loading collection navigation" />
+                ) : (
                   <PagesSection
                     client={client}
                     artifactId={artifactId}

@@ -176,7 +176,14 @@ function CurationDraft({
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
       {readerUrl && (
-        <AppLink href={collectionReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ?? readerUrl} target="_blank" rel="noopener noreferrer">
+        <AppLink
+          href={
+            collectionReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ??
+            readerUrl
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Preview Home Page
         </AppLink>
       )}
@@ -232,14 +239,17 @@ function CurationDraft({
       <Switch
         checked={draft.navigation_enabled}
         disabled={busy || partial}
-        onCheckedChange={(navigation_enabled) => setDraft((current) => ({ ...current, navigation_enabled }))}
+        onCheckedChange={(navigation_enabled) =>
+          setDraft((current) => ({ ...current, navigation_enabled }))
+        }
         aria-label="Show collection navigation"
       >
         Show collection navigation
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
         The root collection’s setting controls navigation for the whole active path. When opened
-        directly, this collection uses its own setting. The artifact’s reader menu is controlled separately.
+        directly, this collection uses its own setting. The artifact’s reader menu is controlled
+        separately.
       </p>
       <p className="tw:m-0 tw:text-muted-foreground">
         Changing the Home Page mode keeps the authored content and its version history. Set each
@@ -284,7 +294,10 @@ function CurationDraft({
             const member = members?.data.find((item) => item.id === row.id)
             return member
               ? [
-                  { label: 'Manage', href: collectionManageHref(member.id, collectionShareId, memberPath) },
+                  {
+                    label: 'Manage',
+                    href: collectionManageHref(member.id, collectionShareId, memberPath),
+                  },
                   {
                     label: 'Remove',
                     danger: true,
