@@ -11749,7 +11749,7 @@ Behind the `chief_of_staff` switch (`404 chief_of_staff_disabled` while off). Se
 
 ### `/api/v1/own-schedules` — an agent's own routines
 
-Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`); the agent comes from the session. `PUT` and `DELETE` refuse an unattended run (`409 own_setup_requires_live_chat`). Clock times are read in the owner's time zone (or `timezone`) and stored in UTC.
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`); the agent comes from the session. `PUT` and `DELETE` refuse an unattended run (`409 own_setup_requires_live_chat`). A write while another change to the agent's setup is running answers `409 own_setup_busy`; try again. Clock times are read in the owner's time zone (or `timezone`) and stored in UTC.
 
 - `GET /api/v1/own-schedules` → `200 {timezone, data}`: each routine with `schedule_local`. MCP `my_schedules_list`.
 - `PUT /api/v1/own-schedules/{name}` — `{schedule, prompt, enabled?, timezone?}`: creates or replaces one routine. `400 invalid_schedule`. MCP `my_schedule_set`.
@@ -11758,7 +11758,7 @@ Behind the `chief_of_staff` switch. Only from a live session of the agent's owne
 
 ### `/api/v1/own-settings` — an agent's own setup
 
-Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`). `PATCH` and `undo` refuse an unattended run (`409 own_setup_requires_live_chat`).
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`). `PATCH` and `undo` refuse an unattended run (`409 own_setup_requires_live_chat`). A write while another change to the agent's setup is running answers `409 own_setup_busy`; try again.
 
 - `GET /api/v1/own-settings` → `200 {agent_id, name, instructions, tone, priorities, timezone, schedules, connections, person_connections, standing_instructions, previous_version}`. MCP `my_settings_get`.
 - `PATCH /api/v1/own-settings` — any of `{instructions, tone, priorities, schedules, timezone}`; `null` clears `instructions`, `tone` or `priorities`. Keeps the previous version for undo. `400 nothing_to_change`, `400 invalid_*`. Audited as `agent.self_setup.update`. MCP `my_settings_update`.

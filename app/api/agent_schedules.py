@@ -31,6 +31,8 @@ import logging
 import re
 import unicodedata
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -62,6 +64,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.agent_schedules_pg import ScheduleConflict
+from src.repositories.agent_settings_versions_pg import SetupBusy
 from src.scheduler import describe_schedule, is_table_due, is_valid_schedule, is_valid_timezone, parse_interval_minutes
 
 logger = logging.getLogger(__name__)
@@ -862,7 +865,7 @@ def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting
 def set_own_schedule(
     name: str, payload: OwnScheduleBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
-    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
+    """Create or replace one schedule of the agent the calling session belongs to, by name. Clock times in `schedule` (`daily HH:MM`, a numeric cron hour) are read in the owner's time zone, or in `timezone`, and stored in UTC; `every Nm` / `every Nh` need no conversion. `400 invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_setup_busy` while another change to its setup is running)."""
     from src.agent_tasks.when import ScheduleNotConvertible, schedule_to_utc
 
     agent, owner_id = _own_agent(principal)
@@ -876,7 +879,7 @@ def set_own_schedule(
         raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
     repo = agent_schedules_repo()
-    with agent_settings_versions_repo().setup_lock(agent["id"]):
+    with own_setup_lock(agent["id"]):
         existing = repo.get_by_name(agent["id"], name)
         if existing is None:
             if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
@@ -916,11 +919,11 @@ def set_own_schedule(
 
 @own_router.delete("/{name}", status_code=204)
 def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run)."""
+    """Delete one schedule of the agent the calling session belongs to, by name; `404 schedule_not_found` when there is none. Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_setup_busy` while another change to its setup is running)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_schedules_repo()
-    with agent_settings_versions_repo().setup_lock(agent["id"]):
+    with own_setup_lock(agent["id"]):
         row = repo.get_by_name(agent["id"], (name or "").strip())
         if row is None:
             raise _err(404, "schedule_not_found", "Schedule not found")
@@ -963,6 +966,17 @@ def _refuse_inside_unattended_run(session_id: str) -> None:
             "own_run_inside_unattended_run",
             "This run already works unattended; hold the work with task_continue instead of starting another run",
         )
+
+
+@contextmanager
+def own_setup_lock(agent_id: str) -> Iterator[None]:
+    try:
+        with agent_settings_versions_repo().setup_lock(agent_id):
+            yield
+    except SetupBusy:
+        raise _err(
+            409, "own_setup_busy", "Another change to this agent's setup is running; try again in a moment"
+        ) from None
 
 
 def require_live_chat(session_id: str) -> None:
@@ -1029,12 +1043,12 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
 def run_own_schedule(
     name: str, payload: OwnRunBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ):
-    """Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off."""
+    """Start unattended work of the agent the calling session belongs to, now. With `goal`, the routine `name` is created paused (or a paused one gets the goal as its prompt) and runs once at once, like Run now and as the owner; without `goal`, an existing routine of that name runs as it is. The run then works on its own: it holds a task (`task_continue`), waits (`task_wait`) and delivers to the owner's conversation. Only from a live chat of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`, `409 own_run_inside_unattended_run`). `409 own_setup_busy` while another change to its setup is running, `409 own_run_name_taken` when `goal` names a routine that runs on its own cadence, `409 run_in_progress` while that routine's last run is still going, `404 schedule_not_found`, `400 invalid_name|invalid_prompt|schedule_limit`, `404 autonomous_agent_disabled` while the switch is off."""
     session_id, caller_user_id, caller_email = principal
     agent, _owner_id = _own_agent(principal)
     _refuse_inside_unattended_run(session_id)
     name = _validate_name(name)
-    with agent_settings_versions_repo().setup_lock(agent["id"]):
+    with own_setup_lock(agent["id"]):
         schedule_id, created, previous_prompt = _own_run_routine(agent, name, (payload.goal or "").strip())
     row = agent_schedules_repo().get(schedule_id)
     assert row is not None

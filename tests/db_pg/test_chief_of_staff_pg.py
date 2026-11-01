@@ -161,24 +161,41 @@ def test_own_settings_see_an_instructions_change_and_a_failed_change_keeps_undo(
     assert "no instructions" in own.own_settings_turn_note("ag-own")
 
 
-def test_setup_lock_serializes_two_writers_of_one_agent_only(tmp_path, monkeypatch, pg_engine):
+def test_setup_lock_refuses_at_once_and_writers_outnumbering_the_pool_all_finish(tmp_path, monkeypatch, pg_engine):
     _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
     import threading
+    from concurrent.futures import ThreadPoolExecutor
 
-    from src.repositories import agent_settings_versions_repo
+    import sqlalchemy as sa
+
+    from src.repositories import agent_settings_versions_repo, agents_repo
+    from src.repositories.agent_settings_versions_pg import AgentSettingsVersionsPgRepository, SetupBusy
 
     repo = agent_settings_versions_repo()
-    entered = threading.Event()
-
-    def second_writer():
-        with repo.setup_lock("ag-1"):
-            entered.set()
-
     with repo.setup_lock("ag-1"):
-        waiting = threading.Thread(target=second_writer)
-        waiting.start()
-        assert not entered.wait(0.5)
+        with pytest.raises(SetupBusy):
+            with repo.setup_lock("ag-1"):
+                pass
         with repo.setup_lock("ag-2"):
             pass
-    waiting.join(10)
-    assert entered.is_set()
+
+    writers = 8
+    for n in range(writers):
+        agents_repo().create(id=f"ag-w{n}", owner_user_id="owner1", name=f"W{n}", slug=f"w{n}", status="ready")
+    small = sa.create_engine(repo._engine.url, pool_size=2, max_overflow=0, pool_timeout=3)
+    tight = AgentSettingsVersionsPgRepository(small)
+    all_holding = threading.Barrier(writers, timeout=20)
+
+    def write(n: int) -> None:
+        with tight.setup_lock(f"ag-w{n}"):
+            all_holding.wait()
+            tight.set_priorities(f"ag-w{n}", f"priority {n}")
+
+    try:
+        with ThreadPoolExecutor(writers) as pool:
+            for result in [pool.submit(write, n) for n in range(writers)]:
+                result.result()
+    finally:
+        small.dispose()
+    assert [repo.get_priorities(f"ag-w{n}") for n in range(writers)] == [f"priority {n}" for n in range(writers)]

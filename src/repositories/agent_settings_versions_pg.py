@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -10,6 +11,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+_SETUP_LOCK_SLOTS = threading.BoundedSemaphore(15)
+_SETUP_LOCK_CONNECT_TIMEOUT_S = 5
+
+
+class SetupBusy(Exception):
+    pass
+
 
 class AgentSettingsVersionsPgRepository:
     def __init__(self, engine: Engine) -> None:
@@ -17,12 +25,31 @@ class AgentSettingsVersionsPgRepository:
 
     @contextmanager
     def setup_lock(self, agent_id: str) -> Iterator[None]:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                {"k": f"agent-self-setup:{agent_id}"},
+        if not _SETUP_LOCK_SLOTS.acquire(blocking=False):
+            raise SetupBusy(agent_id)
+        try:
+            lock_engine = sa.create_engine(
+                self._engine.url,
+                poolclass=sa.pool.NullPool,
+                connect_args={"connect_timeout": _SETUP_LOCK_CONNECT_TIMEOUT_S},
             )
-            yield
+            try:
+                try:
+                    conn = lock_engine.connect()
+                except sa.exc.DBAPIError as exc:
+                    raise SetupBusy(agent_id) from exc
+                with conn, conn.begin():
+                    held = conn.execute(
+                        sa.text("SELECT pg_try_advisory_xact_lock(hashtextextended(:k, 0))"),
+                        {"k": f"agent-self-setup:{agent_id}"},
+                    ).scalar()
+                    if not held:
+                        raise SetupBusy(agent_id)
+                    yield
+            finally:
+                lock_engine.dispose()
+        finally:
+            _SETUP_LOCK_SLOTS.release()
 
     def save(self, agent_id: str, snapshot: dict[str, Any], *, by_user_id: str | None, reason: str) -> dict[str, Any]:
         row_id = str(uuid4())
