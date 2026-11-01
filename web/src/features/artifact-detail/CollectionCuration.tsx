@@ -269,9 +269,9 @@ function CurationDraft({
             Readers can always open or close the map, including on a custom Home Page. Anyone who
             can open this collection can see its direct member titles in the map, including locked
             members. This includes visitors to a public collection. Content access is unchanged;
-            children of locked members stay hidden. Scripts in authored HTML can also read the navigation
-            names, roles and structure, even if their author cannot open the collection. Document
-            contents and live data retain their own access rules.
+            children of locked members stay hidden. Scripts in authored HTML can also read the
+            navigation names, roles and structure, even if their author cannot open the collection.
+            Document contents and live data retain their own access rules.
           </p>
         </>
       )}

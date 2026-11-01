@@ -99,7 +99,9 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
     return authorize
 
 
-def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, version: int | None, native: bool = False) -> dict | None:
+def _choices(
+    request: Request, ctx: ReaderContext, *, page_id: str | None, version: int | None, native: bool = False
+) -> dict | None:
     from src.repositories import artifact_collections_repo, artifacts_repo
 
     offset = _number(request, "parents_offset", 0, 100000)
@@ -117,18 +119,27 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
             "title": str(member.artifact["title"]),
             "share_id": member.share_id,
             "url": (
-                "/p/" + quote(ctx.share_id, safe="") + "/map?" + urlencode({
-                    "collection": member.share_id,
-                    "collection_path": member.share_id,
-                    **({"current_page_id": page_id} if page_id else {}),
-                    **({"current_version": version} if version is not None else {}),
-                })
+                "/p/"
+                + quote(ctx.share_id, safe="")
+                + "/map?"
+                + urlencode(
+                    {
+                        "collection": member.share_id,
+                        "collection_path": member.share_id,
+                        **({"current_page_id": page_id} if page_id else {}),
+                        **({"current_version": version} if version is not None else {}),
+                    }
+                )
                 if native
-                else path + "?" + urlencode({
-                    "collection": member.share_id,
-                    "collection_path": member.share_id,
-                    "collection_map": "open",
-                })
+                else path
+                + "?"
+                + urlencode(
+                    {
+                        "collection": member.share_id,
+                        "collection_path": member.share_id,
+                        "collection_map": "open",
+                    }
+                )
             ),
         }
         for member in readable.values()
