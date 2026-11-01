@@ -129,6 +129,7 @@ class ArtifactPagesPgRepository:
         html_key: str,
         source_key: str,
         publish_token: str | None,
+        source_type: str = "markdown",
     ) -> None:
         conn.execute(
             sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page"),
@@ -136,7 +137,7 @@ class ArtifactPagesPgRepository:
         )
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :publish_token)"
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token)"
             ),
             {
                 "page_id": page_id,
@@ -148,6 +149,7 @@ class ArtifactPagesPgRepository:
                 "author_agent_id": author_agent_id,
                 "html_key": html_key,
                 "source_key": source_key,
+                "source_type": source_type,
                 "publish_token": publish_token,
             },
         )

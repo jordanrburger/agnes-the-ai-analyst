@@ -43,6 +43,11 @@ export type ShareTarget = components['schemas']['ShareTargetResponse']
 export type ShareUser = components['schemas']['ShareUser']
 export type PersonMatch = components['schemas']['ArtifactPersonMatch']
 
+export type PageSource = { title: string } & (
+  | { markdown: string; html?: never; markdown_source?: never }
+  | { html: string; markdown_source: string; markdown?: never }
+)
+
 export type SpacePage = components['schemas']['PageItem']
 export type SpacePageContent = components['schemas']['PageContent']
 
@@ -82,14 +87,20 @@ export const artifactDetailApi = (api: ApiClient) => ({
         }),
       )
     ).data,
-  createPage: (id: string, body: { title: string; markdown: string }) =>
+  createPage: (id: string, body: PageSource) =>
     unwrap(api.POST('/api/artifacts/{artifact_id}/pages', { ...path(id), body })),
-  readPage: (id: string, pageId: string, version?: number, offset = 0) =>
+  readPage: (
+    id: string,
+    pageId: string,
+    version?: number,
+    offset = 0,
+    representation: 'source_markdown' | 'source_html' = 'source_markdown',
+  ) =>
     unwrap(
       api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/content', {
         params: {
           path: { artifact_id: id, page_id: pageId },
-          query: { version, offset, limit: 200000 },
+          query: { version, offset, limit: 200000, representation },
         },
       }),
     ),
@@ -101,11 +112,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
         }),
       )
     ).data,
-  publishPage: (
-    id: string,
-    pageId: string,
-    body: { title: string; markdown: string; base_version: number },
-  ) =>
+  publishPage: (id: string, pageId: string, body: PageSource & { base_version: number }) =>
     unwrap(
       api.POST('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
         params: { path: { artifact_id: id, page_id: pageId } },

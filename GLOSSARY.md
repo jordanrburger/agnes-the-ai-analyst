@@ -316,17 +316,23 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 ## Artifacts
 
 **Artifact Page**:
-A page within an Artifact, with a stable identity and its own version history. Pages share the Artifact's access rules; its original document is the Home Page.
+A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of an Artifact Collection.
 
 **Artifact Collection**:
 A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to the other Artifacts.
 Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
 
+**Collection navigation**:
+An optional header showing the route through Artifact Collections to the current Artifact or Artifact Page. Its breadcrumbs follow the route the reader used, rather than assigning one permanent parent to a document. The outer collection controls the header for that route; opening a nested collection directly uses that collection's choice.
+
+**Compact collection overview**:
+A denser card view of an Artifact Collection, showing the same available documents, groups and order as the ordinary card and list views.
+
 **Home Page**:
 The introductory page of an Artifact or Artifact Collection. A collection can show a current overview of its available members or its authored document. The authored document keeps its own version history; the current member overview does not reconstruct historical membership.
 
 **Artifact**:
-A self-contained document published at a stable link, with a presentation for people and a Markdown representation for agents, versions, sharing levels and comments. Optional Markdown Pages belong to the Artifact and share its access rules. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A document with a Home Page and optional additional Artifact Pages, published at a stable link, with presentations for people and Markdown representations for agents, versions, sharing levels and comments. Its Pages share its access rules and retain their own histories. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Current version**:

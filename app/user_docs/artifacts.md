@@ -332,16 +332,27 @@ This capability must be enabled on your instance.
 
 ## Artifact Pages
 
-When enabled on your instance, an artifact can have additional Markdown pages.
+When enabled on your instance, an artifact can have additional pages written
+in Markdown or self-contained HTML. An HTML page has a Markdown companion for
+agents, so its visual presentation does not replace the readable source.
 Each page has its own versions and belongs to that artifact. Everyone who can
 read the artifact can read its pages; Editors can create, update, move pages
-to the bin and restore them. Pages have no separate sharing controls. They are additional text pages inside
+to the bin and restore them. Pages have no separate sharing controls. They are additional pages inside
 one artifact, not the independent documents linked by an Artifact Collection.
 An empty Pages section is secondary to the collection organization.
 
 Publishing checks that your edit starts from the current page version, so it
 cannot overwrite someone else's newer edit. Moving a page to the bin keeps
-its history. Pages contain text and do not run live queries.
+its history. With the published collection reader enabled, open a page at its
+own reader link instead of reading it in a management dialog. The reader menu
+lists the artifact's pages and offers the selected page's versions and
+Markdown export. A numbered page link keeps that page version; it does not
+select a version of the artifact's homepage.
+
+Choose Markdown for a text page or HTML for a designed page, including inline
+styles, scripts, SVG and images. Supply the HTML together with its Markdown
+companion. Pages use the same sandbox as an artifact's authored content.
+They do not inherit the homepage's live-query or form-response helper.
 
 ## Artifact Collections
 
@@ -365,7 +376,7 @@ member from a collection does not delete it or change anyone's access.
 
 Where the Artifact Collection reader is enabled, choose an authored homepage
 or an automatic overview. The overview presents the current documents as
-cards or a list, with groups and order you control. Readers see only the
+cards, compact cards or a list, with groups and order you control. Readers see only the
 documents they can open. An authored homepage keeps your document, design
 system and content system; changing modes keeps that document and its history.
 
@@ -376,19 +387,36 @@ to the complete available overview. It does not search inside the documents.
 You can start with an ordinary artifact and later use it as a collection.
 Its link, content, versions and sharing stay the same. Add independently
 shared artifacts as members when you are ready. A collection can itself be a
-member of another collection; the first reader navigation follows one return
-context at a time.
+member of another collection. Breadcrumbs follow the route through those
+collections, so a document reached through different collections can have
+different return paths without acquiring a permanent parent.
 
 Open the published collection link to read the space. Following a member
-opens its full document with a return link to that collection. A copied
+opens its full document with its collection path. A copied
 contextual link keeps the return path; the document's ordinary direct link
 opens it independently. Ordinary artifact links in an authored homepage gain
 this context automatically. Custom JavaScript navigation is separate from
 ordinary links. The reader navigation and document menu identify the current
-collection. **Copy link**, **Copy for an AI assistant** and **Manage document**
+collection. Ancestor breadcrumbs open that level; the current page is a label,
+not a link back to itself. **Copy link**, **Copy for an AI assistant** and **Manage document**
 retain the validated collection context. They do not copy unsent form answers
 from the URL. The management header distinguishes opening a collection
 homepage from managing its settings.
+
+Choose whether the collection shows its navigation header. The first
+collection in the current route controls the header for the whole journey;
+opening a nested collection directly uses its own setting. The header takes
+space above the document rather than covering its content. When the document's
+reader menu is enabled, its button lives in that header. With navigation
+hidden, the same menu remains available as a floating button. A directly opened
+Page inside a collection uses that collection's navigation choice. A Page in
+an ordinary artifact without collection context follows its artifact's
+reader-menu choice. Required access
+tracking notices remain visible independently of these choices.
+
+When HTML Page editing is disabled, existing HTML Pages retain their visual
+source and remain readable as Markdown in management. An admin must enable
+HTML Page editing before you can change them. Markdown Pages remain editable.
 
 The automatic overview reflects current membership, rather than a frozen
 document version. Numbered document versions and source exports keep their

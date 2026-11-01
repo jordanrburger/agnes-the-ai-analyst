@@ -2688,6 +2688,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/design-systems/examples": "exempt:ui_support",
     # -- app.api.artifacts_reader (host) --------------------------------
     "GET /_pub/p/{share_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/raw": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/export/markdown": "artifact.read",
+    "GET /_pub/p/{share_id}/pages/{page_id}/versions": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same

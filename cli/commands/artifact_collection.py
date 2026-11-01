@@ -114,7 +114,7 @@ def curate(
     """Apply a complete ordered collection curation atomically.
 
     The JSON file supplies base_revision, base_incarnation, home_mode,
-    index_layout and members. Never send a replacement from a partial read.
+    index_layout (cards, compact or list), optional navigation_enabled and members. Never send a replacement from a partial read.
     At most 1000 members; conflict requires reading and applying changes again.
     """
     payload = json.loads(read_user_text(file))

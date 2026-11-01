@@ -1,4 +1,4 @@
-# Published Artifact Collections and existing Pages
+# Published Artifact Collections and Pages
 
 ## Choose the content boundary
 
@@ -14,23 +14,26 @@ links; no member-content copying, recursive expansion or live embeds.
 Use the homepage for the introduction. Choose **authored** mode for a fully
 authored HTML/Markdown introduction with the ordinary design/content systems
 and links. Choose **index** mode for the trusted, currently authorized member
-index, in cards or list layout, with optional flat group labels. Existing
+index, in cards, compact cards or list layout, with optional flat group labels. Existing
 Artifacts enabled as collections remain authored unless the user explicitly
 chooses index. Switching modes preserves authored content and its history.
 
-Use independent Artifacts as the documents in the published collection
-journey. Existing Artifact Pages remain additional versioned Markdown
-documents under one parent's access, with stable page IDs, their own history
-and recoverable trash. Their current management reading/editing path is not
-this published reader journey. Public/nonmodal reader publication for those
-Pages is deferred; do not invent Page reader URLs or present a modal as the
-desired collection UX. No autosave or structured section-patch API is implied.
+Use independent Artifacts as separately shared documents in a collection.
+Use Artifact Pages for additional visual pages under one parent's access,
+with their own stable reader URLs, histories and recoverable trash. A Page
+may be authored in Markdown or self-contained HTML with an explicit Markdown
+companion. It is not an independently shared collection member. No autosave
+or structured section-patch API is implied.
 
 The new curation/index/reader behavior requires Postgres, Artifacts enabled,
 `artifact_knowledge_spaces`, and the default-off
 `artifact_collection_reader` rollout. Pages and content grants retain their
-existing knowledge-space gate. Respect tool availability and disabled-feature
+existing knowledge-space gate; HTML publication and reader URLs also need
+the collection-reader rollout. Respect tool availability and disabled-feature
 errors; authoring instructions never authorize changing rollout switches.
+When HTML authoring is disabled, keep an existing HTML Page's source type and
+wait for the capability to be restored. Never republish its Markdown companion
+as a fallback replacement for its HTML.
 
 ## Bounded reading recipe
 
@@ -80,10 +83,18 @@ members. Collection curation remains an explicit Editor decision.
 | Replace complete order/groups and mode/layout | `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode="index", index_layout="cards", members=MEMBERS)` | `agnes artifact collection curate ID --file curation.json --json` | `PUT /api/artifacts/{id}/collection-curation` |
 | Read effective current index | `artifact_collection_index(artifact_id=ID, representation="markdown", limit=50, offset=0, q="")` | `agnes artifact collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /api/artifacts/{id}/collection-index?representation=markdown&limit=50&offset=0` |
 
-Curation reads return `{home_mode, index_layout, revision, incarnation,
+Curation reads return `{home_mode, index_layout, navigation_enabled, revision, incarnation,
 members: [{id, group_label}], partial}`. Copy `revision` and `incarnation`
 unchanged into `base_revision` and `base_incarnation`. Incarnation is the
 server's exact UTC timestamp token, not a value to recreate or normalize.
+Use `cards`, `compact` or `list` for `index_layout`. The optional
+`navigation_enabled` write field changes the header; omission preserves the
+stored value for older callers. The first validated collection controls
+framing for its route, while a directly opened collection uses its own
+choice, including its directly opened Pages. A Page of an ordinary Artifact
+without collection context follows that Artifact's reader-menu setting.
+The document reader menu remains independent of collection navigation.
+
 The submitted member-array order is the complete desired global order;
 `group_label` is nullable, at most 200 characters, and groups are flat labels.
 
@@ -124,8 +135,10 @@ authorize collection curation.
   never unlocks its members, and optional invalid/inaccessible parent context
   falls back to the authorized standalone member without exposing the parent.
 - A member's canonical URL stays standalone. Contextual navigation returns to
-  the specific source collection; it never chooses a parent implicitly or
-  traverses a recursive collection tree. No management shell/modal is required
+  the supplied collection route; it never chooses a parent implicitly or
+  traverses a recursive collection tree. `collection_path` carries at most
+  eight root-to-parent share IDs, validated edge by edge. Rejected prefixes
+  disappear; access is never inherited. Ancestor links truncate the route. No management shell/modal is required
   for published member reading. Copy/new-tab/deep-link navigation uses the
   actual enhanced href, not a model-authored replacement router.
 - `/p/{share}/v/N`, raw/source/export and ordinary named-version
@@ -136,8 +149,10 @@ authorize collection curation.
 
 ## Publish a Page and keep its identity
 
-Create with `artifact_page_create(artifact_id=ID, title="Methods",
-markdown="# Methods\n...")`. Save the returned page `id`; later edits
+Create a text Page with `artifact_page_create(artifact_id=ID, title="Methods",
+markdown="# Methods\n...")`, or a designed Page with `html=HTML` and
+`markdown_source=MARKDOWN` instead of `markdown`. Supply meaningful companion
+text, including the meaning of charts. Save the returned page `id`; later edits
 publish versions of that ID instead of creating another Page.
 
 Before editing, get the page metadata and read its latest text. Publish with
@@ -148,6 +163,19 @@ version, not the Home Page's version. `title` is optional. For a stale-base
 intervening edits, then publish against the new base. Never retry the same
 stale call or bypass the conflict check. `artifact_page_versions` reads its
 history; `artifact_page_read(version=N)` reads an older revision.
+
+Default `artifact_page_read` returns the Markdown companion, even when
+`source_type` is `html`. For editing the actual HTML, request
+`representation="source_html"` as well as the companion. Publish both with
+the Page's current `base_version`. Returned `reader_url` values are
+canonical; version rows pin that Page revision. Published URLs use
+`/p/{share}/pages/{page_id}` and `/v/N` beneath that Page, with Page-owned
+history, raw and Markdown export. The reader menu exposes the artifact's
+Pages. `home` remains the original artifact homepage.
+
+HTML Pages support inline styles, scripts, SVG and data images under the
+same opaque sandbox. They do not inherit parent live-query tokens, snapshot
+or form-response helpers. Page-specific live data is a separate capability.
 
 `artifact_page_trash` keeps the Page's identity and versions in recoverable
 trash. `artifact_page_restore` brings it back. Authorized content editors

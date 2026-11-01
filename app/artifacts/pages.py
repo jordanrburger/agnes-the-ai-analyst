@@ -757,16 +757,21 @@ site is not affected.</p>
     )
 
 
-def collection_return_path(parent: dict[str, str]) -> str:
+def collection_return_path(parent: dict) -> str:
     href = "/p/" + quote(parent["share_id"], safe="")
     query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
-    if "position" in parent:
+    chain = str(parent.get("path") or parent["share_id"]).split(",")[:-1]
+    if "position" in parent and not chain:
         query["collection_position"] = parent["position"]
+    if chain:
+        query.update({"collection": chain[-1], "collection_path": ",".join(chain)})
     return href + ("?" + urlencode(query) if query else "")
 
 
-def collection_context_query(parent: dict[str, str]) -> dict[str, str]:
+def collection_context_query(parent: dict) -> dict[str, str]:
     query = {"collection": parent["share_id"]}
+    if parent.get("path"):
+        query["collection_path"] = parent["path"]
     query.update(
         {"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
     )
@@ -776,31 +781,112 @@ def collection_context_query(parent: dict[str, str]) -> dict[str, str]:
 def collection_reader_script_tag(
     share_id: str,
     *,
-    parent: dict[str, str] | None,
+    parent: dict | None,
     authored_home: bool,
     index_home: bool = False,
     home_title: str | None = None,
+    navigation_enabled: bool = True,
+    current_title: str | None = None,
+    page_title: str | None = None,
+    collection_scope: bool = False,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
+    chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
+    attrs += f' data-collection-path="{html.escape(",".join(chain), quote=True)}"'
+    if parent:
+        context_query = urlencode(collection_context_query(parent))
+        attrs += f' data-collection-query="{html.escape(context_query, quote=True)}"'
+    if collection_scope:
+        attrs += ' data-collection-scope="1"'
+    if page_title is not None:
+        attrs += ' data-page-reader="1"'
     if authored_home:
         attrs += ' data-authored-home="1"'
     if index_home:
         attrs += ' data-index-home="1"'
-    back = ""
+    crumbs = []
     if parent is not None:
-        back = (
-            '<nav class="pubcollection-return" aria-label="Collection" data-agnes-chrome="">'
-            '<span class="pubcollection-label">Collection</span>'
-            f'<a href="{html.escape(collection_return_path(parent), quote=True)}">'
-            f"Back to {html.escape(parent['title'])}</a></nav>"
+        ancestors = parent.get("ancestors") or [parent]
+        for index, item in enumerate(ancestors):
+            query = {}
+            if index:
+                prefix = chain[:index]
+                query = {"collection": prefix[-1], "collection_path": ",".join(prefix)}
+            href = "/p/" + quote(item["share_id"], safe="")
+            if index == len(ancestors) - 1:
+                href = collection_return_path(parent)
+            elif query:
+                href += "?" + urlencode(query)
+            crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(item["title"])}</a>')
+    title = current_title or home_title or "Document"
+    if page_title is not None:
+        href = "/p/" + quote(share_id, safe="")
+        if parent is not None:
+            href += "?" + urlencode(collection_context_query(parent))
+        crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
+        title = page_title
+    crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
+    header = (
+        '<header class="pubcollection-return" data-agnes-chrome="">'
+        '<nav aria-label="Breadcrumb">'
+        + '<span aria-hidden="true"> / </span>'.join(crumbs)
+        + '</nav><span data-reader-menu-slot=""></span></header>'
+        if navigation_enabled
+        else ""
+    )
+    return header + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+
+
+def reader_document_list(
+    title: str,
+    items: list[dict],
+    *,
+    previous: str | None = None,
+    following: str | None = None,
+    filter_url: str | None = None,
+    q: str = "",
+) -> str:
+    rows = "".join(
+        '<li><a href="'
+        + html.escape(item["url"], quote=True)
+        + '">'
+        + html.escape(item["title"])
+        + "</a>"
+        + ("<p>" + html.escape(str(item["note"])) + "</p>" if item.get("note") else "")
+        + "</li>"
+        for item in items
+    )
+    links = "".join(
+        '<a href="' + html.escape(url, quote=True) + '">' + label + "</a> "
+        for label, url in (("Previous", previous), ("Next", following))
+        if url
+    )
+    filters = ""
+    if filter_url is not None:
+        target = urlsplit(filter_url)
+        fields = "".join(
+            '<input type="hidden" name="'
+            + html.escape(key, quote=True)
+            + '" value="'
+            + html.escape(value, quote=True)
+            + '">'
+            for key, value in parse_qsl(target.query)
         )
-    elif home_title is not None:
-        back = (
-            '<nav class="pubcollection-return" aria-label="Collection" data-agnes-chrome="">'
-            '<span class="pubcollection-label">Collection homepage</span>'
-            f'<a href="/p/{quote(share_id, safe="")}">{html.escape(home_title)}</a></nav>'
+        filters = (
+            '<form method="get" action="' + html.escape(target.path, quote=True) + '">'
+            '<label>Filter Pages <input type="search" name="q" maxlength="200" value="'
+            + html.escape(q, quote=True)
+            + '"></label>'
+            + fields
+            + '<button type="submit">Apply filter</button> <a href="'
+            + html.escape(filter_url, quote=True)
+            + '">Clear filter</a></form>'
         )
-    return back + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+    return _page(
+        title,
+        "",
+        "<main><h1>" + html.escape(title) + "</h1>" + filters + "<ul>" + rows + "</ul><nav>" + links + "</nav></main>",
+    )
 
 
 def collection_index_page(
@@ -810,7 +896,7 @@ def collection_index_page(
     previous: str | None,
     following: str | None,
     markdown_url: str,
-    parent: dict[str, str] | None,
+    parent: dict | None,
     q: str = "",
     filter_url: str = "",
 ) -> str:
@@ -838,7 +924,7 @@ def collection_index_page(
                 f'{escape(item["cover_url"], quote=True)}?w=960 960w" '
                 f'sizes="{html.escape(sizes, quote=True)}" '
                 'alt="" loading="lazy" decoding="async" width="1200" height="630">'
-                if item.get("cover_url") and projection["index_layout"] == "cards"
+                if item.get("cover_url") and projection["index_layout"] in {"cards", "compact"}
                 else ""
             )
             summary = f"<p>{escape(item['summary'])}</p>" if item.get("summary") else ""
@@ -889,7 +975,15 @@ def collection_index_page(
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
         + collection_reader_script_tag(
-            share_id, parent=parent, authored_home=False, index_home=True, home_title=str(projection["title"])
+            share_id,
+            parent=parent,
+            authored_home=False,
+            index_home=True,
+            home_title=str(projection["title"]),
+            collection_scope=True,
+            navigation_enabled=bool(
+                parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
+            ),
         )
     )
     css = """
@@ -908,6 +1002,13 @@ def collection_index_page(
 .pubindex-cards li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .pubindex-cards li a > div { padding: 1rem; }
 .pubindex-cards img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
+.pubindex-compact ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.pubindex-compact li { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.pubindex-compact li a:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.pubindex-compact li a > div { padding: .65rem; }
+.pubindex-compact img { display: block; width: 100%; height: 5rem; object-fit: cover; }
+.pubindex-compact li h3 { font-size: 1rem; }
+.pubindex-compact li p { margin-top: .4rem; font-size: .8rem; }
 .pubindex-list li { border-bottom: 1px solid var(--line); }
 .pubindex-list li a { padding-block: 1rem; }
 .pubindex-filter { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -940,9 +1041,11 @@ def reader_menu_script_tag(
     edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
-    collection_parent: dict[str, str] | None = None,
+    collection_parent: dict | None = None,
     collection_home: bool = False,
     copy_path: str | None = None,
+    page_id: str | None = None,
+    pages_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -1055,6 +1158,10 @@ def reader_menu_script_tag(
         attrs += f' data-collection-return="{html.escape(return_path, quote=True)}"'
     if collection_home:
         attrs += ' data-collection-home="1"'
+    if page_id:
+        attrs += f' data-page="{html.escape(page_id, quote=True)}"'
+    if pages_url:
+        attrs += f' data-pages-url="{html.escape(pages_url, quote=True)}"'
     if copy_path:
         attrs += f' data-copy-path="{html.escape(copy_path, quote=True)}"'
     return attrs + "></script>"

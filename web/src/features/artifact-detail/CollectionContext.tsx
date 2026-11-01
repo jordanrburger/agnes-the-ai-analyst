@@ -1,17 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 import { AppLink, Note, StateView } from '../../patterns'
 import type { ArtifactDetailApi } from './api'
+import { collectionManageHref, collectionReaderHref } from './model'
 
 export function CollectionContext({
   client,
   artifactId,
   collectionShareId,
+  collectionPath,
   isCollection,
   readerUrl,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   collectionShareId?: string
+  collectionPath: string[]
   isCollection: boolean
   readerUrl?: string | null
 }) {
@@ -42,7 +45,15 @@ export function CollectionContext({
             {readerUrl && (
               <>
                 {' '}
-                · <AppLink href={readerUrl}>Open collection</AppLink>
+                ·{' '}
+                <AppLink
+                  href={
+                    collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ??
+                    readerUrl
+                  }
+                >
+                  Open collection
+                </AppLink>
               </>
             )}
             {' · '}
@@ -63,11 +74,31 @@ export function CollectionContext({
             {parent.url && (
               <>
                 {' '}
-                · <AppLink href={parent.url}>Open collection</AppLink>
+                ·{' '}
+                <AppLink
+                  href={
+                    selected?.id === parent.id
+                      ? (collectionReaderHref(
+                          parent.url,
+                          readerUrl,
+                          collectionPath.at(-2),
+                          collectionPath.slice(0, -1),
+                        ) ?? parent.url)
+                      : parent.url
+                  }
+                >
+                  Open collection
+                </AppLink>
               </>
             )}
             {' · '}
-            <AppLink href={`/artifacts/${encodeURIComponent(parent.id)}`}>
+            <AppLink
+              href={collectionManageHref(
+                parent.id,
+                selected?.id === parent.id ? collectionPath.at(-2) : undefined,
+                selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined,
+              )}
+            >
               Manage collection
             </AppLink>
           </span>

@@ -1080,7 +1080,7 @@ def collection_reader_enabled() -> bool:
         return False
 
 
-def resolve_collection_context(request: Request, member: ReaderContext) -> dict[str, str] | None:
+def resolve_collection_context(request: Request, member: ReaderContext) -> dict | None:
     from src.artifacts.errors import ArtifactError
     from src.repositories import artifact_collections_repo, artifacts_repo
 
@@ -1089,21 +1089,58 @@ def resolve_collection_context(request: Request, member: ReaderContext) -> dict[
     values = request.query_params.getlist("collection")
     if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", values[0]):
         return None
-    if values[0] == str(member.artifact["share_id"]):
+    current = str(member.artifact["share_id"])
+    if values[0] == current:
         return None
-    try:
-        parent = resolve_reader_context(request, values[0], allow_password_header=False)
-    except (ReaderChallenge, ArtifactError):
-        return None
-    if parent.artifact.get("head_version") is None:
-        return None
-    version = artifacts_repo().get_version(parent.artifact_id, int(parent.artifact["head_version"]))
-    if version is None or version.get("state") != "live":
-        return None
+    chain = [values[0]]
+    paths = request.query_params.getlist("collection_path")
+    if len(paths) == 1 and len(paths[0]) <= 1031:
+        supplied = paths[0].split(",")
+        if (
+            1 <= len(supplied) <= 8
+            and len(set(supplied)) == len(supplied)
+            and supplied[-1] == values[0]
+            and current not in supplied
+            and all(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item) for item in supplied)
+        ):
+            chain = supplied
     repo = artifact_collections_repo()
-    if repo.get(parent.artifact_id) is None or not repo.has_member(parent.artifact_id, member.artifact_id):
+    child = member.artifact_id
+    ancestors: list[dict[str, Any]] = []
+    for share in reversed(chain):
+        try:
+            parent = resolve_reader_context(request, share, allow_password_header=False)
+        except (ReaderChallenge, ArtifactError):
+            break
+        number = parent.artifact.get("head_version")
+        if number is None:
+            break
+        version = artifacts_repo().get_version(parent.artifact_id, int(number))
+        collection = repo.get(parent.artifact_id)
+        if (
+            version is None
+            or version.get("state") != "live"
+            or collection is None
+            or not repo.has_member(parent.artifact_id, child)
+        ):
+            break
+        ancestors.insert(
+            0,
+            {
+                "share_id": str(parent.artifact["share_id"]),
+                "title": str(parent.artifact.get("title") or "Collection"),
+                "navigation_enabled": bool(collection.get("navigation_enabled", True)),
+            },
+        )
+        child = parent.artifact_id
+    if not ancestors:
         return None
-    result = {"share_id": str(parent.artifact["share_id"]), "title": str(parent.artifact.get("title") or "Collection")}
+    result: dict[str, Any] = {
+        **ancestors[-1],
+        "ancestors": ancestors,
+        "path": ",".join(item["share_id"] for item in ancestors),
+        "navigation_enabled": ancestors[0]["navigation_enabled"],
+    }
     positions = request.query_params.getlist("collection_position")
     if len(positions) == 1 and re.fullmatch(r"[0-9]{1,8}", positions[0]) and int(positions[0]) <= 10000000:
         result["position"] = str(int(positions[0]))

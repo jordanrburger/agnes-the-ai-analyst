@@ -239,3 +239,100 @@ def test_bulk_authority_keeps_read_grants_and_delegated_intersection(collection,
     with svc.repo.engine.begin() as conn:
         conn.execute(sa.insert(ArtifactGrant).values(artifact_id="new-hidden", group_id="member-group", level="manage"))
     assert effective_levels(reader, metadata, repo=svc.artifacts)["new-hidden"] == "manage"
+
+
+def test_compact_curation_preserves_omitted_navigation_preference(collection):
+    svc, principal = collection
+    state = svc.curation(user=principal, artifact_id="collection")
+    assert state["navigation_enabled"] is True
+    changed = svc.curate(
+        user=principal,
+        artifact_id="collection",
+        base_revision=state["revision"],
+        base_incarnation=state["incarnation"],
+        home_mode="index",
+        index_layout="compact",
+        members=[],
+        navigation_enabled=False,
+    )
+    assert (changed["index_layout"], changed["navigation_enabled"], changed["revision"]) == (
+        "compact",
+        False,
+        state["revision"] + 1,
+    )
+    legacy = _change(svc, principal, changed, [])
+    assert legacy["navigation_enabled"] is False
+    unchanged = _change(svc, principal, legacy, [])
+    assert unchanged["revision"] == legacy["revision"]
+
+
+def test_navigation_pages_migration_downgrade_preserves_markdown_companions(pg_engine):
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from tests.db_pg._schema_replay import migrate_to_head
+
+    root = Path(__file__).resolve().parents[2]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    migrate_to_head(cfg)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO users (id, email) VALUES ('nav-migration-owner', 'nav-migration@example.com')")
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, title, owner_user_id) VALUES ('nav-migration-artifact', 'nav-migration-share', 'Migration', 'nav-migration-owner')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_collections (artifact_id, index_layout, navigation_enabled) VALUES ('nav-migration-artifact', 'compact', false)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_pages (id, artifact_id, title) VALUES ('nav-migration-page', 'nav-migration-artifact', 'HTML')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_page_versions (page_id, number, title, html_key, source_key, source_type) VALUES ('nav-migration-page', 1, 'HTML', 'page/index.html', 'page/source.md', 'html')"
+            )
+        )
+    navigation_revision = ScriptDirectory.from_config(cfg).get_revision("0457_artifact_navigation_pages")
+    assert navigation_revision is not None
+    parent_revision = navigation_revision.down_revision
+    assert isinstance(parent_revision, str)
+    command.downgrade(cfg, parent_revision)
+    with pg_engine.connect() as conn:
+        assert (
+            conn.execute(
+                sa.text("SELECT index_layout FROM artifact_collections WHERE artifact_id = 'nav-migration-artifact'")
+            ).scalar_one()
+            == "cards"
+        )
+        assert (
+            conn.execute(
+                sa.text("SELECT source_key FROM artifact_page_versions WHERE page_id = 'nav-migration-page'")
+            ).scalar_one()
+            == "page/source.md"
+        )
+    command.upgrade(cfg, "head")
+    with pg_engine.connect() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT index_layout, navigation_enabled FROM artifact_collections WHERE artifact_id = 'nav-migration-artifact'"
+            )
+        ).one()
+        assert tuple(row) == ("cards", True)
+        assert (
+            conn.execute(
+                sa.text("SELECT source_type FROM artifact_page_versions WHERE page_id = 'nav-migration-page'")
+            ).scalar_one()
+            == "markdown"
+        )

@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, existing Markdown Pages, published Artifact Collections with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Artifact Collections with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
 ---
 
 # Agnes Artifacts
@@ -24,7 +24,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, Markdown Page or independently shared Artifact; bounded reading, page revisions, collection membership and agent content editing grants |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, collection membership and agent content editing grants |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -105,22 +105,24 @@ cannot read never appear.
 - **Artifact Collection:** an ordinary Artifact used as its own published
   homepage, linking independent member Artifacts. Choose an authored
   introduction with the ordinary design/content systems, or a trusted index
-  in cards/list layout with flat groups. An Artifact may belong to several
+  in cards/compact/list layout with flat groups and optional breadcrumb navigation. An Artifact may belong to several
   collections; membership grants no access and removal deletes no source.
-- **Existing Artifact Page:** an additional Markdown document under one
-  parent's permissions, with its own stable page ID and history. Preserve
-  existing Page workflows; public/nonmodal reader publication for Pages is
-  deferred. Use independent Artifacts for published collection documents.
+- **Artifact Page:** an additional HTML or Markdown page under one parent's
+  permissions, with its own stable reader URL and version history. HTML Pages
+  require a meaningful Markdown companion for agents. Use a Page for another
+  visual page of the same document; use an independent Artifact for a
+  separately shared document or membership in several collections.
 
-The published journey is collection homepage → independent Artifact → return
-on the reader host. Write ordinary canonical Artifact anchors in an authored
+The published journey follows collection breadcrumbs to an Artifact and its
+Pages on the reader host. Write ordinary canonical Artifact anchors in an authored
 homepage; reader helpers add validated return context automatically. Do not
 manually manage numeric return-context parameters or build a replacement router.
 Switching homepage mode preserves its authored content and version history.
 
 Pages and explicit agent content grants require `artifact_knowledge_spaces`
 and Postgres. New collection curation, effective index and reader navigation
-also require the default-off nested `artifact_collection_reader` rollout.
+and HTML/published Pages also require the default-off nested
+`artifact_collection_reader` rollout.
 Respect available tools and disabled-feature errors; do not enable switches
 to complete an authoring request. Existing APIs remain available under their
 existing gates. Full workflow, exact tokens and limits:

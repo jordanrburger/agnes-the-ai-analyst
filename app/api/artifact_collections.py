@@ -104,16 +104,18 @@ class CollectionCurationMember(BaseModel):
 
 
 class CollectionCurationInput(BaseModel):
+    navigation_enabled: bool | None = None
     base_revision: int = Field(ge=0)
     base_incarnation: str = Field(min_length=1, max_length=50)
     home_mode: Literal["authored", "index"]
-    index_layout: Literal["cards", "list"]
+    index_layout: Literal["cards", "compact", "list"]
     members: list[CollectionCurationMember] = Field(max_length=1000)
 
 
 class CollectionCuration(BaseModel):
+    navigation_enabled: bool = True
     home_mode: Literal["authored", "index"]
-    index_layout: Literal["cards", "list"]
+    index_layout: Literal["cards", "compact", "list"]
     revision: int
     incarnation: str
     members: list[CollectionCurationMember]
@@ -135,10 +137,11 @@ class CollectionIndexGroup(BaseModel):
 
 
 class CollectionIndex(BaseModel):
+    navigation_enabled: bool = True
     artifact_id: str
     title: str
     home_mode: Literal["authored", "index"]
-    index_layout: Literal["cards", "list"]
+    index_layout: Literal["cards", "compact", "list"]
     revision: int
     groups: list[CollectionIndexGroup]
     partial: bool

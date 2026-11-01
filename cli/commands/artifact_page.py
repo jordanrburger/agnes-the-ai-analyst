@@ -9,7 +9,21 @@ from cli.client import api_delete, api_get, api_post
 from cli.commands.artifact_collection import _ARTIFACT, _check
 from cli.lib.user_input import read_user_text
 
-page_app = typer.Typer(help="Read and publish Markdown pages within an artifact.", no_args_is_help=True)
+page_app = typer.Typer(help="Read and publish Markdown or HTML pages within an artifact.", no_args_is_help=True)
+
+
+def _content(markdown: Path | None, html: Path | None, markdown_source: Path | None) -> dict:
+    if (
+        (markdown is None) == (html is None)
+        or (html is not None and markdown_source is None)
+        or (markdown is not None and markdown_source is not None)
+    ):
+        raise typer.BadParameter("Supply --markdown or --html with --markdown-source")
+    return {
+        name: read_user_text(path)
+        for name, path in (("markdown", markdown), ("html", html), ("markdown_source", markdown_source))
+        if path is not None
+    }
 
 
 def _output(response, artifact_id: str, as_json: bool) -> None:
@@ -61,6 +75,7 @@ def read(
     version: int | None = typer.Option(None, min=1),
     offset: int = typer.Option(0, min=0),
     limit: int = typer.Option(40000, min=1, max=200000),
+    representation: str = typer.Option("source_markdown"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Read one page, using the returned next_offset to continue.
@@ -69,7 +84,7 @@ def read(
     """
     from src.artifacts.agent_access import fence_untrusted
 
-    params = {"offset": offset, "limit": limit}
+    params = {"offset": offset, "limit": limit, "representation": representation}
     if version is not None:
         params["version"] = version
     response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/content", params=params)
@@ -90,12 +105,16 @@ def read(
 def create(
     artifact_id: str = _ARTIFACT,
     title: str = typer.Option(...),
-    markdown: Path = typer.Option(..., exists=True, dir_okay=False),
+    markdown: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    html: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    markdown_source: Path | None = typer.Option(None, exists=True, dir_okay=False),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create a Markdown subpage using its parent artifact's permissions."""
+    """Create a Markdown or HTML subpage using its parent artifact's permissions."""
     _output(
-        api_post(f"/api/artifacts/{artifact_id}/pages", json={"title": title, "markdown": read_user_text(markdown)}),
+        api_post(
+            f"/api/artifacts/{artifact_id}/pages", json={"title": title, **_content(markdown, html, markdown_source)}
+        ),
         artifact_id,
         as_json,
     )
@@ -105,7 +124,9 @@ def create(
 def update(
     artifact_id: str = _ARTIFACT,
     page_id: str = typer.Argument(...),
-    markdown: Path = typer.Option(..., exists=True, dir_okay=False),
+    markdown: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    html: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    markdown_source: Path | None = typer.Option(None, exists=True, dir_okay=False),
     base_version: int = typer.Option(..., min=1),
     title: str | None = typer.Option(None),
     note: str | None = typer.Option(None),
@@ -115,7 +136,12 @@ def update(
     _output(
         api_post(
             f"/api/artifacts/{artifact_id}/pages/{page_id}/versions",
-            json={"markdown": read_user_text(markdown), "base_version": base_version, "title": title, "note": note},
+            json={
+                **_content(markdown, html, markdown_source),
+                "base_version": base_version,
+                "title": title,
+                "note": note,
+            },
         ),
         artifact_id,
         as_json,

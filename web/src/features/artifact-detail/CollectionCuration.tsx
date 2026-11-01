@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, Select } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Switch } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
@@ -16,6 +16,8 @@ export function CollectionCuration({
   artifactId,
   readerUrl,
   collectionShareId,
+  memberPath,
+  ancestorPath,
   members,
   onRemove,
   onDirtyChange,
@@ -26,6 +28,8 @@ export function CollectionCuration({
   artifactId: string
   readerUrl: string | null | undefined
   collectionShareId?: string | null
+  memberPath: string[]
+  ancestorPath: string[]
   members: Members | undefined
   onRemove: (member: { id: string; title: string }) => void
   onDirtyChange: (dirty: boolean) => void
@@ -60,6 +64,8 @@ export function CollectionCuration({
       artifactId={artifactId}
       readerUrl={readerUrl}
       collectionShareId={collectionShareId}
+      memberPath={memberPath}
+      ancestorPath={ancestorPath}
       members={members}
       onRemove={onRemove}
       onDirtyChange={onDirtyChange}
@@ -79,6 +85,8 @@ function CurationDraft({
   artifactId,
   readerUrl,
   collectionShareId,
+  memberPath,
+  ancestorPath,
   members,
   reload,
   onRemove,
@@ -90,6 +98,8 @@ function CurationDraft({
   artifactId: string
   readerUrl: string | null | undefined
   collectionShareId?: string | null
+  memberPath: string[]
+  ancestorPath: string[]
   members: Members | undefined
   reload: () => Promise<Curation>
   onRemove: (member: { id: string; title: string }) => void
@@ -109,7 +119,8 @@ function CurationDraft({
   const dirty =
     rowDirty ||
     draft.home_mode !== baseline.home_mode ||
-    draft.index_layout !== baseline.index_layout
+    draft.index_layout !== baseline.index_layout ||
+    draft.navigation_enabled !== baseline.navigation_enabled
   useEffect(() => {
     onDirtyChange(dirty)
     return () => onDirtyChange(false)
@@ -143,6 +154,7 @@ function CurationDraft({
         base_incarnation: baseline.incarnation,
         home_mode: draft.home_mode,
         index_layout: draft.index_layout,
+        navigation_enabled: draft.navigation_enabled,
         members: draft.members,
       }),
     onSuccess: async () => {
@@ -164,7 +176,14 @@ function CurationDraft({
     <div className="tw:flex tw:flex-col tw:gap-4">
       <LeaveGuard dirty={dirty} />
       {readerUrl && (
-        <AppLink href={readerUrl} target="_blank" rel="noopener noreferrer">
+        <AppLink
+          href={
+            collectionReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ??
+            readerUrl
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Preview Home Page
         </AppLink>
       )}
@@ -207,15 +226,31 @@ function CurationDraft({
             value={draft.index_layout}
             items={[
               { value: 'cards', label: 'Cards' },
+              { value: 'compact', label: 'Compact' },
               { value: 'list', label: 'List' },
             ]}
             onValueChange={(value) => {
-              if (value === 'cards' || value === 'list')
+              if (value === 'cards' || value === 'compact' || value === 'list')
                 setDraft((current) => ({ ...current, index_layout: value }))
             }}
           />
         </FormGroup>
       )}
+      <Switch
+        checked={draft.navigation_enabled}
+        disabled={busy || partial}
+        onCheckedChange={(navigation_enabled) =>
+          setDraft((current) => ({ ...current, navigation_enabled }))
+        }
+        aria-label="Show collection navigation"
+      >
+        Show collection navigation
+      </Switch>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        The root collection’s setting controls navigation for the whole active path. When opened
+        directly, this collection uses its own setting. The artifact’s reader menu is controlled
+        separately.
+      </p>
       <p className="tw:m-0 tw:text-muted-foreground">
         Changing the Home Page mode keeps the authored content and its version history. Set each
         member’s order and optional group below; lower numbers appear first.
@@ -243,8 +278,8 @@ function CurationDraft({
               <TitleCell
                 title={member.title}
                 href={
-                  collectionReaderHref(member.url, readerUrl, collectionShareId) ??
-                  collectionManageHref(row.id, collectionShareId)
+                  collectionReaderHref(member.url, readerUrl, collectionShareId, memberPath) ??
+                  collectionManageHref(row.id, collectionShareId, memberPath)
                 }
               />
             ) : (
@@ -259,7 +294,10 @@ function CurationDraft({
             const member = members?.data.find((item) => item.id === row.id)
             return member
               ? [
-                  { label: 'Manage', href: collectionManageHref(member.id, collectionShareId) },
+                  {
+                    label: 'Manage',
+                    href: collectionManageHref(member.id, collectionShareId, memberPath),
+                  },
                   {
                     label: 'Remove',
                     danger: true,
@@ -361,7 +399,7 @@ function CurationDraft({
       <ConfirmAction
         open={confirmReload}
         title="Discard changes and reload?"
-        body="Your unsaved group, order and Home Page changes will be replaced by the latest saved settings."
+        body="Your unsaved group, order, navigation and Home Page changes will be replaced by the latest saved settings."
         confirmLabel="Discard and reload"
         busy={refresh.isPending}
         error={refresh.error?.message}

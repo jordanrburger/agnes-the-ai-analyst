@@ -13104,6 +13104,7 @@
               {
                 "enum": [
                   "cards",
+                  "compact",
                   "list"
                 ],
                 "type": "string"
@@ -13135,6 +13136,17 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
           },
           "next_offset": {
             "anyOf": [
@@ -13693,6 +13705,26 @@
           },
           "mcp": {
             "title": "Mcp",
+            "type": "string"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
             "type": "string"
           },
           "title": {
@@ -28692,6 +28724,7 @@
           "index_layout": {
             "enum": [
               "cards",
+              "compact",
               "list"
             ],
             "title": "Index Layout",
@@ -28703,6 +28736,11 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
           },
           "partial": {
             "title": "Partial",
@@ -28748,6 +28786,7 @@
           "index_layout": {
             "enum": [
               "cards",
+              "compact",
               "list"
             ],
             "title": "Index Layout",
@@ -28760,6 +28799,17 @@
             "maxItems": 1000,
             "title": "Members",
             "type": "array"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
           }
         },
         "required": [
@@ -29325,6 +29375,7 @@
           "index_layout": {
             "enum": [
               "cards",
+              "compact",
               "list"
             ],
             "title": "Index Layout",
@@ -29340,6 +29391,11 @@
               }
             ],
             "title": "Markdown"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
           },
           "next_offset": {
             "anyOf": [
@@ -76282,12 +76338,32 @@
             "title": "Page Id",
             "type": "string"
           },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
           "representation": {
             "title": "Representation",
             "type": "string"
           },
           "sha256": {
             "title": "Sha256",
+            "type": "string"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
             "type": "string"
           },
           "title": {
@@ -76324,10 +76400,41 @@
       },
       "PageCreate": {
         "properties": {
+          "html": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
           "markdown": {
-            "minLength": 1,
-            "title": "Markdown",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           },
           "title": {
             "maxLength": 500,
@@ -76337,8 +76444,7 @@
           }
         },
         "required": [
-          "title",
-          "markdown"
+          "title"
         ],
         "title": "PageCreate",
         "type": "object"
@@ -76403,6 +76509,26 @@
             "title": "Position",
             "type": "integer"
           },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -76451,10 +76577,41 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "html": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
           "markdown": {
-            "minLength": 1,
-            "title": "Markdown",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           },
           "note": {
             "anyOf": [
@@ -76482,7 +76639,6 @@
           }
         },
         "required": [
-          "markdown",
           "base_version"
         ],
         "title": "PagePublish",
@@ -76538,6 +76694,26 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
+            "type": "string"
           },
           "title": {
             "title": "Title",
@@ -167369,6 +167545,20 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "source_markdown",
+              "enum": [
+                "source_markdown",
+                "source_html"
+              ],
+              "title": "Representation",
+              "type": "string"
             }
           },
           {

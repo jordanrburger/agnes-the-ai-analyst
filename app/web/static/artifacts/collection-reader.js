@@ -6,42 +6,33 @@
   var share = script.getAttribute("data-share");
   var authored = script.getAttribute("data-authored-home") === "1";
   var home = authored || script.getAttribute("data-index-home") === "1";
+  var pageReader = script.getAttribute("data-page-reader") === "1";
+  var collectionScope = script.getAttribute("data-collection-scope") === "1";
   var origin = new URL(script.src).origin;
+  var ancestors = String(script.getAttribute("data-collection-path") || "").split(",").filter(Boolean);
+  var context = new URLSearchParams(script.getAttribute("data-collection-query") || "");
   var style = document.createElement("style");
   style.textContent = `
 .pubcollection-return {
-  position: sticky;
-  top: max(.5rem, env(safe-area-inset-top));
-  z-index: 2147483097;
+  position: relative;
   box-sizing: border-box;
-  width: fit-content;
-  max-width: calc(100% - 2rem);
-  margin: 1rem;
-  padding: .65rem .9rem;
-  border: 1px solid var(--pubcollection-line, #d8e0ea);
-  border-radius: var(--pubcollection-radius, .5rem);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: 0 1rem;
   background: var(--pubcollection-panel, #ffffff);
   color: var(--pubcollection-ink, #1a2a3d);
-  font: 500 .875rem/1.4 system-ui, sans-serif;
+  border-bottom: 1px solid var(--pubcollection-line, #d8e0ea);
+  font: 500 .8125rem/1.4 system-ui, sans-serif;
 }
-.pubcollection-label {
-  display: block;
-  font-size: .75rem;
-  margin-bottom: .2rem;
-}
-.pubcollection-return a {
-  display: block;
-  color: inherit;
-  overflow-wrap: anywhere;
-  max-height: 5.6rem;
-  overflow: auto;
-  text-decoration: underline;
-  text-underline-offset: .15em;
-}
-.pubcollection-return a:focus-visible {
-  outline: 3px solid var(--pubcollection-focus, #315bcc);
-  outline-offset: 3px;
-}
+.pubcollection-return nav { min-width: 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.pubcollection-return nav > * { overflow-wrap: anywhere; }
+.pubcollection-return a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: inherit; text-decoration: underline; text-underline-offset: .15em; }
+.pubcollection-return a:focus-visible { outline: 3px solid var(--pubcollection-focus, #315bcc); outline-offset: 3px; }
+.pubcollection-return [data-reader-menu-slot] { flex: 0 0 auto; }
+html.agnes-presenting .pubcollection-return { display: none; }
 @media (prefers-color-scheme: dark) {
   .pubcollection-return {
     background: var(--pubcollection-panel-dark, #121a24);
@@ -60,7 +51,7 @@
   }
 
   function enhance() {
-    if (!home || !share) return;
+    if ((!home && !pageReader && !collectionScope && !ancestors.length) || !share) return;
     document.querySelectorAll("a[href]").forEach(function (anchor) {
       if (anchor.hasAttribute("download") || anchor.closest("[data-agnes-chrome]")) return;
       var url;
@@ -70,11 +61,48 @@
         return;
       }
       if (url.origin !== origin || url.username || url.password) return;
-      var match = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/v\/[1-9][0-9]{0,8})?$/.exec(url.pathname);
-      if (!match || match[1] === share || url.searchParams.has("raw") || url.searchParams.has("download")) return;
-      if (!authored && url.searchParams.get("collection") !== share) return;
-      url.searchParams.set("collection", share);
-      url.searchParams.set("collection_position", String(Math.min(10000000, Math.max(0, Math.round(window.scrollY)))));
+      var match = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/[A-Za-z0-9_-]{1,128})?(?:\/v\/[1-9][0-9]{0,8})?$/.exec(url.pathname);
+      if (!match || url.searchParams.has("raw") || url.searchParams.has("download")) return;
+      if (match[1] === share) {
+        ["collection", "collection_path", "collection_position", "collection_offset", "collection_limit", "collection_q"].forEach(function (key) {
+          url.searchParams.delete(key);
+        });
+        context.forEach(function (value, key) { url.searchParams.set(key, value); });
+        anchor.setAttribute("href", url.href);
+        return;
+      }
+      var known = ancestors.indexOf(match[1]);
+      if (known < 0 && !collectionScope && !ancestors.length) return;
+      var viewHints = {};
+      if (collectionScope && home && url.searchParams.get("collection") === share) {
+        ["offset", "limit", "q"].forEach(function (key) {
+          var value = url.searchParams.get("collection_" + key);
+          if (value !== null) viewHints["collection_" + key] = value;
+        });
+      }
+      ["collection", "collection_path", "collection_position", "collection_offset", "collection_limit", "collection_q"].forEach(function (key) {
+        url.searchParams.delete(key);
+      });
+      var path = known >= 0 ? ancestors.slice(0, known) :
+        (collectionScope ? ancestors.concat([share]) : ancestors.slice());
+      if (path.length > 8) path = [share];
+      if (!path.length) {
+        anchor.setAttribute("href", url.href);
+        return;
+      }
+      if (known < 0 && !collectionScope) {
+        context.forEach(function (value, key) { url.searchParams.set(key, value); });
+      }
+      url.searchParams.set("collection", path[path.length - 1]);
+      url.searchParams.set("collection_path", path.join(","));
+      if (known >= 0) {
+        anchor.setAttribute("href", url.href);
+        return;
+      }
+      if (collectionScope && home) {
+        Object.keys(viewHints).forEach(function (key) { url.searchParams.set(key, viewHints[key]); });
+        url.searchParams.set("collection_position", String(Math.min(10000000, Math.max(0, Math.round(window.scrollY)))));
+      }
       anchor.setAttribute("href", url.href);
     });
   }
