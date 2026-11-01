@@ -12,7 +12,7 @@ import {
 import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { apiErrorCode } from '../../api/errorMessages'
+import { apiErrorCode, validationMessage } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
@@ -193,6 +193,8 @@ function withoutAppFacets(selection: FacetSelection): FacetSelection {
 }
 
 function readableError(error: unknown): string {
+  const validation = validationMessage(error)
+  if (validation) return validation
   const message = error instanceof Error ? error.message : ''
   if (message.startsWith('{')) {
     try {
