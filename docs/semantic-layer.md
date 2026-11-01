@@ -811,6 +811,9 @@ Three things about it are deliberate:
 - **Skills, agents and knowledge domains have to be told.** They live in their
   own registries with no notion of a data source, so the link is an explicit
   admin act — `resource_source_tags`, maintained via `… coverage tag/untag`.
+  A tag must name a skill, agent or knowledge domain that exists
+  (`404 unknown_resource` otherwise), and the report skips a tag whose resource
+  was deleted after it was tagged.
   That table is **Postgres-only** (see `docs/migrations.md` → "Adding a PG-only
   feature"), so on the frozen DuckDB app-state backend these routes answer
   `501 requires_postgres_backend`.
