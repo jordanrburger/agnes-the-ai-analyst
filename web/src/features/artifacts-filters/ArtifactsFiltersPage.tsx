@@ -737,7 +737,7 @@ export function ArtifactsFiltersPage({
         error instanceof ApiError && error.status === 409
           ? 'A design system with this short name already exists.'
           : error instanceof Error
-            ? error.message
+            ? readableError(error)
             : 'The design system could not be created.',
       ),
   })
@@ -747,8 +747,7 @@ export function ArtifactsFiltersPage({
       toast.success(`Added ${plural(result.imported.length, 'starter design system')}`)
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : 'Something went wrong'),
+    onError: (error) => toast.error(readableError(error)),
   })
   const openNewDesignSystem = () => {
     setNewDesignSystemError(null)

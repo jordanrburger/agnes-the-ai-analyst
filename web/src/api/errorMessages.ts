@@ -254,12 +254,18 @@ function statusMessage(status: number): string {
 
 const NETWORK_FAILURE = `Could not reach the server. Check your connection. ${RELOAD}`
 
+function refusedTitleHint(detail: unknown): unknown {
+  if (!detail || typeof detail !== 'object') return undefined
+  const { kind, hint } = detail as Info
+  return kind === 'invalid_title' ? hint : undefined
+}
+
 export function validationMessage(source: unknown): string | undefined {
   const value = source instanceof ApiError ? source.detail : source
-  const list = Array.isArray(value) ? value : rawDetail(value)
-  if (!Array.isArray(list)) return undefined
-  const first: unknown = list[0]
-  const msg = first && typeof first === 'object' ? (first as { msg?: unknown }).msg : undefined
+  const detail = Array.isArray(value) ? value : (rawDetail(value) ?? value)
+  const first: unknown = Array.isArray(detail) ? detail[0] : undefined
+  const msg =
+    first && typeof first === 'object' ? (first as { msg?: unknown }).msg : refusedTitleHint(detail)
   if (typeof msg !== 'string') return undefined
   const text = msg.replace(/^Value error, /, '').trim()
   if (!text) return undefined
