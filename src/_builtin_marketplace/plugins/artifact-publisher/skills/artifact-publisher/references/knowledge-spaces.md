@@ -175,7 +175,9 @@ The same Artifact can appear under different membership paths. Preserve the
 current occurrence and collection context rather than inventing one permanent
 parent. Pages stay beneath their owning Artifact and share its access. The
 map has a maximum of 400 occurrences per view, with explicit links to continue
-large branches. The author controls only the initial open state; readers can
+large branches. The focus limit and offset apply independently to Pages and
+members, advancing both slices until both lists end, within that global cap.
+The author controls only the initial open state; readers can
 always open or close navigation. Existing header/menu preferences are separate.
 
 Optional reference edges use the existing index between readable Artifacts

@@ -144,6 +144,8 @@ def _choices(
         }
         for member in readable.values()
     ]
+    if not native and not choices and not more:
+        return None
 
     def url(start: int) -> str:
         query: dict[str, str | int] = {"choose_collection": "1", "parents_offset": start}

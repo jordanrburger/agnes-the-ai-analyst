@@ -264,13 +264,11 @@ class _Snapshot:
             "role": access.role if access.readable else None,
             "locked": not access.readable,
             "access_reason": access.reason if not access.readable else None,
-            "access_url": url if not access.readable else None,
+            "access_url": url if not access.readable and access.reason in {"password", "sign_in"} else None,
             "action_label": "Unlock"
             if access.reason == "password"
             else "Sign in"
             if access.reason == "sign_in"
-            else "Open"
-            if not access.readable
             else None,
             "request_access_url": None,
             "settings_url": self._settings(artifact, access) if collection else None,

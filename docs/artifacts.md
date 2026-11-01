@@ -5428,7 +5428,9 @@ the current path. The synthetic Home Page is not duplicated beneath its own
 Artifact. The map is read-only; a real owner can follow a link to settings.
 
 Each snapshot contains at most 400 occurrences, with SQL-bounded membership,
-Page and reference reads. Current ancestors have priority, and clipped
+Page and reference reads. A focused branch applies its limit and offset
+independently to its Pages and members; each continuation advances both
+slices until both lists are exhausted. The limit is not a combined row count. Current ancestors have priority, and clipped
 branches or pages have explicit continuation links in the full-screen map.
 The existing eight-ancestor route bound remains; a deeper collection can be
 opened as a new root. A limited snapshot is never presented as a complete

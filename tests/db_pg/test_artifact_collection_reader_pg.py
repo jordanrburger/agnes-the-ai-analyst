@@ -409,6 +409,10 @@ def test_map_locked_title_is_terminal_and_duplicate_paths_survive(collection, mo
     )
     locked = next(node for node in result["nodes"] if node["artifact_id"] == "hidden")
     assert locked["title"] == "hidden" and locked["locked"] and locked["role"] is None
+    assert locked["access_url"] is None and locked["action_label"] is None
+    assert locked["request_access_url"] is None and "/p/share-hidden?" in locked["url"]
+    readable = next(node for node in result["nodes"] if node["artifact_id"] == "visible")
+    assert readable["role"] == "Reader" and not readable["locked"] and "/p/share-visible?" in readable["url"]
     assert not locked["has_more"] and locked["explore_url"] is None
     assert ("members", "hidden") not in visited and ("pages", "hidden") not in visited
     assert sum(node["artifact_id"] == "new-hidden" for node in result["nodes"]) == 2
@@ -418,6 +422,8 @@ def test_map_locked_title_is_terminal_and_duplicate_paths_survive(collection, mo
 
 
 def test_map_branch_continuation_and_current_page_version(collection, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
     from src.artifacts.collection_map import MapAccess, snapshot
     from src.models.artifacts import ArtifactPage, ArtifactPageVersion
 
@@ -442,6 +448,14 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
                 for number, title in ((1, "Shown title"), (2, "Latest title"))
             ],
         )
+        conn.execute(sa.insert(ArtifactPage), [
+            {"id": f"ap_mixed_{number}", "artifact_id": "collection", "title": f"Mixed {number}", "position": number, "head_version": 1}
+            for number in range(5)
+        ])
+        conn.execute(sa.insert(ArtifactPageVersion), [
+            {"page_id": f"ap_mixed_{number}", "number": 1, "title": f"Mixed {number}", "state": "live", "source_key": f"mixed{number}.md", "html_key": f"mixed{number}.html"}
+            for number in range(5)
+        ])
     result = snapshot(
         user=None,
         root=svc.artifacts.get("collection"),
@@ -457,6 +471,27 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
     assert result["has_more"] and "offset=1" in result["next_url"]
     root = next(node for node in result["nodes"] if node["parent_id"] is None)
     assert root["has_more"] and "offset=1" in root["explore_url"]
+    seen_pages = set()
+    seen_members = set()
+    offset = 0
+    offsets = []
+    while True:
+        offsets.append(offset)
+        assert len(offsets) <= 5
+        batch = snapshot(
+            user=None, root=svc.artifacts.get("collection"), limit=1, offset=offset,
+            authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows},
+        )
+        direct = [node for node in batch["nodes"] if node["parent_id"] == "share-collection"]
+        seen_pages.update(node["page_id"] for node in direct if node["page_id"] is not None)
+        seen_members.update(node["artifact_id"] for node in direct if node["page_id"] is None)
+        if batch["next_url"] is None:
+            assert not batch["has_more"]
+            break
+        offset = int(parse_qs(urlsplit(batch["next_url"]).query)["offset"][0])
+    assert offsets == [0, 1, 2, 3, 4]
+    assert seen_pages == {f"ap_mixed_{number}" for number in range(5)}
+    assert seen_members == {"visible", "hidden", "new-hidden"}
     with pytest.raises(ArtifactError):
         snapshot(
             user=None,

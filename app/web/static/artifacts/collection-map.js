@@ -103,6 +103,7 @@
         if (node.locked) {
           row.appendChild(element('span', '🔒 ' + node.title, { class: 'locked' }));
           if (node.access_url && node.action_label) row.appendChild(link(node.action_label, node.access_url));
+          else row.appendChild(element('small', 'Access required'));
         } else {
           row.appendChild(link(node.title, node.url, node.current ? { 'aria-current': 'page' } : {}));
           row.appendChild(element('small', (node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact') + (node.role ? ' · ' + node.role : '') + (node.current ? ' · You are here' : '') + (node.cycle ? ' · Already on this path' : '')));

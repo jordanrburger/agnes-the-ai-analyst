@@ -39,8 +39,10 @@ function Outline({ data }: { data: MapData }) {
             {node.locked ? (
               <>
                 <span>🔒 {node.title}</span>{' '}
-                {node.access_url && node.action_label && (
+                {node.access_url && node.action_label ? (
                   <a href={node.access_url}>{node.action_label}</a>
+                ) : (
+                  <span className="tw:text-muted-foreground">Access required</span>
                 )}
               </>
             ) : (
@@ -102,7 +104,7 @@ function CollectionMap({ data }: { data: MapData }) {
     kindLabel:
       node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact',
     detail: node.locked
-      ? (node.action_label ?? 'Locked')
+      ? (node.action_label ?? 'Access required')
       : [
           node.role,
           node.current ? 'You are here' : null,
