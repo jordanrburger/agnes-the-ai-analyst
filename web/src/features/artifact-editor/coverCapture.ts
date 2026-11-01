@@ -6,6 +6,7 @@ import { currentTarget } from './assistant/proposal'
 import { quoteHighlightKey } from './highlight'
 import spec from './typography.json'
 import { faceUrl, type Family } from './typography'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 export const COVER_WIDTH = 1200
 export const COVER_HEIGHT = 630
@@ -189,7 +190,7 @@ async function embedFaces(family: Family, faces: Family['faces']): Promise<Embed
     for (const face of faces) {
       const url = faceUrl(family, face)
       if (!bundled(url)) return null
-      const response = await fetch(url, { credentials: 'same-origin' })
+      const response = await sessionFetch(url, { credentials: 'same-origin' })
       if (!response.ok) return null
       const buffer = await response.arrayBuffer()
       bytes += buffer.byteLength

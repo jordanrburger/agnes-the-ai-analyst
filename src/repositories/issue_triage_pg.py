@@ -9,11 +9,13 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.issue_duplicates import MOVE_DUPLICATE, duplicate_withdraw_reason
 from src.issue_responders import ResponderScope
 from src.issue_triage import (
     MOVE_DECLINE,
     MOVE_FAILED,
     MOVE_REASSIGN,
+    MOVE_RELINK,
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
@@ -21,13 +23,16 @@ from src.issue_triage import (
     REFUSED_CHANGED,
     REFUSED_DECLINED,
     REFUSED_NOT_TRIAGED,
+    REFUSED_RELINK_PENDING,
     REFUSED_RESOLVED,
     REFUSED_SAME,
     REFUSED_WITHDRAW,
+    REFUSED_WITHDRAW_PENDING,
     REFUSED_WITHDRAWN,
     WITHDRAW_SEND_GRACE_SECONDS,
     Decline,
     InitialTriage,
+    Reassigned,
     ReassignRefused,
     Responder,
 )
@@ -37,7 +42,8 @@ from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 NOT_HELD_FROM_TRACKER_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
     "AND t.responder_kind IS DISTINCT FROM 'support_tracker') "
-    "AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id)"
+    "AND NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id) "
+    "AND NOT EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id AND l.answered_at IS NULL)"
 )
 
 KEY_NOT_RELEASED_SQL = (
@@ -45,7 +51,7 @@ KEY_NOT_RELEASED_SQL = (
 )
 
 
-def _insert_move(
+def insert_move(
     conn: Connection,
     issue_id: str,
     *,
@@ -57,15 +63,16 @@ def _insert_move(
     reason: str | None,
     actor_id: str | None,
     actor_name: str | None = None,
+    related_issue_id: str | None = None,
 ) -> str:
     move_id = f"irm_{uuid4().hex[:16]}"
     conn.execute(
         sa.text(
             """INSERT INTO issue_responder_moves
                  (id, issue_id, move, from_responder_id, to_responder_id, to_responder_kind,
-                  confidence, reason, actor_id, actor_name, created_at)
+                  confidence, reason, actor_id, actor_name, related_issue_id, created_at)
                VALUES (:id, :issue_id, :move, :from_id, :to_id, :to_kind, :confidence, :reason, :actor,
-                       :actor_name, current_timestamp)"""
+                       :actor_name, :related, current_timestamp)"""
         ),
         {
             "id": move_id,
@@ -78,9 +85,22 @@ def _insert_move(
             "reason": reason,
             "actor": actor_id,
             "actor_name": actor_name,
+            "related": related_issue_id,
         },
     )
     return move_id
+
+
+def release_for_withdraw(conn: Connection, issue_id: str, key: str, move_id: str) -> None:
+    conn.execute(
+        sa.text(
+            """INSERT INTO issue_released_keys
+                 (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
+               VALUES (:id, :key, 'withdraw', :move_id, current_timestamp,
+                       current_timestamp + make_interval(secs => :grace))"""
+        ),
+        {"id": issue_id, "key": key, "move_id": move_id, "grace": WITHDRAW_SEND_GRACE_SECONDS},
+    )
 
 
 def tracker_triage(conn: Connection, issue_id: str) -> tuple[bool, str | None]:
@@ -102,13 +122,13 @@ def record_status_move(
     version: int | None = None,
     reason: str | None = None,
 ) -> bool:
-    current = _lock_triage(conn, issue_id)
+    current = lock_triage(conn, issue_id)
     if current is None:
         return version is None
     if version is not None and current["version"] != version:
         return False
     if current["responder_id"] is not None:
-        _insert_move(
+        insert_move(
             conn,
             issue_id,
             move=move,
@@ -137,7 +157,7 @@ def record_decline(
         ),
         {"id": issue_id, "responder_id": responder.id, "responder_kind": responder.kind},
     )
-    move_id = _insert_move(
+    move_id = insert_move(
         conn,
         issue_id,
         move=MOVE_DECLINE,
@@ -196,7 +216,7 @@ def write_initial_triage(conn: Connection, issue_id: str, plan: InitialTriage) -
         },
     )
     if responder is not None:
-        _insert_move(
+        insert_move(
             conn,
             issue_id,
             move=MOVE_TRIAGE,
@@ -299,7 +319,11 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text("SELECT * FROM issue_responder_moves WHERE issue_id = :id ORDER BY created_at, id"),
+                    sa.text(
+                        "SELECT m.*, o.number AS related_number FROM issue_responder_moves m "
+                        "LEFT JOIN issue_reports o ON o.id = m.related_issue_id "
+                        "WHERE m.issue_id = :id ORDER BY m.created_at, m.id"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -390,10 +414,10 @@ class IssueTriagePgRepository:
         from_states: tuple[str, ...],
     ) -> int | None:
         with self._engine.begin() as conn:
-            current = _lock_triage(conn, issue_id)
+            current = lock_triage(conn, issue_id)
             if current is None or current["state"] not in from_states:
                 return None
-            version, _ = _set_responder(
+            version, _ = set_responder(
                 conn,
                 issue_id,
                 current,
@@ -415,39 +439,81 @@ class IssueTriagePgRepository:
         actor_id: str,
         version: int,
         allow_withdraw: bool = False,
-    ) -> tuple[int, str | None]:
+        allow_relink: bool = False,
+    ) -> Reassigned:
         with self._engine.begin() as conn:
             report = (
                 conn.execute(
-                    sa.text(
-                        "SELECT r.status, r.external_key, k.cause AS released "
-                        "FROM issue_reports r LEFT JOIN issue_released_keys k "
-                        "ON k.issue_id = r.id AND k.external_key = r.external_key "
-                        "WHERE r.id = :id FOR NO KEY UPDATE OF r"
-                    ),
+                    sa.text("SELECT status, external_key FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"),
                     {"id": issue_id},
                 )
                 .mappings()
                 .first()
             )
-            current = _lock_triage(conn, issue_id) if report is not None else None
+            current = lock_triage(conn, issue_id) if report is not None else None
             if report is None or current is None or current["state"] == "waiting":
                 raise ReassignRefused(REFUSED_NOT_TRIAGED)
             if current["version"] != version:
                 raise ReassignRefused(REFUSED_CHANGED)
             if report["status"] == "resolved":
                 raise ReassignRefused(REFUSED_RESOLVED)
-            if current["responder_id"] == responder.id:
-                raise ReassignRefused(REFUSED_SAME)
             key = report["external_key"]
-            withdraws = bool(key) and responder.kind != "support_tracker" and report["released"] is None
-            if report["released"] is not None and (
-                responder.kind == "support_tracker" or current["responder_kind"] == "support_tracker"
-            ):
-                raise ReassignRefused(REFUSED_WITHDRAWN if report["released"] == "withdraw" else REFUSED_DECLINED)
+            releases = [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT external_key, cause, released_at, withdraw_answered_at, withdraw_error, "
+                        "cause = 'withdraw' AND withdraw_outcome IS DISTINCT FROM 'declined' AS fence_old_key "
+                        "FROM issue_released_keys WHERE issue_id = :id ORDER BY released_at DESC, external_key "
+                        "FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                ).mappings()
+            ]
+            relink = next(
+                (
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT from_key AS external_key, cause, released_at, error, fence_old_key "
+                            "FROM issue_relinks "
+                            "WHERE issue_id = :id AND answered_at IS NULL FOR UPDATE"
+                        ),
+                        {"id": issue_id},
+                    ).mappings()
+                ),
+                None,
+            )
+            if relink is not None and relink["error"] is None:
+                raise ReassignRefused(REFUSED_RELINK_PENDING)
+            retries = relink is not None and responder.kind == "support_tracker"
+            if current["responder_id"] == responder.id and not retries:
+                raise ReassignRefused(REFUSED_SAME)
+            source = releases[0] if releases else relink
+            if responder.kind == "support_tracker" and source is not None:
+                if not allow_relink:
+                    raise ReassignRefused(REFUSED_WITHDRAWN if source["cause"] == "withdraw" else REFUSED_DECLINED)
+                if any(
+                    r["cause"] == "withdraw" and r["withdraw_answered_at"] is None and r["withdraw_error"] is None
+                    for r in releases
+                ):
+                    raise ReassignRefused(REFUSED_WITHDRAW_PENDING)
+                return self._relink(
+                    conn,
+                    issue_id,
+                    current,
+                    source=source,
+                    responder=responder,
+                    reason=reason,
+                    actor_id=actor_id,
+                )
+            released = next((r["cause"] for r in releases if r["external_key"] == key), None)
+            withdraws = bool(key) and responder.kind != "support_tracker" and released is None
+            if released is not None and current["responder_kind"] == "support_tracker":
+                raise ReassignRefused(REFUSED_WITHDRAWN if released == "withdraw" else REFUSED_DECLINED)
             if withdraws and not (allow_withdraw and current["responder_kind"] == "support_tracker"):
                 raise ReassignRefused(REFUSED_WITHDRAW)
-            new_version, move_id = _set_responder(
+            new_version, move_id = set_responder(
                 conn,
                 issue_id,
                 current,
@@ -459,22 +525,66 @@ class IssueTriagePgRepository:
                 move=MOVE_WITHDRAW if withdraws else MOVE_REASSIGN,
             )
             if not withdraws:
-                return new_version, None
-            conn.execute(
-                sa.text(
-                    """INSERT INTO issue_released_keys
-                         (issue_id, external_key, cause, move_id, released_at, withdraw_next_attempt_at)
-                       VALUES (:id, :key, 'withdraw', :move_id, current_timestamp,
-                               current_timestamp + make_interval(secs => :grace))"""
-                ),
-                {"id": issue_id, "key": key, "move_id": move_id, "grace": WITHDRAW_SEND_GRACE_SECONDS},
-            )
-            return new_version, key
+                return Reassigned(new_version)
+            release_for_withdraw(conn, issue_id, key, move_id)
+            return Reassigned(new_version, withdrawn_key=key)
+
+    @staticmethod
+    def _relink(
+        conn: Connection,
+        issue_id: str,
+        current: Mapping[str, Any],
+        *,
+        source: Mapping[str, Any],
+        responder: Responder,
+        reason: str,
+        actor_id: str,
+    ) -> Reassigned:
+        from_key = str(source["external_key"])
+        conn.execute(sa.text("DELETE FROM issue_released_keys WHERE issue_id = :id"), {"id": issue_id})
+        conn.execute(
+            sa.text("DELETE FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL AND from_key <> :key"),
+            {"id": issue_id, "key": from_key},
+        )
+        new_version, move_id = set_responder(
+            conn,
+            issue_id,
+            current,
+            state="decided",
+            responder=responder,
+            confidence=None,
+            reason=reason,
+            actor_id=actor_id,
+            move=MOVE_RELINK,
+        )
+        conn.execute(
+            sa.text(
+                """INSERT INTO issue_relinks
+                     (issue_id, from_key, cause, released_at, fence_old_key, move_id, relinked_at, next_attempt_at)
+                   VALUES (:id, :key, :cause, :released_at, :fence, :move_id, current_timestamp,
+                           current_timestamp + make_interval(secs => :grace))
+                   ON CONFLICT (issue_id, from_key) DO UPDATE SET
+                     cause = EXCLUDED.cause, released_at = EXCLUDED.released_at,
+                     fence_old_key = EXCLUDED.fence_old_key, move_id = EXCLUDED.move_id,
+                     relinked_at = EXCLUDED.relinked_at, attempts = 0, next_attempt_at = EXCLUDED.next_attempt_at,
+                     answered_at = NULL, answered_key = NULL, error = NULL"""
+            ),
+            {
+                "id": issue_id,
+                "key": from_key,
+                "cause": source["cause"],
+                "released_at": source["released_at"],
+                "fence": bool(source["fence_old_key"]),
+                "move_id": move_id,
+                "grace": WITHDRAW_SEND_GRACE_SECONDS,
+            },
+        )
+        return Reassigned(new_version, relinked_key=from_key)
 
     def withdraw_unlinked_ticket(self, issue_id: str, key: str) -> bool:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id FOR NO KEY UPDATE"), {"id": issue_id})
-            current = _lock_triage(conn, issue_id)
+            current = lock_triage(conn, issue_id)
             if current is None or current["responder_kind"] in (None, "support_tracker"):
                 return False
             move_id = conn.execute(
@@ -507,12 +617,97 @@ class IssueTriagePgRepository:
                 is not None
             )
 
-    def released_cause(self, issue_id: str) -> str | None:
+    def latest_release(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
-            return conn.execute(
-                sa.text("SELECT cause FROM issue_released_keys WHERE issue_id = :id ORDER BY released_at DESC LIMIT 1"),
-                {"id": issue_id},
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT cause, withdraw_answered_at, withdraw_error FROM issue_released_keys "
+                        "WHERE issue_id = :id ORDER BY released_at DESC LIMIT 1"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def held_by_release(self, issue_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM issue_released_keys WHERE issue_id = :id) "
+                        "OR EXISTS (SELECT 1 FROM issue_relinks WHERE issue_id = :id AND answered_at IS NULL)"
+                    ),
+                    {"id": issue_id},
+                ).scalar()
+            )
+
+    def relink(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT from_key, relinked_at, answered_at, answered_key, error FROM issue_relinks "
+                        "WHERE issue_id = :id ORDER BY relinked_at DESC LIMIT 1"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def pending_relink(self, issue_id: str) -> dict[str, Any] | None:
+        return next(iter(self._pending_relinks("l.issue_id = :id", {"id": issue_id}, 1)), None)
+
+    def list_pending_relinks(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        return self._pending_relinks("l.next_attempt_at <= current_timestamp", {}, max(1, min(int(limit), 200)))
+
+    def _pending_relinks(self, where: str, params: dict[str, Any], limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT l.issue_id, l.from_key, r.number AS issue_number, u.name AS actor_name
+                          FROM issue_relinks l
+                          JOIN issue_reports r ON r.id = l.issue_id
+                          JOIN issue_responder_moves m ON m.id = l.move_id
+                          LEFT JOIN users u ON u.id = m.actor_id
+                         WHERE l.answered_at IS NULL AND l.error IS NULL AND {where}
+                         ORDER BY l.next_attempt_at, l.relinked_at
+                         LIMIT :limit"""
+                ),
+                {**params, "limit": limit},
+            ).mappings()
+            return [dict(row) for row in rows]
+
+    def record_failed_relink_send(self, issue_id: str, from_key: str, *, base_seconds: int, max_seconds: int) -> int:
+        with self._engine.begin() as conn:
+            attempts = conn.execute(
+                sa.text(
+                    """UPDATE issue_relinks
+                          SET attempts = attempts + 1,
+                              next_attempt_at = current_timestamp + make_interval(
+                                secs => LEAST(:max, :base * (2 ^ LEAST(attempts, 12))))
+                        WHERE issue_id = :id AND from_key = :key AND answered_at IS NULL
+                    RETURNING attempts"""
+                ),
+                {"id": issue_id, "key": from_key, "base": max(1, int(base_seconds)), "max": max(1, int(max_seconds))},
             ).scalar()
+        return int(attempts or 0)
+
+    def mark_relink_error(self, issue_id: str, from_key: str, *, error: str) -> bool:
+        with self._engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        """UPDATE issue_relinks SET error = :error, next_attempt_at = NULL
+                            WHERE issue_id = :id AND from_key = :key AND answered_at IS NULL"""
+                    ),
+                    {"id": issue_id, "key": from_key, "error": error},
+                ).rowcount
+            )
 
     def withdrawal(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -542,10 +737,12 @@ class IssueTriagePgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number, m.reason, u.name AS actor_name
+                    f"""SELECT {_WITHDRAW_COLUMNS}, r.number AS issue_number, m.move, m.reason,
+                               o.number AS original_number, o.external_key AS original_key, u.name AS actor_name
                           FROM issue_released_keys k
                           JOIN issue_reports r ON r.id = k.issue_id
                           JOIN issue_responder_moves m ON m.id = k.move_id
+                          LEFT JOIN issue_reports o ON o.id = m.related_issue_id
                           LEFT JOIN users u ON u.id = m.actor_id
                          WHERE k.cause = 'withdraw' AND k.withdraw_answered_at IS NULL
                            AND k.withdraw_error IS NULL AND {where}
@@ -554,7 +751,7 @@ class IssueTriagePgRepository:
                 ),
                 {**params, "limit": limit},
             ).mappings()
-            return [dict(row) for row in rows]
+            return [_with_withdraw_reason(dict(row)) for row in rows]
 
     def record_failed_withdraw_send(self, issue_id: str, key: str, *, base_seconds: int, max_seconds: int) -> int:
         with self._engine.begin() as conn:
@@ -591,7 +788,14 @@ _WITHDRAW_COLUMNS = (
 )
 
 
-def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
+def _with_withdraw_reason(row: dict[str, Any]) -> dict[str, Any]:
+    move, number, key = row.pop("move"), row.pop("original_number"), row.pop("original_key")
+    if move == MOVE_DUPLICATE and number is not None:
+        row["reason"] = duplicate_withdraw_reason(int(number), key, row["reason"])
+    return row
+
+
+def lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
     row = (
         conn.execute(
             sa.text(
@@ -605,7 +809,7 @@ def _lock_triage(conn: Connection, issue_id: str) -> Mapping[str, Any] | None:
     return dict(row) if row else None
 
 
-def _set_responder(
+def set_responder(
     conn: Connection,
     issue_id: str,
     current: Mapping[str, Any],
@@ -616,6 +820,7 @@ def _set_responder(
     reason: str | None,
     actor_id: str | None,
     move: str,
+    related_issue_id: str | None = None,
 ) -> tuple[int, str]:
     version = int(current["version"]) + 1
     conn.execute(
@@ -635,7 +840,7 @@ def _set_responder(
             "version": version,
         },
     )
-    move_id = _insert_move(
+    move_id = insert_move(
         conn,
         issue_id,
         move=move,
@@ -645,6 +850,7 @@ def _set_responder(
         confidence=confidence,
         reason=reason,
         actor_id=actor_id,
+        related_issue_id=related_issue_id,
     )
     return version, move_id
 

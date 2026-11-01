@@ -100,6 +100,7 @@ export type FormField =
       required?: boolean
       placeholder?: string
       mode?: LANGUAGE_MODE
+      inputLocked?: boolean
       compareTo?: string
       compareLabel?: string
       tools?: CodeTool[]
@@ -143,6 +144,8 @@ export interface FormSection {
   revision?: string
   submitLabel?: string
   submitDisabled?: boolean
+  hideSubmit?: boolean
+  onValuesChange?: (values: FormValues) => void
   disableSubmitUntilDirty?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
   test?: SectionTest
@@ -592,6 +595,7 @@ function FieldControl({
                   required={spec.required}
                   placeholder={spec.placeholder}
                   mode={spec.mode}
+                  inputLocked={spec.inputLocked}
                   compareTo={spec.compareTo}
                   compareLabel={spec.compareLabel}
                   tools={spec.tools}
@@ -672,6 +676,9 @@ function useSectionForm(section: FormSection) {
   return useAppForm({
     defaultValues: initialValues(section),
     canSubmitWhenInvalid: true,
+    listeners: {
+      onChange: ({ formApi }) => section.onValuesChange?.(formApi.state.values),
+    },
     onSubmit: async ({ value, formApi }) => {
       try {
         await section.onSubmit(submittedValues(section.fields, value))
@@ -835,6 +842,11 @@ function SectionForm({
   const confirmFor = (values: FormValues) =>
     typeof confirm === 'function' ? confirm(values) : (confirm ?? null)
   const askFirst = (event: FormEvent) => {
+    if (section.hideSubmit) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (section.submitDisabled || !confirmFor(form.state.values as FormValues)) return
     event.preventDefault()
     event.stopPropagation()
@@ -867,55 +879,57 @@ function SectionForm({
             ),
           )}
           <form.SubmitErrorAlert />
-          <div className="form-page__actions">
-            {section.test && <TestAction test={section.test} form={form} />}
-            {section.submitDisabled ? (
-              <Button type="button" disabled>
-                {section.submitLabel ?? 'Save'}
-              </Button>
-            ) : confirm ? (
-              <form.Subscribe selector={(state) => state.values}>
-                {(values) => {
-                  const resolved = confirmFor(values)
-                  return resolved ? (
-                    <ConfirmedSubmit
-                      confirm={resolved}
-                      label={section.submitLabel ?? 'Save'}
-                      open={confirming}
-                      setOpen={setConfirming}
-                      submit={() => form.handleSubmit()}
-                    />
-                  ) : (
-                    <form.Subscribe selector={(state) => state.isSubmitting}>
-                      {(submitting) => (
-                        <Button type="submit" form={formId} disabled={submitting}>
-                          {section.submitLabel ?? 'Save'}
-                        </Button>
-                      )}
-                    </form.Subscribe>
-                  )
-                }}
-              </form.Subscribe>
-            ) : (
-              <form.Subscribe
-                selector={(state) => ({
-                  pristine: state.isDefaultValue,
-                  submitting: state.isSubmitting,
-                })}
-              >
-                {({ pristine, submitting }) => (
-                  <Button
-                    type="submit"
-                    form={formId}
-                    variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
-                    disabled={(greyUntilDirty && pristine) || submitting}
-                  >
-                    {section.submitLabel ?? 'Save'}
-                  </Button>
-                )}
-              </form.Subscribe>
-            )}
-          </div>
+          {!section.hideSubmit && (
+            <div className="form-page__actions">
+              {section.test && <TestAction test={section.test} form={form} />}
+              {section.submitDisabled ? (
+                <Button type="button" disabled>
+                  {section.submitLabel ?? 'Save'}
+                </Button>
+              ) : confirm ? (
+                <form.Subscribe selector={(state) => state.values}>
+                  {(values) => {
+                    const resolved = confirmFor(values)
+                    return resolved ? (
+                      <ConfirmedSubmit
+                        confirm={resolved}
+                        label={section.submitLabel ?? 'Save'}
+                        open={confirming}
+                        setOpen={setConfirming}
+                        submit={() => form.handleSubmit()}
+                      />
+                    ) : (
+                      <form.Subscribe selector={(state) => state.isSubmitting}>
+                        {(submitting) => (
+                          <Button type="submit" form={formId} disabled={submitting}>
+                            {section.submitLabel ?? 'Save'}
+                          </Button>
+                        )}
+                      </form.Subscribe>
+                    )
+                  }}
+                </form.Subscribe>
+              ) : (
+                <form.Subscribe
+                  selector={(state) => ({
+                    pristine: state.isDefaultValue,
+                    submitting: state.isSubmitting,
+                  })}
+                >
+                  {({ pristine, submitting }) => (
+                    <Button
+                      type="submit"
+                      form={formId}
+                      variant={greyUntilDirty && pristine ? 'secondary' : 'primary'}
+                      disabled={(greyUntilDirty && pristine) || submitting}
+                    >
+                      {section.submitLabel ?? 'Save'}
+                    </Button>
+                  )}
+                </form.Subscribe>
+              )}
+            </div>
+          )}
         </form.FormBody>
       </form.AppForm>
     </>

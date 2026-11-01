@@ -379,6 +379,83 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_relink",
+        purpose="rollout",
+        issue=6157,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_relink"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Send an issue report that left the support tracker back to it, with issue responders on: "
+            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
+            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
+            "take the report again (op rebind naming the released key, retried until it answers), and links the "
+            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
+            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
+            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
+            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
+            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
+            "Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_participants",
+        purpose="rollout",
+        issue=6164,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_participants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
+            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
+            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
+            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
+            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
+            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
+            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
+            "their replies go there; the ticket's request participants who use this instance join the report. "
+            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
+            "reporter, the report's responders and admins see a report, as before; participants already added "
+            "are kept and get their access back when it is on again; adds and removals already queued for the "
+            "support tracker are still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_duplicates",
+        purpose="rollout",
+        issue=6172,
+        introduced="2026-11-01",
+        config_keys=("features", "issue_duplicates"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report a duplicate of another, with issue responders and participants on: a responder "
+            "of the duplicate or an admin names the original report and a reason. The duplicate is resolved here "
+            'and reads "Tracked in #N" to its reporter, and replies on it are refused with a pointer to the '
+            "original. Its reporter and participants join the original as participants, up to the original's 20 "
+            "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
+            "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
+            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
+            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
+            "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
+            "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="memory_decision_effects",
         purpose="rollout",
         issue=5708,
@@ -2689,7 +2766,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
             "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
-            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
+            'repeats, and an approver agent may answer "not sure, ask a person" in an `agent(...) or '
             "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
             "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
             "waits until the switch is turned on. Read on every request."
@@ -3073,6 +3150,43 @@ SWITCHES: tuple[Switch, ...] = (
             "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
             "Off: only mentions send an email, as before, and the preference route answers "
             "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="artifact_collection_reader",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-31",
+        config_keys=("features", "artifact_collection_reader"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "Off preserves existing authored reading and stored content. Read on every request."
+        ),
+    ),
+    Switch(
+        name="artifact_collection_map",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-01",
+        config_keys=("features", "artifact_collection_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
+            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
+            "Requires Artifact knowledge for agents and published Artifact Collections."
         ),
     ),
     Switch(
@@ -3545,7 +3659,7 @@ SWITCHES: tuple[Switch, ...] = (
             "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
             "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
             "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
-            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
+            'connection page marks the rest "Not granted to your groups" or "Writes not allowed" with the '
             "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
         ),
     ),

@@ -7,13 +7,14 @@ import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
 WITHDRAW_SWITCH = "issue_withdraw"
+RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -38,6 +39,25 @@ MOVE_SUPPORT_FOLLOW_UP = "support_follow_up"
 SUPPORT_MOVES = frozenset({MOVE_DECLINE, MOVE_SUPPORT_RESOLVE, MOVE_SUPPORT_REOPEN, MOVE_SUPPORT_FOLLOW_UP})
 MOVE_WITHDRAW = "withdraw"
 WITHDRAW_SEND_GRACE_SECONDS = 120
+MOVE_RELINK = "relink"
+HistoryMove = Literal[
+    "triage",
+    "triage_unsure",
+    "triage_failed",
+    "reassign",
+    "withdraw",
+    "relink",
+    "decline",
+    "resolve",
+    "support_resolve",
+    "support_reopen",
+    "support_follow_up",
+    "duplicate",
+    "duplicate_received",
+]
+RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
+PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)
+RESOLVED_MOVES = (MOVE_RESOLVE, MOVE_SUPPORT_RESOLVE)
 
 REFUSED_NOT_TRIAGED = "not_triaged"
 REFUSED_CHANGED = "changed_meanwhile"
@@ -48,6 +68,8 @@ REFUSED_RESTRICTED = "restricted_report"
 REFUSED_TRACKER_UNAVAILABLE = "tracker_unavailable"
 REFUSED_DECLINED = "declined_by_support"
 REFUSED_WITHDRAWN = "withdrawn_from_support"
+REFUSED_WITHDRAW_PENDING = "withdraw_pending"
+REFUSED_RELINK_PENDING = "relink_pending"
 
 TRIAGE_MODEL = "claude-sonnet-5-5"
 DEFAULT_CONFIDENCE_THRESHOLD = 0.6
@@ -114,6 +136,13 @@ class InitialTriage:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class Reassigned:
+    version: int
+    withdrawn_key: str | None = None
+    relinked_key: str | None = None
+
+
 class TriageAnswerError(ValueError):
     pass
 
@@ -140,6 +169,12 @@ def withdraw_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(WITHDRAW_SWITCH))
+
+
+def relink_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -297,7 +332,7 @@ def held_from_tracker(row: Mapping[str, Any]) -> bool:
         repo = issue_triage_repo()
     except RequiresPostgresBackend:
         return False
-    if repo.released_cause(str(row["id"])) is not None:
+    if repo.held_by_release(str(row["id"])):
         return True
     triage = repo.get(str(row["id"]))
     if triage is not None:

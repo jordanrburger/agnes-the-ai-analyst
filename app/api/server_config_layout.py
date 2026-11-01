@@ -2377,6 +2377,36 @@ FIELDS: dict[str, _Field] = {
         "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
         "control": "toggle",
     },
+    "features.issue_relink": {
+        "label": "Send released issue reports back to the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
+        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
+        "intake that takes relinks. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_participants": {
+        "label": "Participants on issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
+        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_duplicates": {
+        "label": "Mark issue reports as duplicates",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
+        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
+        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
+        "control": "toggle",
+    },
     "issue_triage.model": {
         "label": "Issue triage model",
         "area": "integrations",
@@ -3928,6 +3958,24 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
         "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.artifact_collection_reader": {
+        "label": "Published Artifact Collections",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Collections have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "control": "toggle",
+    },
+    "features.artifact_collection_map": {
+        "label": "Artifact Collection maps",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
         "control": "toggle",
     },
     "features.artifact_knowledge_spaces": {

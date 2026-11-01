@@ -61,24 +61,60 @@ class ArtifactPagesService:
             "trashed_at": None,
         }
 
+    def _metadata(self, parent: dict, page: dict, version: int | None = None) -> dict:
+        from src.artifacts.collections import reader_enabled
+
+        base = self.artifacts.reader_urls(parent).get("url") if reader_enabled() else None
+        page_id = page.get("id", page.get("page_id"))
+        url = base if page_id == "home" else f"{base}/pages/{page_id}" if base else None
+        if url and version is not None:
+            url = f"{url}/v/{version}"
+        number = version or page.get("head_version")
+        row = None
+        if number is not None:
+            row = (
+                self.artifacts.repo.get_version(parent["id"], number)
+                if page_id == "home"
+                else self.repo.version(page_id, number)
+            )
+        return {**page, "reader_url": url, "source_type": (row or {}).get("source_type", "markdown")}
+
+    @staticmethod
+    def _content(markdown: str | None, html: str | None, markdown_source: str | None) -> dict:
+        if (markdown is None) == (html is None):
+            raise InvalidContent("Supply exactly one of markdown or html")
+        if html is not None:
+            from src.artifacts.collections import require_reader_enabled
+
+            require_reader_enabled()
+            if not isinstance(markdown_source, str) or not markdown_source.strip():
+                raise InvalidContent("HTML pages require a meaningful markdown_source companion")
+            return {"html": html, "markdown_source": markdown_source}
+        if markdown_source is not None:
+            raise InvalidContent("markdown_source is only valid with html")
+        return {"markdown": markdown}
+
     def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
         parent = self._parent(actor, artifact_id)
         if include_trashed:
             self._require_edit(actor, parent)
-        return [self._home(parent), *self.repo.list(artifact_id, include_trashed=include_trashed)]
+        pages = [self._home(parent), *self.repo.list(artifact_id, include_trashed=include_trashed)]
+        return [self._metadata(parent, page) for page in pages]
 
     def get(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
         parent = self._parent(actor, artifact_id)
         if page_id == "home":
-            return self._home(parent)
+            return self._metadata(parent, self._home(parent))
         page = self.repo.get(artifact_id, page_id)
         if page is None or page["trashed_at"] is not None or page["head_version"] is None:
             raise NotFound("Page not found")
-        return page
+        return self._metadata(parent, page)
 
     def versions(self, *, actor: Any, artifact_id: str, page_id: str) -> builtins.list[dict]:
         self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
-        return self.artifacts.repo.list_versions(artifact_id) if page_id == "home" else self.repo.versions(page_id)
+        parent = self._parent(actor, artifact_id)
+        rows = self.artifacts.repo.list_versions(artifact_id) if page_id == "home" else self.repo.versions(page_id)
+        return [self._metadata(parent, {**row, "page_id": page_id}, row["number"]) for row in rows]
 
     def read(
         self,
@@ -89,9 +125,16 @@ class ArtifactPagesService:
         version: int | None = None,
         offset: int = 0,
         limit: int = 40000,
+        representation: str = "source_markdown",
     ) -> dict:
+        if representation not in {"source_markdown", "source_html"}:
+            raise InvalidContent("Choose source_markdown or source_html representation")
+        if representation == "source_html":
+            from src.artifacts.collections import require_reader_enabled
+
+            require_reader_enabled()
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
-        if page_id == "home":
+        if page_id == "home" and representation == "source_markdown":
             from src.artifacts.agent_access import read_content
 
             parent = self._parent(actor, artifact_id)
@@ -106,12 +149,20 @@ class ArtifactPagesService:
                     client_key=self.artifacts._actor_key(actor),
                 ),
                 "page_id": "home",
+                "source_type": self._metadata(parent, page, version or page["head_version"]).get(
+                    "source_type", "markdown"
+                ),
+                "reader_url": self._metadata(parent, page, version or page["head_version"]).get("reader_url"),
             }
         number = version if version is not None else page["head_version"]
-        row = self.repo.version(page_id, number)
+        row = (
+            self.artifacts.repo.get_version(artifact_id, number)
+            if page_id == "home"
+            else self.repo.version(page_id, number)
+        )
         if row is None or row["state"] != "live":
             raise NotFound("Page version not found")
-        key = row.get("source_key") or row["html_key"]
+        key = row["html_key"] if representation == "source_html" else row.get("source_key") or row["html_key"]
         raw = self.artifacts.store.get_bytes(key)
         if raw is None:
             raise StorageFailed("Page source is unavailable")
@@ -127,7 +178,9 @@ class ArtifactPagesService:
             "page_id": page_id,
             "title": row["title"],
             "version": number,
-            "representation": "source_markdown" if row.get("source_type", "markdown") == "markdown" else "source_html",
+            "representation": representation,
+            "source_type": row.get("source_type", "markdown"),
+            "reader_url": self._metadata(self._parent(actor, artifact_id), page, number).get("reader_url"),
             "sha256": hashlib.sha256(raw).hexdigest(),
             "total_chars": len(content),
             "offset": offset,
@@ -136,12 +189,21 @@ class ArtifactPagesService:
             "content": content[offset:end],
         }
 
-    def create(self, *, actor: Any, artifact_id: str, title: str, markdown: str) -> dict:
+    def create(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        title: str,
+        markdown: str | None = None,
+        html: str | None = None,
+        markdown_source: str | None = None,
+    ) -> dict:
         self._parent(actor, artifact_id, write=True)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         built = self.artifacts.validate_version_input(
-            title=title, note=None, summary=None, keywords=None, content={"markdown": markdown}
+            title=title, note=None, summary=None, keywords=None, content=self._content(markdown, html, markdown_source)
         )["built"]
         page_id = "ap_" + uuid4().hex
         try:
@@ -168,7 +230,9 @@ class ArtifactPagesService:
         actor: Any,
         artifact_id: str,
         page_id: str,
-        markdown: str,
+        markdown: str | None = None,
+        html: str | None = None,
+        markdown_source: str | None = None,
         base_version: int,
         title: str | None = None,
         note: str | None = None,
@@ -180,7 +244,7 @@ class ArtifactPagesService:
             return self.artifacts.submit_version(
                 actor=actor,
                 artifact_id=artifact_id,
-                content={"markdown": markdown},
+                content=self._content(markdown, html, markdown_source),
                 title=title,
                 note=note,
                 base_version=base_version,
@@ -191,7 +255,11 @@ class ArtifactPagesService:
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         built = self.artifacts.validate_version_input(
-            title=selected_title, note=note, summary=None, keywords=None, content={"markdown": markdown}
+            title=selected_title,
+            note=note,
+            summary=None,
+            keywords=None,
+            content=self._content(markdown, html, markdown_source),
         )["built"]
         return self.artifacts._write_version(
             artifact_id=artifact_id,
@@ -243,8 +311,14 @@ class ArtifactPagesService:
 
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
-        if source_bytes is None or document.source_type != "markdown":
-            raise InvalidContent("Artifact pages require Markdown")
+        if source_bytes is None:
+            raise InvalidContent("Artifact pages require Markdown source")
+        if document.source_type == "html" and not source_bytes.strip():
+            raise InvalidContent("HTML pages require a meaningful Markdown companion")
+        if document.source_type == "html":
+            from src.artifacts.collections import require_reader_enabled
+
+            require_reader_enabled()
         with self.repo.engine.begin() as conn:
             parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
             if parent is None or parent["status"] == "trashed":
@@ -302,6 +376,7 @@ class ArtifactPagesService:
                 author_agent_id=self.artifacts._agent_id(actor),
                 html_key=html_key,
                 source_key=source_key,
+                source_type=document.source_type,
                 publish_token=publish_token,
             )
         try:

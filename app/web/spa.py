@@ -1704,6 +1704,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
+        "src/islands/collection-map/main.tsx",
     }
 )
 
@@ -2111,9 +2112,11 @@ def _editor_assistant_settings() -> dict[str, bool]:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
+    from src.artifacts.collections import reader_enabled
 
     cfg = artifacts_config() or {}
     return {
+        "collection_reader_enabled": reader_enabled(),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,

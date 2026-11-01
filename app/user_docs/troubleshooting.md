@@ -339,8 +339,37 @@ has turned on withdrawing reports from support, the coordinators also see and
 can reply to the reports support has, and can take one back by reassigning it
 to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
 report shows whether support had already declined or resolved it. A report
-taken back from support is not sent to support again. You get an
+taken back from support, or one support declined, is not sent to support
+again unless your admin has also turned on sending reports to support again:
+then reassigning it to the support tracker sends it to support again, support
+reopens its ticket or opens a new one, and the report follows it. You get an
 item in your [Inbox](/inbox) when a report is assigned to your team.
+
+If your admin has turned on people on reports, you can bring colleagues into a
+report: open it, and under **Participants** add someone who uses {{ brand }} by
+their email (up to 20 per report). The reporter, the team that answers the
+report and admins can add people. Someone you add sees the report as you do,
+with its comments, the page it came from and its screenshot, can reply on it,
+and gets the same notifications you get when support replies or changes it.
+Their reports are on the **Shared with me** tab of My reports. They don't see
+who the report was passed between, and they can't resolve or reassign it.
+Anyone on a report can leave it, and the reporter, the team and admins can
+remove someone. When a support team has the report, the people you add are
+added to its ticket too and their replies go there under their own name;
+someone the support team adds on their side joins the report here when they
+use {{ brand }}. From the command line: `agnes issue shared` and
+`agnes issue participants add <report> <email>`.
+
+If your admin has also turned on duplicates, the team that answers a report
+(or an admin) can mark it a duplicate of another report about the same
+problem: open it, and under **Mark as duplicate** give the other report's
+number and a short reason. The duplicate is resolved and reads "Tracked in #N"
+with a button to open the other report, and it takes no more replies. Its
+reporter and the people on it join the other report, up to its 20 people; the
+answer says who was left out. If a support team had the duplicate, its ticket
+is closed as withdrawn. The reporter does not see the reason. From the command
+line: `agnes issue duplicate <report> --of <other report> --reason "..." --version <N>`,
+with the version from `agnes issue show <report> --json`.
 
 In a chat, you can also ask {{ brand }} to report the problem for you. A
 screenshot or file you added to that conversation, or a chart it made there,

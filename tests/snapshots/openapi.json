@@ -13094,6 +13094,72 @@
       },
       "ArtifactKnowledgeCollection": {
         "properties": {
+          "home_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "authored",
+                  "index"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Mode"
+          },
+          "index_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Cli"
+          },
+          "index_error": {
+            "anyOf": [
+              {
+                "const": "collection_index_too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+            "title": "Index Error"
+          },
+          "index_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cards",
+                  "compact",
+                  "list"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Layout"
+          },
+          "index_mcp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Mcp"
+          },
           "is_collection": {
             "title": "Is Collection",
             "type": "boolean"
@@ -13105,9 +13171,42 @@
             "title": "Members",
             "type": "array"
           },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
           "partial": {
             "title": "Partial",
             "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "required": [
@@ -13124,6 +13223,17 @@
             "title": "Cli",
             "type": "string"
           },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -13135,6 +13245,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -13618,6 +13739,26 @@
           },
           "mcp": {
             "title": "Mcp",
+            "type": "string"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
             "type": "string"
           },
           "title": {
@@ -15660,6 +15801,11 @@
           "chat_switch": {
             "default": false,
             "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "collection_reader_enabled": {
+            "default": false,
+            "title": "Collection Reader Enabled",
             "type": "boolean"
           },
           "data_panel": {
@@ -18624,6 +18770,11 @@
         "properties": {
           "apps": {
             "title": "Apps",
+            "type": "boolean"
+          },
+          "collection_reader_enabled": {
+            "default": false,
+            "title": "Collection Reader Enabled",
             "type": "boolean"
           },
           "default_visibility": {
@@ -28642,6 +28793,169 @@
         "title": "CollaboratorsOut",
         "type": "object"
       },
+      "CollectionCuration": {
+        "properties": {
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "map_enabled": {
+            "default": false,
+            "title": "Map Enabled",
+            "type": "boolean"
+          },
+          "map_initially_open": {
+            "default": false,
+            "title": "Map Initially Open",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCurationMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "home_mode",
+          "index_layout",
+          "revision",
+          "incarnation",
+          "members",
+          "partial"
+        ],
+        "title": "CollectionCuration",
+        "type": "object"
+      },
+      "CollectionCurationInput": {
+        "properties": {
+          "base_incarnation": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Base Incarnation",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "map_initially_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Map Initially Open"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionCurationMember"
+            },
+            "maxItems": 1000,
+            "title": "Members",
+            "type": "array"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
+          }
+        },
+        "required": [
+          "base_revision",
+          "base_incarnation",
+          "home_mode",
+          "index_layout",
+          "members"
+        ],
+        "title": "CollectionCurationInput",
+        "type": "object"
+      },
+      "CollectionCurationMember": {
+        "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CollectionCurationMember",
+        "type": "object"
+      },
       "CollectionFact": {
         "properties": {
           "claim_count": {
@@ -29144,8 +29458,192 @@
         "title": "CollectionFolderReindex",
         "type": "object"
       },
+      "CollectionIndex": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionIndexGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "home_mode",
+          "index_layout",
+          "revision",
+          "groups",
+          "partial",
+          "next_offset"
+        ],
+        "title": "CollectionIndex",
+        "type": "object"
+      },
+      "CollectionIndexGroup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionIndexItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "label",
+          "items"
+        ],
+        "title": "CollectionIndexGroup",
+        "type": "object"
+      },
+      "CollectionIndexItem": {
+        "properties": {
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "CollectionIndexItem",
+        "type": "object"
+      },
       "CollectionItem": {
         "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -29186,6 +29684,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -29230,6 +29739,385 @@
           "items"
         ],
         "title": "CollectionListOut",
+        "type": "object"
+      },
+      "CollectionMapEdge": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "membership",
+              "page",
+              "reference",
+              "related"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "kind"
+        ],
+        "title": "CollectionMapEdge",
+        "type": "object"
+      },
+      "CollectionMapNode": {
+        "properties": {
+          "access_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Reason"
+          },
+          "access_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Url"
+          },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "ancestor": {
+            "title": "Ancestor",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "cycle": {
+            "title": "Cycle",
+            "type": "boolean"
+          },
+          "explore_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explore Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "collection",
+              "artifact",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "request_access_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Access Url"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Reader",
+                  "Commenter",
+                  "Editor",
+                  "Owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "settings_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Url"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "share_id",
+          "title",
+          "url",
+          "kind",
+          "locked",
+          "current",
+          "ancestor",
+          "cycle",
+          "position",
+          "has_more",
+          "path"
+        ],
+        "title": "CollectionMapNode",
+        "type": "object"
+      },
+      "CollectionMapResponse": {
+        "properties": {
+          "current_id": {
+            "title": "Current Id",
+            "type": "string"
+          },
+          "current_url": {
+            "title": "Current Url",
+            "type": "string"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionMapEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "focus_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Focus Path",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "initially_open": {
+            "title": "Initially Open",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "map_url": {
+            "title": "Map Url",
+            "type": "string"
+          },
+          "next_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Url"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionMapNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "previous_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Url"
+          },
+          "root": {
+            "$ref": "#/components/schemas/CollectionMapRoot"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "current_id",
+          "current_url",
+          "initially_open",
+          "nodes",
+          "edges",
+          "focus_path",
+          "offset",
+          "limit",
+          "has_more",
+          "map_url",
+          "partial"
+        ],
+        "title": "CollectionMapResponse",
+        "type": "object"
+      },
+      "CollectionMapRoot": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "settings_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Url"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "share_id",
+          "title",
+          "url"
+        ],
+        "title": "CollectionMapRoot",
         "type": "object"
       },
       "CollectionMemberInput": {
@@ -55565,7 +56453,7 @@
       },
       "IssueDetail": {
         "additionalProperties": true,
-        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.",
+        "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
         "properties": {
           "body": {
             "anyOf": [
@@ -55620,6 +56508,17 @@
               }
             ],
             "title": "Created By Email"
+          },
+          "duplicate_of": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueDuplicateOf"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The original report, when this one was marked its duplicate: tracked there."
           },
           "external_attempts": {
             "title": "External Attempts",
@@ -55731,6 +56630,30 @@
               }
             ],
             "title": "Page Url"
+          },
+          "participant_history": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueParticipantEventView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant History"
+          },
+          "participants": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueParticipantsView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "removed_attachment_ids": {
             "anyOf": [
@@ -55861,6 +56784,148 @@
         "title": "IssueDetail",
         "type": "object"
       },
+      "IssueDuplicateLeftOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "reason": {
+            "description": "`limit` (the original already had 20 participants) or `no_access` (they cannot see it).",
+            "title": "Reason",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "reason"
+        ],
+        "title": "IssueDuplicateLeftOut",
+        "type": "object"
+      },
+      "IssueDuplicateMark": {
+        "properties": {
+          "of": {
+            "description": "The original report: its number (`#12` or `12`) or its id.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Of",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it is a duplicate. Required; staff-only. Sent to the support tracker when it withdraws the duplicate, so it is kept short enough to arrive whole.",
+            "maxLength": 700,
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "of",
+          "reason",
+          "version"
+        ],
+        "title": "IssueDuplicateMark",
+        "type": "object"
+      },
+      "IssueDuplicateOf": {
+        "properties": {
+          "can_open": {
+            "default": true,
+            "description": "The caller can open the original.",
+            "title": "Can Open",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The original's id; left out when the caller cannot open it.",
+            "title": "Id"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "IssueDuplicateOf",
+        "type": "object"
+      },
+      "IssueDuplicateResult": {
+        "properties": {
+          "added": {
+            "description": "User ids who joined the original as participants.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "duplicate_of": {
+            "$ref": "#/components/schemas/IssueReportRef"
+          },
+          "left_out": {
+            "description": "People of the duplicate who did not join the original, and why.",
+            "items": {
+              "$ref": "#/components/schemas/IssueDuplicateLeftOut"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "withdrawn_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The support tracker key the duplicate was withdrawn from, when it was.",
+            "title": "Withdrawn Key"
+          }
+        },
+        "required": [
+          "number",
+          "version",
+          "duplicate_of",
+          "added",
+          "left_out"
+        ],
+        "title": "IssueDuplicateResult",
+        "type": "object"
+      },
       "IssueMirrorGap": {
         "properties": {
           "name": {
@@ -55900,6 +56965,265 @@
           "message"
         ],
         "title": "IssueOut",
+        "type": "object"
+      },
+      "IssueParticipantAdd": {
+        "properties": {
+          "email": {
+            "description": "The email of a user of this instance.",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "IssueParticipantAdd",
+        "type": "object"
+      },
+      "IssueParticipantAdded": {
+        "properties": {
+          "added": {
+            "description": "False when the user already took part in the report.",
+            "title": "Added",
+            "type": "boolean"
+          },
+          "participant": {
+            "$ref": "#/components/schemas/IssueParticipantView"
+          }
+        },
+        "required": [
+          "added",
+          "participant"
+        ],
+        "title": "IssueParticipantAdded",
+        "type": "object"
+      },
+      "IssueParticipantEventView": {
+        "properties": {
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Email"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Id"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "event": {
+            "description": "`added`, `removed` (by someone else), `left` (the participant themselves), `skipped` (support listed someone this report did not take) or `not_on_ticket` (support has no account for them).",
+            "title": "Event",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a `skipped` person was not added: `not_a_user`, `limit` or `no_access`.",
+            "title": "Reason"
+          },
+          "source": {
+            "default": "agnes",
+            "title": "Source",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "event",
+          "at"
+        ],
+        "title": "IssueParticipantEventView",
+        "type": "object"
+      },
+      "IssueParticipantView": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By"
+          },
+          "added_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By Email"
+          },
+          "added_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added By Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "default": "agnes",
+            "description": "`agnes`, or `support_tracker` for someone support added.",
+            "title": "Source",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "you": {
+            "default": false,
+            "title": "You",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_id",
+          "added_at"
+        ],
+        "title": "IssueParticipantView",
+        "type": "object"
+      },
+      "IssueParticipantsView": {
+        "description": "Who takes part in the report besides the reporter, and what the caller may change.\n\n``can_invite`` and ``can_remove`` hold for the reporter, a responder of the report and an admin;\n``you`` marks the caller's own row, which they can always leave.",
+        "properties": {
+          "can_invite": {
+            "title": "Can Invite",
+            "type": "boolean"
+          },
+          "can_remove": {
+            "title": "Can Remove",
+            "type": "boolean"
+          },
+          "max": {
+            "title": "Max",
+            "type": "integer"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/IssueParticipantView"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people",
+          "max",
+          "can_invite",
+          "can_remove"
+        ],
+        "title": "IssueParticipantsView",
         "type": "object"
       },
       "IssueQueueEnvelope": {
@@ -55951,6 +57275,17 @@
               }
             ],
             "title": "Responder Queue"
+          },
+          "shared_with_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared With Me"
           },
           "truncated": {
             "anyOf": [
@@ -56291,6 +57626,18 @@
             "title": "Number",
             "type": "integer"
           },
+          "relinked_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The released support tracker key this move sent the report back from, when it did: support reopens that ticket or opens a follow-up, and the report is linked to the key it answers.",
+            "title": "Relinked Key"
+          },
           "responder": {
             "$ref": "#/components/schemas/IssueResponderRef"
           },
@@ -56317,6 +57664,83 @@
           "responder"
         ],
         "title": "IssueReassignResult",
+        "type": "object"
+      },
+      "IssueRelinkView": {
+        "description": "The report's last send back to the support tracker: `sending` until the tracker answers, then `answered` with\nthe key it linked (`answered_key`, the same ticket reopened or a follow-up), or `refused` with the tracker's\n`error`.",
+        "properties": {
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "answered_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered Key"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "from_key": {
+            "title": "From Key",
+            "type": "string"
+          },
+          "relinked_at": {
+            "format": "date-time",
+            "title": "Relinked At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_key",
+          "state",
+          "relinked_at"
+        ],
+        "title": "IssueRelinkView",
+        "type": "object"
+      },
+      "IssueReportRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "number"
+        ],
+        "title": "IssueReportRef",
         "type": "object"
       },
       "IssueResolve": {
@@ -56414,6 +57838,18 @@
             ],
             "title": "Reason"
           },
+          "related_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).",
+            "title": "Related Number"
+          },
           "to_kind": {
             "title": "To Kind",
             "type": "string"
@@ -56458,6 +57894,12 @@
       "IssueTriageView": {
         "description": "Who has the report and how it got there. Only the report's responders and admins get it.",
         "properties": {
+          "marks_duplicate": {
+            "default": false,
+            "description": "The caller can mark it a duplicate of another report now.",
+            "title": "Marks Duplicate",
+            "type": "boolean"
+          },
           "moves": {
             "items": {
               "$ref": "#/components/schemas/IssueResponderMoveView"
@@ -56471,6 +57913,22 @@
             },
             "title": "Reassign To",
             "type": "array"
+          },
+          "relink": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IssueRelinkView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relinks": {
+            "default": false,
+            "description": "Reassigning it now to the support tracker sends it to support again: support reopens its ticket, or opens a new one.",
+            "title": "Relinks",
+            "type": "boolean"
           },
           "responder": {
             "anyOf": [
@@ -75725,12 +77183,32 @@
             "title": "Page Id",
             "type": "string"
           },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
           "representation": {
             "title": "Representation",
             "type": "string"
           },
           "sha256": {
             "title": "Sha256",
+            "type": "string"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
             "type": "string"
           },
           "title": {
@@ -75767,10 +77245,41 @@
       },
       "PageCreate": {
         "properties": {
+          "html": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
           "markdown": {
-            "minLength": 1,
-            "title": "Markdown",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           },
           "title": {
             "maxLength": 500,
@@ -75780,8 +77289,7 @@
           }
         },
         "required": [
-          "title",
-          "markdown"
+          "title"
         ],
         "title": "PageCreate",
         "type": "object"
@@ -75846,6 +77354,26 @@
             "title": "Position",
             "type": "integer"
           },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -75894,10 +77422,41 @@
             "title": "Base Version",
             "type": "integer"
           },
+          "html": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html"
+          },
           "markdown": {
-            "minLength": 1,
-            "title": "Markdown",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "markdown_source": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Source"
           },
           "note": {
             "anyOf": [
@@ -75925,7 +77484,6 @@
           }
         },
         "required": [
-          "markdown",
           "base_version"
         ],
         "title": "PagePublish",
@@ -75981,6 +77539,26 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "source_type": {
+            "default": "markdown",
+            "enum": [
+              "markdown",
+              "html"
+            ],
+            "title": "Source Type",
+            "type": "string"
           },
           "title": {
             "title": "Title",
@@ -84817,6 +86395,277 @@
           "kind"
         ],
         "title": "ResponderBody",
+        "type": "object"
+      },
+      "ResponderHistory": {
+        "description": "Which reports went to which responder over a period, and how they moved.",
+        "properties": {
+          "moves": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ResponderHistoryMove"
+            },
+            "title": "Moves",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as `cursor` for the next, older page.",
+            "title": "Next Cursor"
+          },
+          "responders": {
+            "description": "Per responder; on the first page only.",
+            "items": {
+              "$ref": "#/components/schemas/ResponderHistorySummary"
+            },
+            "title": "Responders",
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Moves matching the filters in the period; on the first page only.",
+            "title": "Total"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "responders",
+          "moves"
+        ],
+        "title": "ResponderHistory",
+        "type": "object"
+      },
+      "ResponderHistoryMove": {
+        "description": "One move of one report: who it went from and to, who moved it and when.",
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "actor_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agnes",
+                  "support_tracker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where `actor` comes from: an Agnes user, or a name the support tracker sent (who declined).",
+            "title": "Actor Source"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "from_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder the report left; null for a first triage.",
+            "title": "From Id"
+          },
+          "from_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Name"
+          },
+          "from_support": {
+            "default": false,
+            "description": "The move came from the support tracker: a decline, or its resolve or reopen.",
+            "title": "From Support",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The move; pass it as `cursor` to read the moves before it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "move": {
+            "title": "Move",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "related_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The other report a `duplicate` move names (the original) or a `duplicate_received` move names (the duplicate).",
+            "title": "Related Number"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "to_id": {
+            "description": "The responder the report went to, or kept for a resolve or a tracker move.",
+            "title": "To Id",
+            "type": "string"
+          },
+          "to_kind": {
+            "title": "To Kind",
+            "type": "string"
+          },
+          "to_name": {
+            "title": "To Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "to_name",
+          "to_kind",
+          "created_at",
+          "id",
+          "report_id",
+          "number",
+          "title",
+          "to_id"
+        ],
+        "title": "ResponderHistoryMove",
+        "type": "object"
+      },
+      "ResponderHistorySummary": {
+        "description": "What one responder did with reports over the period, each a count of distinct reports.",
+        "properties": {
+          "declined": {
+            "description": "Reports the support tracker declined (the support tracker only).",
+            "title": "Declined",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`group` or `support_tracker`; null when no longer known.",
+            "title": "Kind"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed_on": {
+            "description": "Reports a person reassigned or sent back from it to another responder.",
+            "title": "Passed On",
+            "type": "integer"
+          },
+          "received": {
+            "description": "Reports triaged, reassigned, withdrawn, relinked or declined to it.",
+            "title": "Received",
+            "type": "integer"
+          },
+          "resolved": {
+            "description": "Reports resolved while it held them, in Agnes or by the support tracker.",
+            "title": "Resolved",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "description": "Reports withdrawn from the support tracker (the support tracker only).",
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "received",
+          "passed_on",
+          "declined",
+          "withdrawn",
+          "resolved"
+        ],
+        "title": "ResponderHistorySummary",
         "type": "object"
       },
       "RestartAck": {
@@ -119895,7 +121744,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "2026.44.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -130869,6 +132718,197 @@
           }
         },
         "summary": "Get Health",
+        "tags": [
+          "issue-triage"
+        ]
+      }
+    },
+    "/api/admin/issue-triage/history": {
+      "get": {
+        "description": "Responder history: which reports went to which responder over a period and how they moved (triaged,\nreassigned, sent to or withdrawn from the support tracker, declined, relinked, resolved), with who moved them\nand when, newest first; and per responder, how many reports it received, passed on, had declined or withdrawn,\nand resolved. Reports from pages the caller has no right to read are left out.",
+        "operationId": "get_history_api_admin_issue_triage_history_get",
+        "parameters": [
+          {
+            "description": "Start of the period; default 30 days before `until`.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start of the period; default 30 days before `until`.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "End of the period, exclusive; default now.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "End of the period, exclusive; default now.",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "Only moves to or from this responder id.",
+            "in": "query",
+            "name": "responder",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only moves to or from this responder id.",
+              "title": "Responder"
+            }
+          },
+          {
+            "description": "Only these move kinds.",
+            "in": "query",
+            "name": "move",
+            "required": false,
+            "schema": {
+              "default": [],
+              "description": "Only these move kinds.",
+              "items": {
+                "enum": [
+                  "triage",
+                  "triage_unsure",
+                  "triage_failed",
+                  "reassign",
+                  "withdraw",
+                  "relink",
+                  "decline",
+                  "resolve",
+                  "support_resolve",
+                  "support_reopen",
+                  "support_follow_up",
+                  "duplicate",
+                  "duplicate_received"
+                ],
+                "type": "string"
+              },
+              "title": "Move",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42.",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponderHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get History",
         "tags": [
           "issue-triage"
         ]
@@ -163374,6 +165414,409 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/collection-curation": {
+      "get": {
+        "operationId": "get_collection_curation_api_artifacts__artifact_id__collection_curation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Collection Curation",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "curate_collection_api_artifacts__artifact_id__collection_curation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionCurationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Curate Collection",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-index": {
+      "get": {
+        "operationId": "collection_index_api_artifacts__artifact_id__collection_index_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "title": "Representation",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collection Index",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/collection-map": {
+      "get": {
+        "operationId": "collection_map_api_artifacts__artifact_id__collection_map_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "focus_path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 1031,
+              "title": "Focus Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 1031,
+              "title": "Current Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_links",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Links",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collection Map",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/collection-members": {
       "get": {
         "operationId": "list_collection_members_api_artifacts__artifact_id__collection_members_get",
@@ -166273,6 +168716,20 @@
                 }
               ],
               "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "source_markdown",
+              "enum": [
+                "source_markdown",
+                "source_html"
+              ],
+              "title": "Representation",
+              "type": "string"
             }
           },
           {
@@ -183221,9 +185678,91 @@
         ]
       }
     },
+    "/api/issues/shared": {
+      "get": {
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Needs participants on\n(`404 not_found` otherwise). Restricted reports are filtered by the caller's rights, as on the admin queue.",
+        "operationId": "list_shared_issues_api_issues_shared_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Shared Issues",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}": {
       "get": {
-        "description": "One report and its comment thread \u2014 the reporter's own, one assigned to a responder group the caller is in, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
+        "description": "One report and its comment thread \u2014 the reporter's own, one assigned to a responder group the caller is in, one the caller takes part in, or any as admin.\n\nEach upload carries ``deletable``: whether THIS caller may delete it\n(:func:`delete_comment_upload`'s rule \u2014 their own comment, not sent, not\nremoved). Decided here rather than in the page, which does not know who\nis looking; the route still decides again on the request itself.",
         "operationId": "get_issue_api_issues__issue_id__get",
         "parameters": [
           {
@@ -183360,7 +185899,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
+        "description": "Add a public comment \u2014 the reporter or a participant follows up, or an admin or responder replies.\n\n``author_kind`` is derived here and never taken from the caller: ``reporter`` when the author filed the\nreport, ``admin`` for an admin or a responder of the report, ``participant`` for someone who takes part\nin it. All three reach the support tracker; ``support`` is written only by the inbound push.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -183530,9 +186069,226 @@
         ]
       }
     },
+    "/api/issues/{issue_id}/duplicate": {
+      "post": {
+        "description": "Mark a report a duplicate of another, the original, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin, who can also see the original. `version` is\nthe `triage.version` the caller read (`409 changed_meanwhile` when it moved since). In one transaction the\nduplicate is resolved here (its reporter reads \"Tracked in #N\", and replies on it answer `409 marked_duplicate`),\nand its reporter and participants join the original as participants up to its 20: whoever would pass the limit\n(`limit`) or cannot see the original (`no_access`) is left out, listed in `left_out` and in the original's\nparticipant history. A duplicate the support tracker holds on a ticket is withdrawn from it (`withdrawn_key`):\nthe ticket is closed as withdrawn with a reason naming the original, and the report moves to the coordinators.\nThe mark and its reason are in both reports' responder history. Refusals: `400 missing_reason`,\n`403 cannot_add_participants` (the caller may not add people to the original: only its reporter, its\nresponders and admins can), `404 issue_not_found` (either report), `409 same_report`,\n`409 original_is_duplicate` (mark it a duplicate of that report's original instead), `409 has_duplicates` (other\nreports are tracked in it: mark the original a duplicate of it instead), `409 original_resolved`,\n`409 withdraw_not_available` (the support tracker holds it on a ticket and withdraw is off, or the report is not\nwith the support tracker), `409 relink_pending`, `409 not_triaged`, `409 report_resolved`. Needs responder queues, participants and\nduplicates on (`404 not_found`).",
+        "operationId": "mark_duplicate_api_issues__issue_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueDuplicateMark"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueDuplicateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Duplicate",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/participants": {
+      "post": {
+        "description": "Add a user of this instance to a report as a participant.\n\nThe reporter, a responder of the report or an admin may add one; anyone else who can see the report gets\n`403 cannot_add_participants`. The participant sees the report as the reporter does (its comments, page and\nscreenshot), replies on it, gets its reply and status notifications and finds it under Shared with me.\n`404 participant_user_not_found` for an email no active user has; `409 participant_is_reporter` for the\nreporter; `409 participant_cannot_see` when the report needs an access right the user lacks;\n`409 participants_full` past 20 participants. Adding someone already on the report answers\n`added: false`. Needs participants on (`404 not_found` otherwise).",
+        "operationId": "add_participant_api_issues__issue_id__participants_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueParticipantAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueParticipantAdded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Participant",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/participants/{participant}": {
+      "delete": {
+        "description": "Take a participant off a report: their user id or email.\n\nA participant can leave (name yourself, or `me`); the reporter, a responder of the report or an admin can\nremove anyone else (`403 cannot_remove_participants` otherwise). `404 participant_not_found` when that person\ndoes not take part in the report. Every add and removal stays in the history responders and admins see. Needs\nparticipants on (`404 not_found` otherwise).",
+        "operationId": "remove_participant_api_issues__issue_id__participants__participant__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "participant",
+            "required": true,
+            "schema": {
+              "title": "Participant",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Participant",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues/{issue_id}/reassign": {
       "post": {
-        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Other refusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it), `409 withdrawn_from_support` (it was withdrawn from support),\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
+        "description": "Move a report to another responder of the rubric, with a reason, on the record.\n\nA member of the responder group that has the report, or an admin. `version` is the `triage.version` the caller\nread: a report reassigned, declined or triaged since then answers `409 changed_meanwhile`, so two people acting at\nonce cannot both win. Moving it to the support tracker sends it there through the usual send path. Moving a report\nthe support tracker holds on a ticket to a group or the coordinators withdraws it: the ticket's key is released\nhere at once (nothing more is sent to it or taken from it), the tracker is told to close the ticket as withdrawn,\nand the report's link is cleared when it answers. With withdraw off, such a move answers\n`409 withdraw_not_available`. Moving a report support declined, or one withdrawn here, to the support tracker\nis a relink when relink is on: the key's release is lifted at once, the tracker is asked to take the report\nagain (it reopens its ticket or opens a follow-up), and the report is linked to the key it answers;\n`relinked_key` names the released key. A withdraw still unanswered refuses it with `409 withdraw_pending`, and\na report being sent to support again cannot move until the tracker answers (`409 relink_pending`). Other\nrefusals: `400 missing_reason`, `400 unknown_responder`,\n`409 restricted_report` (a report this instance withholds from outside services cannot go to the support\ntracker), `409 tracker_unavailable` (no tracker configured, or a report filed before the cutover),\n`409 declined_by_support` (support declined it) and `409 withdrawn_from_support` (it was withdrawn from support),\nboth with relink off,\n`409 not_triaged`, `409 report_resolved`, `409 same_responder`. Needs responder queues on (`404 not_found`).",
         "operationId": "reassign_issue_api_issues__issue_id__reassign_post",
         "parameters": [
           {

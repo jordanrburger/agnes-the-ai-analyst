@@ -1190,6 +1190,8 @@ class ArtifactKnowledgeAsOf(_Out):
 
 
 class ArtifactKnowledgePage(_Out):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
     id: str
     title: str
     head_version: int | None = None
@@ -1203,6 +1205,8 @@ class ArtifactKnowledgePages(_Out):
 
 
 class ArtifactKnowledgeCollectionMember(_Out):
+    group_label: str | None = None
+    url: str | None = None
     id: str
     title: str
     mcp: str
@@ -1210,6 +1214,17 @@ class ArtifactKnowledgeCollectionMember(_Out):
 
 
 class ArtifactKnowledgeCollection(_Out):
+    navigation_enabled: bool | None = None
+    index_error: Literal["collection_index_too_large"] | None = Field(
+        default=None,
+        description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+    )
+    home_mode: Literal["authored", "index"] | None = None
+    index_layout: Literal["cards", "compact", "list"] | None = None
+    revision: int | None = None
+    index_mcp: str | None = None
+    index_cli: str | None = None
+    next_offset: int | None = None
     is_collection: bool
     partial: bool
     members: list[ArtifactKnowledgeCollectionMember]
@@ -1334,6 +1349,7 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
+    collection_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
     is_collection: bool = False
     has_pages: bool = False

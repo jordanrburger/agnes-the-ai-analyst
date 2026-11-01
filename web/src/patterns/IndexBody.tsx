@@ -58,7 +58,7 @@ export interface QuietRowActions<T> {
 
 export type RowActionsProp<T> = ((row: T) => ReactNode) | QuietRowActions<T>
 
-function QuietActions<T>({
+export function QuietActions<T>({
   spec,
   row,
   view,

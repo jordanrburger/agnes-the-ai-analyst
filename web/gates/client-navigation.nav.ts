@@ -2,6 +2,7 @@ import { expect, test as base, type Page } from '@playwright/test'
 import { ensureAgent } from './seed/agent-builder'
 import { ensureArtifact } from './seed/artifact'
 import { ensurePackage } from './seed/data-package'
+import { seed as ensureTable } from './seed/table'
 import {
   clientNavigate,
   ensureUser,
@@ -296,6 +297,59 @@ for (const on of [true, false]) {
         await expectServedRefusal(page, '/admin/users', on)
         await expect(statePage(page)).toContainText('You paused admin mode')
       })
+    })
+
+    test.describe('plain in-app links in shared patterns', () => {
+      const LINKS = [
+        {
+          from: '/catalog/p/gates-detail-package',
+          link: 'a.page-header__back',
+          lands: '/data-packages',
+        },
+        {
+          from: '/admin/users',
+          link: 'a.tab-strip__item[href="/admin/tokens"]',
+          lands: '/admin/tokens',
+        },
+        {
+          from: '/metric-catalog',
+          link: 'a[href="/metric-catalog/requests"]',
+          lands: '/metric-catalog/requests',
+        },
+      ]
+      for (const { from, link, lands } of LINKS) {
+        test(`${link} on ${from}`, async ({ page }) => {
+          await openPage(page, from)
+          await page.locator(`#agnes-spa ${link}:visible`).first().click()
+          await expect(page).toHaveURL(pathOf(lands))
+          await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
+          expect(await sameDocument(page), 'the link reloaded the document').toBe(on)
+        })
+      }
+    })
+
+    test('401 from a request outside the API client goes to login', async ({ page }) => {
+      test.skip(
+        !on,
+        'With the switch off a 401 is not sent to login from any request; each shows its own error, as before.',
+      )
+      const { path } = await ensureTable(page)
+      await openPage(page, path)
+      let next: string | null = null
+      page.on('request', (request) => {
+        const url = new URL(request.url())
+        if (request.isNavigationRequest() && url.pathname === '/login')
+          next = url.searchParams.get('next')
+      })
+      await page.route('**/api/v2/sample/**', (route) =>
+        route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Not authenticated' }),
+        }),
+      )
+      await page.getByRole('button', { name: 'Preview data' }).click()
+      await expect.poll(() => next, { message: 'the 401 did not go to login' }).toBe(path)
     })
   })
 }

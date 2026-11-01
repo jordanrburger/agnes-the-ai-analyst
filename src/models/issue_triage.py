@@ -54,11 +54,32 @@ class IssueResponderMove(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     actor_id: Mapped[str | None] = mapped_column(String, nullable=True)
     actor_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    related_issue_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("issue_reports.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
     __table_args__ = (Index("idx_issue_responder_moves_issue", "issue_id", "created_at"),)
+
+
+class IssueDuplicate(Base):
+    __tablename__ = "issue_duplicates"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    original_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    move_id: Mapped[str] = mapped_column(
+        String, ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
+    )
+    marked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint("issue_id <> original_id", name="ck_issue_duplicates_not_self"),
+        Index("idx_issue_duplicates_original", "original_id"),
+    )
 
 
 class IssueReleasedKey(Base):
@@ -78,6 +99,29 @@ class IssueReleasedKey(Base):
     withdraw_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (CheckConstraint("cause IN ('decline', 'withdraw')", name="ck_issue_released_keys_cause"),)
+
+
+class IssueRelink(Base):
+    __tablename__ = "issue_relinks"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    from_key: Mapped[str] = mapped_column(String, primary_key=True)
+    cause: Mapped[str] = mapped_column(String, nullable=False)
+    released_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    fence_old_key: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    move_id: Mapped[str] = mapped_column(
+        String, ForeignKey("issue_responder_moves.id", ondelete="CASCADE"), nullable=False
+    )
+    relinked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    answered_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (CheckConstraint("cause IN ('decline', 'withdraw')", name="ck_issue_relinks_cause"),)
 
 
 class IssueTriageRubric(Base):
