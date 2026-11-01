@@ -871,20 +871,10 @@ def set_own_schedule(
     repo = agent_schedules_repo()
     existing = repo.get_by_name(agent["id"], name)
     if existing is None:
-        if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
-            raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
         schedule_id = str(uuid.uuid4())
-        try:
-            repo.create(
-                id=schedule_id,
-                agent_id=agent["id"],
-                name=name,
-                schedule=schedule,
-                prompt=prompt,
-                enabled=payload.enabled,
-            )
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+        _create_own_routine(
+            agent["id"], schedule_id, name, schedule=schedule, prompt=prompt, enabled=payload.enabled
+        )
     else:
         schedule_id = existing["id"]
         try:
@@ -977,6 +967,25 @@ def require_live_chat(session_id: str) -> None:
         )
 
 
+def _create_own_routine(agent_id: str, schedule_id: str, name: str, *, schedule: str, prompt: str, enabled: bool) -> None:
+    try:
+        outcome = agent_schedules_repo().create_within_cap(
+            MAX_SCHEDULES_PER_AGENT,
+            id=schedule_id,
+            agent_id=agent_id,
+            name=name,
+            schedule=schedule,
+            prompt=prompt,
+            enabled=enabled,
+        )
+    except sa_exc.IntegrityError as exc:
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc
+    if outcome == "limit":
+        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+    if outcome == "name_taken":
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+
+
 def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, bool, str | None]:
     repo = agent_schedules_repo()
     existing = repo.get_by_name(agent["id"], name)
@@ -1004,20 +1013,8 @@ def _own_run_routine(agent: dict[str, Any], name: str, goal: str) -> tuple[str, 
             )
         repo.update(existing["id"], prompt=prompt)
         return existing["id"], False, str(existing.get("prompt") or "")
-    if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
-        raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
     schedule_id = str(uuid.uuid4())
-    try:
-        repo.create(
-            id=schedule_id,
-            agent_id=agent["id"],
-            name=name,
-            schedule=_OWN_WORK_SCHEDULE,
-            prompt=prompt,
-            enabled=False,
-        )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+    _create_own_routine(agent["id"], schedule_id, name, schedule=_OWN_WORK_SCHEDULE, prompt=prompt, enabled=False)
     return schedule_id, True, None
 
 

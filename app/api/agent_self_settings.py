@@ -181,7 +181,8 @@ def _replace_schedules(agent: dict[str, Any], items: list[dict[str, Any]], now: 
     for name, item in wanted.items():
         existing = repo.get_by_name(agent["id"], name)
         if existing is None:
-            repo.create(
+            outcome = repo.create_within_cap(
+                MAX_SCHEDULES_PER_AGENT,
                 id=str(uuid.uuid4()),
                 agent_id=agent["id"],
                 name=name,
@@ -189,6 +190,8 @@ def _replace_schedules(agent: dict[str, Any], items: list[dict[str, Any]], now: 
                 prompt=item["prompt"],
                 enabled=bool(item["enabled"]),
             )
+            if outcome != "created":
+                raise ScheduleConflict(outcome)
         else:
             repo.update(
                 existing["id"],

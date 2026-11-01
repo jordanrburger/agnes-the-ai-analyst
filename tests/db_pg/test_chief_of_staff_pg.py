@@ -214,3 +214,32 @@ def test_a_failed_setup_change_restores_only_rows_that_still_hold_what_it_wrote(
     repo.set_priorities("ag-cas", "theirs")
     repo.restore_priorities_if_unchanged("ag-cas", "mine", "before")
     assert repo.get_priorities("ag-cas") == "theirs"
+
+
+def test_new_own_routines_stop_at_the_limit_when_writers_race(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    _make_owner_and_group()
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi import HTTPException
+
+    from app.api.agent_schedules import MAX_SCHEDULES_PER_AGENT, _create_own_routine
+    from src.repositories import agent_schedules_repo, agents_repo
+
+    agents_repo().create(id="ag-cap", owner_user_id="owner1", name="Cap", slug="cap", status="ready")
+    routine = {"schedule": "every 1h", "prompt": "x", "enabled": False}
+    for n in range(MAX_SCHEDULES_PER_AGENT - 1):
+        _create_own_routine("ag-cap", f"s-{n}", f"routine {n}", **routine)
+
+    def race(n: int) -> int:
+        try:
+            _create_own_routine("ag-cap", f"race-{n}", f"race {n}", **routine)
+        except HTTPException as refused:
+            return refused.status_code
+        return 201
+
+    with ThreadPoolExecutor(6) as pool:
+        outcomes = sorted(pool.map(race, range(6)))
+
+    assert outcomes == [201, 400, 400, 400, 400, 400]
+    assert agent_schedules_repo().count_for_agent("ag-cap") == MAX_SCHEDULES_PER_AGENT
