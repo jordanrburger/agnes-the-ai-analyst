@@ -412,8 +412,10 @@ export function audienceWords(m: Model, ids: string[]): string {
 export function audienceCount(m: Model): string {
   const shared = [...m.granted.filter((g) => !m.removed[g]), ...m.locked.map((g) => g.id)]
   const waiting = m.pending.filter((g) => !m.removed[g])
+  const people = m.editPeople ? m.people.length : 0
   return [
     shared.length ? audienceWords(m, shared) : null,
+    people ? plural(people, 'person', 'people') : null,
     waiting.length ? `${audienceWords(m, waiting)} ${SHARING_PENDING.toLowerCase()}` : null,
   ]
     .filter(Boolean)

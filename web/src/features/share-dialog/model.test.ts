@@ -143,6 +143,11 @@ describe('direct people in the artifact dialog', () => {
   const own = (editPeople: boolean) =>
     newModel({ resourceType: 'artifact', resourceId: 'x1', editPeople }, GROUPS, PEOPLE)
 
+  it('counts them beside Who can see it', () => {
+    expect(audienceCount(own(true))).toBe('1 person')
+    expect(audienceCount(removePerson(own(true), 'u1'))).toBe('')
+  })
+
   it('lists them once, as editable people, when the dialog edits people', () => {
     expect(buildRows(own(true)).some((r) => r.id === 'user:u1')).toBe(false)
     expect(own(true).people).toEqual([
