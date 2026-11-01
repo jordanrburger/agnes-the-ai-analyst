@@ -458,8 +458,9 @@ from the mounted page routes (`reserved_model_slugs` in
 `apply_semantic_model` tool) and `POST /api/admin/semantic-models`
 (`agnes admin semantic import`) refuse such a name with
 `422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
-the same suffix it uses for two models sharing a name; an imported model that
-already holds a reserved slug keeps it.
+the same suffix it uses for two models sharing a name; a model the source
+already stores under a reserved slug keeps it, so its grants and Data Package
+links survive the sync.
 
 ## Ownership: imported models are read-only
 

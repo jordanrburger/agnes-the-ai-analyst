@@ -173,6 +173,7 @@ def allocate_model_slugs(
             if row.get("sync_mode") == "detached":
                 detached_holder.setdefault(row["slug"], upstream)
 
+    reserved = reserved_model_slugs() - {row["slug"] for row in existing_rows}
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
@@ -186,7 +187,7 @@ def allocate_model_slugs(
         if slugs[index] is None:
             upstream = _upstream_id(parsed)
             blocked = frozenset(slug for slug, holder in detached_holder.items() if holder != upstream)
-            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked)
+            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked, reserved)
             claimed.add(slugs[index])
     return [slug for slug in slugs if slug is not None]
 
@@ -217,6 +218,7 @@ def _disambiguated_slug(
     content_hash: str,
     seen_slugs: set[str],
     detached_slugs: frozenset[str] = frozenset(),
+    reserved: frozenset[str] = frozenset(),
 ) -> str:
     """``slug`` itself the first time it appears in a batch, ``slug-<stable
     id>`` after that.
@@ -230,7 +232,6 @@ def _disambiguated_slug(
     row was deleted by ``delete_missing``. The connector composer this
     pipeline replaced disambiguated instead, under exactly this scheme.
     """
-    reserved = reserved_model_slugs()
     taken = seen_slugs | detached_slugs | reserved
     if slug not in taken:
         return slug
