@@ -327,6 +327,7 @@ def test_reader_index_and_markdown_share_filtered_groups_and_continuation(client
     assert member_path.path == f"/p/{other['share_id']}"
     assert parse_qs(member_path.query) == {
         "collection": [parent["share_id"]],
+        "collection_path": [parent["share_id"]],
         "collection_offset": ["0"],
         "collection_limit": ["1"],
     }
