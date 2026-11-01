@@ -491,7 +491,7 @@ export function ArtifactsFiltersPage({
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
   const listedDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const unlistedDesignRef =
-    isLibrary && designSystems.isSuccess
+    isLibrary && designSystems.data
       ? unlistedDesignSystemRef(search.sel, listedDesignSystems)
       : undefined
   const linkedDesignSystem = useQuery({
@@ -1528,6 +1528,24 @@ export function ArtifactsFiltersPage({
     ) : systemOpen ? (
       !libraryLoaded ? (
         <StateView state="loading" message="Loading details…" />
+      ) : linkedDesignSystem.isError &&
+        !(
+          linkedDesignSystem.error instanceof ApiError && linkedDesignSystem.error.status === 404
+        ) ? (
+        <StateView
+          state="failed"
+          message="The design system could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void linkedDesignSystem.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <StateView
           state="not_found"
