@@ -78,7 +78,14 @@ def _list_all(params: dict) -> list[dict]:
         page = resp.json().get("data", [])
         before = len(by_id)
         by_id.update((row.get("id", ""), row) for row in page)
-        if len(page) < _PAGE or len(by_id) == before:
+        if len(page) < _PAGE:
+            break
+        if len(by_id) == before:
+            typer.echo(
+                f"Warning: the server ignored paging and returned only its newest {len(by_id)} design systems; "
+                "upgrade the server to list them all.",
+                err=True,
+            )
             break
         query["after"] = page[-1]["id"]
     rows = sorted(by_id.values(), key=lambda r: r.get("id", ""))
