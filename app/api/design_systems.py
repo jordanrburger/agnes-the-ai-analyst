@@ -45,6 +45,7 @@ from app.api.artifacts_models import (
 from app.artifacts.access import human_id, require_artifacts_enabled, require_person
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
+from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from src.artifacts.designs import BundleError, DesignLimits, validate_bundle
 from src.audit_helpers import log_safe
@@ -272,7 +273,7 @@ def list_design_systems(
     owner: str | None = None,
     q: str | None = None,
     limit: int = Query(200, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_OFFSET),
     user: Any = Depends(get_current_user),
     repo: Any = Depends(_repo),
 ) -> dict:
