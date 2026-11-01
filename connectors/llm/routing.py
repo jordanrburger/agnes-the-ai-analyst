@@ -58,6 +58,13 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
 }
 UNROUTED_CALL_SITES: frozenset[str] = frozenset({"readiness", "builder/agent_avatar_role"})
+RESOLVER_PURPOSES: dict[str, str | None] = {
+    "auto_title/auto_title": None,
+    "extraction/facts_extraction": None,
+    "extraction/facts_retry": None,
+    "extraction/facts_batch": None,
+    "ocr/scan_ocr_retry": "scan_ocr",
+}
 
 
 @dataclass(frozen=True)
@@ -126,6 +133,10 @@ def route_key(workload: str, purpose: str | None) -> str:
 
 def follows_routes(workload: str, purpose: str | None) -> bool:
     return workload not in UNROUTED_CALL_SITES and route_key(workload, purpose) not in UNROUTED_CALL_SITES
+
+
+def resolver_purpose(workload: str, purpose: str | None) -> str | None:
+    return RESOLVER_PURPOSES.get(route_key(workload, purpose), purpose)
 
 
 def call_site_defaults(workload: str, purpose: str | None) -> tuple[str | None, str | None]:
