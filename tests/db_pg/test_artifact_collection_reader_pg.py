@@ -448,14 +448,33 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
                 for number, title in ((1, "Shown title"), (2, "Latest title"))
             ],
         )
-        conn.execute(sa.insert(ArtifactPage), [
-            {"id": f"ap_mixed_{number}", "artifact_id": "collection", "title": f"Mixed {number}", "position": number, "head_version": 1}
-            for number in range(5)
-        ])
-        conn.execute(sa.insert(ArtifactPageVersion), [
-            {"page_id": f"ap_mixed_{number}", "number": 1, "title": f"Mixed {number}", "state": "live", "source_key": f"mixed{number}.md", "html_key": f"mixed{number}.html"}
-            for number in range(5)
-        ])
+        conn.execute(
+            sa.insert(ArtifactPage),
+            [
+                {
+                    "id": f"ap_mixed_{number}",
+                    "artifact_id": "collection",
+                    "title": f"Mixed {number}",
+                    "position": number,
+                    "head_version": 1,
+                }
+                for number in range(5)
+            ],
+        )
+        conn.execute(
+            sa.insert(ArtifactPageVersion),
+            [
+                {
+                    "page_id": f"ap_mixed_{number}",
+                    "number": 1,
+                    "title": f"Mixed {number}",
+                    "state": "live",
+                    "source_key": f"mixed{number}.md",
+                    "html_key": f"mixed{number}.html",
+                }
+                for number in range(5)
+            ],
+        )
     result = snapshot(
         user=None,
         root=svc.artifacts.get("collection"),
@@ -479,7 +498,10 @@ def test_map_branch_continuation_and_current_page_version(collection, monkeypatc
         offsets.append(offset)
         assert len(offsets) <= 5
         batch = snapshot(
-            user=None, root=svc.artifacts.get("collection"), limit=1, offset=offset,
+            user=None,
+            root=svc.artifacts.get("collection"),
+            limit=1,
+            offset=offset,
             authorize=lambda rows: {key: MapAccess(True, "Reader") for key in rows},
         )
         direct = [node for node in batch["nodes"] if node["parent_id"] == "share-collection"]
