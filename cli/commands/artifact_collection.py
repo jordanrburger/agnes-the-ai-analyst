@@ -136,10 +136,11 @@ def collection_map(
     include_links: bool = typer.Option(False, "--include-links"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Read a bounded collection hierarchy with roles and locked terminal nodes.
+    """Show a collection's structure and your access.
 
-    Server-only. Locked direct member titles are visible, never their descendants.
-    Follow next_url or node explore_url to continue beyond this snapshot.
+    Server-only: collection membership and Pages are not copied by agnes pull.
+    Locked titles are visible, while their children stay hidden.
+    Follow returned navigation links to explore more.
     """
     params = {
         "focus_path": focus_path,
