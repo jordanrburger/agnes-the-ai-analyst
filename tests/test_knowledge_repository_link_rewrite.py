@@ -46,6 +46,7 @@ def _rewriter() -> LinkRewriter:
         ("[a [b]](../../people/zdenek-srotyr.md)", "a [b]"),
         ('<a href="knowledge-base/people/zdenek-srotyr">Z</a>', '<a href="zdenek-srotyr">Z</a>'),
         ('<img src="knowledge-base/people/zdenek-srotyr.png">', '<img src="zdenek-srotyr.png">'),
+        ("<a href='people/a\"b'>Z</a>", '<a href="a&quot;b">Z</a>'),
         ('<a href="https://x.io/people/sam">Z</a>', '<a href="https://x.io/people/sam">Z</a>'),
         ("see knowledge-base/people/zdenek-srotyr in prose", "see zdenek-srotyr in prose"),
         ("the knowledge-base/people folder", "the people folder"),

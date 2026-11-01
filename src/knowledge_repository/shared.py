@@ -6,6 +6,7 @@ import posixpath
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from html import escape
 from typing import Any
 from urllib.parse import unquote
 
@@ -346,7 +347,7 @@ class LinkRewriter:
         value = match.group(3) if match.group(3) is not None else match.group(4) or match.group(5) or ""
         if not value or _EXTERNAL.match(value) or self._path_visible(value) or self._key_visible(value):
             return match.group(0)
-        return f'{match.group(1)}{match.group(2)}"{_target_stem(value)}"'
+        return "".join((match.group(1), match.group(2), '"', escape(_target_stem(value), quote=True), '"'))
 
     def _prose_token(self, match: re.Match[str]) -> str:
         token = match.group(0)
