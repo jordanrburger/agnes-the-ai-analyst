@@ -9,4 +9,4 @@
   out, listed in the answer and in the original's participant history. A duplicate the support tracker holds is
   withdrawn from it (`op: "withdraw"`, its reason naming the original), which needs `issue_withdraw` on; with it off,
   marking such a report answers `409 withdraw_not_available`. The mark and its reason show only in both reports'
-  responder history. See `docs/issue-reporting.md` (Duplicates) (#ISSUE).
+  responder history. See `docs/issue-reporting.md` (Duplicates) (#6172).
