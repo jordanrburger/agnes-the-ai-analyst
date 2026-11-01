@@ -2,7 +2,14 @@ import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useCallback, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { DialogShell, EditableRows, Note, StateView, type EditableRowEntry, type QueryLike } from '.'
+import {
+  DialogShell,
+  EditableRows,
+  Note,
+  StateView,
+  type EditableRowEntry,
+  type QueryLike,
+} from '.'
 import {
   failed,
   loaded,
