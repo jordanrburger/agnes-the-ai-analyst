@@ -41,14 +41,7 @@
     "0448_topic_finding_routing",
     "0449_knowledge_repo_capture",
     "0450_artifact_spaces",
-    "0451_standing_capture_telemetry",
-    "0452_issue_withdraw_sends",
-    "0453_issue_relinks",
-    "0454_artifact_collection_reader",
-    "0455_issue_participants",
-    "0456_issue_duplicates",
-    "0457_artifact_navigation_pages",
-    "0458_artifact_collection_map"
+    "0451_standing_capture_telemetry"
   ],
-  "stamp": "0461_agent_settings_versions"
+  "stamp": "0454_agent_settings_versions"
 }
