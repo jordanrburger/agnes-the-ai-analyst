@@ -9,6 +9,7 @@ import '../../../../app/web/static/css/design-tokens.css'
 import '../../../../app/web/static/css/components.css'
 import '../../styles.css'
 import '../../patterns/patterns.css'
+import './collection-map.css'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -85,7 +86,7 @@ function Outline({ data }: { data: MapData }) {
       })}
     </ul>
   )
-  return <nav aria-label="Collection structure">{branch(null, new Set())}</nav>
+  return <nav className="collection-map-navigation" aria-label="Collection structure">{branch(null, new Set())}</nav>
 }
 
 function CollectionMap({ data }: { data: MapData }) {
@@ -209,7 +210,8 @@ function CollectionChooser({ data }: { data: Chooser }) {
           id: 'collections',
           title: 'Collections containing this artifact',
           body: (
-            <nav aria-label="Choose collection">
+            <nav className="collection-map-navigation" aria-label="Choose collection">
+              {data.choices.length === 0 && <p>No accessible collections are available on this page.</p>}
               <ul>
                 {data.choices.map((choice) => (
                   <li key={choice.url}>

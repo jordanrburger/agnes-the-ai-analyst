@@ -366,7 +366,7 @@ class _Snapshot:
             member_more = bool(boundary_members)
         node["has_more"] = page_more or member_more
         if focused:
-            self.focus_has_more = page_more or member_more
+            self.focus_has_more = page_more or (member_more and len(path) < MAX_MAP_DEPTH)
         if node["has_more"]:
             self.partial = True
             if len(path) < MAX_MAP_DEPTH or collection is None:

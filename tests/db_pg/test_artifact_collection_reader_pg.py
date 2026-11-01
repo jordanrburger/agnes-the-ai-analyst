@@ -622,6 +622,7 @@ def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypat
         svc.repo.enable(aid, "curator")
     if terminal_collection:
         svc.repo.enable(ids[-1], "curator")
+        svc.repo.put_member(ids[-1], "visible", position=0, created_by="curator")
     for parent, child in zip(["collection", *ids[:-1]], ids, strict=True):
         svc.repo.put_member(parent, child, position=0, created_by="curator")
 
@@ -645,3 +646,15 @@ def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypat
         limit=int(query.get("limit", ["50"])[0]),
     )
     assert any(node["page_id"] == "ap_depth_5" for node in continued["nodes"])
+    exhausted = snapshot(
+        user=None,
+        root=svc.artifacts.get("collection"),
+        authorize=authorize,
+        focus_path=["share-collection", *[f"share-{aid}" for aid in ids]],
+        offset=6,
+    )
+    assert not exhausted["has_more"] and exhausted["next_url"] is None
+    boundary = next(node for node in exhausted["nodes"] if node["artifact_id"] == ids[-1] and node["page_id"] is None)
+    assert boundary["has_more"] is terminal_collection
+    if terminal_collection:
+        assert urlsplit(boundary["explore_url"]).path == f"/p/share-{ids[-1]}/map"

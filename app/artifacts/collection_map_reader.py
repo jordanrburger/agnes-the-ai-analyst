@@ -116,15 +116,15 @@ def _choices(request: Request, ctx: ReaderContext, *, page_id: str | None, versi
         {
             "title": str(member.artifact["title"]),
             "share_id": member.share_id,
-            "url": path
-            + "?"
-            + urlencode({"collection": member.share_id, "collection_path": member.share_id, "collection_map": "open"}),
+            "url": "/p/" + quote(ctx.share_id, safe="") + "/map?" + urlencode({
+                "collection": member.share_id,
+                "collection_path": member.share_id,
+                **({"current_page_id": page_id} if page_id else {}),
+                **({"current_version": version} if version is not None else {}),
+            }),
         }
         for member in readable.values()
     ]
-    if not choices and not more and not offset:
-        return None
-
     def url(start: int) -> str:
         query: dict[str, str | int] = {"choose_collection": "1", "parents_offset": start}
         if page_id:
@@ -161,21 +161,22 @@ def project(
     collections = artifact_collections_repo()
     authorize = _authorize(request, ctx)
     rebased = False
+    if native and request.query_params.get("choose_collection") == "1":
+        return _choices(
+            request,
+            ctx,
+            page_id=request.query_params.get("current_page_id"),
+            version=_number(request, "current_version", 0, 100000) or None,
+        )
     if native:
-        if request.query_params.get("choose_collection") == "1":
-            return _choices(
-                request,
-                ctx,
-                page_id=request.query_params.get("current_page_id"),
-                version=_number(request, "current_version", 0, 100000) or None,
-            )
-        root = ctx.artifact
         current_path = _path(request, "current_path")
         focus_path = _path(request, "focus_path")
         page_id = request.query_params.get("current_page_id")
         version = _number(request, "current_version", 0, 100000) or None
-        offset = _number(request, "offset", 0, 100000)
-        limit = _number(request, "limit", 50, 100)
+    else:
+        current_path = focus_path = None
+    if native and (current_path is not None or focus_path is not None):
+        root = ctx.artifact
     else:
         parent = resolve_collection_context(request, ctx)
         if parent:
@@ -200,7 +201,8 @@ def project(
                 return None
             current_path = [str(root["share_id"]), ctx.share_id]
         focus_path = current_path
-        offset, limit = 0, 30
+    offset = _number(request, "offset", 0, 100000) if native else 0
+    limit = _number(request, "limit", 50, 100) if native else 30
     value = snapshot(
         user=ctx.user,
         root=root,
@@ -244,11 +246,30 @@ def project(
 
 
 def script(request: Request, ctx: ReaderContext, *, page_id: str | None = None, version: int | None = None) -> bytes:
-    value = project(request, ctx, page_id=page_id, version=version)
-    if value is None:
+    from src.artifacts.collection_map import map_enabled
+
+    if not map_enabled():
         return b""
-    payload = html.escape(json.dumps(value, separators=(",", ":")), quote=True)
-    return f'<script src="/_static/collection-map.js" data-collection-map="{payload}" defer></script>'.encode()
+    query: dict[str, str | int] = {}
+    for name, pattern in (
+        ("collection", r"[A-Za-z0-9_-]{1,128}"),
+        ("collection_path", r"[A-Za-z0-9_-]{1,128}(?:,[A-Za-z0-9_-]{1,128}){0,7}"),
+    ):
+        values = request.query_params.getlist(name)
+        if len(values) == 1 and re.fullmatch(pattern, values[0]):
+            query[name] = values[0]
+    if page_id is not None:
+        query["current_page_id"] = page_id
+    if version is not None:
+        query["current_version"] = version
+    url = "/p/" + quote(ctx.share_id, safe="") + "/map"
+    if query:
+        url += "?" + urlencode(query)
+    return (
+        '<script src="/_static/collection-map.js" data-collection-map-url="'
+        + html.escape(url, quote=True)
+        + '" defer></script>'
+    ).encode()
 
 
 def native_html(value: dict) -> str:

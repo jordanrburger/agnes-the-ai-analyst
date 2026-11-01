@@ -1,15 +1,16 @@
 (function () {
   'use strict';
-  var script = document.querySelector('script[data-collection-map]');
+  var script = document.querySelector('script[data-collection-map-url],script[data-collection-map]');
   if (!script || document.querySelector('[data-agnes-collection-map-host]')) return;
   var data;
-  try { data = JSON.parse(script.getAttribute('data-collection-map')); } catch (_) { return; }
+  var mapUrl = script.getAttribute('data-collection-map-url');
+  try { data = mapUrl ? { url: mapUrl } : JSON.parse(script.getAttribute('data-collection-map')); } catch (_) { return; }
   var host = document.createElement('div');
   host.setAttribute('data-agnes-collection-map-host', '');
   host.setAttribute('data-agnes-chrome', '');
   var shadow = host.attachShadow({ mode: 'open' });
   var style = document.createElement('style');
-  style.textContent = ':host{position:fixed;inset:0;z-index:2147483000;pointer-events:none;font:14px/1.5 system-ui,sans-serif;color:var(--ds-text-primary,CanvasText)}*{box-sizing:border-box}button,a,summary{pointer-events:auto}button{font:inherit;cursor:pointer;border:1px solid var(--ds-border,ButtonBorder);border-radius:6px;background:var(--ds-surface,Canvas);color:inherit;padding:8px 12px}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid Highlight;outline-offset:3px}a{color:var(--ds-link,LinkText);overflow-wrap:anywhere}#toggle{position:absolute;left:12px;top:12px;box-shadow:var(--ds-shadow-sm,0 2px 6px GrayText)}#panel{position:absolute;left:12px;top:60px;bottom:12px;width:min(420px,calc(100vw - 24px));overflow:auto;pointer-events:auto;background:var(--ds-surface,Canvas);border:1px solid var(--ds-border,ButtonBorder);border-radius:8px;box-shadow:var(--ds-shadow-lg,0 4px 18px GrayText);padding:16px}#panel[hidden],#backdrop[hidden]{display:none}#backdrop{position:absolute;inset:0;border:0;border-radius:0;background:color-mix(in srgb,CanvasText 30%,transparent)}header{display:flex;justify-content:space-between;align-items:center;gap:12px}h2{font-size:18px;margin:0}ul{list-style:none;margin:8px 0;padding-left:16px}nav>ul{padding-left:0}li{margin:8px 0}summary{cursor:pointer}small{display:block;color:var(--ds-text-muted,GrayText)}[aria-current=page]{font-weight:700;background:var(--ds-state-selected-bg,Highlight);color:var(--ds-state-selected-text,HighlightText);border-radius:3px;padding:2px 4px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.locked{display:block}p{margin:12px 0}@media(max-width:600px){#panel{top:0;left:0;bottom:0;width:min(420px,100vw);border-radius:0}#toggle{top:auto;bottom:12px}}';
+  style.textContent = ':host{position:fixed;inset:0;z-index:2147483000;pointer-events:none;font:14px/1.5 system-ui,sans-serif;color:var(--ds-text-primary,CanvasText)}*{box-sizing:border-box}button,a,summary{pointer-events:auto}button{font:inherit;cursor:pointer;border:1px solid var(--ds-border,ButtonBorder);border-radius:6px;background:var(--ds-surface,Canvas);color:inherit;padding:8px 12px}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid Highlight;outline-offset:3px}a{color:var(--ds-text-link,LinkText);overflow-wrap:anywhere}#toggle{position:absolute;left:12px;bottom:12px;box-shadow:var(--ds-shadow-sm,0 2px 6px GrayText)}#panel{position:absolute;left:12px;top:60px;bottom:12px;width:min(420px,calc(100vw - 24px));display:flex;flex-direction:column;overflow:hidden;pointer-events:auto;background:var(--ds-surface,Canvas);border:1px solid var(--ds-border,ButtonBorder);border-radius:8px;box-shadow:var(--ds-shadow-lg,0 4px 18px GrayText);padding:16px}#panel[hidden],#backdrop[hidden]{display:none}#backdrop{position:absolute;inset:0;border:0;border-radius:0;background:color-mix(in srgb,CanvasText 30%,transparent)}nav{overflow:auto;min-height:0;flex:1}header{flex:none;display:flex;justify-content:space-between;align-items:center;gap:12px}h2{font-size:18px;margin:0}ul{list-style:none;margin:8px 0;padding-left:16px}nav>ul{padding-left:0}li{margin:8px 0}summary{cursor:pointer}small{display:block;color:var(--ds-text-muted,GrayText)}[aria-current=page]{font-weight:700;background:var(--ds-state-selected-bg,Highlight);color:var(--ds-state-selected-ink,HighlightText);border-radius:3px;padding:2px 4px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}.locked{display:block}p{margin:12px 0}@media(max-width:600px){#panel{top:0;left:0;bottom:0;width:min(420px,100vw);border-radius:0}#toggle{top:auto;bottom:12px}}';
   shadow.appendChild(style);
   function element(tag, text, attrs) {
     var el = document.createElement(tag);
@@ -28,6 +29,15 @@
     var href = safeHref(url);
     return href ? element('a', text, Object.assign({ href: href }, attrs || {})) : element('span', text);
   }
+  if (mapUrl) {
+    var target = safeHref(mapUrl);
+    if (!target || new URL(target).origin !== location.origin) return;
+    var control = link('Collection map', target, { id: 'toggle', 'aria-label': 'Open collection map' });
+    control.style.cssText = 'pointer-events:auto;border:1px solid var(--ds-border,ButtonBorder);border-radius:6px;background:var(--ds-surface,Canvas);color:var(--ds-text-link,LinkText);padding:8px 12px;text-decoration:none';
+    shadow.appendChild(control);
+    document.body.appendChild(host);
+    return;
+  }
   var toggle = element('button', 'Collection map', { id: 'toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'panel' });
   var panel = element('section', '', { id: 'panel', 'aria-label': 'Collection map', hidden: '' });
   var backdrop = element('button', '', { id: 'backdrop', type: 'button', 'aria-label': 'Close collection map', tabindex: '-1', hidden: '' });
@@ -39,7 +49,9 @@
   var nav = element('nav', '', { 'aria-label': 'Collection structure' });
   panel.appendChild(nav);
   var open = false;
+  var wasMobile = false;
   function setOpen(value, focus) {
+    var enteringModal = value && matchMedia('(max-width:600px)').matches && (!open || !wasMobile);
     open = value;
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
@@ -51,7 +63,8 @@
       panel.removeAttribute('role');
       panel.removeAttribute('aria-modal');
     }
-    if (focus) (open ? close : toggle).focus();
+    if (focus || enteringModal) (open ? close : toggle).focus();
+    wasMobile = matchMedia('(max-width:600px)').matches;
   }
   toggle.addEventListener('click', function () { setOpen(!open, true); });
   close.addEventListener('click', function () { setOpen(false, true); });

@@ -43,8 +43,8 @@ def test_map_bundle_rejects_unsafe_asset_names(tmp_path, monkeypatch, asset):
     assert assets == set()
 
 
-def test_map_bootstrap_cannot_close_its_script(monkeypatch):
-    monkeypatch.setattr(collection_map_reader, "bundle", lambda: ("", set()))
+def test_map_bootstrap_cannot_close_its_script(tmp_path, monkeypatch):
+    monkeypatch.setattr(collection_map_reader, "STATIC", tmp_path)
     body = collection_map_reader.native_html({"title": '</script><script>alert("x")</script>'})
     assert body.count("</script>") == 1
     assert "\\u003c/script>" in body
