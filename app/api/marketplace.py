@@ -55,7 +55,7 @@ from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
+from src.marketplace import BUILTIN_MARKETPLACE_SLUG, STORE_MARKETPLACE_LABEL, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
@@ -2680,7 +2680,7 @@ def _flea_inner_parent_fields(
         entity.get("owner_username") or "",
     )
     return {
-        "marketplace_name": "Flea Market",
+        "marketplace_name": STORE_MARKETPLACE_LABEL,
         "category": entity.get("category"),
         "parent_author_name": owner_display or OWNER_TODO_PLACEHOLDER,
         "parent_updated_at": _to_iso(entity.get("updated_at")),
