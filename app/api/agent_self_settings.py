@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import exc as sa_exc
 
 from app.api.agent_schedules import (
     MAX_SCHEDULES_PER_AGENT,
@@ -16,13 +17,13 @@ from app.api.agent_schedules import (
     _validate_name,
     _validate_prompt,
     _validate_schedule,
-    own_setup_lock,
     require_live_chat,
 )
 from app.api.agent_topics import require_posting_session
 from app.auth.access import require_agent_profiles_enabled
 from src.audit_helpers import log_safe
 from src.repositories import agent_schedules_repo, agent_settings_versions_repo, agents_repo, chat_session_repo
+from src.repositories.agent_schedules_pg import ScheduleConflict
 
 logger = logging.getLogger(__name__)
 
@@ -258,10 +259,6 @@ def _apply(
         _replace_schedules(agent, schedules, now)
 
 
-def _current(agent: dict[str, Any]) -> dict[str, Any]:
-    return _with_priorities(agents_repo().get_by_id(agent["id"]) or agent)
-
-
 def _snapshot_fields(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {
         "system_prompt": snapshot.get("instructions") or "",
@@ -285,21 +282,42 @@ def _apply_keeping_undo(
     saved = repo.save(agent["id"], before, by_user_id=owner_id, reason=reason)
     try:
         _apply(agent, fields, schedules, now)
-    except Exception:
-        touched = {name: value for name, value in _snapshot_fields(before).items() if name in fields}
+    except Exception as exc:
         try:
-            _apply(agent, touched, list(before["schedules"]) if schedules is not None else None, now)
-        finally:
-            if kept is None:
-                repo.delete(saved["id"])
-            else:
-                repo.save(
-                    agent["id"],
-                    kept["snapshot"],
-                    by_user_id=kept.get("replaced_by_user_id"),
-                    reason=str(kept.get("reason") or "update"),
-                )
+            _restore_if_unchanged(str(agent["id"]), before, fields, schedules)
+        except Exception:
+            logger.exception("own settings: could not restore agent %s after a failed change", agent["id"])
+        try:
+            repo.restore_version_if_unchanged(str(agent["id"]), str(saved["id"]), kept)
+        except Exception:
+            logger.exception("own settings: could not restore the undo version of agent %s", agent["id"])
+        if isinstance(exc, ScheduleConflict | sa_exc.IntegrityError):
+            raise _err(
+                409,
+                "own_settings_conflict",
+                "Another change to this agent's routines ran at the same moment; read the setup again and retry",
+            ) from exc
         raise
+
+
+def _restore_if_unchanged(
+    agent_id: str, before: dict[str, Any], fields: dict[str, Any], schedules: list[dict[str, Any]] | None
+) -> None:
+    repo = agent_settings_versions_repo()
+    written = dict(fields)
+    if "priorities" in written:
+        repo.restore_priorities_if_unchanged(agent_id, written.pop("priorities") or "", before.get("priorities") or "")
+    if written:
+        repo.restore_fields_if_unchanged(agent_id, written, _snapshot_fields(before))
+    if schedules is None:
+        return
+    was = {item["name"]: item for item in before["schedules"]}
+    wanted = {item["name"]: item for item in schedules}
+    for name in sorted(was.keys() | wanted.keys()):
+        new, old = wanted.get(name), was.get(name)
+        same = new and old and all(new[key] == old[key] for key in ("schedule", "prompt", "enabled"))
+        if not same:
+            repo.restore_schedule_if_unchanged(agent_id, name, new, old)
 
 
 class OwnSettingsOut(BaseModel):
@@ -329,7 +347,7 @@ def get_own_settings(principal: tuple[str, str, str] = Depends(require_posting_s
 
 @router.patch("", response_model=OwnSettingsOut)
 def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_setup_busy` while another change to its setup is running)."""
+    """Change the setup of the agent the calling session belongs to, in one call: any of `instructions`, `tone`, `priorities` (a free text block the agent follows) and `schedules`, a full list of `{name, schedule_local, prompt, enabled}` that replaces the agent's schedules, clock times read in the owner's time zone (or `timezone`) and stored in UTC. Fields left out stay as they are; `instructions`, `tone` or `priorities` sent as JSON `null` is cleared to empty (an empty tone reads as the default tone), and the clear is kept in the settings versions like any other change. The previous version is kept for `POST /api/v1/own-settings/undo`. `400 invalid_instructions|invalid_tone|invalid_priorities|invalid_name|invalid_schedule|invalid_prompt|invalid_timezone|schedule_limit`, `400 nothing_to_change` for an empty patch. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     now = datetime.now(UTC)
@@ -349,8 +367,7 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
-    with own_setup_lock(agent["id"]):
-        _apply_keeping_undo(_current(agent), owner_id, fields, schedules, now, reason="update")
+    _apply_keeping_undo(agent, owner_id, fields, schedules, now, reason="update")
     changed = sorted(
         {"instructions" if k == "system_prompt" else k for k in fields}
         | ({"schedules"} if schedules is not None else set())
@@ -368,26 +385,20 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
 
 @router.post("/undo", response_model=OwnSettingsOut)
 def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_session)):
-    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_setup_busy` while another change to its setup is running)."""
+    """Take the last change to the agent's setup back: instructions, tone, priorities and schedules return to the kept previous version, and the state before the undo becomes the new previous version. `404 own_settings_no_previous_version` when nothing was changed yet. Only a session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`, `409 own_setup_requires_live_chat` from an unattended run, `409 own_settings_conflict` when another change to its routines ran at the same moment)."""
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
-    with own_setup_lock(agent["id"]):
-        previous = repo.get_latest(agent["id"])
-        if previous is None:
-            raise _err(
-                404, "own_settings_no_previous_version", "There is no previous version of the settings to go back to"
-            )
-        now = datetime.now(UTC)
-        snapshot = previous["snapshot"]
-        _apply_keeping_undo(
-            _current(agent),
-            owner_id,
-            _snapshot_fields(snapshot),
-            list(snapshot.get("schedules") or []),
-            now,
-            reason="undo",
+    previous = repo.get_latest(agent["id"])
+    if previous is None:
+        raise _err(
+            404, "own_settings_no_previous_version", "There is no previous version of the settings to go back to"
         )
+    now = datetime.now(UTC)
+    snapshot = previous["snapshot"]
+    _apply_keeping_undo(
+        agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), now, reason="undo"
+    )
     log_safe(
         user_id=owner_id,
         action="agent.self_setup.undo",

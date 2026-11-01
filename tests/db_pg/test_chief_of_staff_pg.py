@@ -143,59 +143,74 @@ def test_own_settings_see_an_instructions_change_and_a_failed_change_keeps_undo(
     agent_settings_versions_repo().save("ag-own", {"tone": "kept"}, by_user_id="owner1", reason="update")
 
     def broken(*_args, **_kwargs):
-        agents_repo().update("ag-own", tone="from the other session")
         raise RuntimeError("schedules store down")
 
     monkeypatch.setattr(own, "_replace_schedules", broken)
     with pytest.raises(RuntimeError):
-        own._apply_keeping_undo(
-            agent, "owner1", {"system_prompt": "Changed."}, [], datetime.now(UTC), reason="update"
-        )
-    restored = agents_repo().get_by_id("ag-own")
-    assert restored["system_prompt"] == "Answer in Czech."
-    assert restored["tone"] == "from the other session"
+        own._apply_keeping_undo(agent, "owner1", {"system_prompt": "Changed."}, [], datetime.now(UTC), reason="update")
+    assert agents_repo().get_by_id("ag-own")["system_prompt"] == "Answer in Czech."
     assert agent_settings_versions_repo().get_latest("ag-own")["snapshot"] == {"tone": "kept"}
+
+    def another_session_wins_then_broken(*_args, **_kwargs):
+        agents_repo().update("ag-own", system_prompt="From the other session.")
+        agent_settings_versions_repo().save("ag-own", {"tone": "theirs"}, by_user_id="owner1", reason="update")
+        raise RuntimeError("schedules store down")
+
+    monkeypatch.setattr(own, "_replace_schedules", another_session_wins_then_broken)
+    agent = own._with_priorities(agents_repo().get_by_id("ag-own"))
+    with pytest.raises(RuntimeError):
+        own._apply_keeping_undo(agent, "owner1", {"system_prompt": "Mine."}, [], datetime.now(UTC), reason="update")
+    assert agents_repo().get_by_id("ag-own")["system_prompt"] == "From the other session."
+    assert agent_settings_versions_repo().get_latest("ag-own")["snapshot"] == {"tone": "theirs"}
+
+    from fastapi import HTTPException
+
+    from src.repositories.agent_schedules_pg import ScheduleConflict
+
+    def collides(*_args, **_kwargs):
+        raise ScheduleConflict("schedule_not_found")
+
+    monkeypatch.setattr(own, "_replace_schedules", collides)
+    agent = own._with_priorities(agents_repo().get_by_id("ag-own"))
+    with pytest.raises(HTTPException) as refused:
+        own._apply_keeping_undo(agent, "owner1", {"tone": "new"}, [], datetime.now(UTC), reason="update")
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "own_settings_conflict"
+    assert agents_repo().get_by_id("ag-own")["tone"] != "new"
 
     agents_repo().update("ag-own", system_prompt="")
     assert "Answer in Czech." not in own.own_settings_turn_note("ag-own")
     assert "no instructions" in own.own_settings_turn_note("ag-own")
 
 
-def test_setup_lock_refuses_at_once_and_writers_outnumbering_the_pool_all_finish(tmp_path, monkeypatch, pg_engine):
+def test_a_failed_setup_change_restores_only_rows_that_still_hold_what_it_wrote(tmp_path, monkeypatch, pg_engine):
     _pg_client(tmp_path, monkeypatch, pg_engine)
     _make_owner_and_group()
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
+    from src.repositories import agent_schedules_repo, agent_settings_versions_repo, agents_repo
 
-    import sqlalchemy as sa
+    agents_repo().create(id="ag-cas", owner_user_id="owner1", name="Cas", slug="cas", status="ready")
+    repo, schedules = agent_settings_versions_repo(), agent_schedules_repo()
+    before = {"schedule": "every 1h", "prompt": "before", "enabled": True}
+    mine = {"schedule": "every 2h", "prompt": "mine", "enabled": True}
 
-    from src.repositories import agent_settings_versions_repo, agents_repo
-    from src.repositories.agent_settings_versions_pg import AgentSettingsVersionsPgRepository, SetupBusy
+    schedules.create(id="s-mine", agent_id="ag-cas", name="restored", **mine)
+    repo.restore_schedule_if_unchanged("ag-cas", "restored", mine, before)
+    assert schedules.get_by_name("ag-cas", "restored")["prompt"] == "before"
 
-    repo = agent_settings_versions_repo()
-    with repo.setup_lock("ag-1"):
-        with pytest.raises(SetupBusy):
-            with repo.setup_lock("ag-1"):
-                pass
-        with repo.setup_lock("ag-2"):
-            pass
+    schedules.create(id="s-theirs", agent_id="ag-cas", name="theirs", schedule="every 3h", prompt="theirs")
+    repo.restore_schedule_if_unchanged("ag-cas", "theirs", mine, before)
+    assert schedules.get_by_name("ag-cas", "theirs")["prompt"] == "theirs"
 
-    writers = 8
-    for n in range(writers):
-        agents_repo().create(id=f"ag-w{n}", owner_user_id="owner1", name=f"W{n}", slug=f"w{n}", status="ready")
-    small = sa.create_engine(repo._engine.url, pool_size=2, max_overflow=0, pool_timeout=3)
-    tight = AgentSettingsVersionsPgRepository(small)
-    all_holding = threading.Barrier(writers, timeout=20)
+    schedules.create(id="s-new", agent_id="ag-cas", name="created", **mine)
+    repo.restore_schedule_if_unchanged("ag-cas", "created", mine, None)
+    assert schedules.get_by_name("ag-cas", "created") is None
 
-    def write(n: int) -> None:
-        with tight.setup_lock(f"ag-w{n}"):
-            all_holding.wait()
-            tight.set_priorities(f"ag-w{n}", f"priority {n}")
+    repo.restore_schedule_if_unchanged("ag-cas", "deleted", None, before)
+    assert schedules.get_by_name("ag-cas", "deleted")["prompt"] == "before"
 
-    try:
-        with ThreadPoolExecutor(writers) as pool:
-            for result in [pool.submit(write, n) for n in range(writers)]:
-                result.result()
-    finally:
-        small.dispose()
-    assert [repo.get_priorities(f"ag-w{n}") for n in range(writers)] == [f"priority {n}" for n in range(writers)]
+    repo.set_priorities("ag-cas", "mine")
+    repo.restore_priorities_if_unchanged("ag-cas", "mine", "before")
+    assert repo.get_priorities("ag-cas") == "before"
+    repo.set_priorities("ag-cas", "theirs")
+    repo.restore_priorities_if_unchanged("ag-cas", "mine", "before")
+    assert repo.get_priorities("ag-cas") == "theirs"
