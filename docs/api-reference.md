@@ -6108,7 +6108,7 @@ otherwise — existence itself is not secret here, unlike an artifact).
 - /api/admin/design-systems/import-examples
 - /api/admin/design-systems/examples
 
-`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug). `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
+`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug) and pages with `limit` (default 200, at most 1000) and `offset` (default 0), newest update first; a client that needs every design system reads pages until one returns fewer than `limit` rows. `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,

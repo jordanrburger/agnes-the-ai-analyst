@@ -117983,6 +117983,8 @@ export interface operations {
             query?: {
                 owner?: string | null;
                 q?: string | null;
+                limit?: number;
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;

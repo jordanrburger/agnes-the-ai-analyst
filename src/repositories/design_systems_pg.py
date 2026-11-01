@@ -81,7 +81,9 @@ class DesignSystemsPgRepository:
             )
         return _row(row)
 
-    def list(self, *, owner_user_id: str | None = None, limit: int = 200) -> builtins.list[dict[str, Any]]:
+    def list(
+        self, *, owner_user_id: str | None = None, limit: int = 200, offset: int = 0
+    ) -> builtins.list[dict[str, Any]]:
         # NOTE: this method is named ``list`` per the design's interface, which
         # shadows the builtin for every annotation in this class body — hence
         # ``builtins.list[...]`` wherever a real list is meant.
@@ -93,8 +95,11 @@ class DesignSystemsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(f"SELECT * FROM design_systems WHERE {where} ORDER BY updated_at DESC, id LIMIT :limit"),
-                    {**params, "limit": max(1, min(int(limit), 1000))},
+                    sa.text(
+                        f"SELECT * FROM design_systems WHERE {where} "
+                        "ORDER BY updated_at DESC, id LIMIT :limit OFFSET :offset"
+                    ),
+                    {**params, "limit": max(1, min(int(limit), 1000)), "offset": max(0, int(offset))},
                 )
                 .mappings()
                 .all()

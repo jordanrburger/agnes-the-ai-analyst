@@ -14401,10 +14401,29 @@ def register_foundation_tools(
         "owner_user_id", "head_version", "forked_from", ...}, ...]}``.
         Mirrors ``GET /api/design-systems`` and ``agnes design-system list``.
         """
+        page_size = 200
+        by_id: dict[str, Any] = {}
+        first: dict[str, Any] = {}
+        offset = 0
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/design-systems", headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
-            return r.json()
+            while True:
+                r = await c.get(
+                    f"{base_url}/api/design-systems",
+                    params={"limit": page_size, "offset": offset},
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(r)
+                body = r.json()
+                first = first or body
+                rows = body.get("data") or []
+                before = len(by_id)
+                for row in rows:
+                    by_id[row.get("id", "")] = row
+                if len(rows) < page_size or len(by_id) == before:
+                    break
+                offset += page_size
+        return {**first, "data": list(by_id.values())}
 
     @tool(read_only=True)
     async def design_system_get(ref: str) -> dict:

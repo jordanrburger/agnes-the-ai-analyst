@@ -56,17 +56,32 @@ def _load_json(path: Path) -> dict:
         raise typer.Exit(2) from exc
 
 
+_PAGE = 200
+
+
+def _list_all(params: dict) -> list[dict]:
+    by_id: dict[str, dict] = {}
+    offset = 0
+    while True:
+        resp = api_get(_BASE, params={**params, "limit": _PAGE, "offset": offset})
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json().get("data", [])
+        before = len(by_id)
+        for row in page:
+            by_id[row.get("id", "")] = row
+        if len(page) < _PAGE or len(by_id) == before:
+            return list(by_id.values())
+        offset += _PAGE
+
+
 @design_system_app.command("list")
 def list_design_systems(
     mine: bool = typer.Option(False, "--mine", help="Only design systems you own"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """The design system catalogue — readable by any signed-in user."""
-    params = {"owner": "me"} if mine else None
-    resp = api_get(_BASE, params=params)
-    if resp.status_code != 200:
-        _fail(resp)
-    rows = resp.json().get("data", [])
+    rows = _list_all({"owner": "me"} if mine else {})
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
         return

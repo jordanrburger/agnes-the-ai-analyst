@@ -29,7 +29,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 
@@ -271,6 +271,8 @@ def search_rows(rows: list[dict], q: str) -> list[dict]:
 def list_design_systems(
     owner: str | None = None,
     q: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
     user: Any = Depends(get_current_user),
     repo: Any = Depends(_repo),
 ) -> dict:
@@ -278,9 +280,9 @@ def list_design_systems(
 
     owner_id = human_id(user) if owner == "me" else None
     if _fold(q or "").split():
-        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[:200]
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[offset : offset + limit]
     else:
-        found = repo.list(owner_user_id=owner_id)
+        found = repo.list(owner_user_id=owner_id, limit=limit, offset=offset)
     return {
         "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),

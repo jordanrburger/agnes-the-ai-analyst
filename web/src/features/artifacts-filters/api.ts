@@ -17,6 +17,32 @@ export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}
 export const WATCHES_PATH = '/me/artifact-watches?from=artifacts'
 
 const CONTENT_SYSTEMS_PAGE = 200
+const DESIGN_SYSTEMS_PAGE = 200
+
+type DesignSystemsList = components['schemas']['DesignSystemsListResponse']
+
+export async function listAllDesignSystems(api: ApiClient): Promise<DesignSystemsList> {
+  const page = (offset: number) =>
+    unwrap(
+      api.GET('/api/design-systems', {
+        params: { query: { limit: DESIGN_SYSTEMS_PAGE, offset } },
+      }),
+    )
+  const first = await page(0)
+  const byId = new Map(first.data.map((row) => [row.id, row]))
+  let last = first
+  for (
+    let offset = DESIGN_SYSTEMS_PAGE;
+    last.data.length >= DESIGN_SYSTEMS_PAGE;
+    offset += DESIGN_SYSTEMS_PAGE
+  ) {
+    last = await page(offset)
+    const before = byId.size
+    for (const row of last.data) byId.set(row.id, row)
+    if (byId.size === before) break
+  }
+  return { ...first, data: [...byId.values()] }
+}
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
@@ -81,7 +107,7 @@ export function artifactsFiltersApi(api: ApiClient) {
       )) as { codes?: Record<string, string> }
       return res.codes?.[String(version)] ?? null
     },
-    designSystems: () => unwrap(api.GET('/api/design-systems')),
+    designSystems: () => listAllDesignSystems(api),
     designSystem: (ref: string) =>
       unwrap(api.GET('/api/design-systems/{ref}', { params: { path: { ref } } })),
     superAdmins: () => unwrap(api.GET('/api/me/super-admins')),
