@@ -408,7 +408,8 @@ audience.
 While you edit, the right-hand summary shows saved access and **After saving**
 describes your proposed changes. Copying a link uses saved access, including
 when edits are pending. If saving partly fails, check the refreshed current
-access before retrying. Comment rules remain available in **Comment settings**.
+access before retrying. Collaboration permissions remain available beside the
+sharing controls; they do not change who can open the document.
 
 Open the artifact from [Artifacts](/artifacts) and use **Share** (the
 **People & access** section). Give groups — or, as the owner, individual
@@ -680,10 +681,32 @@ When the content is ready for use, **Final** records that a creation phase is
 complete. **Draft** means work in progress; neither status controls who can
 read it. Sharing, comments and live-data permissions are separate.
 
-Where focused artifact settings are enabled, open **Settings** from the
-artifact menu to configure **Lifecycle**, **For readers** and **Ask {{ brand }}**.
-Each section has its own Save. Closing with unsaved changes asks whether to
-discard them. Hiding a reader-menu shortcut never removes its permissions.
+Where redesigned artifact settings are enabled, the management page shows the
+current published version and status above collapsed task sections. Their
+summaries describe saved settings. Expand **Sharing**, **Reader experience**,
+**Publication & review** or **Data** to change that task. **Settings** in the
+artifact menu takes you to the inline settings instead of a side panel.
+Collapsing a section preserves unsaved changes; leaving the page asks before
+discarding pending settings.
+
+**Reader experience** offers three opening modes: document only, a document
+with presentation available from its menu, or presentation first. Reader-menu
+actions and **Ask {{ brand }}** have their own labelled settings and save
+actions. Hiding a shortcut changes its visibility, never its permissions.
+
+Discussion, decisions, versions and readership are grouped under **Work &
+history**. Pages, public summary and tags, collections and knowledge links are
+kept separate from integrations and administration. Existing links to a
+section still open that section. The right column holds owner and personal
+context; personal labels and watches do not configure the document for other
+people.
+
+**Publication & review** contains the published phase, **Valid until** and
+reminders. Owners choose a **Reminder agent** from the agents they can run;
+an existing assignment is preserved when it is not in the available list.
+When validity ends, the page flags the content for checking while
+the reader link stays available. This does not change sharing or stop live
+data. A collection keeps each member's independent access permissions.
 
 **Mark as final** applies to the current published version, not an unpublished
 working copy. It remains a living artifact: you can edit it, publish updates

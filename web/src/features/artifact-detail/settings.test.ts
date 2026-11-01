@@ -19,6 +19,17 @@ const item = (key: string, checked = true): ReaderMenuItem => ({
 })
 
 describe('artifact settings', () => {
+  it('preserves a whole-day validity boundary when reminder settings change', () => {
+    const initial = lifecycleValues(
+      artifact({ status: 'final', expires_at: '2026-10-26T00:00:00+00:00' }),
+      '',
+      true,
+    )
+    expect(initial.expires_at).toBe('2026-10-25')
+    expect(
+      lifecycleBody({ ...initial, expiry_reminder_days: 7 }, initial, false, true, true).expires_at,
+    ).toBeUndefined()
+  })
   it('sends the expiry only for a final artifact whose date changed', () => {
     const initial = lifecycleValues(artifact({ status: 'final' }), '')
     expect(

@@ -1,6 +1,16 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { z } from 'zod'
+
+const reminderAgentList = z.union([
+  z.object({
+    data: z.array(
+      z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() }),
+    ),
+  }),
+  z.array(z.object({ id: z.string(), name: z.string().nullish(), slug: z.string().nullish() })),
+])
 
 export type ArtifactDetail = components['schemas']['ArtifactDetail']
 export type PageContext = components['schemas']['ArtifactPageContext']
@@ -74,6 +84,16 @@ export const KEYS = {
 }
 
 export const artifactDetailApi = (api: ApiClient) => ({
+  reminderAgents: async () => {
+    const result = reminderAgentList.parse(
+      await unwrap(
+        api.GET('/api/v1/agents', {
+          params: { query: { runnable: true, view: 'picker' } },
+        }),
+      ),
+    )
+    return Array.isArray(result) ? result : result.data
+  },
   pages: async (id: string, includeTrashed = false) =>
     (
       await unwrap(

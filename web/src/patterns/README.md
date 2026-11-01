@@ -340,3 +340,8 @@ React pieces through an island.
 These have no pattern today. Ask before building, and build the pattern, not
 the page: a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.
+
+`DetailPage` section descriptors accept `open` and `onOpenChange` when a feature
+must reveal a nested deep link. Controlled sections still participate in the
+page's Expand all and Collapse all actions. See the `ControlledSections` story
+and the expand/collapse contract in `DetailPage.test.tsx`.

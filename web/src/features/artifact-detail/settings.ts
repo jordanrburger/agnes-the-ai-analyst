@@ -12,9 +12,25 @@ export const settingsSectionForHash = (hash: string, chatEnabled: boolean): stri
     ? hash.slice(1)
     : null
 
-export const lifecycleValues = (artifact: ArtifactDetail, agentRef: string): FormValues => ({
+export const validUntilDate = (value: ArtifactDetail['expires_at']): string => {
+  if (!value) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value)
+  const instant = Date.parse(String(value))
+  if (!Number.isFinite(instant)) return ''
+  return new Date(instant - 1).toISOString().slice(0, 10)
+}
+
+export const lifecycleValues = (
+  artifact: ArtifactDetail,
+  agentRef: string,
+  redesigned = false,
+): FormValues => ({
   status: artifact.status === 'final' ? 'final' : 'draft',
-  expires_at: artifact.expires_at ? String(artifact.expires_at).slice(0, 10) : '',
+  expires_at: redesigned
+    ? validUntilDate(artifact.expires_at)
+    : artifact.expires_at
+      ? String(artifact.expires_at).slice(0, 10)
+      : '',
   expiry_reminder_days: artifact.expiry_reminder_days ?? null,
   expiry_reminder_agent_id: agentRef,
   expiry_remind_editors: Boolean(artifact.expiry_remind_editors),

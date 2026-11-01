@@ -1,6 +1,6 @@
 import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { fn } from 'storybook/test'
 import {
   DetailPage,
@@ -408,3 +408,34 @@ export const Rules: Story = {
   render: () => <DetailPageRules />,
   parameters: { sheet: true, chrome: undefined },
 }
+
+function ControlledDetailExample() {
+  const [open, setOpen] = useState(false)
+  return (
+    <DetailPage
+      query={loaded(PACKAGE_DETAIL)}
+      header={(pkg) => ({ title: pkg.name })}
+      sectionsBar
+      sections={() => [
+        {
+          id: 'controlled-settings',
+          title: 'Settings',
+          collapsible: 'closed',
+          open,
+          onOpenChange: setOpen,
+          body: <p>Opening a linked setting can reveal this section without losing its draft.</p>,
+        },
+        {
+          id: 'controlled-history',
+          title: 'History',
+          collapsible: 'closed',
+          body: <p>Expand all and Collapse all also control the settings section.</p>,
+        },
+      ]}
+      loading={<p>Loading</p>}
+      notFound={<p>Not found</p>}
+    />
+  )
+}
+
+export const ControlledSections: Story = { render: () => <ControlledDetailExample /> }

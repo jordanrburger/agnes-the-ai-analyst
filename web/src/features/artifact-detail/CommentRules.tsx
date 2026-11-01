@@ -56,6 +56,14 @@ export function CommentRules({ client, artifact, onDirtyChange }: CommentRulesPr
           <Button size="small" disabled={save.isPending} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save comment rules'}
           </Button>
+          <Button
+            size="small"
+            variant="invisible"
+            disabled={save.isPending}
+            onClick={() => setRules(saved)}
+          >
+            Cancel
+          </Button>
         </div>
       )}
     </div>
