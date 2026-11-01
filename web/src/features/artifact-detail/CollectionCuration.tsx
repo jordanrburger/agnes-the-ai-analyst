@@ -176,7 +176,7 @@ function CurationDraft({
   const busy = save.isPending || refresh.isPending || membershipBusy
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam="view" />
       {readerUrl && (
         <AppLink
           href={

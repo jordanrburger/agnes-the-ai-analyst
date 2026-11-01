@@ -1,10 +1,10 @@
 import {
   Button,
   Checkbox,
-  Collapsible,
   FormGroup,
   Label,
   NumberInput,
+  RadioGroup,
   Select,
   Textarea,
   TextInput,
@@ -12,10 +12,11 @@ import {
 import { FileText, Presentation } from '@keboola/design/icons'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ChoiceList, Note } from '../../patterns'
+import { Note } from '../../patterns'
 import type { FormField, FormSection, FormValues } from '../../patterns/FormPage'
 import type { ReaderMenuItem } from './api'
 import { MENU_FIELD } from './settings'
+import { useChoiceOrientation } from './useChoiceOrientation'
 
 const MENU_GROUP_TITLES: Record<string, string> = {
   Primary: 'Sharing and feedback',
@@ -68,7 +69,7 @@ export function ReaderSettingsForm({
   const [revision, setRevision] = useState(section.revision)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const orientation = useChoiceOrientation()
   const dirty = !sameValues(values, baseline)
   if (!dirty && !busy && revision !== section.revision) {
     setRevision(section.revision)
@@ -76,7 +77,7 @@ export function ReaderSettingsForm({
     setBaseline(section.values)
   }
   useEffect(() => onDirtyChange(dirty || busy), [dirty, busy, onDirtyChange])
-  const change = (name: string, value: string | boolean) =>
+  const change = (name: string, value: string | boolean | null) =>
     setValues((current) => ({ ...current, [name]: value }))
   const computed = (node: ReactNode | ((values: FormValues) => ReactNode)) =>
     typeof node === 'function' ? node(values) : node
@@ -110,13 +111,51 @@ export function ReaderSettingsForm({
           {field.label}
         </Label>
         {field.name === 'presentation' && menuItems ? (
-          <ChoiceList
-            label="Opening view"
-            items={OPENING_CHOICES}
+          <RadioGroup
+            aria-label="Opening view"
+            variant="radio-block"
+            orientation={orientation}
             value={String(value)}
-            onChange={(next) => change(field.name, next)}
-            describe="always"
-          />
+            disabled={busy}
+            onValueChange={(next) => change(field.name, next)}
+          >
+            {OPENING_CHOICES.map((choice) => (
+              <RadioGroup.Item
+                key={choice.value}
+                value={choice.value}
+                description={choice.description}
+              >
+                {choice.leading} {choice.title}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+        ) : field.name === 'expiry_reminder_days' && field.kind === 'number' ? (
+          <>
+            <Select
+              aria-labelledby={`${id}-label`}
+              value={
+                value === null || value === '' ? 'default' : Number(value) === 0 ? 'off' : 'custom'
+              }
+              items={[
+                { value: 'default', label: 'Use instance default' },
+                { value: 'off', label: 'Off' },
+                { value: 'custom', label: 'Custom lead time' },
+              ]}
+              onValueChange={(next) =>
+                change(field.name, next === 'default' ? null : next === 'off' ? '0' : '7')
+              }
+            />
+            {value !== null && value !== '' && Number(value) !== 0 && (
+              <NumberInput
+                id={id}
+                aria-label="Days before validity ends"
+                value={Number(value)}
+                min={1}
+                max={365}
+                onValueChange={(next) => change(field.name, next == null ? '7' : String(next))}
+              />
+            )}
+          </>
         ) : field.kind === 'select' ? (
           <Select
             aria-labelledby={`${id}-label`}
@@ -186,36 +225,28 @@ export function ReaderSettingsForm({
         {section.fields
           .filter((field) => !menuItems || !field.name.startsWith(MENU_FIELD))
           .map(control)}
+        {menuItems && values.reader_menu === false && (
+          <p>Individual menu choices are preserved while the menu is off.</p>
+        )}
         {menuItems && values.reader_menu === true && groups.length > 0 && (
-          <Collapsible open={menuOpen} onOpenChange={setMenuOpen}>
-            <Collapsible.Trigger asChild>
-              <Button type="button" variant="inline">
-                Choose reader menu actions ·{' '}
-                {menuItems.filter((item) => values[`${MENU_FIELD}${item.key}`] === true).length}{' '}
-                shown
-              </Button>
-            </Collapsible.Trigger>
-            <Collapsible.Content forceMount hidden={!menuOpen}>
-              <div className="tw:flex tw:flex-col tw:gap-4">
-                {groups.map((group) => (
-                  <fieldset
-                    key={group}
-                    className="tw:border-0 tw:m-0 tw:p-0 tw:flex tw:flex-col tw:gap-2"
-                  >
-                    <legend>{MENU_GROUP_TITLES[group] ?? group}</legend>
-                    {menuItems
-                      .filter((item) => item.group_label === group)
-                      .map((item) => {
-                        const field = section.fields.find(
-                          (candidate) => candidate.name === `${MENU_FIELD}${item.key}`,
-                        )
-                        return field ? control({ ...field, label: item.label }) : null
-                      })}
-                  </fieldset>
-                ))}
-              </div>
-            </Collapsible.Content>
-          </Collapsible>
+          <div className="tw:flex tw:flex-col tw:gap-4">
+            {groups.map((group) => (
+              <fieldset
+                key={group}
+                className="tw:border-0 tw:m-0 tw:p-0 tw:flex tw:flex-col tw:gap-2"
+              >
+                <legend>{MENU_GROUP_TITLES[group] ?? group}</legend>
+                {menuItems
+                  .filter((item) => item.group_label === group)
+                  .map((item) => {
+                    const field = section.fields.find(
+                      (candidate) => candidate.name === `${MENU_FIELD}${item.key}`,
+                    )
+                    return field ? control({ ...field, label: item.label }) : null
+                  })}
+              </fieldset>
+            ))}
+          </div>
         )}
       </fieldset>
       {error && (

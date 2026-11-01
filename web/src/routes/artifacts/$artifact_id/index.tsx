@@ -23,6 +23,9 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
           }
         : {}
     })(),
+    ...(['overview', 'connections', 'settings'].includes(String(raw.view))
+      ? { view: raw.view as ArtifactDetailSearch['view'] }
+      : {}),
     ...(readerVersion(raw.version) ? { version: readerVersion(raw.version) } : {}),
     ...(typeof raw.page === 'string' &&
     /^[A-Za-z0-9_-]{1,128}$/.test(raw.page) &&

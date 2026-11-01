@@ -1,12 +1,16 @@
-import { Button } from '@keboola/design'
+import { Button, Collapsible } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   ConfirmAction,
   FactList,
+  ListRow,
+  LongList,
+  UrlTabs,
+  matchesAllTerms,
   type Fact,
   StateView,
   Note,
@@ -57,7 +61,6 @@ import { SharingEditor } from './SharingEditor'
 import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
-import { ArtifactSectionGroup } from './ArtifactSectionGroup'
 import { validUntilDate } from './settings'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
@@ -78,6 +81,7 @@ export interface ArtifactDetailSearch {
   version?: number
   page_version?: number
   page?: string
+  view?: 'overview' | 'connections' | 'settings'
   collection?: string
   collection_path?: string
   collection_position?: string
@@ -103,6 +107,67 @@ const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly un
   hooks.length + watching.length > 0 ? plural(hooks.length + watching.length, 'webhook') : undefined
 
 const DECISIONS_ANCHOR = 'pd-decisions'
+const CONNECTION_SECTIONS = new Set([
+  'pd-collection',
+  'pd-pages',
+  'pd-connections-section',
+  'pd-organization',
+])
+const OVERVIEW_SECTIONS = new Set([
+  'pd-summary',
+  'pd-comments-section',
+  'pd-decisions',
+  'pd-versions',
+  'pd-analytics',
+  'pd-work-history',
+])
+const SETTINGS_SECTIONS = new Set([
+  'pd-access',
+  'pd-sharing-controls',
+  'pd-comment-settings',
+  'access-requests',
+  'pd-reader-experience',
+  'pd-readers',
+  'pd-chat',
+  'lifecycle',
+  'pd-data',
+  'pd-notifications',
+  'pd-links',
+  'pd-transfer',
+  'pd-maintenance',
+  'pd-integrations',
+])
+const sectionView = (id: string): ArtifactDetailSearch['view'] =>
+  CONNECTION_SECTIONS.has(id)
+    ? 'connections'
+    : OVERVIEW_SECTIONS.has(id)
+      ? 'overview'
+      : SETTINGS_SECTIONS.has(id)
+        ? 'settings'
+        : undefined
+const sectionContainer = (id: string) =>
+  (
+    {
+      'pd-sharing-controls': 'pd-access',
+      'pd-comment-settings': 'pd-access',
+      'access-requests': 'pd-access',
+      'pd-transfer': 'pd-maintenance',
+      'pd-reader-experience': 'pd-readers',
+      'pd-work-history': 'pd-versions',
+      'pd-organization': 'pd-connections-section',
+      'pd-integrations': 'pd-notifications',
+    } as Record<string, string>
+  )[id] ?? id
+const roleName = (level: string) =>
+  (
+    {
+      read: 'Reader',
+      contribute: 'Commenter',
+      manage: 'Editor',
+      owner: 'Owner',
+      admin: 'Admin',
+    } as Record<string, string>
+  )[level] ?? level
 
 export function useArtifactDetailPage(
   api: ApiClient,
@@ -172,11 +237,6 @@ export function useArtifactDetailPage(
     queryKey: KEYS.decisions(artifactId),
     queryFn: () => client.decisions(artifactId),
   })
-  const commentPreview = useQuery({
-    queryKey: KEYS.comments(artifactId, 'open'),
-    queryFn: () => client.comments(artifactId, 'open'),
-    enabled: Boolean(page.data?.context.settings_redesign_enabled),
-  })
   const owner = page.data ? atLeast(page.data.context.level, 'owner') : false
   const requests = useQuery({
     queryKey: KEYS.accessRequests(artifactId),
@@ -219,11 +279,52 @@ export function useArtifactDetailPage(
   const [compare, setCompare] = useState<[number, number] | null>(null)
   const [problem, setProblem] = useState<string | undefined>()
   const [commentRulesDirty, setCommentRulesDirty] = useState(false)
+  const [dataDirty, setDataDirty] = useState(false)
+  const [personalOpen, setPersonalOpen] = useState(false)
   const [sectionOpen, setSectionOpen] = useState<Record<string, boolean>>({})
+  const locationHash = useRouterState({ select: (state) => state.location.hash })
+  const openSection = (anchor: string) => {
+    setSectionOpen((current) => ({ ...current, [sectionContainer(anchor)]: true }))
+    void navigate({
+      to: '.',
+      search: (prev) => ({ ...prev, view: sectionView(anchor) ?? activeView }),
+      hash: anchor,
+      resetScroll: false,
+    })
+  }
+  const activeView = search.view ?? sectionView(window.location.hash.slice(1)) ?? 'overview'
+  useEffect(() => {
+    if (!redesigned) return
+    const reveal = () => {
+      const anchor = window.location.hash.slice(1)
+      if (
+        anchor === 'pd-tags' ||
+        anchor === 'pd-watch' ||
+        (anchor === 'pd-notifications' && !manager)
+      )
+        setPersonalOpen(true)
+      const view = sectionView(anchor)
+      if (!view) return
+      setSectionOpen((current) => ({ ...current, [sectionContainer(anchor)]: true }))
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('view') === view) return
+      params.set('view', view)
+      void navigate({
+        href: `${window.location.pathname}?${params.toString()}${window.location.hash}`,
+        replace: true,
+        resetScroll: false,
+        hashScrollIntoView: true,
+      })
+    }
+    reveal()
+    window.addEventListener('hashchange', reveal)
+    return () => window.removeEventListener('hashchange', reveal)
+  }, [redesigned, artifactId, navigate, locationHash, manager])
   const [decisionFocus, setDecisionFocus] = useState<{ id: string; at: number } | null>(null)
 
   const showDecision = (id: string) => {
-    if (window.location.hash === `#${DECISIONS_ANCHOR}`)
+    if (redesigned) openSection(DECISIONS_ANCHOR)
+    else if (window.location.hash === `#${DECISIONS_ANCHOR}`)
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     else window.location.hash = DECISIONS_ANCHOR
     window.setTimeout(() => setDecisionFocus({ id, at: Date.now() }))
@@ -299,15 +400,6 @@ export function useArtifactDetailPage(
     onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
   })
 
-  const lifecycle = useMutation({
-    mutationFn: (status: 'draft' | 'final') => client.updateSettings(artifactId, { status }),
-    onSuccess: (_result, status) => {
-      toast.success(status === 'final' ? 'Marked as Final' : 'Marked as Draft')
-      refresh()
-    },
-    onError: (error) => toast(`Could not change status: ${error.message}. Try again.`, 'error'),
-  })
-
   const context = page.data?.context
   useEffect(() => {
     if (!search.edit || !context) return
@@ -346,8 +438,21 @@ export function useArtifactDetailPage(
       />
     ),
     sectionsBar: true,
+    stickyAside: redesigned,
     notes: ({ artifact, context }) => {
-      if (artifact.status === 'trashed') return null
+      const viewTabs = context.settings_redesign_enabled ? (
+        <UrlTabs
+          label="Artifact views"
+          source={{ param: 'view' }}
+          defaultTab={activeView}
+          tabs={[
+            { id: 'overview', title: 'Overview', content: null },
+            { id: 'connections', title: 'Connections', content: null },
+            { id: 'settings', title: 'Settings', content: null },
+          ]}
+        />
+      ) : null
+      if (artifact.status === 'trashed') return viewTabs
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -385,24 +490,33 @@ export function useArtifactDetailPage(
         })
       const urgentNotes = items.length ? <Note items={byUrgency(items)} /> : null
       if (!context.knowledge_spaces_enabled || !context.collection_reader_enabled)
-        return urgentNotes
+        return (
+          <>
+            {urgentNotes}
+            {viewTabs}
+          </>
+        )
       if (contextPending)
         return (
           <>
             {urgentNotes}
             <StateView state="loading" message="Loading collection navigation" />
+            {viewTabs}
           </>
         )
       return (
-        <CollectionContext
-          client={client}
-          artifactId={artifactId}
-          collectionShareId={activePath.at(-1)}
-          collectionPath={activePath}
-          isCollection={context.is_collection}
-          readerUrl={artifact.url}
-          notes={items}
-        />
+        <>
+          <CollectionContext
+            client={client}
+            artifactId={artifactId}
+            collectionShareId={activePath.at(-1)}
+            collectionPath={activePath}
+            isCollection={context.is_collection}
+            readerUrl={artifact.url}
+            notes={items}
+          />
+          {viewTabs}
+        </>
       )
     },
     header: ({ artifact, context }) => {
@@ -443,9 +557,11 @@ export function useArtifactDetailPage(
           onSelect: () => void copyArtifactLink(link.url),
         })),
         ...(context.ask_url ? [{ label: `Ask ${brand}`, href: context.ask_url }] : []),
-        ...(can.owner && !can.trashed ? [{ label: 'Share…', href: '#pd-access' }] : []),
+        ...(can.owner && !can.trashed
+          ? [{ label: 'Share…', onSelect: () => openSection('pd-access') }]
+          : []),
         ...(context.settings_redesign_enabled && can.manage && !can.trashed
-          ? [{ label: 'Settings…', href: '#lifecycle' }]
+          ? [{ label: 'Settings…', onSelect: () => openSection('lifecycle') }]
           : []),
         ...(can.rename ? [{ label: 'Rename…', onSelect: () => setPrompt('rename') }] : []),
         ...(can.rotate ? [{ label: 'Rotate link', onSelect: () => openConfirm('rotate') }] : []),
@@ -551,84 +667,199 @@ export function useArtifactDetailPage(
     },
     aside: ({ artifact, context }) => {
       const systems = headSystemFacts(context)
-      if (context.settings_redesign_enabled)
+      if (context.settings_redesign_enabled) {
+        const named = [
+          ...(context.shared_groups ?? [])
+            .filter((group) => !group.is_everyone)
+            .map((group) => ({
+              id: `group:${group.id}`,
+              name: group.name,
+              role: roleName(group.level),
+              kind: 'Group',
+            })),
+          ...(context.shared_people ?? []).map((person) => ({
+            id: `person:${person.user_id}`,
+            name: person.name,
+            role: roleName(person.level),
+            kind: 'Person',
+          })),
+        ]
         return [
-          ...(inlineSharing && sharing.dirty
-            ? [
-                {
-                  id: 'pd-saved-access',
-                  title: '',
-                  frame: false,
-                  body: <SharingSummary sharing={sharing} />,
-                },
-              ]
-            : []),
+          {
+            id: 'pd-saved-access',
+            title: 'Saved access',
+            body: (
+              <div className="tw:flex tw:flex-col tw:gap-3">
+                {inlineSharing ? (
+                  <SharingSummary sharing={sharing} />
+                ) : (
+                  <p className="tw:m-0">{context.reach.who.text}</p>
+                )}
+                {atLeast(context.level, 'owner') ? (
+                  <LongList
+                    rows={named}
+                    noun={{ one: 'recipient', other: 'recipients' }}
+                    matches={(person, query) =>
+                      matchesAllTerms([person.name, person.kind, person.role], query)
+                    }
+                  >
+                    {(rows) => (
+                      <FactList
+                        facts={rows.map((person) => ({ label: person.name, value: person.role }))}
+                      />
+                    )}
+                  </LongList>
+                ) : (
+                  <p className="tw:m-0 tw:text-muted-foreground">
+                    {context.shared_people_count} named people ·{' '}
+                    {(context.shared_groups ?? []).filter((group) => !group.is_everyone).length}{' '}
+                    groups
+                  </p>
+                )}
+                <p className="tw:m-0 tw:text-muted-foreground">
+                  {artifact.comments_open
+                    ? 'Anyone who can open it may comment'
+                    : 'Commenters and Editors may comment'}{' '}
+                  ·{' '}
+                  {artifact.comments_visible
+                    ? 'comments visible to everyone'
+                    : 'own comments only; Editors see all'}
+                  {artifact.form_responses ? ' · answers enabled' : ''}
+                </p>
+                <AppLink
+                  href="#pd-access"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSection('pd-access')
+                  }}
+                >
+                  {atLeast(context.level, 'owner') ? 'Manage sharing' : 'View sharing'}
+                </AppLink>
+              </div>
+            ),
+          },
           {
             id: 'pd-identity',
-            title: 'About this artifact',
+            title: 'Artifact context',
             body: (
               <FactList
                 facts={[
                   { label: 'Owner', value: context.owner_label },
+                  { label: 'Your access', value: roleName(context.level) },
+                  { label: 'Live data', value: context.reach.data.text },
+                  ...systems,
                   {
-                    label: 'Your access',
-                    value: {
-                      read: 'Reader',
-                      contribute: 'Commenter',
-                      manage: 'Editor',
-                      owner: 'Owner',
-                      admin: 'Admin',
-                    }[context.level],
+                    label: 'Content valid until',
+                    value: artifact.expires_at ? (
+                      <Timestamp
+                        value={validUntilDate(artifact.expires_at)}
+                        mode="absolute"
+                        dateOnly
+                      />
+                    ) : (
+                      'No end date'
+                    ),
                   },
-                  {
-                    label: 'Created',
-                    value: <Timestamp value={artifact.created_at} mode="absolute" dateOnly />,
-                  },
+                  { label: 'Created', value: <Timestamp value={artifact.created_at} /> },
+                  { label: 'Updated', value: <Timestamp value={artifact.updated_at} /> },
                 ]}
               />
             ),
           },
           {
-            id: 'pd-tags',
-            title: 'My labels',
+            id: 'pd-attention',
+            title: 'Work & attention',
             body: (
-              <LabelsSection
-                client={client}
-                artifactId={artifactId}
-                labels={context.my_tags}
-                trashed={artifact.status === 'trashed'}
-                onSaved={refresh}
-              />
+              <div>
+                <ListRow
+                  title={`${context.threads_open} open comments`}
+                  href="#pd-comments-section"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSection('pd-comments-section')
+                  }}
+                />
+                <ListRow
+                  title={
+                    versions.data ? plural(versions.data.data.length, 'version') : 'Version history'
+                  }
+                  sub={
+                    artifact.head_version ? `Current version v${artifact.head_version}` : undefined
+                  }
+                  href="#pd-versions"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSection('pd-versions')
+                  }}
+                />
+                <ListRow
+                  title={
+                    decisions.data ? plural(decisions.data.data.length, 'decision') : 'Decisions'
+                  }
+                  href="#pd-decisions"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSection('pd-decisions')
+                  }}
+                />
+                <ListRow
+                  title="Connections & Pages"
+                  href="#pd-connections-section"
+                  onClick={(event) => {
+                    event.preventDefault()
+                    openSection('pd-connections-section')
+                  }}
+                />
+                {(requests.data ?? []).length > 0 && owner && (
+                  <ListRow
+                    title="Access requests need a decision"
+                    href="#access-requests"
+                    onClick={(event) => {
+                      event.preventDefault()
+                      openSection('access-requests')
+                    }}
+                  />
+                )}
+              </div>
             ),
           },
-          ...(artifact.status !== 'trashed'
-            ? [
-                {
-                  id: 'pd-watch',
-                  title: 'Watching',
-                  body: (
-                    <div
-                      id={
-                        atLeast(context.level, 'manage') &&
-                        (context.is_owner || !context.is_page_admin)
-                          ? undefined
-                          : 'pd-notifications'
-                      }
-                    >
-                      <WatchSection
+          {
+            id: 'pd-personal',
+            title: 'For you',
+            body: (
+              <Collapsible open={personalOpen} onOpenChange={setPersonalOpen}>
+                <Collapsible.Trigger asChild>
+                  <Button variant="inline">My labels & watching</Button>
+                </Collapsible.Trigger>
+                <Collapsible.Content forceMount hidden={!personalOpen}>
+                  <div className="tw:flex tw:flex-col tw:gap-6">
+                    <div id="pd-tags">
+                      <LabelsSection
                         client={client}
-                        apiClient={api}
-                        artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                        artifactId={artifactId}
+                        labels={context.my_tags}
+                        trashed={artifact.status === 'trashed'}
+                        onSaved={refresh}
                       />
                     </div>
-                  ),
-                },
-              ]
-            : []),
-          ...(systems.length > 0
-            ? [{ id: 'pd-systems', title: 'Systems', body: <FactList facts={systems} /> }]
-            : []),
+                    {artifact.status !== 'trashed' && (
+                      <div id="pd-watch">
+                        <div id={!manager ? 'pd-notifications' : undefined}>
+                          <WatchSection
+                            client={client}
+                            apiClient={api}
+                            artifact={{ id: artifactId, title: artifact.title ?? '' }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </Collapsible.Content>
+              </Collapsible>
+            ),
+          },
         ]
+      }
       return [
         {
           id: 'pd-reach',
@@ -775,7 +1006,7 @@ export function useArtifactDetailPage(
           ? [
               {
                 id: 'pd-summary',
-                title: 'Summary and tags',
+                title: context.settings_redesign_enabled ? 'Summary & tags' : 'Summary and tags',
                 meta: artifact.head_summary ? `v${head}` : 'not written yet',
                 collapsible: 'open' as const,
                 body: (
@@ -792,7 +1023,7 @@ export function useArtifactDetailPage(
           : []),
         {
           id: 'pd-versions',
-          title: 'Version history',
+          title: context.settings_redesign_enabled ? 'Versions' : 'Version history',
           meta: versions.data
             ? `${versions.data.data.length}${head ? ` · current version v${head}` : ''}`
             : undefined,
@@ -923,6 +1154,8 @@ export function useArtifactDetailPage(
                     artifactId={artifactId}
                     panel={context.data_panel}
                     pageAdmin={context.is_page_admin}
+                    redesigned={redesigned}
+                    onDirtyChange={setDataDirty}
                   />
                 ),
               },
@@ -949,7 +1182,7 @@ export function useArtifactDetailPage(
           ? [
               {
                 id: 'pd-analytics',
-                title: 'Access analytics',
+                title: context.settings_redesign_enabled ? 'Analytics' : 'Access analytics',
                 meta: [
                   artifact.readership_enabled ? 'recording on' : 'recording off',
                   ...(reads.data ? [plural(reads.data.summary.total, 'open')] : []),
@@ -1015,183 +1248,124 @@ export function useArtifactDetailPage(
       if (!context.settings_redesign_enabled) return sections
       const select = (...ids: string[]) =>
         ids.flatMap((id) => sections.filter((section) => section.id === id))
-      const group = (
-        id: string,
-        title: string,
-        members: DetailSection[],
-        meta?: DetailSection['meta'],
-        inline = false,
-      ): DetailSection[] =>
-        members.length
+      const sharingSection = select('pd-access').map((section) => ({
+        ...section,
+        title: 'Sharing',
+        meta: inlineSharing ? sharing.savedSummary : context.reach.who.text,
+        body: (
+          <div className="tw:flex tw:flex-col tw:gap-6">
+            {section.body}
+            {select('pd-comment-settings', 'access-requests').map((part) => (
+              <div key={part.id} id={part.id}>
+                {part.body}
+              </div>
+            ))}
+          </div>
+        ),
+      }))
+      const maintenance: DetailSection[] =
+        can.rename || can.rotate || can.trash || can.restore || can.purge
           ? [
-              ...(!inline && id !== 'pd-integrations'
-                ? [{ id: `${id}-heading`, title, frame: false, body: null }]
-                : []),
               {
-                id,
-                title: inline
-                  ? title
-                  : id === 'pd-work-history'
-                    ? 'Discussion, decisions & history'
-                    : id === 'pd-organization'
-                      ? 'Pages, collections & knowledge'
-                      : title,
-                meta,
-                collapsible: 'closed',
-                open: sectionOpen[id] ?? false,
-                onOpenChange: (open) =>
-                  setSectionOpen((current) =>
-                    current[id] === open ? current : { ...current, [id]: open },
-                  ),
+                id: 'pd-maintenance',
+                title: 'Ownership & maintenance',
+                meta: 'Name, link and ownership',
                 body: (
-                  <ArtifactSectionGroup
-                    id={id}
-                    sections={members}
-                    inline={inline}
-                    onRequestOpen={() =>
-                      setSectionOpen((current) =>
-                        current[id] ? current : { ...current, [id]: true },
-                      )
-                    }
-                  />
+                  <div className="tw:flex tw:flex-col tw:gap-4">
+                    <FactList facts={[{ label: 'Owner', value: context.owner_label }]} />
+                    <div className="tw:flex tw:flex-wrap tw:gap-2">
+                      {can.rename && (
+                        <Button variant="secondary" onClick={() => setPrompt('rename')}>
+                          Rename artifact
+                        </Button>
+                      )}
+                      {can.rotate && (
+                        <Button variant="secondary" onClick={() => openConfirm('rotate')}>
+                          Rotate link
+                        </Button>
+                      )}
+                      {can.trash && (
+                        <Button variant="danger" onClick={() => openConfirm('trash')}>
+                          Move to trash
+                        </Button>
+                      )}
+                      {can.restore && (
+                        <Button onClick={() => openConfirm('restore')}>Restore artifact</Button>
+                      )}
+                      {can.purge && (
+                        <Button variant="danger" onClick={() => openConfirm('purge')}>
+                          Purge permanently
+                        </Button>
+                      )}
+                    </div>
+                    {select('pd-transfer').map((part) => (
+                      <div key={part.id} id={part.id}>
+                        {part.body}
+                      </div>
+                    ))}
+                  </div>
                 ),
               },
             ]
-          : []
-      const sharingSections = select('pd-access').flatMap((section) =>
-        group(
-          'pd-access',
-          'Sharing',
-          [
-            { ...section, id: 'pd-sharing-controls', title: 'Access', meta: undefined },
-            ...select('pd-comment-settings', 'access-requests'),
-          ],
-          inlineSharing
-            ? [
-                sharing.savedSummary,
-                ...(sharing.saved
-                  ? sharing.saved.grants
-                      .filter((grant) => !grant.removed && !grant.isEveryone)
-                      .slice(0, 3)
-                      .map(
-                        (grant) =>
-                          `${grant.name} · ${{ read: 'Reader', contribute: 'Commenter', manage: 'Editor' }[grant.level]}`,
-                      )
-                  : []),
-                ...(sharing.dirty ? ['Unsaved changes'] : []),
-              ].join(' · ')
-            : context.reach.who.text,
-          true,
+          : select('pd-transfer')
+      const byView: Record<NonNullable<ArtifactDetailSearch['view']>, DetailSection[]> = {
+        overview: select(
+          'pd-summary',
+          'pd-comments-section',
+          'pd-versions',
+          'pd-decisions',
+          'pd-analytics',
         ),
-      )
-      const publication = select('lifecycle').map((section) => ({
-        ...section,
-        title: 'Publication & review',
-        meta: (
-          <>
-            {artifact.status === 'final' ? 'Final' : 'Draft'} ·{' '}
-            {artifact.expires_at ? (
-              <>
-                Valid until{' '}
-                <Timestamp value={validUntilDate(artifact.expires_at)} mode="absolute" dateOnly />
-              </>
-            ) : (
-              'No validity end date'
-            )}
-          </>
-        ),
-        collapsible: 'closed' as const,
-        actions: (
-          <Button
-            variant="secondary"
-            disabled={lifecycle.isPending || settings.dirty}
-            onClick={() => lifecycle.mutate(artifact.status === 'final' ? 'draft' : 'final')}
-          >
-            {artifact.status === 'final' ? 'Mark as Draft' : 'Mark as Final'}
-          </Button>
-        ),
-      }))
-      const data = select('pd-data')
-      const dataSection: DetailSection = {
-        id: 'pd-data',
-        title: 'Data',
-        meta: context.reach.data.text,
-        collapsible: 'closed',
-        body: (
-          <div className="tw:flex tw:flex-col tw:gap-4">
-            <ReachCard
-              reach={context.reach}
-              isPageAdmin={context.is_page_admin}
-              canShare={false}
-              canChangeData={false}
-              hideAudience
-            />
-            {data[0]?.body}
-          </div>
-        ),
+        connections: select('pd-connections-section', 'pd-pages', 'pd-collection'),
+        settings: [
+          ...sharingSection,
+          ...select('pd-readers').map((section) => ({ ...section, title: 'Reader experience' })),
+          ...select('lifecycle'),
+          {
+            id: 'pd-data',
+            title: 'Data',
+            meta: context.reach.data.text,
+            body: (
+              <div className="tw:flex tw:flex-col tw:gap-4">
+                <ReachCard
+                  reach={context.reach}
+                  isPageAdmin={context.is_page_admin}
+                  canShare={false}
+                  canChangeData={false}
+                  hideAudience
+                />
+                {select('pd-data')[0]?.body}
+              </div>
+            ),
+          },
+          ...select('pd-chat'),
+          ...select('pd-notifications')
+            .filter((section) => section.title === 'Webhooks')
+            .map((section) => ({ ...section, title: 'Automations' })),
+          ...select('pd-links'),
+          ...maintenance,
+        ],
       }
-      const management = select('pd-notifications').filter(
-        (section) => section.title === 'Webhooks',
+      if (can.trashed) return maintenance
+      return Object.entries(byView).flatMap(([view, members]) =>
+        members.map((section) => ({
+          ...section,
+          hidden: view !== activeView,
+          collapsible: 'closed' as const,
+          open: sectionOpen[section.id] ?? section.id === window.location.hash.slice(1),
+          onOpenChange: (open: boolean) =>
+            setSectionOpen((current) => ({ ...current, [section.id]: open })),
+        })),
       )
-      return [
-        ...(context.is_collection ? select('pd-collection') : []),
-        ...sharingSections,
-        ...group(
-          'pd-reader-experience',
-          'Reader experience',
-          select('pd-readers', 'pd-chat'),
-          select('pd-readers', 'pd-chat')
-            .map((section) => section.meta)
-            .filter(Boolean)
-            .join(' · '),
-          true,
-        ),
-        ...publication,
-        dataSection,
-        ...group(
-          'pd-work-history',
-          'Work & history',
-          select('pd-comments-section', 'pd-decisions', 'pd-versions', 'pd-analytics'),
-          <>
-            {commentPreview.data?.data[0] ? (
-              <>
-                {commentPreview.data.data[0].author_name || 'A reader'}:{' '}
-                {commentPreview.data.data[0].title || 'New comment'} ·{' '}
-                <AppLink href="#pd-comments-section">Open comments</AppLink>
-              </>
-            ) : (
-              `${context.threads_open} open comments`
-            )}
-            {versions.data ? ` · ${plural(versions.data.data.length, 'version')}` : ''}
-          </>,
-        ),
-        ...group(
-          'pd-organization',
-          'Organization & maintenance',
-          [
-            ...select('pd-summary', 'pd-pages'),
-            ...(!context.is_collection ? select('pd-collection') : []),
-            ...select('pd-connections-section'),
-          ],
-          [
-            context.has_pages ? 'Pages' : 'One page',
-            context.is_collection ? 'Artifact Collection' : 'Collections and knowledge links',
-          ].join(' · '),
-        ),
-        ...group(
-          'pd-integrations',
-          'Links, integrations & administration',
-          [...select('pd-links'), ...management, ...select('pd-transfer')],
-          'Link formats · Webhooks · Ownership',
-        ),
-      ]
     },
     children: page.data ? (
       <>
         {redesigned ? (
           <LeaveGuard
-            dirty={settings.dirty || sharing.dirty || sharing.busy || commentRulesDirty}
-            tabParam="page"
+            dirty={
+              settings.dirty || sharing.dirty || sharing.busy || commentRulesDirty || dataDirty
+            }
+            tabParam="view"
           />
         ) : (
           settings.guard

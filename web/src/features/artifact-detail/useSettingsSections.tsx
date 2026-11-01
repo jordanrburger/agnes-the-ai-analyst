@@ -112,22 +112,15 @@ export function useSettingsSections(
           label: record.context.remind_agent_ref || 'Currently selected agent',
         })
       const lifecycleFields: FormField[] = [
-        context.settings_redesign_enabled
-          ? {
-              kind: 'readonly',
-              name: 'status',
-              label: 'Status',
-              value: artifact.status === 'final' ? 'Final' : 'Draft',
-            }
-          : {
-              kind: 'select',
-              name: 'status',
-              label: 'Status',
-              options: [
-                { value: 'draft', label: 'Draft' },
-                { value: 'final', label: 'Final' },
-              ],
-            },
+        {
+          kind: 'select',
+          name: 'status',
+          label: 'Status',
+          options: [
+            { value: 'draft', label: 'Draft' },
+            { value: 'final', label: 'Final' },
+          ],
+        },
         {
           kind: 'text',
           type: 'date',
@@ -136,10 +129,7 @@ export function useSettingsSections(
           help: context.settings_redesign_enabled
             ? 'After this date, content is marked as out of date. Access and live data stay unchanged.'
             : undefined,
-          visibleWhen: (values) =>
-            context.settings_redesign_enabled
-              ? artifact.status === 'final'
-              : values.status === 'final',
+          visibleWhen: (values) => values.status === 'final',
         },
         enforced
           ? {
@@ -159,7 +149,9 @@ export function useSettingsSections(
                 : 'Remind before expiry (days)',
               min: 0,
               max: 365,
-              help: `0 turns reminders off; leave blank for the instance default (${artifact.effective_expiry_reminder_days ?? '—'} days).`,
+              help: redesigned
+                ? `Choose when to send a reminder before validity ends. The currently effective lead time is ${artifact.effective_expiry_reminder_days ?? '—'} days.`
+                : `0 turns reminders off; leave blank for the instance default (${artifact.effective_expiry_reminder_days ?? '—'} days).`,
             },
         redesigned && reminderOwner
           ? {
@@ -173,7 +165,7 @@ export function useSettingsSections(
                   ? 'Loading available agents…'
                   : 'Choose an agent you can run. The reminder uses the artifact owner’s access.',
             }
-          : owner
+          : owner && !redesigned
             ? {
                 kind: 'text',
                 name: 'expiry_reminder_agent_id',
@@ -264,7 +256,7 @@ export function useSettingsSections(
                     values,
                     lifecycleInitial,
                     enforced,
-                    owner,
+                    redesigned ? reminderOwner : owner,
                     context.settings_redesign_enabled,
                   ),
                   'Saved',

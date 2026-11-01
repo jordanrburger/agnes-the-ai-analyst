@@ -14,6 +14,7 @@ import { ListRow, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import type { PersonMatch, ShareTarget } from './api'
 import type { UseArtifactSharing } from './useArtifactSharing'
+import { useChoiceOrientation } from './useChoiceOrientation'
 import { SharingSummary } from './SharingSummary'
 
 const ROLES = [
@@ -42,6 +43,7 @@ export function SharingEditor({
   summaryInEditor?: boolean
 }) {
   const passwordId = useId()
+  const orientation = useChoiceOrientation()
   const [pickerKey, setPickerKey] = useState(0)
   const [recipientQuery, setRecipientQuery] = useState('')
   const draft = sharing.draft
@@ -105,7 +107,7 @@ export function SharingEditor({
           value={draft.audience}
           onValueChange={sharing.setAudience}
           variant="radio-block"
-          orientation="horizontal"
+          orientation={orientation}
           disabled={disabled}
           aria-label="Who can open it"
         >
