@@ -35,6 +35,7 @@ import { CollectionContext } from './CollectionContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import {
+  accessMeta,
   atLeast,
   collectionPath,
   collectionManageHref,
@@ -43,7 +44,6 @@ import {
   listHref,
   metaLine,
   plural,
-  reachLabel,
   shareLinks,
 } from './model'
 import { ReachCard } from './ReachCard'
@@ -508,10 +508,7 @@ export function useArtifactDetailPage(
         {
           id: 'pd-access',
           title: 'People & access',
-          meta: [
-            reachLabel(artifact, context.public_links),
-            plural((context.shared_groups ?? []).length, 'group'),
-          ].join(' · '),
+          meta: accessMeta(artifact, context),
           collapsible: 'open' as const,
           body: (
             <AccessSection
@@ -519,6 +516,8 @@ export function useArtifactDetailPage(
               client={client}
               artifact={artifact}
               groups={context.shared_groups ?? []}
+              people={context.shared_people ?? []}
+              peopleCount={context.shared_people_count}
               ownerLabel={context.owner_label}
               brand={instanceName}
               publicLinks={context.public_links}
