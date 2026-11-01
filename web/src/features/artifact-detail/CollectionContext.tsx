@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AppLink, Note } from '../../patterns'
+import { AppLink, Note, StateView } from '../../patterns'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import type { ArtifactDetailApi } from './api'
 import { collectionManageHref, collectionReaderHref } from './model'
@@ -62,7 +62,6 @@ export function CollectionContext({
           <AppLink href="#pd-collection">Manage collection</AppLink>
         </span>
       )}
-      {parents.isPending && <span role="status">Loading collection context…</span>}
       {parents.error && (
         <span>
           Could not load collections.{' '}
@@ -108,12 +107,16 @@ export function CollectionContext({
       {parents.data?.partial && <span>Some collections are unavailable to you.</span>}
     </span>
   )
+  const items: NoteItem[] = [
+    ...notes,
+    ...(isCollection || !parents.isPending
+      ? [{ id: 'artifact-collection-context', tone: 'neutral' as const, title: navigation }]
+      : []),
+  ]
   return (
-    <Note
-      items={byUrgency([
-        ...notes,
-        { id: 'artifact-collection-context', tone: 'neutral', title: navigation },
-      ])}
-    />
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      {items.length > 0 && <Note items={byUrgency(items)} />}
+      {parents.isPending && <StateView state="loading" message="Loading collection context" />}
+    </div>
   )
 }
