@@ -1470,7 +1470,9 @@ def _page_content(ctx: _Ctx) -> None:
         ctx.fact("Markdown companion", source[:1000])
     if isinstance(markdown, str) and markdown.strip() and html is None and source is None:
         ctx.body = _excerpt(markdown, "markdown", "The page content")
-    elif not (markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip()):
+    elif not (
+        markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip()
+    ):
         ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
