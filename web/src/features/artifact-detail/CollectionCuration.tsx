@@ -120,7 +120,8 @@ function CurationDraft({
     rowDirty ||
     draft.home_mode !== baseline.home_mode ||
     draft.index_layout !== baseline.index_layout ||
-    draft.navigation_enabled !== baseline.navigation_enabled
+    draft.navigation_enabled !== baseline.navigation_enabled ||
+    draft.map_initially_open !== baseline.map_initially_open
   useEffect(() => {
     onDirtyChange(dirty)
     return () => onDirtyChange(false)
@@ -156,6 +157,7 @@ function CurationDraft({
         index_layout: draft.index_layout,
         navigation_enabled: draft.navigation_enabled,
         members: draft.members,
+        ...(latest.map_enabled ? { map_initially_open: draft.map_initially_open } : {}),
       }),
     onSuccess: async () => {
       toast.success('Collection saved')
@@ -251,6 +253,24 @@ function CurationDraft({
         directly, this collection uses its own setting. The artifact’s reader menu is controlled
         separately.
       </p>
+      {latest.map_enabled && (
+        <>
+          <Switch
+            checked={draft.map_initially_open}
+            disabled={busy || partial}
+            onCheckedChange={(map_initially_open) => setDraft((current) => ({ ...current, map_initially_open }))}
+            aria-label="Open collection map on arrival"
+          >
+            Open collection map on arrival
+          </Switch>
+          <p className="tw:m-0 tw:text-muted-foreground">
+            Readers can always open or close the map, including on a custom Home Page. Anyone who
+            can open this collection can see its direct member titles in the map, including locked
+            members. This includes visitors to a public collection. Content access is unchanged;
+            children of locked members stay hidden.
+          </p>
+        </>
+      )}
       <p className="tw:m-0 tw:text-muted-foreground">
         Changing the Home Page mode keeps the authored content and its version history. Set each
         member’s order and optional group below; lower numbers appear first.

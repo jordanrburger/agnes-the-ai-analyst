@@ -1370,6 +1370,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_collection_curation",
     "artifact_collection_curate",
     "artifact_collection_index",
+    "artifact_collection_map",
     "artifact_collection_set",
     "artifact_agent_content_grants",
     "artifact_agent_content_grant",
@@ -2093,6 +2094,10 @@ def feature_hidden_tool_names() -> frozenset[str]:
     except Exception:  # noqa: BLE001
         knowledge_on = False
     from src.artifacts.collections import reader_enabled as collection_reader_enabled
+    from src.artifacts.collection_map import map_enabled as collection_map_enabled
+
+    if not knowledge_on or not collection_map_enabled():
+        hidden.add("artifact_collection_map")
 
     if not knowledge_on or not collection_reader_enabled():
         hidden |= {"artifact_collection_curation", "artifact_collection_curate", "artifact_collection_index"}
@@ -13204,12 +13209,14 @@ def register_foundation_tools(
         index_layout: str,
         members: list[dict],
         navigation_enabled: bool | None = None,
+        map_initially_open: bool | None = None,
     ) -> dict:
         """Atomically curate a collection as an Editor using both tokens from the current curation read.
 
         members is the complete ordered list of {id, group_label}; at most 1000.
-        home_mode is authored or index; index_layout is cards, compact or list. Stale
-        tokens or unavailable existing members return a generic 409 conflict.
+        home_mode is authored or index; index_layout is cards, compact or list.
+        Optional map_initially_open sets the collection map's first impression.
+        Stale tokens or unavailable existing members return a generic 409 conflict.
         Re-read and reapply; never replace from a partial read. Grants are unchanged.
         Mirrors PUT /api/artifacts/{id}/collection-curation and agnes artifact collection curate.
         """
@@ -13225,6 +13232,7 @@ def register_foundation_tools(
                 "index_layout": index_layout,
                 "members": resolved,
                 **({"navigation_enabled": navigation_enabled} if navigation_enabled is not None else {}),
+                **({"map_initially_open": map_initially_open} if map_initially_open is not None else {}),
             },
         )
         return _collection_index_result(body)
@@ -13259,6 +13267,38 @@ def register_foundation_tools(
             },
         )
         return _collection_index_result(body)
+
+    @tool(read_only=True, title="Read Artifact Collection Map")
+    async def artifact_collection_map(
+        artifact_id: str,
+        focus_path: str = "",
+        current_path: str = "",
+        current_page_id: str | None = None,
+        current_version: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        include_links: bool = False,
+    ) -> dict:
+        """Read a bounded collection hierarchy with roles and locked terminal direct members.
+
+        Paths are comma-separated share IDs including the root. Limit 1-100;
+        at most 400 occurrence nodes, with explicit continuation URLs. Locked
+        titles are visible but descendants are never read. Internal links are
+        optional and connect only readable loaded artifacts. Server-only.
+        Mirrors GET /api/artifacts/{id}/collection-map and agnes artifact collection map.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        params = {
+            "focus_path": focus_path, "current_path": current_path,
+            "limit": limit, "offset": offset, "include_links": include_links,
+        }
+        if current_page_id is not None:
+            params["current_page_id"] = current_page_id
+        if current_version is not None:
+            params["current_version"] = current_version
+        return _collection_index_result(await _artifact_call(
+            "get", f"/api/artifacts/{_path_segment(artifact_id)}/collection-map", params=params,
+        ))
 
     @tool(read_only=False, idempotent=True, title="Set Artifact Collection")
     async def artifact_collection_set(artifact_id: str, enabled: bool = True) -> dict:

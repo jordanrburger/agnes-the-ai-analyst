@@ -104,6 +104,7 @@ class CollectionCurationMember(BaseModel):
 
 
 class CollectionCurationInput(BaseModel):
+    map_initially_open: bool | None = None
     navigation_enabled: bool | None = None
     base_revision: int = Field(ge=0)
     base_incarnation: str = Field(min_length=1, max_length=50)
@@ -113,6 +114,8 @@ class CollectionCurationInput(BaseModel):
 
 
 class CollectionCuration(BaseModel):
+    map_enabled: bool = False
+    map_initially_open: bool = False
     navigation_enabled: bool = True
     home_mode: Literal["authored", "index"]
     index_layout: Literal["cards", "compact", "list"]
@@ -147,6 +150,84 @@ class CollectionIndex(BaseModel):
     partial: bool
     next_offset: int | None
     markdown: str | None = None
+
+
+class CollectionMapRoot(BaseModel):
+    id: str
+    artifact_id: str
+    share_id: str
+    title: str
+    url: str
+    settings_url: str | None = None
+
+
+class CollectionMapNode(CollectionMapRoot):
+    parent_id: str | None = None
+    page_id: str | None = None
+    kind: Literal["collection", "artifact", "page"]
+    role: Literal["Reader", "Commenter", "Editor", "Owner"] | None = None
+    locked: bool
+    access_reason: str | None = None
+    access_url: str | None = None
+    action_label: str | None = None
+    request_access_url: str | None = None
+    current: bool
+    ancestor: bool
+    cycle: bool
+    group_label: str | None = None
+    position: int
+    has_more: bool
+    explore_url: str | None = None
+    path: list[str]
+
+
+class CollectionMapEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    kind: Literal["membership", "page", "reference", "related"]
+
+
+class CollectionMapResponse(BaseModel):
+    root: CollectionMapRoot
+    current_id: str
+    current_url: str
+    initially_open: bool
+    nodes: list[CollectionMapNode]
+    edges: list[CollectionMapEdge]
+    focus_path: list[str]
+    offset: int
+    limit: int
+    has_more: bool
+    previous_url: str | None = None
+    next_url: str | None = None
+    map_url: str
+    partial: bool
+    source: Literal["server"] = "server"
+
+
+@router.get("/{artifact_id}/collection-map", response_model=CollectionMapResponse)
+def collection_map(
+    artifact_id: str,
+    focus_path: str = Query(default="", max_length=1031),
+    current_path: str = Query(default="", max_length=1031),
+    current_page_id: str | None = Query(default=None, max_length=128),
+    current_version: int | None = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0, le=100000),
+    limit: int = Query(default=50, ge=1, le=100),
+    include_links: bool = False,
+    user: Any = Depends(_require_read),
+) -> dict:
+    from src.artifacts.collection_map import parse_path
+
+    try:
+        return collections.service().map(
+            user=user[0], artifact_id=artifact_id, focus_path=parse_path(focus_path),
+            current_path=parse_path(current_path), current_page_id=current_page_id,
+            current_version=current_version, offset=offset, limit=limit, include_links=include_links,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 @router.get("/{artifact_id}/collection-curation", response_model=CollectionCuration)

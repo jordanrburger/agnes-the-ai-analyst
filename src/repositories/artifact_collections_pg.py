@@ -142,6 +142,46 @@ class ArtifactCollectionsPgRepository:
             )
         return [dict(row) for row in rows]
 
+    def navigation_members(
+        self, artifact_id: str, *, limit: int = 50, offset: int = 0
+    ) -> tuple[list[dict[str, Any]], bool]:
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
+            raise ValueError("Invalid collection navigation page")
+        with self._engine.connect() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.member_artifact_id "
+                        "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
+                        "WHERE m.collection_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "ORDER BY m.position, m.created_at, m.member_artifact_id LIMIT :limit OFFSET :offset"
+                    ),
+                    {"id": artifact_id, "limit": limit + 1, "offset": offset},
+                ).mappings()
+            ]
+        return rows[:limit], len(rows) > limit
+
+    def navigation_collections(
+        self, member_artifact_id: str, *, limit: int = 50, offset: int = 0
+    ) -> tuple[list[dict[str, Any]], bool]:
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
+            raise ValueError("Invalid collection navigation page")
+        with self._engine.connect() as conn:
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.collection_artifact_id "
+                        "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
+                        "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "ORDER BY m.created_at, m.collection_artifact_id LIMIT :limit OFFSET :offset"
+                    ),
+                    {"id": member_artifact_id, "limit": limit + 1, "offset": offset},
+                ).mappings()
+            ]
+        return rows[:limit], len(rows) > limit
+
     def put_member(
         self,
         collection_artifact_id: str,
@@ -241,6 +281,7 @@ class ArtifactCollectionsPgRepository:
         created_by: str | None,
         conn: Connection,
         navigation_enabled: bool | None = None,
+        map_initially_open: bool | None = None,
     ) -> bool:
         current = self.get(artifact_id, conn=conn, for_update=True)
         if current is None:
@@ -249,10 +290,12 @@ class ArtifactCollectionsPgRepository:
         before = [(row["member_artifact_id"], row["position"], row["group_label"]) for row in existing]
         after = [(row["id"], position, row.get("group_label")) for position, row in enumerate(members)]
         navigation = current["navigation_enabled"] if navigation_enabled is None else navigation_enabled
+        map_open = current["map_initially_open"] if map_initially_open is None else map_initially_open
         if (
             current["home_mode"] == home_mode
             and current["index_layout"] == index_layout
             and current["navigation_enabled"] == navigation
+            and current["map_initially_open"] == map_open
             and before == after
         ):
             return False
@@ -282,8 +325,8 @@ class ArtifactCollectionsPgRepository:
             )
         conn.execute(
             sa.text(
-                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, revision = revision + 1 WHERE artifact_id = :id"
+                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, map_initially_open = :map_open, revision = revision + 1 WHERE artifact_id = :id"
             ),
-            {"id": artifact_id, "mode": home_mode, "layout": index_layout, "navigation": navigation},
+            {"id": artifact_id, "mode": home_mode, "layout": index_layout, "navigation": navigation, "map_open": map_open},
         )
         return True

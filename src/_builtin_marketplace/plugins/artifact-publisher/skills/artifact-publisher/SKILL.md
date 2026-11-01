@@ -77,8 +77,12 @@ entries. When its tool is available, read the current effective index with
 `artifact_collection_index(artifact_id=ID, representation="markdown",
 limit=50, offset=0)` first, then follow its `next_offset` only as needed.
 The map's continuation offset never replaces the initial zero read.
-A collection's `partial` flag means some members are unavailable,
-not an invitation to discover their identities. Never load every Page or
+A collection index's `partial` flag means some members are unavailable,
+not an invitation to discover their identities through other APIs. When the
+separate `artifact_collection_map` tool is available, its bounded navigation
+projection may explicitly return locked direct-member titles under the
+collection's audience policy. Respect terminal locked branches: never infer
+content access or load their descendants. Never load every Page or
 member just because it exists. Without the bundle, use targeted metadata,
 page-list and content reads. See `references/knowledge-spaces.md`.
 
@@ -106,7 +110,7 @@ cannot read never appear.
   homepage, linking independent member Artifacts. Choose an authored
   introduction with the ordinary design/content systems, or a trusted index
   in cards/compact/list layout with flat groups and optional breadcrumb navigation. An Artifact may belong to several
-  collections; membership grants no access and removal deletes no source.
+  collections; membership grants no content access and removal deletes no source.
 - **Artifact Page:** an additional HTML or Markdown page under one parent's
   permissions, with its own stable reader URL and version history. HTML Pages
   require a meaningful Markdown companion for agents. Use a Page for another
@@ -119,10 +123,24 @@ homepage; reader helpers add validated return context automatically. Do not
 manually manage numeric return-context parameters or build a replacement router.
 Switching homepage mode preserves its authored content and version history.
 
+The optional Collection map provides a navigation tree beside the document
+and a full-screen hierarchy. Readers can always open or close it; authors
+control only its initial state. It is independent of the header and document
+menu. Use returned map URLs and continuations rather than constructing a new
+route or treating a capped snapshot as the whole collection. The same Artifact
+can occur at multiple membership paths. Existing indexed reference edges
+between readable loaded Artifacts are optional; Page body links are not
+included. A map never edits structure, sends access requests or grants rights.
+
 Pages and explicit agent content grants require `artifact_knowledge_spaces`
 and Postgres. New collection curation, effective index and reader navigation
 and HTML/published Pages also require the default-off nested
 `artifact_collection_reader` rollout.
+Collection maps additionally require the default-off
+`artifact_collection_map` rollout. Their audience can discover direct member
+titles, including locked members; a public collection makes those titles
+discoverable to its public readers. This does not change ordinary filtered
+indexes or permit content reads behind a lock.
 Respect available tools and disabled-feature errors; do not enable switches
 to complete an authoring request. Existing APIs remain available under their
 existing gates. Full workflow, exact tokens and limits:

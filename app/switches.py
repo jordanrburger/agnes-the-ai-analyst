@@ -3140,6 +3140,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_collection_map",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-01",
+        config_keys=("features", "artifact_collection_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
+            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Requires Artifact knowledge for agents and published Artifact Collections."
+        ),
+    ),
+    Switch(
         name="artifact_knowledge_spaces",
         purpose="rollout",
         issue=2982,

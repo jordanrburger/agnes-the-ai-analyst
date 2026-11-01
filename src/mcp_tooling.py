@@ -965,6 +965,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "artifact_collection_curate": "Update Artifact Collection Organization",
+    "artifact_collection_map": "Read Artifact Collection Map",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",

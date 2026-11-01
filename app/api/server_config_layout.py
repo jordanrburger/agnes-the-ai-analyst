@@ -3969,6 +3969,15 @@ FIELDS: dict[str, _Field] = {
         "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
         "control": "toggle",
     },
+    "features.artifact_collection_map": {
+        "label": "Artifact Collection maps",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
+        "control": "toggle",
+    },
     "features.artifact_knowledge_spaces": {
         "label": "Artifact knowledge for agents",
         "area": "integrations",

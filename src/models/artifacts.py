@@ -1219,6 +1219,7 @@ class ArtifactCollection(Base):
     home_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'authored'"))
     index_layout: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cards'"))
     navigation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    map_initially_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
     created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))

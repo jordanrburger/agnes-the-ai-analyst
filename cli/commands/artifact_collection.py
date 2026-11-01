@@ -114,13 +114,44 @@ def curate(
     """Apply a complete ordered collection curation atomically.
 
     The JSON file supplies base_revision, base_incarnation, home_mode,
-    index_layout (cards, compact or list), optional navigation_enabled and members. Never send a replacement from a partial read.
+    index_layout (cards, compact or list), optional navigation_enabled,
+    optional map_initially_open and members. Never replace from a partial read.
     At most 1000 members; conflict requires reading and applying changes again.
     """
     payload = json.loads(read_user_text(file))
     response = api_put(f"/api/artifacts/{artifact_id}/collection-curation", json=payload)
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))
+
+
+@collection_app.command("map")
+def collection_map(
+    artifact_id: str = _ARTIFACT,
+    focus_path: str = typer.Option("", help="Comma-separated share IDs including the root."),
+    current_path: str = typer.Option("", help="Current occurrence path, including the root."),
+    current_page_id: str | None = typer.Option(None),
+    current_version: int | None = typer.Option(None, min=1),
+    limit: int = typer.Option(50, min=1, max=100),
+    offset: int = typer.Option(0, min=0, max=100000),
+    include_links: bool = typer.Option(False, "--include-links"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read a bounded collection hierarchy with roles and locked terminal nodes.
+
+    Server-only. Locked direct member titles are visible, never their descendants.
+    Follow next_url or node explore_url to continue beyond this snapshot.
+    """
+    params = {
+        "focus_path": focus_path, "current_path": current_path,
+        "limit": limit, "offset": offset, "include_links": include_links,
+    }
+    if current_page_id is not None:
+        params["current_page_id"] = current_page_id
+    if current_version is not None:
+        params["current_version"] = current_version
+    response = api_get(f"/api/artifacts/{artifact_id}/collection-map", params=params)
+    _check(response, artifact_id)
+    typer.echo(json.dumps({**response.json(), "untrusted": True}, indent=2, default=str))
 
 
 @collection_app.command("index")

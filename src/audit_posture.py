@@ -2652,6 +2652,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/code-review": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-curation": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-index": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/collection-map": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collection-members": "artifact.read",
     "GET /api/artifacts/{artifact_id}/collections": "artifact.read",
     "GET /api/artifacts/{artifact_id}/pages": "artifact.read",
@@ -2689,6 +2690,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.artifacts_reader (host) --------------------------------
     "GET /_pub/p/{share_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages": "exempt:noise",
+    "GET /_pub/p/{share_id}/map": "artifact.read",
     "GET /_pub/p/{share_id}/pages/{page_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/v/{version}/raw": "exempt:noise",
@@ -2748,6 +2750,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/skill": "exempt:static",
     "GET /_pub/agent": "exempt:static",
     "GET /_pub/_static/{name}": "exempt:static",
+    "GET /_pub/static/spa/{asset:path}": "exempt:static",
     "GET /_pub/_static/fonts/{path:path}": "exempt:static",
     "GET /_pub/favicon.ico": "exempt:static",
     # The one reader-host GET that is NOT a read: redeeming the handoff code
@@ -3535,6 +3538,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_collection_curation": "artifact.read",
     "artifact_collection_curate": "artifact.collection.curate",
     "artifact_collection_index": "artifact.read",
+    "artifact_collection_map": "artifact.read",
     "artifact_collection_set": "artifact.collection.set",
     "artifact_agent_content_grants": "artifact.read",
     "artifact_agent_content_grant": "artifact.agent_content.grant",
