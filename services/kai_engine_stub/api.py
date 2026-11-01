@@ -836,6 +836,11 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("\n\nPublished."),
         {"type": "finish"},
     ],
+    "pong": [
+        _text("PONG\n\n```run_report\n"),
+        _text('{"kind": "none", "headline": "Replied PONG as requested."}\n```'),
+        {"type": "finish"},
+    ],
     "default": [
         _text("You said something I have no script for, so here is the default turn. "),
         _tool_call("call_d", "server_info", {}),
@@ -843,7 +848,7 @@ SCENARIOS: dict[str, list[dict]] = {
         _text(
             "\n\nTry `interleaved`, `wall`, `table`, `fail`, `approval`, `askuser`, `error`, `markdown`, "
             "`tabular`, `onenumber`, `nextactions`, `builder`, `propose`, `preview`, `deliverable`, `longanswer`, `manysteps`, "
-            "`remember`, `remember-replace` or `remember-observed`."
+            "`remember`, `remember-replace`, `remember-observed` or `pong`."
         ),
         {"type": "finish"},
     ],
