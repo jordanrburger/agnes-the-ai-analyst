@@ -315,9 +315,11 @@ html.agnes-presenting .pubmenu { display: none; }
   height: 44px;
   box-shadow: none;
 }
-.pubmenu.pubmenu-in-header {
-  top: 3rem;
-  bottom: auto;
+@media (min-width: 601px) {
+  .pubmenu.pubmenu-in-header {
+    top: 3rem;
+    bottom: auto;
+  }
 }
 html.agnes-presenting .pubcollection-return { display: none; }
 `;

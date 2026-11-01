@@ -210,7 +210,7 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
-_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review"})
+_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page"})
 
 _DOCUMENT_ENDPOINTS = frozenset(
     {
@@ -222,6 +222,11 @@ _DOCUMENT_ENDPOINTS = frozenset(
         "review",
         "source",
         "export_markdown",
+        "reader_page",
+        "reader_page_version",
+        "reader_page_raw",
+        "reader_page_version_raw",
+        "reader_page_markdown",
     }
 )
 

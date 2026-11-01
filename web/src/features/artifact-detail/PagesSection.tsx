@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
 import {
   AppLink,
   ConfirmAction,
@@ -11,6 +11,7 @@ import {
   Timestamp,
   TitleCell,
 } from '../../patterns'
+import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
@@ -41,10 +42,15 @@ function PageDraft({
   onSave: (draft: Draft) => void
   onCancel: () => void
 }) {
+  const forms = useFormSections()
   const titleId = useId()
   const bodyId = useId()
   const [draft, setDraft] = useState(initial)
   const [discard, setDiscard] = useState(false)
+  const updateHtml = useCallback((values: FormValues) => {
+    const html = String(values.html ?? '')
+    setDraft((current) => (current.html === html ? current : { ...current, html }))
+  }, [])
   const dirty =
     draft.title !== initial.title ||
     draft.markdown !== initial.markdown ||
@@ -114,18 +120,27 @@ function PageDraft({
             onValueChange={(title) => setDraft((current) => ({ ...current, title }))}
           />
         </FormGroup>
-        {draft.format === 'html' && (
-          <FormGroup>
-            <Label htmlFor={`${bodyId}-html`}>HTML source</Label>
-            <Textarea
-              id={`${bodyId}-html`}
-              minRows={18}
-              disabled={busy}
-              value={draft.html}
-              onValueChange={(html) => setDraft((current) => ({ ...current, html }))}
-            />
-          </FormGroup>
-        )}
+        {draft.format === 'html' &&
+          forms.body(
+            {
+              id: `${bodyId}-html`,
+              title: 'HTML source',
+              fields: [
+                {
+                  kind: 'code',
+                  name: 'html',
+                  label: 'HTML source',
+                  mode: 'text/html',
+                  inputLocked: busy,
+                },
+              ],
+              values: { html: draft.html },
+              hideSubmit: true,
+              onValuesChange: updateHtml,
+              onSubmit: async () => {},
+            },
+            initial.id ?? 'new-page',
+          )}
         <FormGroup>
           <Label htmlFor={bodyId}>
             {draft.format === 'html' ? 'Markdown companion for agents' : 'Markdown'}

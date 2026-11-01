@@ -1,6 +1,8 @@
+import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useCallback, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { EditableRows, Note, StateView, type EditableRowEntry, type QueryLike } from '.'
+import { DialogShell, EditableRows, Note, StateView, type EditableRowEntry, type QueryLike } from '.'
 import {
   failed,
   loaded,
@@ -13,6 +15,7 @@ import {
 } from './fixtures/archetypes'
 import {
   FormPage,
+  useFormSections,
   type FormPageTabs,
   type FormPageSection,
   type FormSection,
@@ -502,4 +505,61 @@ export const ConfirmOnlySometimes: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(saveRetention).toHaveBeenCalledWith({ days: 7 }))
   },
+}
+
+function EmbeddedHtmlDraft() {
+  const forms = useFormSections()
+  const [html, setHtml] = useState('<h1>Welcome</h1>')
+  const [published, setPublished] = useState<string | null>(null)
+  const [locked, setLocked] = useState(false)
+  const updateHtml = useCallback((values: FormValues) => setHtml(String(values.html ?? '')), [])
+  return (
+    <DialogShell
+      open
+      title="Edit Page source"
+      size="large"
+      onDismiss={() => {}}
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => setLocked((value) => !value)}>
+            {locked ? 'Unlock editor' : 'Lock editor'}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={locked || !html.trim()}
+            onClick={() => setPublished(html)}
+          >
+            Publish page
+          </Button>
+        </>
+      }
+    >
+      {forms.body(
+        {
+          id: 'embedded-html',
+          title: 'HTML source',
+          fields: [
+            {
+              kind: 'code',
+              name: 'html',
+              label: 'HTML source',
+              mode: 'text/html',
+              inputLocked: locked,
+            },
+          ],
+          values: { html },
+          hideSubmit: true,
+          onValuesChange: updateHtml,
+          onSubmit: async () => {},
+        },
+        'page-draft',
+      )}
+      <Note tone="neutral">Current draft: {html.length} characters.</Note>
+      {published !== null && <Note tone="neutral">Published source: {published}</Note>}
+    </DialogShell>
+  )
+}
+
+export const EmbeddedHtmlSource: Story = {
+  render: () => <EmbeddedHtmlDraft />,
 }
