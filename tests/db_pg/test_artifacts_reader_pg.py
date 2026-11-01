@@ -804,9 +804,12 @@ def test_nested_collection_context_retains_only_authorized_direct_suffix(client,
 
 @pytest.mark.parametrize("navigation,menu", [(True, True), (True, False), (False, True), (False, False)])
 def test_collection_root_navigation_and_document_menu_are_independent(
-    client, published, reader_collection, navigation, menu
+    client, published, reader_collection, pg_engine_at_head, monkeypatch, navigation, menu
 ):
     from bs4 import BeautifulSoup
+
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
 
     parent, memberships = reader_collection
     with memberships.engine.begin() as conn:
@@ -825,6 +828,34 @@ def test_collection_root_navigation_and_document_menu_are_independent(
         assert document.select_one('script[src="/_static/reader-menu.js"]')["data-readership"] == "1"
     else:
         assert notice is not None
+    pages_repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: pages_repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: pages_repo)
+    page = ArtifactPagesService(published["service"], pages_repo).create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Navigation Page", markdown="# Page body"
+    )
+    page_path = f"/p/{member['share_id']}/pages/{page['id']}"
+    ordinary = BeautifulSoup(client.get(page_path).text, "html.parser")
+    assert bool(ordinary.select('nav[aria-label="Breadcrumb"]')) == menu
+    assert bool(ordinary.select('script[src="/_static/reader-menu.js"]')) == menu
+    memberships.enable(member["id"], OWNER)
+    with memberships.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_collections SET navigation_enabled = :enabled WHERE artifact_id = :id"),
+            {"enabled": navigation, "id": member["id"]},
+        )
+        conn.execute(
+            sa.text("UPDATE artifact_collections SET navigation_enabled = :enabled WHERE artifact_id = :id"),
+            {"enabled": not navigation, "id": parent["id"]},
+        )
+    direct = BeautifulSoup(client.get(page_path).text, "html.parser")
+    assert bool(direct.select('nav[aria-label="Breadcrumb"]')) == navigation
+    assert bool(direct.select('script[src="/_static/reader-menu.js"]')) == menu
+    contextual = BeautifulSoup(
+        client.get(page_path, params={"collection": parent["share_id"]}).text, "html.parser"
+    )
+    assert bool(contextual.select('nav[aria-label="Breadcrumb"]')) == (not navigation)
+    assert bool(contextual.select('script[src="/_static/reader-menu.js"]')) == menu
 
 
 def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(

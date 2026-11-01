@@ -31,6 +31,9 @@ The new curation/index/reader behavior requires Postgres, Artifacts enabled,
 existing knowledge-space gate; HTML publication and reader URLs also need
 the collection-reader rollout. Respect tool availability and disabled-feature
 errors; authoring instructions never authorize changing rollout switches.
+When HTML authoring is disabled, keep an existing HTML Page's source type and
+wait for the capability to be restored. Never republish its Markdown companion
+as a fallback replacement for its HTML.
 
 ## Bounded reading recipe
 
@@ -88,7 +91,9 @@ Use `cards`, `compact` or `list` for `index_layout`. The optional
 `navigation_enabled` write field changes the header; omission preserves the
 stored value for older callers. The first validated collection controls
 framing for its route, while a directly opened collection uses its own
-choice. The document reader menu remains independent.
+choice, including its directly opened Pages. A Page of an ordinary Artifact
+without collection context follows that Artifact's reader-menu setting.
+The document reader menu remains independent of collection navigation.
 
 The submitted member-array order is the complete desired global order;
 `group_label` is nullable, at most 200 characters, and groups are flat labels.

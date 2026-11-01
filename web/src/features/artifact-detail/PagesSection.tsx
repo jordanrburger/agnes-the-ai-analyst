@@ -18,6 +18,9 @@ import { toast } from '../../patterns/toast'
 import { collectionReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
+const HTML_EDIT_UNAVAILABLE =
+  'HTML Page editing is disabled. Ask an admin to enable it, then reopen this Page.'
+
 type Draft = {
   id?: string
   title: string
@@ -51,6 +54,8 @@ function PageDraft({
     const html = String(values.html ?? '')
     setDraft((current) => (current.html === html ? current : { ...current, html }))
   }, [])
+  const htmlEditingUnavailable =
+    !readerEnabled && (initial.format === 'html' || draft.format === 'html')
   const dirty =
     draft.title !== initial.title ||
     draft.markdown !== initial.markdown ||
@@ -81,17 +86,19 @@ function PageDraft({
               variant="primary"
               disabled={
                 busy ||
+                htmlEditingUnavailable ||
                 !draft.title.trim() ||
                 !draft.markdown.trim() ||
                 (draft.format === 'html' && !draft.html.trim())
               }
-              onClick={() => onSave(draft)}
+              onClick={() => !htmlEditingUnavailable && onSave(draft)}
             >
               {busy ? 'Publishing…' : 'Publish page'}
             </Button>
           </>
         }
       >
+        {htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
         {readerEnabled && (
           <FormGroup>
             <Label htmlFor={`${bodyId}-format`}>Content format</Label>
@@ -114,40 +121,41 @@ function PageDraft({
           <Label htmlFor={titleId}>Title</Label>
           <TextInput
             id={titleId}
-            disabled={busy}
+            disabled={busy || htmlEditingUnavailable}
             value={draft.title}
             maxLength={500}
             onValueChange={(title) => setDraft((current) => ({ ...current, title }))}
           />
         </FormGroup>
         {draft.format === 'html' &&
-          forms.body(
-            {
-              id: `${bodyId}-html`,
-              title: 'HTML source',
-              fields: [
-                {
-                  kind: 'code',
-                  name: 'html',
-                  label: 'HTML source',
-                  mode: 'text/plain',
-                  inputLocked: busy,
-                },
-              ],
-              values: { html: draft.html },
-              hideSubmit: true,
-              onValuesChange: updateHtml,
-              onSubmit: async () => {},
-            },
-            initial.id ?? 'new-page',
-          )}
+          readerEnabled &&
+            forms.body(
+              {
+                id: `${bodyId}-html`,
+                title: 'HTML source',
+                fields: [
+                  {
+                    kind: 'code',
+                    name: 'html',
+                    label: 'HTML source',
+                    mode: 'text/plain',
+                    inputLocked: busy,
+                  },
+                ],
+                values: { html: draft.html },
+                hideSubmit: true,
+                onValuesChange: updateHtml,
+                onSubmit: async () => {},
+              },
+              initial.id ?? 'new-page',
+            )}
         <FormGroup>
           <Label htmlFor={bodyId}>
             {draft.format === 'html' ? 'Markdown companion for agents' : 'Markdown'}
           </Label>
           <Textarea
             id={bodyId}
-            disabled={busy}
+            disabled={busy || htmlEditingUnavailable}
             minRows={18}
             value={draft.markdown}
             onValueChange={(markdown) => setDraft((current) => ({ ...current, markdown }))}
@@ -248,6 +256,7 @@ function PageRead({
     queryKey: ['artifact-detail', artifactId, 'page-versions', page.id],
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
+  const htmlEditingUnavailable = !readerEnabled && content.data?.source_type === 'html'
   const openUrl = pageVersion
     ? history.data?.find((row) => row.number === pageVersion)?.reader_url
     : page.reader_url
@@ -276,15 +285,16 @@ function PageRead({
           {canEdit && content.data && version === undefined && (
             <Button
               variant="secondary"
+              disabled={htmlEditingUnavailable}
               onClick={() =>
                 content.data &&
+                !htmlEditingUnavailable &&
                 onEdit({
                   id: page.id,
                   title: page.title,
                   markdown: content.data.content,
                   html: content.data.html,
-                  format:
-                    readerEnabled && content.data.source_type === 'html' ? 'html' : 'markdown',
+                  format: content.data.source_type === 'html' ? 'html' : 'markdown',
                   base: content.data.version,
                 })
               }
@@ -307,6 +317,7 @@ function PageRead({
       ) : (
         content.data && <ProseBlock source={content.data.content} />
       )}
+      {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
       {!readerEnabled && version !== undefined && (
         <Button variant="secondary" onClick={() => setVersion(undefined)}>
           Show current version
@@ -413,8 +424,9 @@ export function PagesSection({
   }
   const save = useMutation({
     mutationFn: (value: Draft) => {
+      if (value.format === 'html' && !readerEnabled) throw new Error(HTML_EDIT_UNAVAILABLE)
       const source: PageSource =
-        readerEnabled && value.format === 'html'
+        value.format === 'html'
           ? { title: value.title.trim(), html: value.html, markdown_source: value.markdown }
           : { title: value.title.trim(), markdown: value.markdown }
       return value.id && value.base

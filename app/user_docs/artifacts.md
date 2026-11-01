@@ -408,9 +408,15 @@ collection in the current route controls the header for the whole journey;
 opening a nested collection directly uses its own setting. The header takes
 space above the document rather than covering its content. When the document's
 reader menu is enabled, its button lives in that header. With navigation
-hidden, the same menu remains available as a floating button. A standalone
-Artifact Page follows its artifact's reader-menu choice. Required access
+hidden, the same menu remains available as a floating button. A directly opened
+Page inside a collection uses that collection's navigation choice. A Page in
+an ordinary artifact without collection context follows its artifact's
+reader-menu choice. Required access
 tracking notices remain visible independently of these choices.
+
+When HTML Page editing is disabled, existing HTML Pages retain their visual
+source and remain readable as Markdown in management. An admin must enable
+HTML Page editing before you can change them. Markdown Pages remain editable.
 
 The automatic overview reflects current membership, rather than a frozen
 document version. Numbered document versions and source exports keep their

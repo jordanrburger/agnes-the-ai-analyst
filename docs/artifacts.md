@@ -5338,11 +5338,18 @@ a directly opened collection uses its own preference. The header stays in
 normal document flow and hides during presentation. With the artifact's
 `reader_menu` enabled, its existing menu button moves into the header; when
 navigation is disabled, the same menu remains floating. Both settings are
-independent, as is required tracking disclosure. A standalone Page follows
-its owning artifact's `reader_menu`. Current breadcrumbs have no homepage
+independent, as is required tracking disclosure. A directly opened Page of a
+collection uses that collection's navigation preference. A Page of an ordinary
+artifact without collection context follows its owning artifact's `reader_menu`.
+Current breadcrumbs have no homepage
 self-link. Contextual Manage preserves `version` for a pinned artifact or
 `page` plus `page_version` for a pinned Page; management editing still loads
 the current Page base rather than silently publishing from the reader pin.
+
+Disabling the reader rollout leaves existing HTML Pages readable as Markdown
+through management, but blocks their editing until HTML authoring is enabled
+again. It never changes an HTML draft into Markdown implicitly. Existing
+Markdown Pages remain editable.
 
 The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
 Read `revision` and `incarnation`, then supply `base_revision` and

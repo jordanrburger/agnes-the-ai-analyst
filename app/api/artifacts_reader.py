@@ -2507,10 +2507,17 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         return _document_response(stream, request=request)
     parent = resolve_collection_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
-    navigation = bool(parent.get("navigation_enabled", True) if parent else ctx.artifact.get("reader_menu"))
     from src.repositories import artifact_collections_repo
 
-    collection_scope = artifact_collections_repo().get(ctx.artifact_id) is not None
+    collection = artifact_collections_repo().get(ctx.artifact_id)
+    navigation = bool(
+        parent.get("navigation_enabled", True)
+        if parent
+        else collection.get("navigation_enabled", True)
+        if collection
+        else ctx.artifact.get("reader_menu")
+    )
+    collection_scope = bool(collection)
     header = pages.collection_reader_script_tag(
         ctx.share_id,
         parent=parent,
