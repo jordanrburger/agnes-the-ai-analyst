@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -12,6 +14,15 @@ from sqlalchemy.engine import Engine
 class AgentSettingsVersionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+
+    @contextmanager
+    def setup_lock(self, agent_id: str) -> Iterator[None]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                {"k": f"agent-self-setup:{agent_id}"},
+            )
+            yield
 
     def save(self, agent_id: str, snapshot: dict[str, Any], *, by_user_id: str | None, reason: str) -> dict[str, Any]:
         row_id = str(uuid4())

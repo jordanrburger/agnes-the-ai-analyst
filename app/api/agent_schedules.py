@@ -53,6 +53,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
+    agent_settings_versions_repo,
     agents_repo,
     audit_repo,
     chat_session_repo,
@@ -875,31 +876,32 @@ def set_own_schedule(
         raise _err(400, "invalid_schedule", str(exc))
     prompt = _validate_prompt(payload.prompt)
     repo = agent_schedules_repo()
-    existing = repo.get_by_name(agent["id"], name)
-    if existing is None:
-        if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
-            raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
-        schedule_id = str(uuid.uuid4())
-        try:
-            repo.create(
-                id=schedule_id,
-                agent_id=agent["id"],
-                name=name,
+    with agent_settings_versions_repo().setup_lock(agent["id"]):
+        existing = repo.get_by_name(agent["id"], name)
+        if existing is None:
+            if repo.count_for_agent(agent["id"]) >= MAX_SCHEDULES_PER_AGENT:
+                raise _err(400, "schedule_limit", f"agent already has the maximum of {MAX_SCHEDULES_PER_AGENT} schedules")
+            schedule_id = str(uuid.uuid4())
+            try:
+                repo.create(
+                    id=schedule_id,
+                    agent_id=agent["id"],
+                    name=name,
+                    schedule=schedule,
+                    prompt=prompt,
+                    enabled=payload.enabled,
+                )
+            except (duckdb.ConstraintException, sa_exc.IntegrityError):
+                raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+        else:
+            schedule_id = existing["id"]
+            repo.update(
+                schedule_id,
+                reanchor_at=now if schedule != existing["schedule"] else None,
                 schedule=schedule,
                 prompt=prompt,
                 enabled=payload.enabled,
             )
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
-    else:
-        schedule_id = existing["id"]
-        repo.update(
-            schedule_id,
-            reanchor_at=now if schedule != existing["schedule"] else None,
-            schedule=schedule,
-            prompt=prompt,
-            enabled=payload.enabled,
-        )
     row = repo.get(schedule_id)
     assert row is not None
     log_safe(
@@ -918,10 +920,11 @@ def delete_own_schedule(name: str, principal: tuple[str, str, str] = Depends(req
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_schedules_repo()
-    row = repo.get_by_name(agent["id"], (name or "").strip())
-    if row is None:
-        raise _err(404, "schedule_not_found", "Schedule not found")
-    repo.delete(row["id"])
+    with agent_settings_versions_repo().setup_lock(agent["id"]):
+        row = repo.get_by_name(agent["id"], (name or "").strip())
+        if row is None:
+            raise _err(404, "schedule_not_found", "Schedule not found")
+        repo.delete(row["id"])
     log_safe(
         user_id=owner_id,
         action="agent_schedules.self_delete",
@@ -1031,7 +1034,8 @@ def run_own_schedule(
     agent, _owner_id = _own_agent(principal)
     _refuse_inside_unattended_run(session_id)
     name = _validate_name(name)
-    schedule_id, created, previous_prompt = _own_run_routine(agent, name, (payload.goal or "").strip())
+    with agent_settings_versions_repo().setup_lock(agent["id"]):
+        schedule_id, created, previous_prompt = _own_run_routine(agent, name, (payload.goal or "").strip())
     row = agent_schedules_repo().get(schedule_id)
     assert row is not None
     try:

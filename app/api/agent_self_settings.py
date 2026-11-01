@@ -257,6 +257,10 @@ def _apply(
         _replace_schedules(agent, schedules, now)
 
 
+def _current(agent: dict[str, Any]) -> dict[str, Any]:
+    return _with_priorities(agents_repo().get_by_id(agent["id"]) or agent)
+
+
 def _snapshot_fields(snapshot: dict[str, Any]) -> dict[str, Any]:
     return {
         "system_prompt": snapshot.get("instructions") or "",
@@ -281,8 +285,9 @@ def _apply_keeping_undo(
     try:
         _apply(agent, fields, schedules, now)
     except Exception:
+        touched = {name: value for name, value in _snapshot_fields(before).items() if name in fields}
         try:
-            _apply(agent, _snapshot_fields(before), list(before["schedules"]), now)
+            _apply(agent, touched, list(before["schedules"]) if schedules is not None else None, now)
         finally:
             if kept is None:
                 repo.delete(saved["id"])
@@ -343,7 +348,8 @@ def patch_own_settings(payload: OwnSettingsPatch, principal: tuple[str, str, str
     schedules = _validated_schedules(payload, owner_id, now)
     if not fields and schedules is None:
         raise _err(400, "nothing_to_change", "give at least one of instructions, tone, priorities or schedules")
-    _apply_keeping_undo(agent, owner_id, fields, schedules, now, reason="update")
+    with agent_settings_versions_repo().setup_lock(agent["id"]):
+        _apply_keeping_undo(_current(agent), owner_id, fields, schedules, now, reason="update")
     changed = sorted(
         {"instructions" if k == "system_prompt" else k for k in fields}
         | ({"schedules"} if schedules is not None else set())
@@ -365,16 +371,22 @@ def undo_own_settings(principal: tuple[str, str, str] = Depends(require_posting_
     agent, owner_id = _own_agent(principal)
     require_live_chat(principal[0])
     repo = agent_settings_versions_repo()
-    previous = repo.get_latest(agent["id"])
-    if previous is None:
-        raise _err(
-            404, "own_settings_no_previous_version", "There is no previous version of the settings to go back to"
+    with repo.setup_lock(agent["id"]):
+        previous = repo.get_latest(agent["id"])
+        if previous is None:
+            raise _err(
+                404, "own_settings_no_previous_version", "There is no previous version of the settings to go back to"
+            )
+        now = datetime.now(UTC)
+        snapshot = previous["snapshot"]
+        _apply_keeping_undo(
+            _current(agent),
+            owner_id,
+            _snapshot_fields(snapshot),
+            list(snapshot.get("schedules") or []),
+            now,
+            reason="undo",
         )
-    now = datetime.now(UTC)
-    snapshot = previous["snapshot"]
-    _apply_keeping_undo(
-        agent, owner_id, _snapshot_fields(snapshot), list(snapshot.get("schedules") or []), now, reason="undo"
-    )
     log_safe(
         user_id=owner_id,
         action="agent.self_setup.undo",
@@ -449,6 +461,8 @@ def own_settings_turn_note(agent_id: str) -> str:
     instructions = _own_instructions(agent_id)
     if instructions:
         note += "[Your instructions now read as follows; they replace your earlier instructions.]\n" + instructions + "\n"
+    else:
+        note += "[You have no instructions now; your earlier instructions no longer apply.]\n"
     return note
 
 

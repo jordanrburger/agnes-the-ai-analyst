@@ -143,6 +143,7 @@ def test_own_settings_see_an_instructions_change_and_a_failed_change_keeps_undo(
     agent_settings_versions_repo().save("ag-own", {"tone": "kept"}, by_user_id="owner1", reason="update")
 
     def broken(*_args, **_kwargs):
+        agents_repo().update("ag-own", tone="from the other session")
         raise RuntimeError("schedules store down")
 
     monkeypatch.setattr(own, "_replace_schedules", broken)
@@ -150,5 +151,34 @@ def test_own_settings_see_an_instructions_change_and_a_failed_change_keeps_undo(
         own._apply_keeping_undo(
             agent, "owner1", {"system_prompt": "Changed."}, [], datetime.now(UTC), reason="update"
         )
-    assert agents_repo().get_by_id("ag-own")["system_prompt"] == "Answer in Czech."
+    restored = agents_repo().get_by_id("ag-own")
+    assert restored["system_prompt"] == "Answer in Czech."
+    assert restored["tone"] == "from the other session"
     assert agent_settings_versions_repo().get_latest("ag-own")["snapshot"] == {"tone": "kept"}
+
+    agents_repo().update("ag-own", system_prompt="")
+    assert "Answer in Czech." not in own.own_settings_turn_note("ag-own")
+    assert "no instructions" in own.own_settings_turn_note("ag-own")
+
+
+def test_setup_lock_serializes_two_writers_of_one_agent_only(tmp_path, monkeypatch, pg_engine):
+    _pg_client(tmp_path, monkeypatch, pg_engine)
+    import threading
+
+    from src.repositories import agent_settings_versions_repo
+
+    repo = agent_settings_versions_repo()
+    entered = threading.Event()
+
+    def second_writer():
+        with repo.setup_lock("ag-1"):
+            entered.set()
+
+    with repo.setup_lock("ag-1"):
+        waiting = threading.Thread(target=second_writer)
+        waiting.start()
+        assert not entered.wait(0.5)
+        with repo.setup_lock("ag-2"):
+            pass
+    waiting.join(10)
+    assert entered.is_set()
