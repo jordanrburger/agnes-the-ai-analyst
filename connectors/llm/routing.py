@@ -62,6 +62,7 @@ RESOLVER_PURPOSES: dict[str, str | None] = {
     "auto_title/auto_title": None,
     "extraction/facts_extraction": None,
     "extraction/facts_retry": None,
+    "extraction/facts_batch": None,
     "ocr/scan_ocr_retry": "scan_ocr",
 }
 

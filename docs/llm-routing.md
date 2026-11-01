@@ -600,7 +600,8 @@ sum of the two.
 - **Call sites that resolve above their purpose.** Some calls are recorded
   under a purpose but take their model from a less specific key: the chat
   title (`auto_title/auto_title`) and SharePoint facts extraction
-  (`extraction/facts_extraction`, `extraction/facts_retry`) resolve at
+  (`extraction/facts_extraction`, `extraction/facts_retry`,
+  `extraction/facts_batch`) resolve at
   workload level, and the scan OCR retry (`ocr/scan_ocr_retry`) reuses the
   model of `ocr/scan_ocr`. The routes view shows the model of the key the
   call resolves, and a route or cascade on the recorded purpose carries the
