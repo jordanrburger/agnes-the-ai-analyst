@@ -106,7 +106,11 @@ class SharedFileResponse(BaseModel):
 def _surface(request: Request, user: object, session_id: str | None) -> str:
     from src.audit_helpers import client_kind_from_user
 
-    return "chat" if session_id else client_kind_from_user(user)
+    if session_id:
+        return "chat"
+    if request.headers.get("X-Agnes-Client") == "mcp":
+        return "mcp"
+    return client_kind_from_user(user)
 
 
 def shared_caller(request: Request, user=Depends(get_current_user)) -> SharedCaller:

@@ -2893,7 +2893,7 @@ def register_foundation_tools(
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/v1/me/shared-knowledge",
-                headers=headers_fn(),
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
                 params={"owner": owner} if owner else None,
                 timeout=60,
             )
@@ -2925,7 +2925,12 @@ def register_foundation_tools(
         if path_prefix:
             params["path_prefix"] = path_prefix
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/v1/me/shared-knowledge/search", headers=headers_fn(), params=params, timeout=60)
+            r = await c.get(
+                f"{base_url}/api/v1/me/shared-knowledge/search",
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
+                params=params,
+                timeout=60,
+            )
             _raise_for_status_with_detail(r)
             return compact_search_results(r.json(), "shared_knowledge_search")
 
@@ -2947,7 +2952,7 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/v1/me/shared-knowledge/{quote(owner.strip(), safe='@')}/files/"
                 f"{quote(path.lstrip('/'), safe='/')}",
-                headers=headers_fn(),
+                headers={**headers_fn(), "X-Agnes-Client": "mcp"},
                 params={"offset": max(offset, 0)},
                 timeout=60,
             )

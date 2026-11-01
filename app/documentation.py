@@ -176,6 +176,12 @@ def _gate_agent_instruction_history() -> bool:
     return get_agent_profiles_enabled() and bool(switch_value("agent_instruction_history"))
 
 
+def _gate_knowledge_repository_sharing() -> bool:
+    from src.knowledge_repository.shared import enabled
+
+    return enabled()
+
+
 def _gate_knowledge_repository() -> bool:
     from app.switches import switch_value
 
@@ -314,6 +320,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "product_events": _gate_product_events,
     "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
+    "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
 }
