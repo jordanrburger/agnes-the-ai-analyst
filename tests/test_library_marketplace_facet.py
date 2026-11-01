@@ -114,5 +114,9 @@ def test_store_items_are_filed_under_the_flea_market(seeded_app, switch_on):
         visibility_status="approved",
     )
     _seed([("team-tools", "Flea Market", [("budget-helper", "Data & Analytics")])])
-    labels = {row["type_key"]: row["marketplace_label"] for row in _marketplace_rows(seeded_app)}
-    assert labels == {"skill": "Flea Market", "plugin": "Flea Market (team-tools)"}
+    rows = _marketplace_rows(seeded_app)
+    assert {row["type_key"]: row["marketplace_label"] for row in rows} == {
+        "skill": "Flea Market",
+        "plugin": "Flea Market (team-tools)",
+    }
+    assert [row["meta_text"] for row in rows if row["type_key"] == "plugin"] == ["Flea Market (team-tools)"]

@@ -2423,7 +2423,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         _builtin_marketplaces.add(m["id"])
                         _marketplace_names[m["id"]] = builtin_marketplace_label()
                     else:
-                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
+                        _marketplace_names[m["id"]] = curated_marketplace_label(m.get("name") or m["id"], m["id"])
             except Exception as e:
                 logger.warning("/library: could not read marketplace names: %s", e)
 
@@ -2467,7 +2467,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             )
             row = items[-1]
             row["marketplace_key"] = mid or ""
-            row["marketplace_label"] = curated_marketplace_label(_marketplace_names.get(mid) or mid or "", mid or "")
+            row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
             row["marketplace_builtin"] = mid in _builtin_marketplaces
             if row["marketplace_label"]:
                 row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
