@@ -2238,14 +2238,14 @@ class IssueReportsPgRepository:
                 .mappings()
                 .first()
             )
+            if report and report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             if report and not takes_replies(
                 closed=report["external_replies_closed"],
                 external_key=report["external_key"],
                 follow_up=replies_on_closed,
             ):
                 raise IssueRepliesClosed(issue_id)
-            if report and report["duplicate_of"] is not None:
-                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()

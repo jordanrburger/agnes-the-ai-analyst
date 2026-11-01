@@ -1642,11 +1642,11 @@ async def post_comment_upload(
         raise _err(400, "filename_too_long", "filename must be under 256 characters")
 
     row = _owned_or_admin(repo, issue_id, user)
-    if not _replies_open(row):
-        raise _replies_closed()
     original = repo.duplicate_of(row["id"])
     if original is not None:
         raise _marked_duplicate(int(original["number"]))
+    if not _replies_open(row):
+        raise _replies_closed()
     author_id, _ = _reporter(user)
     comment = repo.get_comment(comment_id)
     if not comment or str(comment["issue_id"]) != str(row["id"]) or not _is_comment_author(comment, user):
