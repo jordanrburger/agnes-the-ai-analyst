@@ -570,30 +570,64 @@ def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypat
     svc, _, _ = _map_repositories(collection, monkeypatch)
     ids = [f"depth-{number}" for number in range(1, 8)]
     with svc.repo.engine.begin() as conn:
-        conn.execute(sa.insert(Artifact), [
-            {"id": aid, "share_id": f"share-{aid}", "title": aid, "owner_user_id": "curator", "head_version": 1}
-            for aid in ids
-        ])
-        conn.execute(sa.insert(ArtifactVersion), [
-            {"artifact_id": aid, "number": 1, "title": aid, "source_type": "markdown", "state": "live", "html_key": f"{aid}.html"}
-            for aid in ids
-        ])
-        conn.execute(sa.insert(ArtifactPage), [
-            {"id": f"ap_depth_{number}", "artifact_id": ids[-1], "title": f"Page {number}", "position": number, "head_version": 1}
-            for number in range(6)
-        ])
-        conn.execute(sa.insert(ArtifactPageVersion), [
-            {"page_id": f"ap_depth_{number}", "number": 1, "title": f"Page {number}", "state": "live", "source_key": f"page{number}.md", "html_key": f"page{number}.html"}
-            for number in range(6)
-        ])
+        conn.execute(
+            sa.insert(Artifact),
+            [
+                {"id": aid, "share_id": f"share-{aid}", "title": aid, "owner_user_id": "curator", "head_version": 1}
+                for aid in ids
+            ],
+        )
+        conn.execute(
+            sa.insert(ArtifactVersion),
+            [
+                {
+                    "artifact_id": aid,
+                    "number": 1,
+                    "title": aid,
+                    "source_type": "markdown",
+                    "state": "live",
+                    "html_key": f"{aid}.html",
+                }
+                for aid in ids
+            ],
+        )
+        conn.execute(
+            sa.insert(ArtifactPage),
+            [
+                {
+                    "id": f"ap_depth_{number}",
+                    "artifact_id": ids[-1],
+                    "title": f"Page {number}",
+                    "position": number,
+                    "head_version": 1,
+                }
+                for number in range(6)
+            ],
+        )
+        conn.execute(
+            sa.insert(ArtifactPageVersion),
+            [
+                {
+                    "page_id": f"ap_depth_{number}",
+                    "number": 1,
+                    "title": f"Page {number}",
+                    "state": "live",
+                    "source_key": f"page{number}.md",
+                    "html_key": f"page{number}.html",
+                }
+                for number in range(6)
+            ],
+        )
     for aid in ids[:-1]:
         svc.repo.enable(aid, "curator")
     if terminal_collection:
         svc.repo.enable(ids[-1], "curator")
     for parent, child in zip(["collection", *ids[:-1]], ids, strict=True):
         svc.repo.put_member(parent, child, position=0, created_by="curator")
+
     def authorize(rows):
         return {key: MapAccess(True, "Reader") for key in rows}
+
     result = snapshot(user=None, root=svc.artifacts.get("collection"), authorize=authorize)
     terminal = next(node for node in result["nodes"] if node["artifact_id"] == ids[-1] and node["page_id"] is None)
     assert terminal["has_more"]
@@ -602,9 +636,12 @@ def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypat
     root_share = url.path.split("/")[2]
     assert root_share == (f"share-{ids[-1]}" if terminal_collection else "share-collection")
     continued = snapshot(
-        user=None, root=svc.artifacts.get_by_share_id(root_share), authorize=authorize,
+        user=None,
+        root=svc.artifacts.get_by_share_id(root_share),
+        authorize=authorize,
         focus_path=parse_path(query.get("focus_path", [""])[0]),
         current_path=parse_path(query.get("current_path", [""])[0]),
-        offset=int(query.get("offset", ["0"])[0]), limit=int(query.get("limit", ["50"])[0]),
+        offset=int(query.get("offset", ["0"])[0]),
+        limit=int(query.get("limit", ["50"])[0]),
     )
     assert any(node["page_id"] == "ap_depth_5" for node in continued["nodes"])
