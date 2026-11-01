@@ -2535,7 +2535,8 @@ def _conversation_summary(body: dict) -> str:
     session = body.get("session") or {}
     sid = session.get("id", "")
     link = conversation_link(None, sid)
-    return f"{sid}  {link}" if link else str(sid)
+    line = f"{sid}  {link}" if link else str(sid)
+    return f"{line}\nsource: server"
 
 
 @chat_app.command("conversation-runs")
@@ -2720,7 +2721,7 @@ def chat_topic_read(
 
 class _ConversationGroup(TyperGroup):
     def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
-        if args and args[0] not in self.commands and not args[0].startswith("-"):
+        if args and args[0] not in self.commands and args[0] not in self.get_help_option_names(ctx):
             args = ["show", *args]
         return super().parse_args(ctx, args)
 
@@ -2745,6 +2746,8 @@ def chat_conversation(
     """Show your ongoing conversation with an agent.
 
     Never creates one: 404 until your first message starts it.
+
+    Server-only: conversations are server app-state, never pulled locally, so there is no --scope.
     """
     _mutate(
         as_json,
