@@ -1464,12 +1464,13 @@ def _page_target(ctx: _Ctx, action: str) -> None:
 def _page_content(ctx: _Ctx) -> None:
     ctx.fact("Page title", _str(ctx.get("title")))
     markdown, html, source = ctx.get("markdown"), ctx.get("html"), ctx.get("markdown_source")
+    if isinstance(html, str) and html.strip():
+        ctx.body = _excerpt(html, "html", "The page content")
+    if isinstance(source, str) and source.strip():
+        ctx.fact("Markdown companion", source[:1000])
     if isinstance(markdown, str) and markdown.strip() and html is None and source is None:
         ctx.body = _excerpt(markdown, "markdown", "The page content")
-    elif markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip():
-        ctx.body = _excerpt(html, "html", "The page content")
-        ctx.fact("Markdown companion", source[:1000])
-    else:
+    elif not (markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip()):
         ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
