@@ -269,6 +269,8 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
                 "id": page_id,
                 "title": page["title"],
                 "head_version": page["head_version"],
+                "reader_url": page.get("reader_url"),
+                "source_type": page.get("source_type", "markdown"),
                 "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
                 "cli": f"agnes artifact page read {aid} {page_id}",
             }
@@ -286,6 +288,7 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         reader_context = {
             "home_mode": projection["home_mode"],
             "index_layout": projection["index_layout"],
+            "navigation_enabled": projection["navigation_enabled"],
             "revision": projection["revision"],
             "index_error": projection.get("index_error"),
             "next_offset": projection["next_offset"],

@@ -3109,8 +3109,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Published Artifact Collection reader: authored or generated index homepages, cards or list layout, "
-            "flat member groups, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),

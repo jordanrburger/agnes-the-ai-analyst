@@ -1,29 +1,34 @@
-import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
+  AppLink,
   ConfirmAction,
   DialogShell,
   IndexSection,
   Note,
   StateView,
   Timestamp,
+  TitleCell,
 } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import { KEYS, type ArtifactDetailApi, type SpacePage } from './api'
+import { collectionReaderHref } from './model'
+import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
-type Draft = { id?: string; title: string; markdown: string; base?: number }
+type Draft = { id?: string; title: string; markdown: string; html: string; format: 'markdown' | 'html'; base?: number }
 
 function PageDraft({
   initial,
+  readerEnabled,
   busy,
   error,
   onSave,
   onCancel,
 }: {
   initial: Draft
+  readerEnabled: boolean
   busy: boolean
   error?: string
   onSave: (draft: Draft) => void
@@ -33,7 +38,8 @@ function PageDraft({
   const bodyId = useId()
   const [draft, setDraft] = useState(initial)
   const [discard, setDiscard] = useState(false)
-  const dirty = draft.title !== initial.title || draft.markdown !== initial.markdown
+  const dirty = draft.title !== initial.title || draft.markdown !== initial.markdown ||
+    draft.html !== initial.html || draft.format !== initial.format
   const close = () => {
     if (!busy) {
       if (dirty) setDiscard(true)
@@ -57,7 +63,7 @@ function PageDraft({
             </Button>
             <Button
               variant="primary"
-              disabled={busy || !draft.title.trim() || !draft.markdown.trim()}
+              disabled={busy || !draft.title.trim() || !draft.markdown.trim() || (draft.format === 'html' && !draft.html.trim())}
               onClick={() => onSave(draft)}
             >
               {busy ? 'Publishing…' : 'Publish page'}
@@ -65,24 +71,58 @@ function PageDraft({
           </>
         }
       >
+        {readerEnabled && (
+          <FormGroup>
+            <Label htmlFor={`${bodyId}-format`}>Content format</Label>
+            <Select
+              id={`${bodyId}-format`}
+              value={draft.format}
+              disabled={busy}
+              items={[{ value: 'markdown', label: 'Markdown' }, { value: 'html', label: 'HTML' }]}
+              onValueChange={(format) => {
+                if (format === 'markdown' || format === 'html') setDraft((current) => ({ ...current, format }))
+              }}
+            />
+          </FormGroup>
+        )}
         <FormGroup>
           <Label htmlFor={titleId}>Title</Label>
           <TextInput
             id={titleId}
+            disabled={busy}
             value={draft.title}
             maxLength={500}
             onValueChange={(title) => setDraft((current) => ({ ...current, title }))}
           />
         </FormGroup>
+        {draft.format === 'html' && (
+          <FormGroup>
+            <Label htmlFor={`${bodyId}-html`}>HTML source</Label>
+            <Textarea
+              id={`${bodyId}-html`}
+              minRows={18}
+              disabled={busy}
+              value={draft.html}
+              onValueChange={(html) => setDraft((current) => ({ ...current, html }))}
+            />
+          </FormGroup>
+        )}
         <FormGroup>
-          <Label htmlFor={bodyId}>Markdown</Label>
+          <Label htmlFor={bodyId}>{draft.format === 'html' ? 'Markdown companion for agents' : 'Markdown'}</Label>
           <Textarea
             id={bodyId}
+            disabled={busy}
             minRows={18}
             value={draft.markdown}
             onValueChange={(markdown) => setDraft((current) => ({ ...current, markdown }))}
           />
         </FormGroup>
+        {draft.format === 'html' && (
+          <Note tone="neutral">
+            Provide meaningful Markdown describing this Page for agents. The HTML runs only on the
+            reader host. Page content shares this artifact’s access; artifact live-data helpers are not available in Pages.
+          </Note>
+        )}
       </DialogShell>
       <ConfirmAction
         open={discard}
@@ -101,21 +141,28 @@ function PageRead({
   client,
   artifactId,
   page,
+  pageVersion,
   canEdit,
+  readerEnabled,
+  readerHref,
   onClose,
   onEdit,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   page: SpacePage
+  pageVersion?: number
   canEdit: boolean
+  readerEnabled: boolean
+  readerHref: (url: string | null | undefined) => string | null | undefined
   onClose: () => void
   onEdit: (draft: Draft) => void
 }) {
   const [version, setVersion] = useState<number | undefined>()
   const [search, setSearch] = useState('')
   const content = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version],
+    queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version, readerEnabled],
+    enabled: canEdit || !readerEnabled,
     queryFn: async () => {
       const first = await client.readPage(artifactId, page.id, version)
       let text = first.content
@@ -129,13 +176,32 @@ function PageRead({
           throw new Error('Could not finish reading the page.')
         next = part.next_offset
       }
-      return { ...first, content: text }
+      let html = ''
+      if (readerEnabled && first.source_type === 'html') {
+        const source = await client.readPage(artifactId, page.id, first.version, 0, 'source_html')
+        if (source.version !== first.version || source.offset !== 0)
+          throw new Error('The page changed while loading. Open it again.')
+        html = source.content
+        let offset = source.next_offset
+        while (offset !== null && offset !== undefined) {
+          const part = await client.readPage(artifactId, page.id, first.version, offset, 'source_html')
+          if (part.version !== first.version || part.sha256 !== source.sha256 || part.offset !== offset ||
+            (part.next_offset !== null && part.next_offset !== undefined && part.next_offset <= offset))
+            throw new Error('The page changed while loading. Open it again.')
+          html += part.content
+          offset = part.next_offset
+        }
+      }
+      return { ...first, content: text, html }
     },
   })
   const history = useQuery({
     queryKey: ['artifact-detail', artifactId, 'page-versions', page.id],
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
+  const openUrl = pageVersion
+    ? history.data?.find((row) => row.number === pageVersion)?.reader_url
+    : page.reader_url
   return (
     <DialogShell
       open
@@ -144,6 +210,11 @@ function PageRead({
       onDismiss={onClose}
       actions={
         <>
+          {readerEnabled && openUrl && (
+            <Button asChild variant="primary">
+              <AppLink href={readerHref(openUrl) ?? openUrl} target="_blank" rel="noopener noreferrer">{pageVersion ? `Open Page v${pageVersion} ↗` : 'Open Page ↗'}</AppLink>
+            </Button>
+          )}
           <Button variant="invisible" onClick={onClose}>
             Close
           </Button>
@@ -156,6 +227,8 @@ function PageRead({
                   id: page.id,
                   title: page.title,
                   markdown: content.data.content,
+                  html: content.data.html,
+                  format: readerEnabled && content.data.source_type === 'html' ? 'html' : 'markdown',
                   base: content.data.version,
                 })
               }
@@ -166,18 +239,25 @@ function PageRead({
         </>
       }
     >
-      {content.isPending ? (
+      {readerEnabled ? (
+        <Note tone="neutral">Read this Page on the reader host. Editing uses the current Page version, even when you opened an older version.</Note>
+      ) : content.isPending ? (
         <StateView state="loading" message="Loading page" />
       ) : content.error ? (
         <Note tone="danger">{content.error.message}</Note>
       ) : (
         content.data && <ProseBlock source={content.data.content} />
       )}
-      {version !== undefined && (
+      {!readerEnabled && version !== undefined && (
         <Button variant="secondary" onClick={() => setVersion(undefined)}>
           Show current version
         </Button>
       )}
+      {readerEnabled && pageVersion && history.isSuccess && !openUrl && (
+        <Note tone="neutral">This Page version is unavailable. Choose an available version from Page history.</Note>
+      )}
+      {readerEnabled && canEdit && content.isPending && <StateView state="loading" message="Loading Page source for editing" />}
+      {readerEnabled && content.error && <Note tone="danger">Could not load the Page source. Close and reopen to try again. {content.error.message}</Note>}
       <IndexSection
         title="Page history"
         query={history}
@@ -196,7 +276,7 @@ function PageRead({
           },
           rowKey: (row) => String(row.number),
           columns: [
-            { id: 'version', header: 'Version', cell: (row) => `v${row.number}` },
+            { id: 'version', header: 'Version', cell: (row) => readerEnabled && row.reader_url ? <AppLink href={readerHref(row.reader_url) ?? row.reader_url} target="_blank" rel="noopener noreferrer">v{row.number}</AppLink> : `v${row.number}` },
             {
               id: 'date',
               header: 'Published',
@@ -204,7 +284,7 @@ function PageRead({
             },
             { id: 'note', header: 'Note', cell: (row) => row.note ?? '—' },
           ],
-          onRowActivate: (row) => setVersion(row.number),
+          onRowActivate: readerEnabled ? undefined : (row) => setVersion(row.number),
         }}
       />
     </DialogShell>
@@ -216,14 +296,25 @@ export function PagesSection({
   artifactId,
   canEdit,
   pageId,
+  pageVersion,
+  readerEnabled,
+  readerUrl,
+  collectionPath,
+  viewHints,
   onSelectPage,
 }: {
   client: ArtifactDetailApi
   artifactId: string
   canEdit: boolean
   pageId?: string
+  pageVersion?: number
+  readerEnabled: boolean
+  readerUrl?: string | null
+  collectionPath: string[]
+  viewHints: Record<string, string>
   onSelectPage: (pageId: string | undefined) => void
 }) {
+  const readerHref = (url: string | null | undefined) => collectionReaderHref(url, readerUrl, collectionPath.at(-1), collectionPath, viewHints)
   const cache = useQueryClient()
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -238,14 +329,14 @@ export function PagesSection({
     void cache.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
   }
   const save = useMutation({
-    mutationFn: (value: Draft) =>
-      value.id && value.base
-        ? client.publishPage(artifactId, value.id, {
-            title: value.title.trim(),
-            markdown: value.markdown,
-            base_version: value.base,
-          })
-        : client.createPage(artifactId, { title: value.title.trim(), markdown: value.markdown }),
+    mutationFn: (value: Draft) => {
+      const source: PageSource = readerEnabled && value.format === 'html'
+        ? { title: value.title.trim(), html: value.html, markdown_source: value.markdown }
+        : { title: value.title.trim(), markdown: value.markdown }
+      return value.id && value.base
+        ? client.publishPage(artifactId, value.id, { ...source, base_version: value.base })
+        : client.createPage(artifactId, source)
+    },
     onSuccess: () => {
       toast.success('Page published')
       setDraft(null)
@@ -266,7 +357,7 @@ export function PagesSection({
   return (
     <>
       <Note tone="neutral">
-        Pages are additional Markdown notes inside this document and share its access. To link
+        Pages are additional documents inside this artifact and share its access. To link
         independent documents with their own addresses and permissions, use Artifact Collections.
       </Note>
       <IndexSection
@@ -284,7 +375,7 @@ export function PagesSection({
               variant="secondary"
               onClick={() => {
                 save.reset()
-                setDraft({ title: '', markdown: '' })
+                setDraft({ title: '', markdown: '', html: '', format: 'markdown' })
               }}
             >
               New page
@@ -293,8 +384,8 @@ export function PagesSection({
         }
         empty={
           canEdit
-            ? 'No internal pages yet. Create a Markdown note within this document.'
-            : 'No internal pages yet. An editor can add a Markdown note here.'
+            ? 'No Pages yet. Create a Page within this artifact.'
+            : 'No Pages yet. An editor can add a Page here.'
         }
         body={{
           messages: {
@@ -304,7 +395,7 @@ export function PagesSection({
           },
           rowKey: (row) => row.id,
           columns: [
-            { id: 'title', header: 'Page', cell: (row) => row.title },
+            { id: 'title', header: 'Page', cell: (row) => readerEnabled && !row.trashed_at && row.reader_url ? <TitleCell href={readerHref(row.reader_url) ?? row.reader_url} title={row.title} /> : row.title },
             {
               id: 'version',
               header: 'Version',
@@ -317,12 +408,16 @@ export function PagesSection({
             },
           ],
           onRowActivate: (row) => {
-            if (!row.trashed_at) onSelectPage(row.id)
+            if (row.trashed_at) return
+            const href = readerEnabled ? readerHref(row.reader_url) : null
+            if (href) window.open(href, '_blank', 'noopener,noreferrer')
+            else onSelectPage(row.id)
           },
           rowActions: {
             menu: (row) =>
               canEdit
                 ? [
+                    ...(!row.trashed_at ? [{ label: 'Manage Page', onSelect: () => onSelectPage(row.id) }] : []),
                     {
                       label: row.trashed_at ? 'Restore page' : 'Move to trash',
                       danger: !row.trashed_at,
@@ -353,7 +448,10 @@ export function PagesSection({
           client={client}
           artifactId={artifactId}
           page={selected}
+          pageVersion={pageVersion}
           canEdit={canEdit}
+          readerEnabled={readerEnabled}
+          readerHref={readerHref}
           onClose={() => onSelectPage(undefined)}
           onEdit={(value) => {
             save.reset()
@@ -365,6 +463,7 @@ export function PagesSection({
       {draft && (
         <PageDraft
           initial={draft}
+          readerEnabled={readerEnabled}
           busy={save.isPending}
           error={save.error?.message}
           onSave={(value) => save.mutate(value)}

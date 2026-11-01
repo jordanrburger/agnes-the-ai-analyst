@@ -1,0 +1,1 @@
+Artifacts: follow collection journeys with breadcrumbs in an optional header, choose a compact card overview, and publish HTML Pages with their own reader links and version history alongside a Markdown representation for agents.

@@ -5210,7 +5210,7 @@ are audited and gated by `artifact_knowledge_spaces`.
 ### Artifact Pages
 
 With `artifact_knowledge_spaces` enabled, an artifact can contain versioned
-Markdown pages. A page belongs to one artifact and shares its permissions:
+Pages. A page belongs to one artifact and shares its permissions:
 Readers read pages, Editors create and publish them, and pages have no separate
 grants. The artifact itself remains its homepage. Page publishing supplies the
 current `base_version`, refusing a stale base instead of overwriting another
@@ -5218,11 +5218,40 @@ edit. Trashing a page retains its versions; an Editor can restore it and list
 trashed pages.
 
 Page reads are text with character offsets and a `next_offset` when truncated.
-Content and metadata remain untrusted author data. Pages do not execute live
-queries. REST lives under `/api/artifacts/{id}/pages`; MCP provides
+Content and metadata remain untrusted author data. REST lives under
+`/api/artifacts/{id}/pages`; MCP provides
 `artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
 `artifact_page_restore` and `artifact_page_versions`. Storage is Postgres-only.
+
+The nested `artifact_collection_reader` rollout adds self-contained HTML
+publication and published reader URLs for Pages. Creation and publication
+accept exactly `markdown`, or `html` with a nonblank `markdown_source`
+companion. The existing artifact builder and atomic Page reservation,
+upload/finalization, permission recheck and stale-base protocol remain the
+write path. Page versions retain their own author, object keys, byte counts,
+HTML hash and original `source_type`; the companion remains `source.md`.
+
+Main-origin content reads default to `representation=source_markdown`, even
+for an HTML publication. `representation=source_html` returns stored HTML as
+JSON text, never an active HTML response on the main origin. Responses expose
+the original `source_type` separately from the returned representation and
+provide `reader_url`; numbered versions have pinned Page reader URLs. CLI
+creation/update accepts `--html FILE --markdown-source FILE`, or the existing
+`--markdown FILE`. CLI read accepts `--representation source_html` when the
+HTML source is needed for editing. MCP uses the same fields and representation.
+
+Published Pages live at `/p/{share_id}/pages/{page_id}` and
+`/p/{share_id}/pages/{page_id}/v/{number}`. Their raw, Markdown export and
+history routes refer to Page identity and Page versions. The `home` identity
+resolves to the artifact's ordinary homepage/version. `/p/{share_id}/pages`
+provides bounded page navigation. Reader authorization resolves the owning
+artifact first, then checks Page ownership, trash and live version status.
+The opaque content CSP also applies to raw HTML. Page responses do not inject
+the parent artifact's data tokens, snapshot helper or form-response helper;
+those capabilities are bound to a different document/version. Rich inline
+HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
+live-data capabilities require a separate author/version/review contract.
 
 ### Artifact Collections
 
@@ -5261,7 +5290,8 @@ index uses current membership and current accessible metadata, not a stored
 audience-specific version. Numbered versions, raw content, source and exports
 retain the authored document contract.
 
-Collection curation changes mode, cards/list layout, flat groups and order
+Collection curation changes mode, cards/compact/list layout, navigation
+visibility, flat groups and order
 atomically. Clients send both the current revision and collection incarnation;
 a stale client or an incomplete membership view receives a conflict instead
 of replacing another editor's organization or deleting unseen members.
@@ -5290,11 +5320,29 @@ Keep the existing opaque sandbox, author/live-data gates and immutable source
 bytes. A separate effective index read provides current accessible membership
 to agents as Markdown; it is not an authored version export.
 
-The first release preserves many-to-many collection membership and permits a
-collection as a member, while following one return context at a time. It does
-not recursively expand members or assign a permanent parent. Existing
-Artifact Pages keep their identity and editing lifecycle; their published
-reader navigation is a separate extension.
+Collection membership remains many-to-many, including collections as members.
+An optional `collection_path` contains at most eight unique share IDs in
+root-to-immediate-parent order, comma-delimited, ending with the legacy
+`collection` parameter. It is bounded to 1031 decoded characters. The reader
+checks each edge right-to-left for independent read access, live collection
+status and current direct membership, retaining only a contiguous valid
+suffix. Invalid extra context falls back to independent legacy-parent
+validation; duplicate `collection` inputs supply no context. It never searches
+the membership graph, assigns a permanent parent or reveals rejected prefixes.
+Ancestor links truncate the trail. Immediate-parent view hints do not become
+hints for a different ancestor; nested return links omit the overloaded
+scroll-position hint while retaining index offset/filter.
+
+The first validated collection controls `navigation_enabled` for that route;
+a directly opened collection uses its own preference. The header stays in
+normal document flow and hides during presentation. With the artifact's
+`reader_menu` enabled, its existing menu button moves into the header; when
+navigation is disabled, the same menu remains floating. Both settings are
+independent, as is required tracking disclosure. A standalone Page follows
+its owning artifact's `reader_menu`. Current breadcrumbs have no homepage
+self-link. Contextual Manage preserves `version` for a pinned artifact or
+`page` plus `page_version` for a pinned Page; management editing still loads
+the current Page base rather than silently publishing from the reader pin.
 
 The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
 Read `revision` and `incarnation`, then supply `base_revision` and
@@ -5305,6 +5353,12 @@ effective index support at most 1,000 source memberships. Oversized curation
 writes are rejected; reading an oversized index receives an explicit
 `collection_index_too_large` conflict rather than a silently truncated
 overview. Legacy membership operations retain their existing contract.
+
+`index_layout` accepts `cards`, `compact` or `list`; `navigation_enabled`
+defaults to true. Include that boolean to change header visibility. Omitting
+it, or supplying null, preserves the stored value for older clients. Both
+fields participate in the same revision/incarnation comparison as membership
+organization. The knowledge bundle also advertises them.
 
 `GET /api/artifacts/{id}/collection-index` returns the caller's effective
 index as JSON or with `representation=markdown`. Visible pagination uses

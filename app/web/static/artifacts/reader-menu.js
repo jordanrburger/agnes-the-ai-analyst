@@ -308,6 +308,18 @@ html.agnes-presenting .pubmenu { display: none; }
   .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
   .pubmenu-foot a { color: #8e9cae; }
 }
+
+.pubcollection-return .pubmenu-btn {
+  position: static;
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+.pubmenu.pubmenu-in-header {
+  top: 3rem;
+  bottom: auto;
+}
+html.agnes-presenting .pubcollection-return { display: none; }
 `;
   /* --- end menu.css --- */
 
@@ -421,6 +433,8 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var base = "/p/" + encodeURIComponent(share);
+  var pageId = script.getAttribute("data-page") || "";
+  if (pageId && /^[A-Za-z0-9_-]{1,128}$/.test(pageId)) base += "/pages/" + encodeURIComponent(pageId);
   var origin = window.location.origin;
   var copyUrl = origin + base;
   var suppliedCopyPath = script.getAttribute("data-copy-path");
@@ -481,7 +495,12 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var statusWord = pubStatus === "final" ? "Final" : "Draft";
-  statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  if (pageId) {
+    statusLine(version ? "Page version " + version : "Page");
+    statusLine(statusWord ? "Artifact · " + statusWord : "");
+  } else {
+    statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  }
 
   if (pubStatus === "final" && expiresAt) {
     var expiryDate = formatExpiryDate(expiresAt);
@@ -506,10 +525,11 @@ html.agnes-presenting .pubmenu { display: none; }
     if (collectionHome) {
       groupRow(collectionNav, el("span", "pubmenu-row-title", "Collection homepage"));
     }
-    var collectionLink = el("a", "pubmenu-row-title",
-      collectionReturn ? "Back to " + collectionTitle : "Open collection homepage");
-    collectionLink.href = collectionReturn || base;
-    groupRow(collectionNav, collectionLink);
+    if (collectionReturn) {
+      var collectionLink = el("a", "pubmenu-row-title", "Back to " + collectionTitle);
+      collectionLink.href = collectionReturn;
+      groupRow(collectionNav, collectionLink);
+    }
     panel.appendChild(collectionNav);
   }
 
@@ -733,12 +753,13 @@ html.agnes-presenting .pubmenu { display: none; }
   if (!isHidden("versions")) {
     var versionsLink = el("a", "pubmenu-row-title", "Version history");
     versionsLink.href = base + "/versions?format=html";
+    if (suppliedCopyPath) versionsLink.href += new URL(suppliedCopyPath, origin).search.replace("?", "&");
     groupRow(readGroup, versionsLink);
     readRows += 1;
   }
   if (!isHidden("markdown")) {
     var markdownLink = el("a", "pubmenu-row-title", "Download Markdown");
-    markdownLink.href = base + "/export/markdown";
+    markdownLink.href = base + "/export/markdown" + (version ? (pageId ? "?version=" : "?v=") + encodeURIComponent(version) : "");
     groupRow(readGroup, markdownLink);
     readRows += 1;
   }
@@ -746,6 +767,13 @@ html.agnes-presenting .pubmenu { display: none; }
     var numbersLink = el("a", "pubmenu-row-title", "Check numbers");
     numbersLink.href = base + "/numbers";
     groupRow(readGroup, numbersLink);
+    readRows += 1;
+  }
+  var pagesUrl = script.getAttribute("data-pages-url") || "";
+  if (!isHidden("versions") && /^\/p\/[A-Za-z0-9_-]{1,128}\/pages(?:\?|$)/.test(pagesUrl)) {
+    var pagesLink = el("a", "pubmenu-row-title", "Pages in this artifact");
+    pagesLink.href = pagesUrl;
+    groupRow(readGroup, pagesLink);
     readRows += 1;
   }
   if (readRows) { panel.appendChild(readGroup); }
@@ -794,6 +822,10 @@ html.agnes-presenting .pubmenu { display: none; }
       var text = (docTitle ? docTitle + "\n" : "") + url + "\n\n" +
         "This is " + (/^[aeiou]/i.test(brand) ? "an " : "a ") + brand + " artifact. Read " + origin + "/context first to learn how to read it and " +
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
+      if (pageId) {
+        text = (docTitle ? docTitle + "\n" : "") + url + "\n\nRead the Markdown companion at " +
+          origin + base + "/export/markdown" + (version ? "?version=" + encodeURIComponent(version) : "") + ".";
+      }
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */
         aiField.value = text;
@@ -843,7 +875,9 @@ html.agnes-presenting .pubmenu { display: none; }
 
   var root = document.body || document.documentElement;
   root.appendChild(panel);
-  root.appendChild(btn);
+  var menuSlot = document.querySelector("[data-reader-menu-slot]");
+  (menuSlot || root).appendChild(btn);
+  if (menuSlot) panel.classList.add("pubmenu-in-header");
 
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');

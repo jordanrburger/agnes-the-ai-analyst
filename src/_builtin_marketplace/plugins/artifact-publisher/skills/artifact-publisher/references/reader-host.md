@@ -5,7 +5,7 @@ Artifacts are served from their own host (`https://<reader host>`, e.g.
 the management API. Use these routes to READ an artifact over HTTP —
 especially one you cannot reach through the management API (see below).
 
-## Published collections and existing Pages
+## Published collections and Pages
 
 New index/return navigation requires the default-off
 `artifact_collection_reader` rollout under `artifact_knowledge_spaces`.
@@ -34,10 +34,23 @@ carrying curation revision, not new stored author content. Main-origin
 actual reader authentication, public-link policy and per-artifact passwords.
 Never substitute one surface's access result for the other.
 
-Existing Markdown Pages keep their own stable IDs/history under parent
-permissions and use the main-origin page API/tools. Their public/nonmodal
-reader publication is deferred; do not invent reader-host Page URLs or
-present their current management dialog as the published collection UX.
+Pages keep their own stable IDs/history under parent permissions and use
+the main-origin page API/tools. Their reader links are
+`/p/{share}/pages/{page_id}` and `/p/{share}/pages/{page_id}/v/N`.
+`/p/{share}/pages` lists available Pages; each Page has its own history, raw
+HTML and Markdown export. `home` resolves to the original artifact homepage.
+Resolve the owning artifact first, then the Page; a Page URL grants no new
+access. HTML Page responses use the existing opaque sandbox and omit all
+parent live-data and form-response helpers.
+
+Collection links carry a normalized `collection_path` of at most eight
+unique root-to-immediate-parent share IDs, plus legacy `collection` for the
+immediate parent. Every edge is independently authorized; only a validated
+suffix is shown. Ancestor links truncate that path. The root collection can
+hide the normal-flow breadcrumb header; the optional document menu remains
+independent. Page breadcrumbs append their owning artifact and current Page.
+Copy/AI links retain the displayed Page version; Manage uses `page` and
+`page_version` for Page identity, rather than a parent artifact version.
 No live member-content embeds or recursive expansion. Full recipe and gates:
 `knowledge-spaces.md`.
 

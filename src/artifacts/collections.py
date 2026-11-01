@@ -220,6 +220,7 @@ class Collections:
         return {
             "home_mode": current["home_mode"],
             "index_layout": current["index_layout"],
+            "navigation_enabled": current["navigation_enabled"],
             "revision": current["revision"],
             "incarnation": incarnation(current),
             "partial": partial,
@@ -236,12 +237,15 @@ class Collections:
         home_mode: str,
         index_layout: str,
         members: list[dict],
+        navigation_enabled: bool | None = None,
     ) -> dict:
         from app.artifacts.access import effective_level, human_id
 
         require_reader_enabled()
-        if home_mode not in {"authored", "index"} or index_layout not in {"cards", "list"}:
-            raise InvalidContent("Choose authored or index mode and cards or list layout")
+        if home_mode not in {"authored", "index"} or index_layout not in {"cards", "compact", "list"}:
+            raise InvalidContent("Choose authored or index mode and cards, compact or list layout")
+        if navigation_enabled is not None and not isinstance(navigation_enabled, bool):
+            raise InvalidContent("navigation_enabled must be a boolean")
         if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
             raise InvalidContent("base_revision must be a non-negative integer")
         if len(members) > 1000:
@@ -272,6 +276,7 @@ class Collections:
                 artifact_id,
                 home_mode=home_mode,
                 index_layout=index_layout,
+                navigation_enabled=navigation_enabled,
                 members=normalized,
                 created_by=human_id(user),
                 conn=conn,

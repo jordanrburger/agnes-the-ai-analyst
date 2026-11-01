@@ -4,7 +4,7 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Request
 
-from app.artifacts.reader_auth import ReaderContext, resolve_collection_members
+from app.artifacts.reader_auth import ReaderContext, resolve_collection_context, resolve_collection_members
 
 
 def project_reader_index(
@@ -36,6 +36,11 @@ def project_reader_index(
         cover_url = f"/p/{artifact['share_id']}/cover.{cover_extension(cover)}"
         return {**artifact, "summary": artifact.get("index_summary"), "cover_url": cover_url}
 
+    parent = resolve_collection_context(request, ctx)
+    chain = (str(parent.get("path") or parent["share_id"]).split(",") if parent else []) + [share]
+    if len(chain) > 8:
+        chain = [share]
+
     def member_url(member: dict) -> str:
         return (
             "/p/"
@@ -44,6 +49,7 @@ def project_reader_index(
             + urlencode(
                 {
                     "collection": share,
+                    "collection_path": ",".join(chain),
                     "collection_offset": offset,
                     "collection_limit": limit,
                     **({"collection_q": q} if q else {}),
@@ -51,7 +57,7 @@ def project_reader_index(
             )
         )
 
-    return project_index(
+    projection = project_index(
         collection,
         ctx.artifact,
         memberships,
@@ -61,6 +67,8 @@ def project_reader_index(
         offset=offset,
         q=q,
     )
+    projection["navigation_enabled"] = bool(collection.get("navigation_enabled", True))
+    return projection
 
 
 def index_url(
@@ -69,7 +77,7 @@ def index_url(
     limit: int,
     offset: int,
     representation: str = "html",
-    parent: dict[str, str] | None = None,
+    parent: dict | None = None,
     q: str = "",
 ) -> str:
     query: dict[str, str | int] = {"limit": limit, "offset": offset}
@@ -78,8 +86,7 @@ def index_url(
     if representation != "html":
         query["representation"] = representation
     if parent is not None:
-        query["collection"] = parent["share_id"]
-        for name in ("position", "offset", "limit", "q"):
-            if name in parent:
-                query["collection_" + name] = parent[name]
+        from app.artifacts.pages import collection_context_query
+
+        query.update(collection_context_query(parent))
     return "/p/" + quote(share_id, safe="") + "?" + urlencode(query)

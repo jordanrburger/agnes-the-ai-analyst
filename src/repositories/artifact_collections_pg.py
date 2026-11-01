@@ -240,6 +240,7 @@ class ArtifactCollectionsPgRepository:
         members: list[dict],
         created_by: str | None,
         conn: Connection,
+        navigation_enabled: bool | None = None,
     ) -> bool:
         current = self.get(artifact_id, conn=conn, for_update=True)
         if current is None:
@@ -247,7 +248,8 @@ class ArtifactCollectionsPgRepository:
         existing = self.list_members(artifact_id, conn=conn)
         before = [(row["member_artifact_id"], row["position"], row["group_label"]) for row in existing]
         after = [(row["id"], position, row.get("group_label")) for position, row in enumerate(members)]
-        if current["home_mode"] == home_mode and current["index_layout"] == index_layout and before == after:
+        navigation = current["navigation_enabled"] if navigation_enabled is None else navigation_enabled
+        if current["home_mode"] == home_mode and current["index_layout"] == index_layout and current["navigation_enabled"] == navigation and before == after:
             return False
         wanted = {row["id"] for row in members}
         for row in existing:
@@ -275,8 +277,8 @@ class ArtifactCollectionsPgRepository:
             )
         conn.execute(
             sa.text(
-                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, revision = revision + 1 WHERE artifact_id = :id"
+                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, revision = revision + 1 WHERE artifact_id = :id"
             ),
-            {"id": artifact_id, "mode": home_mode, "layout": index_layout},
+            {"id": artifact_id, "mode": home_mode, "layout": index_layout, "navigation": navigation},
         )
         return True

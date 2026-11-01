@@ -5,7 +5,7 @@ import { TitleCell, ConfirmAction, IndexSection, Note, ResourcePicker } from '..
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
 import { CollectionCuration } from './CollectionCuration'
-import { collectionManageHref, collectionReaderHref } from './model'
+import { collectionManageHref, collectionReaderHref, memberCollectionPath } from './model'
 
 export function CollectionSection({
   client,
@@ -15,6 +15,7 @@ export function CollectionSection({
   readerEnabled,
   readerUrl,
   collectionShareId,
+  ancestorPath,
 }: {
   client: ArtifactDetailApi
   artifactId: string
@@ -23,7 +24,9 @@ export function CollectionSection({
   readerEnabled: boolean
   readerUrl: string | null | undefined
   collectionShareId?: string | null
+  ancestorPath: string[]
 }) {
+  const path = memberCollectionPath(ancestorPath, readerEnabled ? collectionShareId : undefined)
   const parentShareId = readerEnabled ? collectionShareId : undefined
   const cache = useQueryClient()
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -89,9 +92,9 @@ export function CollectionSection({
               <TitleCell
                 href={
                   readerEnabled && row.url
-                    ? (collectionReaderHref(row.url, readerUrl, parentShareId) ??
-                      collectionManageHref(row.id, parentShareId))
-                    : collectionManageHref(row.id, parentShareId)
+                    ? (collectionReaderHref(row.url, readerUrl, parentShareId, path) ??
+                      collectionManageHref(row.id, parentShareId, path))
+                    : collectionManageHref(row.id, parentShareId, path)
                 }
                 title={row.title}
               />
@@ -102,7 +105,7 @@ export function CollectionSection({
           menu: (row) =>
             canEdit
               ? [
-                  { label: 'Edit artifact', href: collectionManageHref(row.id, parentShareId) },
+                  { label: 'Edit artifact', href: collectionManageHref(row.id, parentShareId, path) },
                   {
                     label: 'Remove from collection',
                     danger: true,
@@ -150,6 +153,8 @@ export function CollectionSection({
           artifactId={artifactId}
           readerUrl={readerUrl}
           collectionShareId={parentShareId}
+          memberPath={path}
+          ancestorPath={ancestorPath}
           members={members.data}
           onRemove={setRemoving}
           onDirtyChange={setMembershipDirty}

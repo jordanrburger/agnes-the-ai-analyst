@@ -1193,6 +1193,7 @@ class ArtifactPageVersion(Base):
     page_id: Mapped[str] = mapped_column(String, ForeignKey("artifact_pages.id", ondelete="CASCADE"), primary_key=True)
     number: Mapped[int] = mapped_column(Integer, primary_key=True)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'reserved'"))
+    source_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'markdown'"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
     note: Mapped[str | None] = mapped_column(Text)
     base_version: Mapped[int | None] = mapped_column(Integer)
@@ -1212,11 +1213,12 @@ class ArtifactCollection(Base):
     __tablename__ = "artifact_collections"
     __table_args__ = (
         CheckConstraint("home_mode IN ('authored', 'index')", name="ck_artifact_collections_home_mode"),
-        CheckConstraint("index_layout IN ('cards', 'list')", name="ck_artifact_collections_index_layout"),
+        CheckConstraint("index_layout IN ('cards', 'compact', 'list')", name="ck_artifact_collections_index_layout"),
         CheckConstraint("revision >= 0", name="ck_artifact_collections_revision"),
     )
     home_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'authored'"))
     index_layout: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cards'"))
+    navigation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
     created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))

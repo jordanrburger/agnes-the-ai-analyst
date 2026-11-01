@@ -1463,11 +1463,14 @@ def _page_target(ctx: _Ctx, action: str) -> None:
 
 def _page_content(ctx: _Ctx) -> None:
     ctx.fact("Page title", _str(ctx.get("title")))
-    markdown = ctx.get("markdown")
-    if isinstance(markdown, str) and markdown.strip():
+    markdown, html, source = ctx.get("markdown"), ctx.get("html"), ctx.get("markdown_source")
+    if isinstance(markdown, str) and markdown.strip() and html is None and source is None:
         ctx.body = _excerpt(markdown, "markdown", "The page content")
+    elif markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip():
+        ctx.body = _excerpt(html, "html", "The page content")
+        ctx.fact("Markdown companion", source[:1000])
     else:
-        ctx.refuse("it has no Markdown content to publish")
+        ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
 
 
 def _page_create(ctx: _Ctx) -> None:
@@ -1519,6 +1522,8 @@ def _collection_curate(ctx: _Ctx) -> None:
     ctx.target()
     ctx.fact("Home Page mode", _str(ctx.get("home_mode")))
     ctx.fact("Index layout", _str(ctx.get("index_layout")))
+    if ctx.get("navigation_enabled") is not None:
+        ctx.fact("Navigation header", "enabled" if ctx.get("navigation_enabled") else "disabled")
     ctx.fact("Base revision", _raw(ctx.get("base_revision")))
     ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
     members = ctx.get("members")
