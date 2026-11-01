@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException
 
 from app.auth.dependencies import get_current_user
 from app.chat.types import ChatSession
+from src.plain_text import to_plain_text
 
 MAIN_THREAD = "main"
 TOPIC_THREAD = "topic"
@@ -67,7 +68,7 @@ def _positive_int(value: Any, default: int) -> int:
 
 
 def normalize_topic_title(raw: str) -> str:
-    return " ".join(str(raw).split())[:TOPIC_TITLE_MAX_CHARS]
+    return " ".join(to_plain_text(str(raw)).split())[:TOPIC_TITLE_MAX_CHARS]
 
 
 def is_main_conversation(session: Any) -> bool:
