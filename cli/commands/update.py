@@ -27,8 +27,7 @@ Steps, in order, each wrapped so one failure never aborts the rest:
      ~/.local/bin script; skipped when no prior install evidence exists (so
      the `agnes init --no-shortcut` opt-out survives updates).
   4. Marketplace plugins — bootstrap when the clone is missing, else cheap
-     `--check` and a full reconcile on drift or when the workspace's installed
-     stack plugins differ from the local manifest.
+     `--check` and a full reconcile on drift.
   4b. Session export policy — records the explicit content-export policy for a
      workspace that predates it, and removes server copies of sessions since
      marked private. Never uploads session content or CLAUDE.local.md.
@@ -746,7 +745,7 @@ def _step_marketplace(*, report: list[dict], quiet: bool = False) -> None:
         return
     rc, cause = _invoke(check=True, bootstrap=False)
     if rc == _EXIT_MARKETPLACE_DRIFT:
-        full, full_cause = _invoke(check=False, bootstrap=False)
+        full, full_cause = _invoke(check=False, bootstrap=True)
         report.append(
             {
                 "stage": "marketplace",
