@@ -37,6 +37,9 @@ Agent templates now live on the [Agents](/agents?from_template=1) page, in the N
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
+- Open **Filter** and choose **Trust**: **Verified** shows what your organization
+  published or checked, **Community** what colleagues shared. **Marketplace**
+  filters by where an item comes from; colleagues' items are under **Flea Market**.
 - Open a row to read what it does, its use cases and what it contains. A
   plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing

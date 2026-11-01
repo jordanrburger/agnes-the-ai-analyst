@@ -16,10 +16,13 @@ import { dropKind, dragOf } from './drag'
 import { discardDraft, readDrafts } from './drafts'
 import { buildFacets } from './facets'
 import { entry, row, SECTION } from './fixtures'
+import { applyFacets } from '../../patterns/facets'
 import {
+  clearFilters,
   groupingsFor,
   inSlice,
   inView,
+  isNarrowed,
   nextSearch,
   sliceOf,
   sameSearch,
@@ -314,6 +317,51 @@ describe('library facets', () => {
     ])
     expect(values(entry('d', { stack_state: 'in_stack' }))).toEqual(['Always on'])
     expect(values(entry('e', {}, { parentKey: 'files:x', parentId: 'x' }))).toEqual([])
+  })
+
+  it('splits skills and plugins into Verified and Community by trust level, as the old tabs did', () => {
+    const plugin = (id: string, overrides: Parameters<typeof entry>[1]) =>
+      entry(id, overrides, { section: { ...SECTION, key: 'plugin' } })
+    const curated = plugin('curated', { trust_level: 'org', marketplace_label: 'Finance' })
+    const reviewed = skill('reviewed', {
+      trust_level: 'verified',
+      marketplace_label: 'Flea Market',
+    })
+    const flea = skill('flea', { trust_level: 'unverified', marketplace_label: 'Flea Market' })
+    const file = entry('file')
+    const rows = [curated, reviewed, flea, file]
+    const facets = buildFacets(rows, [])
+    const trust = facets.find((f) => f.key === 'trust')!
+    expect(trust.order).toEqual(['Verified', 'Community'])
+    expect(rows.map((e) => trust.values(e))).toEqual([
+      ['Verified'],
+      ['Verified'],
+      ['Community'],
+      [],
+    ])
+    const pick = (search: Record<string, unknown>) =>
+      applyFacets(rows, facets, selectionOf(validateSearch(search))).map((e) => e.id)
+    expect(pick({ trust: 'Community' })).toEqual(['flea'])
+    expect(pick({ trust: 'Verified' })).toEqual(['curated', 'reviewed'])
+    expect(pick({ mkt: 'Flea Market' })).toEqual(['reviewed', 'flea'])
+    expect(buildFacets([flea, file], []).map((f) => f.key)).toEqual(
+      expect.arrayContaining(['trust', 'marketplace']),
+    )
+    expect(buildFacets([file], []).map((f) => f.key)).not.toContain('trust')
+  })
+
+  it('maps the old Marketplace tab links onto the Trust filter', () => {
+    expect(selectionOf(validateSearch({ tab: 'verified' }))).toEqual({ trust: ['Verified'] })
+    expect(selectionOf(validateSearch({ tab: 'community' }))).toEqual({ trust: ['Community'] })
+    expect(selectionOf(validateSearch({ tab: 'flea' }))).toEqual({ trust: ['Community'] })
+    expect(selectionOf(validateSearch({ tab: 'constructor' }))).toEqual({})
+    expect(nextSearch(validateSearch({ tab: 'community', view: 'skills' }))).toEqual({
+      view: 'skills',
+      trust: 'Community',
+    })
+    expect(isNarrowed(validateSearch({ tab: 'verified' }))).toBe(true)
+    const cleared = nextSearch(clearFilters(validateSearch({ tab: 'community' })))
+    expect(selectionOf(cleared)).toEqual({})
   })
 })
 

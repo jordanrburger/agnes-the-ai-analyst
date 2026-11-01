@@ -29,6 +29,7 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
+from src.marketplace import STORE_MARKETPLACE_LABEL
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
@@ -2001,6 +2002,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
             )
             items[-1]["publisher_kind"] = _publisher_kind
+            items[-1]["marketplace_label"] = STORE_MARKETPLACE_LABEL
             if _etype in ("skill", "plugin"):
                 items[-1].update(store_entity_pitch(s["id"], _etype))
             _is_verified = (s.get("verification_state") or "none") == "verified"

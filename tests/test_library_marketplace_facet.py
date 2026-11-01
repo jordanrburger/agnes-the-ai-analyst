@@ -95,3 +95,25 @@ def test_curated_plugin_category_is_a_tag(seeded_app, switch_on):
     )
     tags = {tag for row in _marketplace_rows(seeded_app) for tag in row["tags"]}
     assert {"Data & Analytics", "Communication"} <= tags
+
+
+def test_store_items_are_filed_under_the_flea_market(seeded_app, switch_on):
+    import uuid
+
+    from src.db import get_system_db
+    from src.repositories.store_entities import StoreEntitiesRepository
+
+    StoreEntitiesRepository(get_system_db()).create(
+        id=uuid.uuid4().hex,
+        owner_user_id="analyst1",
+        owner_username="analyst1",
+        type="skill",
+        name="flea-skill",
+        description="flea-skill description",
+        category="Productivity",
+        version="1.0.0",
+        visibility_status="approved",
+    )
+    _seed([("finance-mp", "Finance skills", [("budget-helper", "Data & Analytics")])])
+    labels = {row["type_key"]: row["marketplace_label"] for row in _marketplace_rows(seeded_app)}
+    assert labels == {"skill": "Flea Market", "plugin": "Finance skills"}

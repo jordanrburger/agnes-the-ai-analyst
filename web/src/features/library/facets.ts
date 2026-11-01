@@ -25,6 +25,16 @@ function agentsValue(entry: Entry): string[] {
 
 export const ADMIN_VISIBLE = 'Visible to you as admin'
 
+export const TRUST_VERIFIED = 'Verified'
+export const TRUST_COMMUNITY = 'Community'
+const TRUSTED_LEVELS = new Set(['org', 'verified'])
+const TRUST_SECTIONS = new Set(['skill', 'plugin'])
+
+function trustValue(entry: Entry): string[] {
+  if (!TRUST_SECTIONS.has(entry.section.key)) return []
+  return [TRUSTED_LEVELS.has(entry.page.trust_level) ? TRUST_VERIFIED : TRUST_COMMUNITY]
+}
+
 const OWNERSHIP_LABELS: Record<string, string> = {
   mine: 'Created by you',
   shared_by_me: 'Shared by you',
@@ -82,10 +92,17 @@ function specs(entityFacets: LibraryPage['entity_facets'], now: number): Spec[] 
     })),
     { key: 'tag', label: 'Tags', values: (e) => e.page.tags, needsChoice: false },
     {
+      key: 'trust',
+      label: 'Trust',
+      values: trustValue,
+      needsChoice: false,
+      order: [TRUST_VERIFIED, TRUST_COMMUNITY],
+    },
+    {
       key: 'marketplace',
       label: 'Marketplace',
       values: (e) => one(e.page.marketplace_label),
-      needsChoice: true,
+      needsChoice: false,
     },
     {
       key: 'added',
