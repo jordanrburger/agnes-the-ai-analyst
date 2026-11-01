@@ -27,6 +27,7 @@ export const ADMIN_VISIBLE = 'Visible to you as admin'
 
 export const TRUST_VERIFIED = 'Verified'
 export const TRUST_COMMUNITY = 'Community'
+export const FLEA_MARKET = 'Flea Market'
 const TRUSTED_LEVELS = new Set(['org', 'verified'])
 const TRUST_SECTIONS = new Set(['skill', 'plugin'])
 

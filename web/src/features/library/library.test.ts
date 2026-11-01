@@ -353,12 +353,13 @@ describe('library facets', () => {
   it('maps the old Marketplace tab links onto the Trust filter', () => {
     expect(selectionOf(validateSearch({ tab: 'verified' }))).toEqual({ trust: ['Verified'] })
     expect(selectionOf(validateSearch({ tab: 'community' }))).toEqual({ trust: ['Community'] })
-    expect(selectionOf(validateSearch({ tab: 'flea' }))).toEqual({ trust: ['Community'] })
+    expect(selectionOf(validateSearch({ tab: 'flea' }))).toEqual({ marketplace: ['Flea Market'] })
     expect(selectionOf(validateSearch({ tab: 'constructor' }))).toEqual({})
     expect(nextSearch(validateSearch({ tab: 'community', view: 'skills' }))).toEqual({
       view: 'skills',
       trust: 'Community',
     })
+    expect(nextSearch(validateSearch({ tab: 'flea' }))).toEqual({ mkt: 'Flea Market' })
     expect(isNarrowed(validateSearch({ tab: 'verified' }))).toBe(true)
     const cleared = nextSearch(clearFilters(validateSearch({ tab: 'community' })))
     expect(selectionOf(cleared)).toEqual({})

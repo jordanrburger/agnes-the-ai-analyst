@@ -35,6 +35,10 @@ from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 logger = logging.getLogger(__name__)
 
 
+def curated_marketplace_label(name: str, marketplace_id: str) -> str:
+    return f"{name} ({marketplace_id})" if name == STORE_MARKETPLACE_LABEL else name
+
+
 def builtin_marketplace_label() -> str:
     """What a member reads for the marketplace bundled with every instance,
     wherever marketplaces are named beside the ones an admin registered.
@@ -2463,7 +2467,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             )
             row = items[-1]
             row["marketplace_key"] = mid or ""
-            row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
+            row["marketplace_label"] = curated_marketplace_label(_marketplace_names.get(mid) or mid or "", mid or "")
             row["marketplace_builtin"] = mid in _builtin_marketplaces
             if row["marketplace_label"]:
                 row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"

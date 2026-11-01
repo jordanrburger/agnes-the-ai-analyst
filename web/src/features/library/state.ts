@@ -10,6 +10,7 @@ import {
   AGENTS_ALWAYS,
   AGENTS_OFF,
   AGENTS_ON,
+  FLEA_MARKET,
   LEGACY_AGENTS_VALUES,
   TRUST_COMMUNITY,
   TRUST_VERIFIED,
@@ -124,16 +125,14 @@ function legacyAgents(search: LibrarySearch): string[] {
   return []
 }
 
-const LEGACY_TRUST_TABS = new Map([
-  ['verified', TRUST_VERIFIED],
-  ['community', TRUST_COMMUNITY],
-  ['flea', TRUST_COMMUNITY],
+const LEGACY_TABS = new Map<string, [FacetParam, string]>([
+  ['verified', ['trust', TRUST_VERIFIED]],
+  ['community', ['trust', TRUST_COMMUNITY]],
+  ['flea', ['mkt', FLEA_MARKET]],
 ])
 
-function legacyTrust(search: LibrarySearch): string[] {
-  const trust = search.tab === undefined ? undefined : LEGACY_TRUST_TABS.get(search.tab)
-  return trust ? [trust] : []
-}
+const legacyTab = (search: LibrarySearch) =>
+  search.tab === undefined ? undefined : LEGACY_TABS.get(search.tab)
 
 const text = (raw: unknown): string | undefined =>
   typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
@@ -205,8 +204,8 @@ export function nextSearch(next: LibrarySearch, dropArrival = false): LibrarySea
   const kept: Record<string, unknown> = { ...next }
   const implied = legacyAgents(next)
   if (implied.length > 0 && !next.avail) kept.avail = joinValues(implied)
-  const trust = legacyTrust(next)
-  if (trust.length > 0 && !next.trust) kept.trust = joinValues(trust)
+  const tab = legacyTab(next)
+  if (tab && !next[tab[0]]) kept[tab[0]] = joinValues([tab[1]])
   for (const key of LEGACY_ENTRY) delete kept[key]
   if (dropArrival) {
     delete kept.section
@@ -248,8 +247,9 @@ export function selectionOf(search: LibrarySearch): FacetSelection {
     selection.avail = selection.avail.map((value) => LEGACY_AGENTS_VALUES[value] ?? value)
   const implied = legacyAgents(search)
   if (implied.length > 0 && !selection.avail) selection.avail = implied
-  const trust = legacyTrust(search)
-  if (trust.length > 0 && !selection.trust) selection.trust = trust
+  const tab = legacyTab(search)
+  if (tab && !selection[FACET_KEY_OF_PARAM[tab[0]]])
+    selection[FACET_KEY_OF_PARAM[tab[0]]] = [tab[1]]
   return selection
 }
 
@@ -271,7 +271,7 @@ export function isNarrowed(search: LibrarySearch): boolean {
     search.q ||
     FACET_PARAMS.some((p) => search[p]) ||
     legacyAgents(search).length > 0 ||
-    legacyTrust(search).length > 0,
+    legacyTab(search) !== undefined,
   )
 }
 
