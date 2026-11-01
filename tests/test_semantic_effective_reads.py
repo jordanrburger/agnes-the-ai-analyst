@@ -44,7 +44,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ): "matches stored rows to incoming documents by the source's own upstream id",
     (
         "src/semantic/importer.py",
-        "_held_reserved_slug",
+        "_keep_reserved_replacement_slugs",
     ): "matches stored rows to incoming documents by the source's own model name",
     (
         "src/semantic/importer.py",

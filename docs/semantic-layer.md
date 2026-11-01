@@ -460,8 +460,8 @@ from the mounted page routes (`reserved_model_slugs` in
 `422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
 the same suffix it uses for two models sharing a name; a model the source
 already stores under a reserved slug, or under the `<name>-<stable id>` it was
-given, keeps that slug when its document changes, so its grants and Data
-Package links survive the sync.
+given, keeps that slug across syncs (an edited document keeps it when it is the
+source's only model of that name), so its grants and Data Package links survive.
 
 ## Ownership: imported models are read-only
 

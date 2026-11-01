@@ -183,13 +183,7 @@ def allocate_model_slugs(
             slugs[index] = held
             claimed.add(held)
 
-    for exact_only in (True, False):
-        for index, (name, parsed, content_hash) in enumerate(candidates):
-            if slugs[index] is None and name in reserved and _upstream_id(parsed) is None:
-                kept = _held_reserved_slug(name, content_hash, existing_rows, claimed, exact_only)
-                if kept is not None:
-                    slugs[index] = kept
-                    claimed.add(kept)
+    _keep_reserved_replacement_slugs(candidates, existing_rows, reserved, slugs, claimed)
 
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
@@ -200,21 +194,37 @@ def allocate_model_slugs(
     return [slug for slug in slugs if slug is not None]
 
 
-def _held_reserved_slug(
-    name: str, content_hash: str, existing_rows: List[Dict[str, Any]], claimed: set[str], exact_only: bool
-) -> Optional[str]:
-    family = sorted(
-        row["slug"]
-        for row in existing_rows
-        if row["slug"] not in claimed
-        and row["slug"].startswith(f"{name}-")
-        and _upstream_id(row.get("document_json")) is None
-        and _model_name(row.get("document_json")) == name
-    )
-    exact = f"{name}-{content_hash[:12]}"
-    if exact in family:
-        return exact
-    return None if exact_only or not family else family[0]
+def _keep_reserved_replacement_slugs(
+    candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
+    existing_rows: List[Dict[str, Any]],
+    reserved: frozenset[str],
+    slugs: List[Optional[str]],
+    claimed: set[str],
+) -> None:
+    for name in reserved:
+        pending = [
+            index
+            for index, (candidate, parsed, _hash) in enumerate(candidates)
+            if slugs[index] is None and candidate == name and _upstream_id(parsed) is None
+        ]
+        stored = [
+            row
+            for row in existing_rows
+            if row["slug"] not in claimed
+            and row["slug"].startswith(f"{name}-")
+            and _upstream_id(row.get("document_json")) is None
+            and _model_name(row.get("document_json")) == name
+        ]
+        for index in list(pending):
+            match = next((row for row in stored if row.get("content_hash") == candidates[index][2]), None)
+            if match is not None:
+                slugs[index] = match["slug"]
+                claimed.add(match["slug"])
+                stored.remove(match)
+                pending.remove(index)
+        if len(pending) == 1 and len(stored) == 1:
+            slugs[pending[0]] = stored[0]["slug"]
+            claimed.add(stored[0]["slug"])
 
 
 def release_repurposed_access(
