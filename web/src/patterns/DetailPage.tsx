@@ -24,6 +24,7 @@ export interface DetailSection {
   icon?: ReactNode
   frame?: boolean
   tone?: 'danger'
+  hidden?: boolean
 }
 
 export type DetailHeader = PageHeaderProps
@@ -178,7 +179,7 @@ export function DetailPage<T>({
   const mainSections = sections(entity)
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
-  const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const foldable = mainSections.filter((s) => !s.hidden && s.collapsible && s.frame !== false)
   const isOpen = (s: DetailSection) =>
     s.open ?? openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
   const setAll = (open: boolean) => {
@@ -219,15 +220,16 @@ export function DetailPage<T>({
               </div>
             )}
             {(single ? asideSections : mainSections).map((s) => (
-              <Section
-                key={s.id}
-                section={s}
-                open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => {
-                  s.onOpenChange?.(next)
-                  setOpenIds((prev) => ({ ...prev, [s.id]: next }))
-                }}
-              />
+              <div key={s.id} hidden={s.hidden}>
+                <Section
+                  section={s}
+                  open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
+                  onOpenChange={(next) => {
+                    s.onOpenChange?.(next)
+                    setOpenIds((prev) => ({ ...prev, [s.id]: next }))
+                  }}
+                />
+              </div>
             ))}
           </div>
           {!single && asideSections.length > 0 && (

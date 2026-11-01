@@ -129,21 +129,12 @@ Knowledge spaces preconditions:
   the grant is gone and subsequent content publishing is refused. Verify
   the MCP mirrors with the same owner and restricted credentials separately.
 
-- With `features.artifact_settings_redesign` enabled through server
-  configuration, open an artifact menu and choose **Settings**. Select
-  **For readers**, change a shortcut and close: **Keep editing** retains the
-  value; **Discard changes** leaves without saving. Save a change, reopen
-  the section and read the artifact through the CLI or REST to confirm it.
-  Navigate from a dirty `#pd-readers` section to `#lifecycle`: only one
-  discard confirmation appears. Check desktop, 768 px and dark theme.
-- In **Lifecycle**, choose **Mark as final** and confirm **Valid until**
-  appears. Close Settings and choose **Edit**: it opens the ordinary editor,
-  and a second metadata read still reports Final. Publishing an update must
-  preserve Final. An ordinary Reader cannot change the stage or open a
-  working copy. A Final collection can still add members; the members keep
-  their independent access. The opt-in **Marked as final** webhook identifies
-  the current published version; its owning webhook tests cover delivery
-  enqueueing without sending test data to a real external receiver.
+- With `features.artifact_settings_redesign` enabled, open an artifact and inspect **Overview**, **Connections** and **Settings**. Existing version, decision, comment, Page, Collection, data, webhook, private-label and watch controls retain their original API paths and permissions.
+- In **Settings → Reader experience**, change the opening mode or one of the eight menu shortcuts. Switch to Overview and back: the unfinished edit remains. Save, reload, then read the artifact through CLI/REST to confirm the saved value. Turn the whole menu off and on and verify individual shortcuts are preserved. Cancel a later edit and verify the last saved values remain.
+- Follow **Manage sharing** from Overview, switch away while its hash remains in the URL, and follow it again. Settings and Sharing must open. Check the nested access-request and transfer anchors, plus `#pd-tags` opening the private sidebar disclosure. Collapse and Expand all affect only the active view.
+- In **Publication & review**, change Draft/Final through the phase field and Save publication settings. Check default/off/custom reminders and an admin-enforced lead time. Change validity, save, reload and read back. Final remains editable: publish an update and confirm Final stays set. A Reader cannot change the phase or open a working copy.
+- Check desktop, 768 px and dark theme. The saved right column must show audience, permitted named recipients, owner, role, data context and published content/design systems. Unfinished settings never appear as saved context.
+- A Final Collection can add members while retaining independent member access. The opt-in **Marked as final** webhook identifies the current published version. Keep custom receiver headers separate from HMAC verification; do not send a verification delivery to an unrelated receiver.
 
 ## Gotchas
 

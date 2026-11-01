@@ -756,22 +756,22 @@ When the content is ready for use, **Final** records that a creation phase is
 complete. **Draft** means work in progress; neither status controls who can
 read it. Sharing, comments and live-data permissions are separate.
 
-Where redesigned artifact settings are enabled, the management page shows the
-current published version and status above collapsed task sections. Their
-summaries describe saved settings. Expand **Sharing**, **Reader experience**,
-**Publication & review** or **Data** to change that task. **Settings** in the
-artifact menu takes you to the inline settings instead of a side panel.
-Collapsing a section preserves unsaved changes; leaving the page asks before
-discarding pending settings.
+Where redesigned artifact settings are enabled, the management page has three views:
 
-**Reader experience** offers three opening modes: document only, a document
+- **Overview**: public summary and tags, comments, versions, decisions and readership analytics.
+- **Connections**: knowledge links, Pages and Collections. Collection membership does not grant access to independent members; Pages inherit the parent artifact's access.
+- **Settings**: sharing and comment permissions, reader experience, publication and validity, live data, Ask {{ brand }}, webhooks and ownership.
+
+The right column shows saved access, named recipients where you may see them, owner, your role, live data and the content and design systems of the published version. Your private labels and watching options stay under **For you**. Collapsed sections summarize saved outcomes. Switching views or collapsing sections keeps unfinished settings; leaving the artifact asks before discarding them.
+
+**Publication & review** saves **Draft** or **Final** with its validity settings. A reminder may use the instance default, be off or have a custom lead time; an administrator's enforced lead time cannot be overridden. Final remains editable and does not change sharing or live-data access.
+
+**Reader experience** offers document only, a document
 with presentation available from its menu, or presentation first. Reader-menu
 actions and **Ask {{ brand }}** have their own labelled settings and save
 actions. Hiding a shortcut changes its visibility, never its permissions.
 
-Discussion, decisions, versions and readership are grouped under **Work &
-history**. Pages, public summary and tags, collections and knowledge links are
-kept separate from integrations and administration. Existing links to a
+Discussion, decisions, versions and readership are in **Overview**. Webhooks keep their receiver authentication header and separate signing-secret verification guide in **Settings**. Existing links to a
 section still open that section. The right column holds owner and personal
 context; personal labels and watches do not configure the document for other
 people.

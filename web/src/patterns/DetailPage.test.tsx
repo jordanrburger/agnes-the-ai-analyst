@@ -104,3 +104,51 @@ describe('DetailPage — expand and collapse all', () => {
     expect(screen.getByText('Beta body')).not.toBeVisible()
   })
 })
+
+describe('DetailPage — retained sections', () => {
+  it('keeps a draft across views and excludes hidden sections from expand all', async () => {
+    const user = userEvent.setup()
+    function RetainedDetail() {
+      const [show, setShow] = useState(true)
+      return (
+        <DetailPage
+          {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+          notes={() => <button onClick={() => setShow((current) => !current)}>Switch view</button>}
+          sectionsBar
+          sections={() => [
+            {
+              id: 'draft',
+              title: 'Draft',
+              hidden: !show,
+              collapsible: 'open',
+              body: <input aria-label="Draft title" defaultValue="Original" />,
+            },
+            {
+              id: 'visible-one',
+              title: 'Visible one',
+              hidden: show,
+              collapsible: 'closed',
+              body: <p>First visible section</p>,
+            },
+            {
+              id: 'visible-two',
+              title: 'Visible two',
+              hidden: show,
+              collapsible: 'closed',
+              body: <p>Second visible section</p>,
+            },
+          ]}
+        />
+      )
+    }
+    render(<RetainedDetail />)
+    await user.type(screen.getByRole('textbox', { name: 'Draft title' }), ' changed')
+    await user.click(screen.getByRole('button', { name: 'Switch view' }))
+    expect(screen.queryByRole('textbox', { name: 'Draft title' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByText('First visible section')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Switch view' }))
+    expect(screen.getByRole('textbox', { name: 'Draft title' })).toHaveValue('Original changed')
+  })
+})
