@@ -196,6 +196,13 @@ jobs:
             pnpm gates --shard="$SHARD"
           fi
 
+      - name: Run client-navigation smoke
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: web
+        env:
+          CI: "1"
+        run: pnpm gates:nav
+
       - name: Stop Agnes
         if: always()
         run: web/gates/serve.sh stop
@@ -224,6 +231,8 @@ jobs:
             web/gates/output/pixel-report.md
             web/gates/output/report
             web/gates/output/test-results
+            web/gates/output/nav-report
+            web/gates/output/nav-results
             web/gates/output/uvicorn-*.log
           if-no-files-found: ignore
           retention-days: 7

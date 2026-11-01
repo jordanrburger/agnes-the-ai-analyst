@@ -1,6 +1,7 @@
 import { Label } from '@keboola/design'
 import { MarkdownEditor } from '@keboola/design/markdown-editor'
 import { useEffect, useRef } from 'react'
+import { sameOriginImageRenderer } from '../../patterns/markdown'
 
 export interface IssueCommentEditorProps {
   id: string
@@ -51,6 +52,7 @@ export function IssueCommentEditor({
           toolbarMode="fixed"
           autoLink
           pasteMarkdown
+          imageRenderer={sameOriginImageRenderer}
           className={`tw:rounded-md tw:border tw:border-solid ${over ? 'tw:border-destructive' : 'tw:border-input'}`}
           minRows={3}
         />

@@ -505,6 +505,7 @@ extend-immutable-calls = [
 "tests/db_pg/test_wallet_spenders_pg.py" = ["F811"]
 "tests/source_access/test_backstop.py" = ["F811"]
 "tests/source_access/test_query_passthrough.py" = ["F811"]
+"tests/test_admin_llm_cost_api.py" = ["F811"]
 "tests/test_admin_llm_routes.py" = ["F811"]
 "tests/test_agent_run_needs_attention.py" = ["F811"]
 "tests/test_artifacts_fold_comment.py" = ["F811"]

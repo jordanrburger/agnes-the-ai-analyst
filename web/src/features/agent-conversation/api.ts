@@ -1,9 +1,10 @@
 import { ApiError } from '../../api/errors'
 import type { ConversationList, TopicItem } from './model'
 import type { RunCardItem } from './runCardModel'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
+  const res = await sessionFetch(path, {
     method,
     credentials: 'include',
     headers: {

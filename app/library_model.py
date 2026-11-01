@@ -1571,10 +1571,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         # count, never a silent 0 from a set the card-visibility filter below
         # no longer matches.
         _visible_ids = [
-            c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
+            c["id"]
+            for c in _all_cols
+            if (caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me)
+            and _facts_scope.can_read_corpus(c["id"])
         ]
         try:
-            if _facts_scope.admin_fast_path(caller_is_admin):
+            if caller_is_admin and _facts_scope.unrestricted:
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:

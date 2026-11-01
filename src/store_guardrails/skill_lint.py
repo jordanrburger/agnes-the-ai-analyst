@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from src.store_guardrails.craft_review import CraftUnavailable
+from src.store_guardrails.guidelines import guideline_url
 from src.store_guardrails.quality_check import check as quality_check
 
 if TYPE_CHECKING:
@@ -29,7 +30,7 @@ class LintFinding(TypedDict):
     severity: str  # "info" | "warn"
     message: str
     evidence: dict
-    doc_url: str  # "/docs/skill-guidelines#sl002"
+    doc_url: str
 
 
 class LintReport(TypedDict):
@@ -112,7 +113,7 @@ def lint_skill(
                     message=f"SKILL.md body is {body_len} chars (limit {max_chars}). "
                     f"Move detail into references/ files the agent loads on demand.",
                     evidence={"body_length": body_len, "limit": max_chars},
-                    doc_url="/docs/skill-guidelines#sl002",
+                    doc_url=guideline_url("SL002"),
                 )
             )
     except Exception as e:
@@ -155,7 +156,7 @@ def lint_skill(
                         message="Description lacks trigger phrasing (e.g., 'Use when', 'Activate when'). "
                         "Users decide whether to invoke skills based on the trigger context.",
                         evidence={"description": description},
-                        doc_url="/docs/skill-guidelines#sl011",
+                        doc_url=guideline_url("SL011"),
                     )
                 )
         except Exception as e:
@@ -182,7 +183,7 @@ def lint_skill(
                     message=f"Lexically similar to existing marketplace skill(s): {listing}. "
                     f"LLM-based duplicate review was unavailable (degraded mode) — verify manually.",
                     evidence={"candidates": scored, "degraded": True},
-                    doc_url="/docs/skill-guidelines#sl012",
+                    doc_url=guideline_url("SL012"),
                 )
             )
         except Exception as e:
@@ -242,7 +243,7 @@ def lint_skill(
                     severity="info",
                     message=message,
                     evidence={"issue": issue},
-                    doc_url="/docs/skill-guidelines",
+                    doc_url=guideline_url(f"QC-{rule_label.upper()}"),
                 )
             )
 

@@ -1444,6 +1444,20 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many different people must have taught or corrected the assistant in the Topic. 1 to 10000.",
     },
+    "session_analysis.skill_proposals.enabled": {
+        "label": "Draft skills for failing Topics",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "After each Topic check, decide for every Topic where work keeps failing whether a missing procedure is the cause and, if so, draft a skill for an admin to review on the Improvement page. Nothing is applied. One LLM call per flagged Topic. Off by default.",
+    },
+    "session_analysis.skill_proposals.apply": {
+        "label": "Check and publish drafted skills",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Run each drafted skill on the default agent with and without it, inside the daily check budget, and let an admin publish an approved one to the Store for the groups they pick. Nothing is published without an admin. Off by default.",
+    },
     "session_analysis.findings.agent.gap_points": {
         "label": "Success gap that flags an agent",
         "area": "knowledge",
@@ -2351,6 +2365,46 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "With issue triage and its rubric on, members of a responder group work the reports assigned "
         "to their group on My reports, and can reassign them. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_withdraw": {
+        "label": "Withdraw issue reports from the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report the support tracker holds to a group or the "
+        "coordinators withdraws it: support's ticket is closed as withdrawn and nothing more is sent to it. "
+        "Coordinators also see the tracker's reports. Needs a support intake that answers withdraw. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_relink": {
+        "label": "Send released issue reports back to the support tracker",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues on, moving a report support declined, or one withdrawn here, back to the "
+        "support tracker sends it there again: support reopens its ticket, or opens a new one. Needs a support "
+        "intake that takes relinks. Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_participants": {
+        "label": "Participants on issue reports",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The reporter, a responder or an admin adds other users to an issue report: they see it as the "
+        "reporter does, reply on it and get its notifications, under Shared with me. At most 20 per report. "
+        "Off by default.",
+        "control": "toggle",
+    },
+    "features.issue_duplicates": {
+        "label": "Mark issue reports as duplicates",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "With responder queues and participants on, a responder or an admin marks a report a duplicate of "
+        "another: it is resolved here, its reporter and participants join the original, and a duplicate the support "
+        "tracker holds is withdrawn from it (needs withdraw on). Off by default.",
         "control": "toggle",
     },
     "issue_triage.model": {
@@ -3906,6 +3960,24 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_collection_reader": {
+        "label": "Published Artifact Collections",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Collections have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "control": "toggle",
+    },
+    "features.artifact_collection_map": {
+        "label": "Artifact Collection maps",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
+        "control": "toggle",
+    },
     "features.artifact_knowledge_spaces": {
         "label": "Artifact knowledge for agents",
         "area": "integrations",
@@ -4578,13 +4650,22 @@ FIELDS: dict[str, _Field] = {
         "place, a laptop or a run in Agnes, may take it over.",
     },
     "features.knowledge_repository_capture": {
-        "label": "Deliver notes drawn from repositories",
+        "label": "Notes from repositories",
         "area": "knowledge",
         "group": "Personal Knowledge Repositories",
         "tier": "advanced",
-        "help": "Delivers personal notes drawn from a person's repository only to their own private conversations "
-        "on their default agent or an agent they own. Needs repository hosting and chat user memory. Off by default.",
+        "help": "Reads each person's changed repository pages into their own personal notes after every push, and "
+        "delivers them only to their own private conversations on their default agent or an agent they own. Needs "
+        "repository hosting and chat user memory. Off by default.",
         "control": "toggle",
+    },
+    "knowledge_repository.capture_max_per_run": {
+        "label": "Notes per push",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "The most personal notes one push may add from a person's repository. The rest wait for the next "
+        "push or the person's own backfill.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

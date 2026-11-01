@@ -411,6 +411,30 @@ def _comment(raw: Any) -> dict[str, Any]:
     }
 
 
+_MAX_EMAIL = 254
+
+
+def _participants(raw: Any) -> list[dict[str, Any]] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise _Invalid("participants must be a list")
+    people = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise _Invalid("each participant must be an object")
+        people.append(
+            {
+                "id": _text(item.get("id"), "participant id", max_length=_MAX_ID),
+                "email": _text(item.get("email"), "participant email", required=False, max_length=_MAX_EMAIL),
+                "display_name": _text(
+                    item.get("display_name"), "participant display_name", required=False, max_length=_MAX_NAME
+                ),
+            }
+        )
+    return people
+
+
 def _declined(raw: Any, status: str, external_key: str | None) -> dict[str, Any] | None:
     if raw is None:
         return None
@@ -450,6 +474,7 @@ def _change(raw: Any) -> dict[str, Any]:
         "comments": [_comment(c) for c in comments],
         "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
         "declined": _declined(raw.get("declined"), status, external_key),
+        "participants": _participants(raw.get("participants")),
     }
 
 
@@ -542,6 +567,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = declined = 0
     report_updates: dict[str, dict[str, Any]] = {}
     ignored: list[dict[str, Any]] = []
+    skipped_participants: list[dict[str, Any]] = []
+    joined: list[tuple[str, str]] = []
     responder = decline_responder() if any(change["declined"] for _, change in changes) else None
     for index, change in changes:
         try:
@@ -568,6 +595,18 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             conflicts += 1
             continue
         attachments_removed += result["attachments_removed"]
+        for user_id in result.get("participants_added") or ():
+            joined.append((change["issue_id"], user_id))
+        if change["participants"]:
+            skipped = result.get("skipped_participants")
+            if skipped is None:
+                strangers = set(repo.tracker_participants_not_users(change["participants"]))
+                skipped = [
+                    {"email": person["email"], "reason": "not_a_user"}
+                    for person in change["participants"]
+                    if person["email"] and person["email"].lower() in strangers
+                ]
+            skipped_participants.extend({"index": index, **entry} for entry in skipped)
         if result["applied"]:
             applied += 1
             declined += result["declined"]
@@ -627,6 +666,10 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
 
     if report_updates:
         background.add_task(notify_report_updates, report_updates)
+    if joined:
+        from app.services.issue_reply_notify import notify_participants_joined
+
+        background.add_task(notify_participants_joined, joined)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the
@@ -668,6 +711,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         "attachments_added": attachments_added,
         "attachments_removed": attachments_removed,
     }
+    if skipped_participants:
+        summary["skipped_participants"] = skipped_participants
     if per_change:
         summary["rejected"] = len(rejected)
         summary["rejected_changes"] = rejected

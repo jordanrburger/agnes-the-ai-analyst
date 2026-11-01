@@ -162,6 +162,23 @@ def test_push_retries_retraction_for_private_uploaded_session(tmp_path, monkeypa
     assert deletes == ["/api/upload/sessions/sid-1.jsonl"]
 
 
+def test_push_retracts_a_copy_whose_mark_only_the_default_workspace_holds(tmp_path, monkeypatch, deletes):
+    default, pushed = tmp_path / "default", tmp_path / "pushed"
+    for folder in (default, pushed):
+        (folder / ".claude").mkdir(parents=True)
+    (default / ".claude" / "agnes-sessions-private.txt").write_text("sid-old\n", encoding="utf-8")
+    transcript = pushed / "sid-old.jsonl"
+    transcript.write_text("{}\n")
+    _push_env(monkeypatch, pushed, files=[transcript])
+    monkeypatch.setattr("cli.config.get_workspace_root", lambda: str(default))
+    mark_uploaded(pushed, "sid-old", 3)
+
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert data["retracted"] == 1
+    assert deletes == ["/api/upload/sessions/sid-old.jsonl"]
+
+
 def test_push_retracts_codex_private_session(tmp_path, monkeypatch, deletes):
     rollout = tmp_path / "rollout.jsonl"
     rollout.write_text("{}\n")

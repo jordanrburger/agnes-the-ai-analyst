@@ -52,10 +52,12 @@ def autodoc_tables(
     have already been profiled (so sample rows exist). Re-run any time; an
     existing description is never clobbered.
     """
+    from cli.lib.local_state import require_local_state
     from connectors.llm.exceptions import LLMError
     from src.repositories import profile_repo, table_registry_repo
     from src.table_autodoc import generate_description
 
+    require_local_state()
     # Backend-aware repos (DuckDB or Postgres) — see CLAUDE.md dual-backend
     # discipline. set_description() and the profile reads must hit the active
     # backend, not a raw DuckDB connection.

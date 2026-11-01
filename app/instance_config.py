@@ -230,8 +230,7 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     Dict-into-dict recurses; everything else (scalars, lists, None) is
     replaced wholesale. Used so the writable overlay can hold only the
     sections an operator has touched, while everything else flows from
-    the static file unchanged. Same semantics as the helper in
-    `/api/admin/server-config`'s POST handler.
+    the static file unchanged.
     """
     out = dict(base)
     for key, value in patch.items():

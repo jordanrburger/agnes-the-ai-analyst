@@ -19,6 +19,7 @@ import { toast } from '../../patterns/toast'
 import { GroupPicker } from '../data-package-builder/GroupPicker'
 import type { AccessApi, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
+import { loses } from './groups'
 import {
   groupHref,
   groupName,
@@ -194,7 +195,7 @@ export function ResourceHolders({
             : revoking
               ? revoking.members === null
                 ? `Members of ${revoking.name} lose ${row.name}, unless another group also grants it.`
-                : `${count(revoking.members, 'member', 'members')} of ${revoking.name} lose ${row.name}, unless another group also grants it.`
+                : `${count(revoking.members, 'member', 'members')} of ${revoking.name} ${loses(revoking.members)} ${row.name}, unless another group also grants it.`
               : undefined
         }
         confirmLabel="Revoke"

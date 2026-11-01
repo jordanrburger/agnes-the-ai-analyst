@@ -14,12 +14,37 @@ const EDGE_LABEL: Record<string, string> = {
   supersedes: 'Supersedes',
 }
 
+type MapGroupKey = 'center' | 'artifact' | 'decision'
+
+const NODE_WEIGHT: Record<MapGroupKey, number> = { center: 4, decision: 2, artifact: 1 }
+
+export const MAP_HEIGHT = 540
+
+export const RINGS_ABOVE = 10
+
+const groupOf = (node: ContextGraph['nodes'][number]): MapGroupKey =>
+  node.is_center ? 'center' : node.type === 'decision' ? 'decision' : 'artifact'
+
 export const mapNodes = (graph: ContextGraph): KnowledgeMapNode[] =>
   graph.nodes.map((node) => ({
     id: node.id,
     label: node.type === 'decision' && node.superseded ? `${node.title} (superseded)` : node.title,
-    group: node.is_center ? 'center' : node.type === 'decision' ? 'decision' : 'artifact',
+    group: groupOf(node),
+    weight: NODE_WEIGHT[groupOf(node)],
   }))
+
+export const mapGroups = (graph: ContextGraph): KnowledgeMapGroup[] =>
+  MAP_GROUPS.map((group) => ({
+    ...group,
+    count: graph.nodes.filter((node) => groupOf(node) === group.key).length,
+  }))
+
+export const mapView = (graph: ContextGraph) => ({
+  nodes: mapNodes(graph),
+  links: mapLinks(graph),
+  groups: mapGroups(graph),
+  rings: graph.nodes.length > RINGS_ABOVE,
+})
 
 export const mapLinks = (graph: ContextGraph): KnowledgeMapLink[] =>
   graph.edges.map((edge) => ({

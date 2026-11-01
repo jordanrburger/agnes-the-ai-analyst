@@ -81,7 +81,11 @@ export function ResolveBox({
   onResolve,
   resolving,
   trackedNotice = true,
-}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving'> & { trackedNotice?: boolean }) {
+  keyReleased = false,
+}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving'> & {
+  trackedNotice?: boolean
+  keyReleased?: boolean
+}) {
   const [note, setNote] = useState('')
 
   if (detail.status === 'resolved') {
@@ -98,7 +102,7 @@ export function ResolveBox({
       </p>
     )
   }
-  if (detail.external_key) {
+  if (detail.external_key && !keyReleased) {
     if (!trackedNotice) return null
     return (
       <p id="iss-resolved-banner" style={RESOLVED_BANNER}>
@@ -143,7 +147,12 @@ export function IssueAdminPanel({
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
       <ExternalTracker detail={detail} onUnlink={onUnlink} unlinking={unlinking} />
-      <ResolveBox detail={detail} onResolve={onResolve} resolving={resolving} />
+      <ResolveBox
+        detail={detail}
+        onResolve={onResolve}
+        resolving={resolving}
+        keyReleased={detail.triage?.withdrawal != null}
+      />
     </div>
   )
 }

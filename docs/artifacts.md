@@ -5196,7 +5196,279 @@ transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). 
   can repeat author text, and an image URL sends data out without a click.
   Same-origin and `data:` images still render.
 
+### Agent content editing grants
+
+The human artifact owner can explicitly grant an agent permission to edit
+content with `agnes artifact agent-access grant <artifact> <agent-id>` or
+`artifact_agent_content_grant`. The agent also needs current ordinary read
+access; a content grant never supplies it. It grants no sharing or settings
+authority. Restricted agent credentials cannot grant themselves access.
+List and revoke grants with `agent-access list|revoke` or
+`artifact_agent_content_grants|artifact_agent_content_revoke`. These operations
+are audited and gated by `artifact_knowledge_spaces`.
+
+### Artifact Pages
+
+With `artifact_knowledge_spaces` enabled, an artifact can contain versioned
+Pages. A page belongs to one artifact and shares its permissions:
+Readers read pages, Editors create and publish them, and pages have no separate
+grants. The artifact itself remains its homepage. Page publishing supplies the
+current `base_version`, refusing a stale base instead of overwriting another
+edit. Trashing a page retains its versions; an Editor can restore it and list
+trashed pages.
+
+Page reads are text with character offsets and a `next_offset` when truncated.
+Content and metadata remain untrusted author data. REST lives under
+`/api/artifacts/{id}/pages`; MCP provides
+`artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
+`artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
+`artifact_page_restore` and `artifact_page_versions`. Storage is Postgres-only.
+
+The nested `artifact_collection_reader` rollout adds self-contained HTML
+publication and published reader URLs for Pages. Creation and publication
+accept exactly `markdown`, or `html` with a nonblank `markdown_source`
+companion. The existing artifact builder and atomic Page reservation,
+upload/finalization, permission recheck and stale-base protocol remain the
+write path. Page versions retain their own author, object keys, byte counts,
+HTML hash and original `source_type`; the companion remains `source.md`.
+
+Main-origin content reads default to `representation=source_markdown`, even
+for an HTML publication. `representation=source_html` returns stored HTML as
+JSON text, never an active HTML response on the main origin. Responses expose
+the original `source_type` separately from the returned representation and
+provide `reader_url`; numbered versions have pinned Page reader URLs. CLI
+creation/update accepts `--html FILE --markdown-source FILE`, or the existing
+`--markdown FILE`. CLI read accepts `--representation source_html` when the
+HTML source is needed for editing. MCP uses the same fields and representation.
+
+Published Pages live at `/p/{share_id}/pages/{page_id}` and
+`/p/{share_id}/pages/{page_id}/v/{number}`. Their raw, Markdown export and
+history routes refer to Page identity and Page versions. The `home` identity
+resolves to the artifact's ordinary homepage/version. `/p/{share_id}/pages`
+provides bounded page navigation. Reader authorization resolves the owning
+artifact first, then checks Page ownership, trash and live version status.
+The opaque content CSP also applies to raw HTML. Page responses do not inject
+the parent artifact's data tokens, snapshot helper or form-response helper;
+those capabilities are bound to a different document/version. Rich inline
+HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
+live-data capabilities require a separate author/version/review contract.
+
+### Artifact Collections
+
+With `artifact_knowledge_spaces` enabled, an ordinary artifact can be an
+Artifact Collection: a homepage with its own content, versions, comments and
+sharing, linked to several independently permissioned artifacts. An artifact
+may belong to several Artifact Collections. This is distinct from a Library
+Collection, which contains Documents.
+
+Membership grants no content access to the homepage or its members. Editors of the
+homepage can add artifacts they can read, remove membership and set its order.
+Each read checks current access to every member and parent collection. The
+ordinary listing returns readable items and a `partial` flag when something is
+unavailable, without exposing unavailable titles, identifiers or contents.
+Initial collections use links, with no live embeds. Authored homepage text is
+shared under the homepage's own permissions.
+
+Grant missing source access explicitly through the source artifact's existing
+Share dialog or access-request flow. Only its owner or an admin can grant it;
+being an Editor of the homepage is insufficient. Removing membership neither
+deletes the member nor revokes a separate grant.
+
+REST uses `/api/artifacts/{id}/collection`, `/collection-members` and
+`/collections`; MCP provides `artifact_collection_set`,
+`artifact_collection_members`, `artifact_collection_member_add`,
+`artifact_collection_member_remove` and `artifact_collections`. The feature
+uses Postgres-only collection and membership rows; disabling a collection
+requires removing its members first.
+
+#### Published collection reader
+
+The nested `artifact_collection_reader` rollout switch adds authored or
+automatic collection homepages. Existing collections remain authored, with
+unchanged document identities, source versions and grants. The automatic
+index uses current membership and current accessible metadata, not a stored
+audience-specific version. Numbered versions, raw content, source and exports
+retain the authored document contract.
+
+Collection curation changes mode, cards/compact/list layout, navigation
+visibility, flat groups and order
+atomically. Clients send both the current revision and collection incarnation;
+a stale client or an incomplete membership view receives a conflict instead
+of replacing another editor's organization or deleting unseen members.
+Legacy membership mutations invalidate the same revision. Grouping happens
+after per-member authorization; inaccessible members do not expose their
+titles, identifiers, covers, group names or positions.
+
+Published member links may carry a collection share identifier as optional
+navigation context. The reader first authorizes the member normally, then
+checks the collection through reader-host access policy and verifies current
+direct membership. Invalid optional context leaves the authorized standalone
+document available without protected parent metadata. The context never
+supplies member permissions or a password grant. Return navigation works
+independently of the optional reader menu. The reader menu uses the same
+validated parent context and identifies collection homepages. Copy-link,
+AI-copy and management links are built from the shown version and the
+validated navigation context; arbitrary query parameters and URL-fragment
+form state are not propagated. Management independently matches any incoming
+collection identifier against authorized collection memberships before
+showing a parent title or navigation link.
+
+Ordinary same-reader-host artifact anchors in an authored collection homepage
+gain this context without exposing a reader-private member list to author
+code. Arbitrary JavaScript navigation is outside that anchor enhancement.
+Keep the existing opaque sandbox, author/live-data gates and immutable source
+bytes. A separate effective index read provides current accessible membership
+to agents as Markdown; it is not an authored version export.
+
+Collection membership remains many-to-many, including collections as members.
+An optional `collection_path` contains at most eight unique share IDs in
+root-to-immediate-parent order, comma-delimited, ending with the legacy
+`collection` parameter. It is bounded to 1031 decoded characters. The reader
+checks each edge right-to-left for independent read access, live collection
+status and current direct membership, retaining only a contiguous valid
+suffix. Invalid extra context falls back to independent legacy-parent
+validation; duplicate `collection` inputs supply no context. It never searches
+the membership graph, assigns a permanent parent or reveals rejected prefixes.
+Ancestor links truncate the trail. Immediate-parent view hints do not become
+hints for a different ancestor; nested return links omit the overloaded
+scroll-position hint while retaining index offset/filter.
+
+The first validated collection controls `navigation_enabled` for that route;
+a directly opened collection uses its own preference. The header stays in
+normal document flow and hides during presentation. With the artifact's
+`reader_menu` enabled, its existing menu button moves into the header; when
+navigation is disabled, the same menu remains floating. Both settings are
+independent, as is required tracking disclosure. A directly opened Page of a
+collection uses that collection's navigation preference. A Page of an ordinary
+artifact without collection context follows its owning artifact's `reader_menu`.
+Current breadcrumbs have no homepage
+self-link. Contextual Manage preserves `version` for a pinned artifact or
+`page` plus `page_version` for a pinned Page; management editing still loads
+the current Page base rather than silently publishing from the reader pin.
+
+Disabling the reader rollout leaves existing HTML Pages readable as Markdown
+through management, but blocks their editing until HTML authoring is enabled
+again. It never changes an HTML draft into Markdown implicitly. Existing
+Markdown Pages remain editable.
+
+The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
+Read `revision` and `incarnation`, then supply `base_revision` and
+`base_incarnation` with the complete ordered member array when saving.
+The incarnation distinguishes a newly enabled collection from a previously
+disabled one, even when its numeric revision starts again. Curation and the
+effective index support at most 1,000 source memberships. Oversized curation
+writes are rejected; reading an oversized index receives an explicit
+`collection_index_too_large` conflict rather than a silently truncated
+overview. Legacy membership operations retain their existing contract.
+
+`index_layout` accepts `cards`, `compact` or `list`; `navigation_enabled`
+defaults to true. Include that boolean to change header visibility. Omitting
+it, or supplying null, preserves the stored value for older clients. Both
+fields participate in the same revision/incarnation comparison as membership
+organization. The knowledge bundle also advertises them.
+
+`GET /api/artifacts/{id}/collection-index` returns the caller's effective
+index as JSON or with `representation=markdown`. Visible pagination uses
+`limit` from 1 to 100 and `offset`, with `next_offset` when more remain.
+The CLI exposes `artifact collection curation`, `curate` and `index`; MCP
+exposes `artifact_collection_curation`, `artifact_collection_curate` and
+`artifact_collection_index`. The knowledge bundle advertises the effective
+index read separately from continuation.
+
+The optional `q` value filters current accessible titles, summaries and group
+labels before pagination, using all supplied terms with case and diacritic
+folding. It is limited to 200 characters. The CLI accepts it as the optional
+positional query after the artifact reference; MCP and REST use `q`. It does
+not search member bodies or replace the separate organization-wide search.
+
+On the reader host, an index-mode homepage also supports
+`/p/{share_id}?representation=markdown`, under the same reader authentication
+and member checks as its HTML. This is separate from the main-origin API's
+caller policy. An authored homepage does not expose that effective-index
+representation. Normal source and export routes retain authored content.
+Contextual member links can carry bounded collection position and pagination
+hints; they control only the verified return location, never authorization.
+
+Reader cover requests support allowlisted 480/960-pixel WebP variants when
+the collection reader rollout is enabled. Authorization precedes both source
+and cached-variant reads. Invalid widths and rollout-off requests preserve
+the original cover response.
+
+#### Artifact Collection map
+
+The additional `artifact_collection_map` rollout requires both
+`artifact_knowledge_spaces` and `artifact_collection_reader`. It adds an
+optional reader navigation tree and a full-screen visual map of the same
+current hierarchy. The map follows membership and Page ownership; it is not
+the Artifact connections graph or a global Knowledge Graph.
+
+The author controls only whether the map starts open. Readers can open or
+close it independently of the breadcrumb header and document menu, including
+on an authored HTML homepage. The sidebar leaves authored content intact.
+Opening a direct ordinary Artifact offers its independently readable parent
+collections when more than one is available; it does not disclose private
+parent names merely because the Artifact itself is readable. A direct
+collection can use itself as the map root. Explicit validated arrival context
+takes precedence.
+
+This projection has an explicit metadata-sharing policy: anyone who can open
+a collection's map may see the current titles of its live direct members,
+including locked members. This includes anonymous readers of an intentionally
+public collection. Membership still grants no content access. A locked branch
+is terminal: no descendant titles, Pages, source, grants or descendant counts
+are read or returned. Password and sign-in challenges remain distinct from
+missing permission; eligible readers use the existing access-request page.
+Opening a map never sends a request or changes a grant. Existing member/index
+APIs retain their filtered-title behavior.
+
+An occurrence is identified by its membership path, so the same Artifact can
+appear under different branches without receiving a permanent parent. The
+actual current Artifact or Page and its route are highlighted. Cycles stop on
+the current path. The synthetic Home Page is not duplicated beneath its own
+Artifact. The map is read-only; a real owner can follow a link to settings.
+
+Each snapshot contains at most 400 occurrences, with SQL-bounded membership,
+Page and reference reads. A focused branch applies its limit and offset
+independently to its Pages and members; each continuation advances both
+slices until both lists are exhausted. The limit is not a combined row count. Current ancestors have priority, and clipped
+branches or pages have explicit continuation links in the full-screen map.
+The existing eight-ancestor route bound remains; a deeper collection can be
+opened as a new root. A limited snapshot is never presented as a complete
+inventory. Ordinary reference/related edges start hidden and connect only
+readable Artifacts already loaded in the current map. They use the existing
+Artifact reference index, which does not index Page body links.
+
+Navigation metadata is intentionally available to the JavaScript of authored
+Artifacts that render the map, even when that Artifact's author cannot read
+the collection through their own account. This includes names, roles,
+hierarchy, Page titles, identifiers, links, groups and order. Collection
+participation authorizes that metadata presentation; it does not add grants
+to the author's account. A reader-visible map is not confidential from code
+running in that document, whether the navigation is open or closed.
+
+The snapshot contains no document bodies, Markdown, Page bodies, summaries,
+query SQL, live-data results, reader sessions, CSRF values or map bearer
+tokens. Author content retains the same opaque sandbox and content/live-data
+routes keep their independent authorization. Knowing a navigation URL does
+not authorize reading its contents. The sidebar uses embedded metadata
+without credentialed fetch or browser storage. The separate Agnes-owned map
+pages through authorized branches using ordinary first-party reads. Native
+assets are served only from the trusted build manifest, and untrusted titles
+are rendered as text.
+
 ### Knowledge bundle
+
+An oversized legacy collection does not block the rest of its knowledge
+bundle. `collection.index_error="collection_index_too_large"` marks the
+unavailable effective index; the bundle retains other content/history and a
+bounded, independently authorized member preview. The preview examines at
+most 1000 membership rows and includes at most 100 readable members before
+the normal knowledge-size budget. `partial=true` and a `collection.members`
+cap omission make this incomplete state explicit; its count of zero means
+unquantified omission, not zero omitted members. Effective index reads still
+refuse collections above the supported cap. Read selected preview members
+normally; do not retry the unsupported index or remove members automatically.
+
 
 Behind the rollout switch `artifact_knowledge_spaces` (off by default; the
 switch also gates the later "artifacts as knowledge spaces" features). One

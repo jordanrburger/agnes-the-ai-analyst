@@ -384,6 +384,53 @@ class ArtifactsPgRepository:
             ).mappings()
             return {r["id"]: _row(r) for r in rows}
 
+    def get_many_with_heads(self, artifact_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not artifact_ids:
+            return {}
+        if len(artifact_ids) > 1000:
+            raise ValueError("Read at most 1000 artifact heads at once")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT a.*, h.state AS index_head_state, h.summary AS index_summary, "
+                    "h.cover_key AS index_head_cover_key FROM artifacts a "
+                    "LEFT JOIN artifact_versions h ON h.artifact_id = a.id AND h.number = a.head_version "
+                    "WHERE a.id = ANY(:ids)"
+                ),
+                {"ids": artifact_ids},
+            ).mappings()
+            return {row["id"]: _row(row) for row in rows}
+
+    def levels_for_artifacts(
+        self,
+        artifact_ids: list[str],
+        user_id: str,
+        group_ids: list[str],
+    ) -> dict[str, str]:
+        if not artifact_ids:
+            return {}
+        if len(artifact_ids) > 1000:
+            raise ValueError("Read at most 1000 artifact levels at once")
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT resource_id AS artifact_id, 'read' AS level FROM resource_grants "
+                    "WHERE resource_type = 'artifact' AND resource_id = ANY(:ids) "
+                    "AND (group_id = ANY(:groups) OR scope = 'everyone') "
+                    "UNION ALL SELECT artifact_id, level FROM artifact_grants "
+                    "WHERE artifact_id = ANY(:ids) AND group_id = ANY(:groups) "
+                    "UNION ALL SELECT artifact_id, level FROM artifact_user_grants "
+                    "WHERE artifact_id = ANY(:ids) AND user_id = :uid"
+                ),
+                {"ids": artifact_ids, "groups": group_ids, "uid": user_id},
+            ).mappings()
+            levels: dict[str, str] = {}
+            for row in rows:
+                key, level = row["artifact_id"], row["level"]
+                if _USER_LEVEL_RANK.get(level, 0) > _USER_LEVEL_RANK.get(levels.get(key, ""), 0):
+                    levels[key] = level
+            return levels
+
     def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
@@ -1247,6 +1294,14 @@ class ArtifactsPgRepository:
         live row pointing at content that is already gone.
         """
         keys = self._version_keys(conn, artifact_id)
+        keys += list(
+            conn.execute(
+                sa.text(
+                    "SELECT v.html_key FROM artifact_page_versions v JOIN artifact_pages p ON p.id = v.page_id WHERE p.artifact_id = :id UNION SELECT v.source_key FROM artifact_page_versions v JOIN artifact_pages p ON p.id = v.page_id WHERE p.artifact_id = :id"
+                ),
+                {"id": artifact_id},
+            ).scalars()
+        )
         # The live-data snapshot rows go with the artifact (ON DELETE
         # CASCADE); their objects must go through the outbox with the rest.
         keys += [
@@ -1844,9 +1899,40 @@ class ArtifactsPgRepository:
                 .mappings()
                 .all()
             ]
+            page_rows = (
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff RETURNING v.*, p.artifact_id"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .mappings()
+                .all()
+            )
+            rows.extend(dict(row) for row in page_rows)
             for row in rows:
                 keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
+        with self._engine.begin() as conn:
+            pending_pages = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
+                        "FOR UPDATE SKIP LOCKED"
+                    ),
+                    {"cutoff": older_than},
+                )
+                .scalars()
+                .all()
+            )
+            for page_id in pending_pages:
+                conn.execute(
+                    sa.text(
+                        "DELETE FROM artifact_pages WHERE id = :page AND head_version IS NULL "
+                        "AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
+                    ),
+                    {"page": page_id},
+                )
         return sorted(rows, key=lambda r: r["reserved_at"])
 
     def prune_stale_snapshots(self) -> int:
@@ -1889,6 +1975,8 @@ class ArtifactsPgRepository:
                     "UNION SELECT html_key AS k FROM artifact_versions "
                     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
                     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+                    "UNION SELECT html_key AS k FROM artifact_page_versions "
+                    "UNION SELECT source_key AS k FROM artifact_page_versions "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()
@@ -1927,12 +2015,20 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text(
                         """
+                        WITH stored_versions AS (
+                            SELECT artifact_id, html_bytes, source_bytes FROM artifact_versions
+                            UNION ALL
+                            SELECT p.artifact_id, v.html_bytes, v.source_bytes
+                              FROM artifact_pages p
+                              JOIN artifact_page_versions v ON v.page_id = p.id
+                             WHERE v.state = 'live'
+                        )
                         SELECT p.owner_user_id,
                                COUNT(DISTINCT p.id) AS artifacts,
-                               COUNT(v.number) AS versions,
+                               COUNT(v.artifact_id) AS versions,
                                COALESCE(SUM(v.html_bytes + v.source_bytes), 0) AS bytes
                           FROM artifacts p
-                          LEFT JOIN artifact_versions v ON v.artifact_id = p.id
+                          LEFT JOIN stored_versions v ON v.artifact_id = p.id
                          GROUP BY p.owner_user_id
                          ORDER BY p.owner_user_id
                         """
@@ -1940,19 +2036,6 @@ class ArtifactsPgRepository:
                 )
                 .mappings()
                 .all()
-            )
-            totals = (
-                conn.execute(
-                    sa.text(
-                        """
-                        SELECT (SELECT COUNT(*) FROM artifacts) AS artifacts,
-                               (SELECT COUNT(*) FROM artifact_versions) AS versions,
-                               (SELECT COALESCE(SUM(html_bytes + source_bytes), 0) FROM artifact_versions) AS bytes
-                        """
-                    )
-                )
-                .mappings()
-                .one()
             )
         return {
             "owners": [
@@ -1965,9 +2048,9 @@ class ArtifactsPgRepository:
                 for o in owners
             ],
             "instance": {
-                "artifacts": int(totals["artifacts"]),
-                "versions": int(totals["versions"]),
-                "bytes": int(totals["bytes"]),
+                "artifacts": sum(int(owner["artifacts"]) for owner in owners),
+                "versions": sum(int(owner["versions"]) for owner in owners),
+                "bytes": sum(int(owner["bytes"]) for owner in owners),
             },
         }
 
@@ -2105,6 +2188,15 @@ class ArtifactsPgRepository:
                 .first()
             )
         return _row(row)
+
+    def count_for_owner(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner"),
+                    {"owner": owner_user_id},
+                ).scalar_one()
+            )
 
     def count_chat_pins(self, owner_user_id: str) -> int:
         with self._engine.connect() as conn:
@@ -3143,6 +3235,24 @@ class ArtifactsPgRepository:
                     {k: r[k] for k in ("other_id", "source_id", "target_id", "kind", "source_version", "created_at")}
                 )
         return out
+
+    def navigation_links(self, artifact_ids: list[str], *, limit: int = 800) -> list[dict[str, Any]]:
+        if len(artifact_ids) > 400 or not 1 <= limit <= 1000:
+            raise ValueError("Invalid collection navigation link limit")
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT source_artifact_id AS source_id, target_artifact_id AS target_id, kind "
+                        "FROM artifact_links WHERE source_artifact_id = ANY(:ids) AND target_artifact_id = ANY(:ids) "
+                        "ORDER BY created_at DESC, id LIMIT :limit"
+                    ),
+                    {"ids": artifact_ids, "limit": limit},
+                ).mappings()
+            ]
 
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(

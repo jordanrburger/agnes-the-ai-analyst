@@ -11,6 +11,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
 from cli.config import get_token, resolve_server_url
+from cli.lib.local_state import require_local_state
 from cli.lib.user_input import decode_user_text
 from src.metric_yaml import SINGLE_FILE_PRUNE_REFUSAL, discover_metric_files
 
@@ -18,12 +19,6 @@ admin_metrics_app = typer.Typer(help="Manage metric definitions.")
 
 
 IMPORT_SCOPES = ("auto", "local", "server")
-
-
-def use_pg() -> bool:
-    from src.repositories import use_pg as _use_pg
-
-    return _use_pg()
 
 
 def metric_repo():
@@ -102,30 +97,19 @@ def import_metrics(
 
 
 def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, dry_run: bool) -> dict:
-    from src.db import get_system_db
-
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
+    require_local_state()
+    repo = metric_repo()
     try:
-        repo = metric_repo()
-        try:
-            return repo.reconcile_from_yaml(
-                import_path,
-                source_ref=source_ref,
-                prune=prune,
-                dry_run=dry_run,
-                on_delete=lambda mid: _audit_prune(mid, source_ref=source_ref),
-            )
-        except ValueError as e:
-            # The repo refuses prune shapes that would delete the whole scope.
-            # Surface the reason, not a traceback — the operator is one flag
-            # away from the safe form.
-            typer.echo(f"Error: {e}", err=True)
-            raise typer.Exit(1)
-    finally:
-        if conn is not None:
-            conn.close()
+        return repo.reconcile_from_yaml(
+            import_path,
+            source_ref=source_ref,
+            prune=prune,
+            dry_run=dry_run,
+            on_delete=lambda mid: _audit_prune(mid, source_ref=source_ref),
+        )
+    except ValueError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(1)
 
 
 def _empty_report(*, skipped: list[str], unreadable: list[str]) -> dict:
@@ -256,57 +240,41 @@ def export_metrics(
     output_dir: str = typer.Option("./export/", "--dir", help="Output directory for YAML files"),
 ):
     """Export metric definitions from DuckDB to YAML files (direct, no API)."""
-    from src.db import get_system_db
-
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        repo = metric_repo()
-        count = repo.export_to_yaml(output_dir)
-        typer.echo(f"Exported {count} metric(s) to {output_dir}")
-    finally:
-        if conn is not None:
-            conn.close()
+    require_local_state()
+    repo = metric_repo()
+    count = repo.export_to_yaml(output_dir)
+    typer.echo(f"Exported {count} metric(s) to {output_dir}")
 
 
 @admin_metrics_app.command("validate")
 def validate_metrics():
     """Check each metric's table reference against registered tables (direct, no API)."""
-    from src.db import get_system_db
+    require_local_state()
+    metrics_r = metric_repo()
+    registry_repo = table_registry_repo()
 
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        metrics_r = metric_repo()
-        registry_repo = table_registry_repo()
+    metrics = metrics_r.list()
+    registered_tables = {t["name"] for t in registry_repo.list_all()}
 
-        metrics = metrics_r.list()
-        registered_tables = {t["name"] for t in registry_repo.list_all()}
+    ok_count = 0
+    warn_count = 0
 
-        ok_count = 0
-        warn_count = 0
+    for m in metrics:
+        name = m.get("name", m.get("id", "?"))
+        table = m.get("table_name")
+        if not table:
+            typer.echo(f"  OK   {name:30s} (no table reference)")
+            ok_count += 1
+        elif table in registered_tables:
+            typer.echo(f"  OK   {name:30s} table={table}")
+            ok_count += 1
+        else:
+            typer.echo(f"  WARN {name:30s} table={table} (not registered)")
+            warn_count += 1
 
-        for m in metrics:
-            name = m.get("name", m.get("id", "?"))
-            table = m.get("table_name")
-            if not table:
-                typer.echo(f"  OK   {name:30s} (no table reference)")
-                ok_count += 1
-            elif table in registered_tables:
-                typer.echo(f"  OK   {name:30s} table={table}")
-                ok_count += 1
-            else:
-                typer.echo(f"  WARN {name:30s} table={table} (not registered)")
-                warn_count += 1
-
-        typer.echo(f"\nTotal: {len(metrics)} metric(s) — {ok_count} OK, {warn_count} WARN")
-        if warn_count > 0:
-            raise typer.Exit(1)
-    finally:
-        if conn is not None:
-            conn.close()
+    typer.echo(f"\nTotal: {len(metrics)} metric(s) — {ok_count} OK, {warn_count} WARN")
+    if warn_count > 0:
+        raise typer.Exit(1)
 
 
 def _fail(resp) -> None:

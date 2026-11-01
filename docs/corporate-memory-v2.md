@@ -143,8 +143,12 @@ corporate_memory_v2:
     `decided_by` is empty, `policy_decision` is `auto`, the decision note says
     it was closed as already known, and an audit row
     `memory.proposal_decide` carries `reason: already_known` with the
-    evaluation and both rates. The evaluation, its runs and the proposal's
-    evidence stay. An `update`, `resolve_conflict` or `retire`, a conflict,
+    evaluation, both rates and `stopped_early`. The evaluation, its runs and
+    the proposal's evidence stay. A check that stopped early
+    (`check_early_stop`) closes it the same way once every attempt without the
+    item ran and answered right, even when the runs with it did not finish; the
+    candidate rate is then empty and the decision note says the check stopped
+    before those runs finished. An `update`, `resolve_conflict` or `retire`, a conflict,
     an `admin_only` proposal and a baseline below 1.0 all still wait for a
     person.
   - *Both arms fail.* When every answer fails with and without the change
@@ -771,7 +775,17 @@ can never rescope a note. The refusals:
   person's own scope;
 - `422 private_source_note`: `memory_items.private_source_at` is set (its source
   was private when captured, or became private later, through `pin_private`), or
-  its repository source cannot be confirmed as not private.
+  its repository source cannot be confirmed as not private;
+- `422 repository_note_not_shared`: a repository note suggested for
+  organisation review whose page's front matter does not say
+  `federation_scope: org` right now, or cannot be read.
+
+A repository note reaches organisation review only through `promote`. The
+link claim reads the page's labels `FOR SHARE` in the promotion's own
+transaction, so a relabel either lands first and refuses it or waits until it
+commits; a later relabel pins the note and retracts the undecided promotion.
+`suggest_memory_note` refuses every repository note with `422
+repository_derived_note`.
 
 `write_memory` applies the same refusals to a new note (`refuse_leaving`), and a
 note written with `replaces` keeps the provenance of the note it replaces.
@@ -1116,13 +1130,35 @@ Four keys under `corporate_memory_v2`, read on every call:
   attempts, the reason and rates are exactly what the full evaluation would give
   for the proposal's own checks (`no_lift`, or `regression` when the candidate was
   worse on one); otherwise the reason is `no_lift` and an arm's rate is shown only
-  if all its proposal checks finished, so a rate can be missing. A missing rate
-  keeps `memory_settle_unproven` from acting (it needs both rates), so that
-  proposal waits for a person; with both rates present `memory_settle_unproven`
-  treats it like any finished evaluation: 0 and 0 is redrafted once, then
-  `unproven`, and a create the assistant already answers right is closed as
-  already known. Attempts already running finish and are counted. Off: every
-  attempt of every check runs.
+  if all its proposal checks finished, so a rate can be missing. An arm has
+  finished when each of its proposal-check runs reached its required attempts,
+  the same rule the full scoring uses. A stopped check reads `regression` only
+  when the attempts that did not run could not undo it: for some check, the
+  runs with the change, even if every remaining one passed, stay below the runs
+  without it, even if every remaining one failed. Otherwise it reads `no_lift`.
+  With both rates present `memory_settle_unproven` treats it like any finished
+  evaluation: 0 and 0 is redrafted once, then `unproven` (a redrafted
+  evaluation that stops early again takes the same path). In every case
+  `memory_settle_unproven` acts only on what the finished attempts prove, never
+  on a guess about the runs that did not happen:
+  - every attempt without the change ran and was right, and no run with it has
+    failed: the create is already known whatever the rest would have shown, so
+    it is closed as already known (with the candidate rate empty when the runs
+    with it did not finish);
+  - every attempt without the change ran and was right, and a run with it
+    already failed: the full evaluation could only end `regression`, so the
+    reason is `regression` and the proposal waits for a person;
+  - the runs without the change were right so far but some did not run: a
+    remaining one could fail, so nothing is proven, both rates are left empty
+    and the proposal waits for a person;
+  - anything else waits for a person exactly as with the switch off. In
+    particular 0 and 0 is never assumed while a run of either arm is short of
+    its required attempts, since an open attempt could still pass.
+  Every run of an evaluation that stopped early carries `stopped_early` in its
+  `detail`; the review API's `verification.stopped_early` reports it and the
+  proposal page shows **Stopped early** with which arms finished. Nothing extra
+  runs to settle a proposal. Attempts already running finish and are counted.
+  Off: every attempt of every check runs.
 
 ### Cost
 
@@ -1161,8 +1197,22 @@ When the day's recorded spend leaves no room for another attempt, the job
 claims no new proposals; they stay `drafted` for the next day. The evaluation
 running then is scored from the attempts it finished when every arm already
 has the completed attempts a result needs (two of three); otherwise it ends
-`unverified` with `budget_exhausted`. Either way the run stops there rather
-than moving on to the next proposal.
+`unverified` with `budget_exhausted`, and its runs still record the answers it
+paid for, so the proposal's check summary shows them. Either way the run stops
+there rather than moving on to the next proposal.
+
+Before an evaluation's first attempt, and again each time it resumes, its open
+attempts are priced at the mean cost of a check attempt over the last 7 days
+(`$0.50` with no history). When that total would fit a whole day's budget but
+not what is left of today's, no attempt starts. The evaluation stays open, the
+proposal stays `evaluating`, and the evaluation is parked until the reset at
+00:00 UTC (its lease is held by `budget_wait` until then). The tick moves on:
+smaller proposals that fit today's budget are still claimed and checked, and
+the stale sweep leaves a parked evaluation alone. A parked evaluation reads
+`budget_wait` as its reason in the API, and its check wait gives the reset time
+and its place, ahead of the queued proposals because it resumes first. A budget
+raised during the day reaches it only after the reset. An evaluation larger
+than a whole day's budget is not held back; it runs until the budget stops it.
 
 ### The runner
 

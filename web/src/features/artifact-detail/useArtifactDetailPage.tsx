@@ -6,13 +6,21 @@ import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   ConfirmAction,
+  FactList,
+  type Fact,
   StateView,
   type DetailPageProps,
   type OverflowMenuItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
-import { artifactDetailApi, KEYS, type ArtifactDetail, type PageContext } from './api'
+import {
+  artifactDetailApi,
+  KEYS,
+  type ArtifactDetail,
+  type ArtifactDetailApi,
+  type PageContext,
+} from './api'
 import { AccessRequestsSection } from './AccessRequestsSection'
 import { AccessSection } from './AccessSection'
 import { AnalyticsSection } from './AnalyticsSection'
@@ -21,9 +29,23 @@ import { CompareDialog } from './CompareDialog'
 import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
+import { PagesSection } from './PagesSection'
+import { CollectionSection } from './CollectionSection'
+import { CollectionContext } from './CollectionContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
-import { atLeast, listHref, metaLine, plural, reachLabel, shareLinks } from './model'
+import {
+  accessMeta,
+  atLeast,
+  collectionPath,
+  collectionManageHref,
+  collectionReaderHref,
+  collectionViewHints,
+  listHref,
+  metaLine,
+  plural,
+  shareLinks,
+} from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
 import { useSettingsSections } from './useSettingsSections'
@@ -42,6 +64,15 @@ export interface ArtifactPage {
 export interface ArtifactDetailSearch {
   return?: string
   edit?: boolean
+  version?: number
+  page_version?: number
+  page?: string
+  collection?: string
+  collection_path?: string
+  collection_position?: string
+  collection_offset?: string
+  collection_limit?: string
+  collection_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -82,6 +113,42 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const navigationEnabled = Boolean(
+    page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
+  )
+  const requestedPath = collectionPath(
+    search.collection,
+    search.collection_path,
+    page.data?.artifact.share_id,
+  )
+  const ancestors = useQuery({
+    queryKey: ['artifact-detail', artifactId, 'collection-path', requestedPath.join(',')],
+    enabled: navigationEnabled && requestedPath.length > 0,
+    queryFn: async () => {
+      const result: Awaited<ReturnType<ArtifactDetailApi['collections']>>['data'] = []
+      let childId = artifactId
+      for (const shareId of [...requestedPath].reverse()) {
+        try {
+          const parents = await client.collections(childId)
+          const parent = parents.data.find((item) => item.share_id === shareId)
+          if (!parent) break
+          result.unshift(parent)
+          childId = parent.id
+        } catch {
+          break
+        }
+      }
+      return result
+    },
+  })
+  const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
+  const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
+  const activePath = activeAncestors.map((parent) => parent.share_id!)
+  const viewHints = collectionViewHints({ ...search })
+  const contextualReaderUrl = (url: string | null | undefined) =>
+    navigationEnabled
+      ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
+      : url
   const pageTitle = page.data?.artifact.title
   useEffect(() => {
     if (pageTitle) document.title = `${pageTitle} — Artifacts — ${instanceName}`
@@ -228,7 +295,14 @@ export function useArtifactDetailPage(
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const entry = context.edit
+      const sourceUrl =
+        navigationEnabled && search.version && artifact.url
+          ? `${artifact.url}/v/${search.version}`
+          : artifact.url
+      const openUrl = contextualReaderUrl(sourceUrl)
       const links = shareLinks(artifact)
+        .filter((link) => !contextPending || link.label !== 'reader')
+        .map((link) => (link.label === 'reader' ? { ...link, url: openUrl ?? link.url } : link))
       const editAction =
         entry?.state === 'edit' && can.manage && !can.trashed ? (
           entry.route === 'agnes' && entry.agnes_url ? (
@@ -295,6 +369,10 @@ export function useArtifactDetailPage(
         title: artifact.title ?? 'Untitled',
         kind: 'page',
         back: { href: listHref(search.return), label: 'Artifacts' },
+        crumbs: activeAncestors.map((parent, index) => ({
+          label: parent.title,
+          href: collectionManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
+        })),
         subtitle: (
           <>
             A self-contained document at a stable link, with numbered versions and comments. Owned
@@ -303,17 +381,17 @@ export function useArtifactDetailPage(
         ),
         primaryAction: can.restore ? (
           <Button onClick={() => openConfirm('restore')}>Restore from trash</Button>
-        ) : artifact.url ? (
+        ) : artifact.url && !contextPending ? (
           <Button asChild>
-            <AppLink href={artifact.url} target="_blank" rel="noopener">
+            <AppLink href={openUrl ?? artifact.url} target="_blank" rel="noopener">
               Open ↗
             </AppLink>
           </Button>
         ) : undefined,
         secondaryAction:
           editAction ??
-          (artifact.url ? (
-            <Button variant="secondary" onClick={() => void copy(artifact.url ?? '')}>
+          (artifact.url && !contextPending ? (
+            <Button variant="secondary" onClick={() => void copy(openUrl ?? '')}>
               Copy link
             </Button>
           ) : undefined),
@@ -321,7 +399,25 @@ export function useArtifactDetailPage(
         menuLabel: `More actions for ${artifact.title ?? 'this artifact'}`,
       }
     },
+    notes: ({ artifact, context }) =>
+      context.knowledge_spaces_enabled &&
+      context.collection_reader_enabled &&
+      !abilities(artifact, context).trashed ? (
+        contextPending ? (
+          <StateView state="loading" message="Loading collection navigation" />
+        ) : (
+          <CollectionContext
+            client={client}
+            artifactId={artifactId}
+            collectionShareId={activePath.at(-1)}
+            collectionPath={activePath}
+            isCollection={context.is_collection}
+            readerUrl={artifact.url}
+          />
+        )
+      ) : null,
     aside: ({ artifact, context }) => {
+      const systems = headSystemFacts(context)
       return [
         {
           id: 'pd-reach',
@@ -339,6 +435,15 @@ export function useArtifactDetailPage(
             />
           ),
         },
+        ...(systems.length > 0
+          ? [
+              {
+                id: 'pd-systems',
+                title: 'Systems',
+                body: <FactList facts={systems} layout="columns" />,
+              },
+            ]
+          : []),
       ]
     },
     sections: ({ artifact, context }) => {
@@ -349,13 +454,61 @@ export function useArtifactDetailPage(
         .map((v) => v.number)
         .sort((a, b) => b - a)
       return [
+        ...(context.knowledge_spaces_enabled && !can.trashed
+          ? [
+              {
+                id: 'pd-collection',
+                title: 'Artifact Collections',
+                collapsible: 'open' as const,
+                body: contextPending ? (
+                  <StateView state="loading" message="Loading collection navigation" />
+                ) : (
+                  <CollectionSection
+                    client={client}
+                    artifactId={artifactId}
+                    enabled={context.is_collection}
+                    collectionShareId={artifact.share_id}
+                    ancestorPath={activePath}
+                    readerEnabled={context.collection_reader_enabled}
+                    readerUrl={artifact.url}
+                    canEdit={can.manage}
+                  />
+                ),
+              },
+              {
+                id: 'pd-pages',
+                title: 'Pages',
+                collapsible:
+                  context.has_pages || search.page ? ('open' as const) : ('closed' as const),
+                body: contextPending ? (
+                  <StateView state="loading" message="Loading collection navigation" />
+                ) : (
+                  <PagesSection
+                    client={client}
+                    artifactId={artifactId}
+                    canEdit={can.manage && artifact.status !== 'final'}
+                    pageId={search.page}
+                    pageVersion={search.page_version}
+                    readerEnabled={context.collection_reader_enabled}
+                    readerUrl={artifact.url}
+                    collectionPath={activePath}
+                    viewHints={viewHints}
+                    onSelectPage={(pageId) => {
+                      void navigate({
+                        to: '.',
+                        search: (prev) => ({ ...prev, page: pageId, page_version: undefined }),
+                        hash: 'pd-pages',
+                      })
+                    }}
+                  />
+                ),
+              },
+            ]
+          : []),
         {
           id: 'pd-access',
           title: 'People & access',
-          meta: [
-            reachLabel(artifact, context.public_links),
-            plural((context.shared_groups ?? []).length, 'group'),
-          ].join(' · '),
+          meta: accessMeta(artifact, context),
           collapsible: 'open' as const,
           body: (
             <AccessSection
@@ -363,6 +516,8 @@ export function useArtifactDetailPage(
               client={client}
               artifact={artifact}
               groups={context.shared_groups ?? []}
+              people={context.shared_people ?? []}
+              peopleCount={context.shared_people_count}
               ownerLabel={context.owner_label}
               brand={instanceName}
               publicLinks={context.public_links}
@@ -660,4 +815,19 @@ export function useArtifactDetailPage(
       </>
     ) : null,
   }
+}
+
+type HeadSystem = NonNullable<PageContext['head_content_system']>
+
+function headSystemValue(system: HeadSystem) {
+  return system.href ? <AppLink href={system.href}>{system.label}</AppLink> : system.label
+}
+
+function headSystemFacts(context: PageContext): Fact[] {
+  const facts: Fact[] = []
+  if (context.head_content_system)
+    facts.push({ label: 'Content system', value: headSystemValue(context.head_content_system) })
+  if (context.head_design_system)
+    facts.push({ label: 'Design system', value: headSystemValue(context.head_design_system) })
+  return facts
 }

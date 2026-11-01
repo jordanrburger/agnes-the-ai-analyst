@@ -28,6 +28,7 @@ from src.repositories import (
     client_sessions_repo,
 )
 from src.repositories.client_sessions_pg import PrivateMark
+from src.repository_errors import RequiresPostgresBackend
 from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,34 @@ def _holds_no_conversation(path: Path) -> bool:
             if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
                 return False
     return True
+
+
+def _peek_session_id(path: Path) -> str | None:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if '"sessionId"' not in line and '"session_meta"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            payload = entry.get("payload")
+            if entry.get("type") == "session_meta" and isinstance(payload, dict) and payload.get("id"):
+                return str(payload["id"])
+            if entry.get("sessionId"):
+                return str(entry["sessionId"])
+    return None
+
+
+def _private_session_of(user_id: str, filename: str, transcript: Path) -> str | None:
+    try:
+        repo = client_sessions_repo()
+    except RequiresPostgresBackend:
+        return None
+    names = (filename.removesuffix(".jsonl"), _peek_session_id(transcript))
+    return repo.private_session_of(user_id, [i for i in names if i and _SESSION_ID_RE.match(i)])
 
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
@@ -188,6 +217,11 @@ async def upload_session(
     the session's conversation, and the response reports how many as
     ``memory_delivered``. A malformed manifest records nothing and never fails
     the upload.
+
+    A session the caller has marked private (``PUT /private-sessions/{id}``)
+    is neither stored nor processed: the answer is 200 with ``skipped:
+    "private"`` and the matched ``session_id``, so a client records it as
+    skipped and does not retry.
     """
     user_id = user["id"]
 
@@ -220,6 +254,17 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        private = await run_in_threadpool(_private_session_of, user_id, filename, Path(tmp.name))
+        if private is not None:
+            Path(tmp.name).unlink(missing_ok=True)
+            log_safe(
+                user_id=user_id,
+                action="session.upload_refused",
+                params={"filename": filename[:256], "session_id": private, "reason": "private"},
+                result="denied",
+                client_kind=client_kind_from_user(user),
+            )
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "private", "session_id": private}
         if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
             Path(tmp.name).unlink(missing_ok=True)
             return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
@@ -270,7 +315,7 @@ def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) 
 
 def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
     from src.corporate_memory.usage import ANALYST_SOURCE
-    from src.repositories import RequiresPostgresBackend, company_decision_usage_repo, memory_item_usage_repo
+    from src.repositories import company_decision_usage_repo, memory_item_usage_repo
 
     session_id = filename.removesuffix(".jsonl")
     keys = [(ANALYST_SOURCE, session_id)]

@@ -115,7 +115,9 @@ plugin instead, switch the type from the menu next to the Builder's title.
    should do ("how to pull last quarter's revenue by region") or attach a
    file, and it drafts the content, a description and a name. Everything it
    drafts stays editable.
-2. **Check it.** The builder runs an advisory check on the draft. A skill's
+2. **Check it.** The builder runs an advisory check on the draft; what each
+   finding means and how to fix it is in
+   [Skill review findings](/documentation/skill-guidelines). A skill's
    body has a minimum length; shorter drafts are refused when you save.
    For a skill or an agent template, **Preview** runs a real conversation
    with the draft loaded. When it asks you a question or needs your

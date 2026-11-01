@@ -33,7 +33,7 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from app.agent_execution_policy import (
     PROFILE_FIELDS,
@@ -77,12 +77,12 @@ class ExecutionProfileBody(BaseModel):
         default_factory=list,
         description="Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.",
     )
-    max_turns: int | None = Field(default=None, description="Agent-loop turn cap per message.")
-    tool_timeout_s: int | None = Field(default=None, description="Per-tool-call timeout, seconds.")
-    run_budget_usd: float | None = Field(
+    max_turns: StrictInt | None = Field(default=None, description="Agent-loop turn cap per message.")
+    tool_timeout_s: StrictInt | None = Field(default=None, description="Per-tool-call timeout, seconds.")
+    run_budget_usd: StrictFloat | None = Field(
         default=None, description="Per-run (chat session) USD cap enforced at the LLM broker."
     )
-    max_run_minutes: int | None = Field(
+    max_run_minutes: StrictInt | None = Field(
         default=None,
         description="How long one agent API, schedule or trigger run may take, in minutes, up to "
         "agents.execution.max_run_minutes_ceiling; null = the instance default. Applies only while the scout_runtime switch is on.",

@@ -80,6 +80,15 @@ class CoordinationBackend(ABC):
         TTL if it didn't already exist) without a real event occurring.
         """
 
+    @abstractmethod
+    def incr_existing(self, key: str, *, amount: int) -> Optional[int]:
+        """Increment ``key`` by ``amount`` only while it exists; return the
+        new value, or ``None`` without creating the key when it is absent or
+        expired. The key keeps its TTL. Atomic: the key cannot expire
+        between the existence check and the increment, so a cache seeded
+        from a source of truth is never re-created holding only a delta.
+        """
+
     # -- Leases (leader election, singleton sweeps) --------------------------
 
     @abstractmethod

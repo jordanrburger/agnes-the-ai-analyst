@@ -319,7 +319,11 @@ SWITCHES: tuple[Switch, ...] = (
             "on, a new issue report waits for triage from the moment it is filed, a background job "
             "assigns it a responder, and only a report assigned to the support tracker is sent there. "
             "A report the instance withholds from outside services goes straight to the coordinators. "
-            "Reports filed before the rubric was switched on are sent as before. Off: a new report is sent "
+            "A report sent to the support tracker names the responder triage first picked and, when a person "
+            "reassigned it there, who and when. "
+            "Reports filed before the rubric was switched on are sent as before. Admins see each "
+            "responder's open reports, the reports waiting for triage and how often triage was unsure or "
+            "failed on /admin/issues/triage. Off: a new report is sent "
             "to the support tracker as before, a report already assigned keeps its responder, and the rubric "
             "routes answer 404. Live, read on every call."
         ),
@@ -343,9 +347,112 @@ SWITCHES: tuple[Switch, ...] = (
             "them without being an admin, and gets a Needs you item when one is assigned to the group. A "
             "reassign names another responder and a reason, is refused when the report changed since it was "
             "read, and sends a report reassigned to the support tracker there; moving a report the support "
-            "tracker already holds is refused. The responder history is shown to responders and admins only. "
+            "tracker already holds is refused. A resolve is refused the same way when the report changed since "
+            "it was read. The responder history, with each resolve and reopen and the name of whoever declined "
+            "a report in the support tracker, is shown to responders and admins only. "
             "Off, or with issue triage or its rubric off: only admins work other people's reports, as before. "
             "Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_withdraw",
+        purpose="rollout",
+        issue=6136,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_withdraw"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Withdraw an issue report from the support tracker, with issue responders on: reassigning a report "
+            "the support tracker holds on a ticket to a group or the coordinators releases the ticket's key at "
+            "once (nothing more is sent to it, and its later changes apply nothing), tells the support intake to "
+            "close the ticket as withdrawn (op withdraw, retried until it answers), and clears the report's link "
+            "on the answer. The coordinators also respond to the reports the support tracker holds: they see "
+            "them under Assigned to my teams, read and reply to them as an admin does, and can withdraw them. "
+            "Needs a support intake that answers op withdraw. Off: such a move is refused with "
+            "withdraw_not_available, as before. A withdraw already recorded is still sent and held. Live, read "
+            "on every call."
+        ),
+    ),
+    Switch(
+        name="issue_relink",
+        purpose="rollout",
+        issue=6157,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_relink"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Send an issue report that left the support tracker back to it, with issue responders on: "
+            "reassigning a report support declined, or one withdrawn here, to the support tracker lifts the "
+            "release of its key in the same move (no new ticket is filed meanwhile), tells the support intake to "
+            "take the report again (op rebind naming the released key, retried until it answers), and links the "
+            "report to the key the intake answers, so held replies and files flow there. Support reopens its "
+            "ticket, or opens a follow-up. A withdraw still being sent refuses the move with withdraw_pending. "
+            "Needs a support intake that takes relinks (reopens a declined ticket and files a follow-up for a "
+            "withdrawn one on op rebind): turn it on only once it does. Off: such a move is refused with "
+            "declined_by_support or withdrawn_from_support, as before. A relink already recorded is still sent. "
+            "Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_participants",
+        purpose="rollout",
+        issue=6164,
+        introduced="2026-10-31",
+        config_keys=("features", "issue_participants"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Participants on issue reports: the reporter, a responder of the report or an admin adds a user of "
+            "this instance to a report (at most 20). A participant sees the report as the reporter does, with "
+            "its comments, page and screenshot, replies on it, gets the reporter's reply and status "
+            "notifications, finds it under Shared with me on My reports, and reads it in the analyst tables "
+            "agnes_issues and agnes_issue_comments. A participant can leave; the reporter, responders and "
+            "admins can remove one. Adds and removals are shown to responders and admins only. For a report the "
+            "support tracker holds, participants are added to and removed from the ticket (op participant) and "
+            "their replies go there; the ticket's request participants who use this instance join the report. "
+            "Needs a support intake that takes participants: turn it on only once it does. Off: only the "
+            "reporter, the report's responders and admins see a report, as before; participants already added "
+            "are kept and get their access back when it is on again; adds and removals already queued for the "
+            "support tracker are still sent. Live, read on every call."
+        ),
+    ),
+    Switch(
+        name="issue_duplicates",
+        purpose="rollout",
+        issue=6172,
+        introduced="2026-11-01",
+        config_keys=("features", "issue_duplicates"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report a duplicate of another, with issue responders and participants on: a responder "
+            "of the duplicate or an admin names the original report and a reason. The duplicate is resolved here "
+            'and reads "Tracked in #N" to its reporter, and replies on it are refused with a pointer to the '
+            "original. Its reporter and participants join the original as participants, up to the original's 20 "
+            "(whoever would pass the limit, or cannot see the original, is left out and listed in the original's "
+            "participant history). A duplicate the support tracker holds on a ticket is withdrawn from it (op "
+            "withdraw naming the original), which needs issue withdraw on: with it off, marking such a report is "
+            "refused with withdraw_not_available. The mark, its reason and the merge are shown to responders and "
+            "admins only. Off: the action is gone and its route answers 404; reports already marked stay resolved "
+            "and keep refusing replies, and a withdraw already recorded is still sent. Live, read on every call."
         ),
     ),
     Switch(
@@ -1145,6 +1252,48 @@ SWITCHES: tuple[Switch, ...] = (
             "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
             "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
             "a before and after. Off: separate Check and Next step columns, newest first, as before."
+        ),
+    ),
+    Switch(
+        name="session_analysis_skill_proposals",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-21",
+        config_keys=("session_analysis", "skill_proposals", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill proposals: after each Topic Findings run, the drafter decides for every open low-success "
+            "Topic Finding whether its failures are procedural (how to do something) and, when they are, "
+            "drafts a skill proposal for an admin to review on the Improvement page. A skill proposal is "
+            "never applied in this release. Needs `session_analysis_topic_findings` on. Postgres-only. "
+            "One LLM call per finding, to the instance's configured provider. Off by default."
+        ),
+    ),
+    Switch(
+        name="session_analysis_skill_apply",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-22",
+        config_keys=("session_analysis", "skill_proposals", "apply"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill checks and apply: skill proposals join the memory check queue, where each is run on the "
+            "default agent with and without the drafted skill, inside the daily check budget and after memory "
+            "proposals. An admin can then approve one: a new skill is published to the Store as an organisation "
+            "skill and installed for the groups the admin picks, an update to a Store skill becomes a pending "
+            "Store version, and an update to a curated-marketplace skill is handed to its maintainers. Never "
+            "applied automatically. Needs `session_analysis_skill_proposals` and corporate memory checks. "
+            "Postgres-only. Off by default."
         ),
     ),
     Switch(
@@ -2586,7 +2735,7 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Workflow rework loops: a `rework` block in a workflow returns the flow to the start of the block "
             "when an approval inside it is rejected, with the rejection reason, up to a declared number of "
-            "repeats, and an approver agent may answer \"not sure, ask a person\" in an `agent(...) or "
+            'repeats, and an approver agent may answer "not sure, ask a person" in an `agent(...) or '
             "person(...)` approval. Needs `agent_workflows`. Off by default. Off: a definition with a "
             "`rework` block or an `or person` approval is refused when saved, and a run that already holds one "
             "waits until the switch is turned on. Read on every request."
@@ -2970,6 +3119,43 @@ SWITCHES: tuple[Switch, ...] = (
             "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
             "Off: only mentions send an email, as before, and the preference route answers "
             "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="artifact_collection_reader",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-31",
+        config_keys=("features", "artifact_collection_reader"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
+            "Off preserves existing authored reading and stored content. Read on every request."
+        ),
+    ),
+    Switch(
+        name="artifact_collection_map",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-11-01",
+        config_keys=("features", "artifact_collection_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
+            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
+            "Requires Artifact knowledge for agents and published Artifact Collections."
         ),
     ),
     Switch(
@@ -3401,6 +3587,12 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
+            "After each push Agnes reads a person's changed entity, topic, project and source pages (never the "
+            "daily action-item files) into their own personal notes, at most "
+            "`knowledge_repository.capture_max_per_run` (default 5) per push, each citing its page and commit; a "
+            "model check refuses a note about someone else, and each note is saved or waits by the person's own "
+            "memory setting. `agnes knowledge-repo capture backfill` reads the rest, ten pages a job. A note whose "
+            "page is deleted, moves under a Local-Only Path or no longer says it is retired. "
             "Personal notes drawn from a person's Personal Knowledge Repository reach only conversations that "
             "are theirs alone, on their default agent or an agent they own, whose origin is the person's own "
             "chat or own token. The first such note a conversation would receive makes it "
@@ -3409,8 +3601,12 @@ SWITCHES: tuple[Switch, ...] = (
             "a shared agent and an agent's own notes receive none, and the laptop copy (`agnes pull`) never carries one. "
             "They get their own part of the person's share of the memory budget, `memory.rules_share_repository`, "
             "plus whatever the person's typed notes leave unused, so they never crowd out what the person typed. Needs "
-            "`knowledge_repository` and chat user memory. Off: no such note is delivered anywhere; notes already "
-            "saved stay on the person's notes page. Postgres only. Read on every call."
+            "`knowledge_repository` and chat user memory. Off: nothing is read from repositories, no such note is "
+            "delivered anywhere and the capture routes answer 404; notes already saved stay on the person's notes "
+            "page, except that for a person who has such notes each push still retires a note whose page was "
+            "deleted or moved under a Local-Only Path and pins a note whose page turned private, reading no page "
+            "text, so turning the switch back on revives none. Postgres only. "
+            "Read on every call."
         ),
     ),
     Switch(
@@ -3432,7 +3628,7 @@ SWITCHES: tuple[Switch, ...] = (
             "chats. On: the run-start tool check lists those tools as unavailable with the reason; each tool in "
             "`GET /api/mcp/passthrough/sources/{id}` and the Library's connection detail carries `agents_allowed` "
             "and `agents_refusal`; the Library row counts the tools agents the admin creates get; and the "
-            "connection page marks the rest \"Not granted to your groups\" or \"Writes not allowed\" with the "
+            'connection page marks the rest "Not granted to your groups" or "Writes not allowed" with the '
             "fix. Off: an admin sees every tool as usable by their agents, as before. Read on every request."
         ),
     ),

@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, ScopeMoveRefused, refuse_leaving
+from src.corporate_memory.scope_moves import (
+    ORGANISATION_REVIEW,
+    PERSONAL_REPO,
+    REPOSITORY_DERIVED_NOTE,
+    ScopeMoveRefused,
+    refuse_leaving,
+)
 
 import logging
 import re
@@ -79,6 +85,8 @@ def not_suggestable(note: Mapping[str, Any]) -> bool:
 def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -> dict:
     from src.repositories import memory_signals_repo
 
+    if note.get("source_kind") == PERSONAL_REPO:
+        raise SuggestRefused(422, REPOSITORY_DERIVED_NOTE)
     if not organization_capture_available():
         raise SuggestRefused(501, "organization_scope_unavailable")
     if not_suggestable(note):

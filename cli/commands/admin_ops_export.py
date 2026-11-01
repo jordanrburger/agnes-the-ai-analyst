@@ -118,7 +118,9 @@ def run(
 @admin_ops_export_app.command("token")
 def token(
     action: str = typer.Argument(..., help="set | clear | status"),
-    token_file: Path | None = typer.Option(None, "--token-file", help="File holding the token (for `set`)."),
+    token_file: Path | None = typer.Option(
+        None, "--token-file", exists=True, dir_okay=False, help="File holding the token (for `set`)."
+    ),
 ):
     """Set, clear or show the Storage token of the ops export.
 
@@ -151,7 +153,9 @@ def setup(
     endpoint: str = typer.Option(..., "--endpoint", help="https://connection.<stack>"),
     bucket: str = typer.Option(..., "--bucket", help="Storage bucket id, for example in.c-<name>."),
     instance_slug: str = typer.Option(..., "--instance-slug", help="Name every exported row carries."),
-    token_file: Path | None = typer.Option(None, "--token-file", help="File holding the Storage token."),
+    token_file: Path | None = typer.Option(
+        None, "--token-file", exists=True, dir_okay=False, help="File holding the Storage token."
+    ),
     interval_hours: int | None = typer.Option(None, "--interval-hours", min=1, max=168),
     as_json: bool = typer.Option(False, "--json"),
 ):

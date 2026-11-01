@@ -61,7 +61,7 @@ from mcp.server.auth.provider import (
     RegistrationError,
     TokenError,
 )
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.shared.auth import InvalidScopeError, OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -183,6 +183,17 @@ AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 # OAuth scopes of its own; its real authority is the caller's RBAC, applied per
 # self-call exactly as on every other Agnes surface.
 _PAT_SCOPES = ("read",)
+
+MCP_OAUTH_DEFAULT_SCOPES = ("read",)
+
+
+def _requested_or_default_scopes(client: OAuthClientInformationFull, requested: list[str] | None) -> list[str]:
+    if requested is not None:
+        return list(requested)
+    try:
+        return client.validate_scope(" ".join(MCP_OAUTH_DEFAULT_SCOPES)) or []
+    except InvalidScopeError as exc:
+        raise AuthorizeError(error="invalid_scope", error_description=exc.message) from exc
 
 
 def _access_token_from_pat(token: str) -> AccessToken | None:
@@ -328,7 +339,29 @@ def _access_token_for_revocation(token: str) -> AccessToken | None:
     row = oauth_clients_repo().get_access_token(token)
     if row is None:
         return _access_token_from_pat(token)
-    return _live_access_token(token, row)
+    return AccessToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+        resource=row.get("resource"),
+    )
+
+
+def _refresh_token_for_revocation(client_id: str, token: str) -> RefreshToken | None:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_refresh_token(token)
+    if row is None or row["client_id"] != client_id:
+        return None
+    return RefreshToken(
+        token=token,
+        client_id=row["client_id"],
+        scopes=row["scopes"],
+        expires_at=row.get("expires_at"),
+        subject=row.get("subject"),
+    )
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -439,7 +472,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         oauth_clients_repo().save_auth_code(
             code=pending_token,
             client_id=client.client_id,
-            scopes=list(params.scopes or []),
+            scopes=_requested_or_default_scopes(client, params.scopes),
             code_challenge=params.code_challenge,
             redirect_uri=str(params.redirect_uri),
             redirect_uri_provided_explicitly=params.redirect_uri_provided_explicitly,
@@ -553,24 +586,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             extra_claims={"scope": "mcp-oauth"},
         )
 
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=authorization_code.resource,
-        )
-
-        # Mint a refresh token so clients can renew without re-authorizing.
         refresh_token_str = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=refresh_token_str,
+        await run_in_threadpool(
+            oauth_clients_repo().save_token_pair,
             client_id=client.client_id,
-            scopes=list(authorization_code.scopes),
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=list(authorization_code.scopes),
             resource=authorization_code.resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=refresh_token_str,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
 
         return OAuthToken(
@@ -647,9 +673,6 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
                 error_description="refresh token is bound to a resource this server no longer serves",
             )
 
-        # Revoke old refresh token (rotation).
-        oauth_clients_repo().revoke_refresh_token(refresh_token.token)
-
         effective_scopes = scopes or list(refresh_token.scopes)
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -676,24 +699,21 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             # generic ``"web"`` default.
             extra_claims={"scope": "mcp-oauth"},
         )
-        oauth_clients_repo().save_access_token(
-            token=access_jwt,
-            client_id=client.client_id,
-            scopes=effective_scopes,
-            expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
-            subject=subject,
-            resource=resource,
-        )
-
         new_refresh = secrets.token_urlsafe(48)
-        oauth_clients_repo().save_refresh_token(
-            token=new_refresh,
+        rotated = await run_in_threadpool(
+            oauth_clients_repo().rotate_refresh_token,
+            old_token=refresh_token.token,
             client_id=client.client_id,
-            scopes=effective_scopes,
             subject=subject,
-            expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
+            scopes=effective_scopes,
             resource=resource,
+            access_token=access_jwt,
+            access_expires_at=int(time.time()) + _ACCESS_TOKEN_TTL,
+            refresh_token=new_refresh,
+            refresh_expires_at=int(time.time()) + _REFRESH_TOKEN_TTL,
         )
+        if not rotated:
+            raise TokenError(error="invalid_grant", error_description="refresh token is no longer valid")
 
         return OAuthToken(
             access_token=access_jwt,
@@ -726,6 +746,11 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
     async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
         return await run_in_threadpool(_access_token_for_revocation, token)
 
+    async def load_refresh_token_for_revocation(
+        self, client: OAuthClientInformationFull, token: str
+    ) -> RefreshToken | None:
+        return await run_in_threadpool(_refresh_token_for_revocation, client.client_id, token)
+
     # ------------------------------------------------------------------
     # Revocation
     # ------------------------------------------------------------------
@@ -737,10 +762,12 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from src.repositories import oauth_clients_repo
 
         repo = oauth_clients_repo()
-        if isinstance(token, AccessToken):
-            repo.revoke_access_token(token.token)
+        if token.subject:
+            await run_in_threadpool(repo.revoke_client_grant, token.client_id, token.subject)
+        elif isinstance(token, AccessToken):
+            await run_in_threadpool(repo.revoke_access_token, token.token)
         else:
-            repo.revoke_refresh_token(token.token)
+            await run_in_threadpool(repo.revoke_refresh_token, token.token)
 
 
 # ---------------------------------------------------------------------------
@@ -1015,7 +1042,9 @@ def _row_to_client_info(row: dict) -> OAuthClientInformationFull:
     """Convert a repo row to an ``OAuthClientInformationFull`` instance."""
     from app.secrets import decrypt_client_secret
 
-    meta: dict = row.get("client_metadata") or {}
+    meta: dict = dict(row.get("client_metadata") or {})
+    if meta.get("scope") is None:
+        meta["scope"] = " ".join(MCP_OAUTH_DEFAULT_SCOPES)
     redirect_uris = row.get("redirect_uris") or []
     return OAuthClientInformationFull(
         client_id=row["client_id"],

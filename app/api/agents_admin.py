@@ -2880,6 +2880,8 @@ _SCOPE_MOVE_REFUSALS = {
     "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
     "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
     "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
+    "repository_note_not_shared": "Only a note from a repository page labelled normal whose front matter says "
+    "`federation_scope: org` can be suggested for everyone",
     "memory_not_active": "Only an active note can be suggested for everyone this way",
     "empty_content": "The statement to suggest cannot be empty",
     "statement_too_long": "The statement to suggest is too long",

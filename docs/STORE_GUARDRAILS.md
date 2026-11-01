@@ -276,10 +276,10 @@ Cost: scales with the chosen tier and the bundle (estimated at 4
 characters per token, ~2k output tokens per call). A 200 KB bundle is about
 14k input tokens at the 50 KB budget and about 55k with
 `store_review_gates` on: roughly $0.0024 → $0.0065 per review on Haiku 5.5,
-$0.07 → $0.20 on Sonnet 4.6, $0.12 → $0.33 on Opus 4.7. A second opinion
+$0.05 → $0.13 on Sonnet 5.5, $0.10 → $0.26 on Opus 5.5. A second opinion
 runs only when the first review would block on security and adds one call
-on the next tier: about $0.20 for that 200 KB bundle on Sonnet after Haiku,
-about $0.05 for a 20 KB one. An unchanged resubmission costs nothing.
+on the next tier: about $0.13 for that 200 KB bundle on Sonnet after Haiku,
+about $0.03 for a 20 KB one. An unchanged resubmission costs nothing.
 Bundles under 50 KB that pass cost the same either way. Re-uploads (PUT with a
 new bundle) re-run the review; description-only edits do not.
 

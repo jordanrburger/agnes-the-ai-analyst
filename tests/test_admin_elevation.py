@@ -460,7 +460,6 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/services/library_sharing.py": 1,
     "app/services/semantic_layer_list.py": 1,
     "app/web/chrome_state.py": 2,
-    "app/web/library_state.py": 2,
     "app/web/router.py": 1,
     "src/access_policy.py": 3,
     "src/agent_scope_intersection.py": 1,

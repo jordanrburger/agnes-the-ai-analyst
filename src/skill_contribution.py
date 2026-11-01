@@ -138,23 +138,28 @@ def _upsert_manifest_entry(repo_root: Path, plugin_name: str, description: str) 
 
 
 def _resolve_group_id(group_name: str) -> str | None:
-    """Resolve an admin-chosen group NAME to its id.
-
-    Every other grant-issuing call site (``POST /api/admin/grants`` and
-    everything that wraps ``ensure_grant``) already receives a ``group_id``
-    and never re-resolves a name at write time. Contributing a skill is the
-    one place an admin picks a group by its human-readable name (the web
-    form's ``<select>`` and the CLI both send ``grant_group`` as a name, and
-    that boundary is worth keeping — a name is what a person types/reads),
-    so the name->id translation has to happen somewhere. Call this
-    immediately before the grant write, not earlier — a group is not locked
-    against deletion while a caller waits on ``_lock``, so resolving early
-    can hand the write step a stale id for a group that no longer exists.
-    """
     from src.repositories import user_groups_repo
 
     group = user_groups_repo().get_by_name(group_name)
     return group["id"] if group else None
+
+
+def _known_group_id(group_name: str) -> str:
+    from src.repositories import user_groups_repo
+
+    group_id = _resolve_group_id(group_name)
+    if group_id is not None:
+        return group_id
+    names = sorted(str(g.get("name")) for g in user_groups_repo().list_all() if g.get("name"))
+    raise SkillContributionError(
+        f"No group is named {group_name!r}, so nothing was published. Use one of: {', '.join(names) or 'none'}."
+    )
+
+
+def _still_exists(group_id: str) -> bool:
+    from src.repositories import user_groups_repo
+
+    return user_groups_repo().get(group_id) is not None
 
 
 def _grant_plugin_to_group_id(group_id: str, plugin_name: str, assigned_by: str | None = None) -> None:
@@ -208,6 +213,7 @@ def contribute_skill(
     # so two concurrent contributions — or a contribution racing a sync — can't
     # lose a manifest entry to a read-modify-write race.
     with _lock:
+        known_group_id = _known_group_id(grant_group)
         # 1. Registry row (idempotent, sync-immune).
         _ensure_registry_row(registered_by)
 
@@ -234,17 +240,7 @@ def contribute_skill(
         # 4. Refresh the plugin cache (writes marketplace_plugins, backend-aware).
         plugin_count = _refresh_plugin_cache(CONTRIBUTED_MARKETPLACE_SLUG)
 
-        # 5. Grant so it shows up in the served feed + browse page. Resolve
-        #    the group NAME to an id here, immediately before the write —
-        #    not up front, before the lock. A contribution can wait a while
-        #    for `_lock` (another contribution or a sync holding it), and a
-        #    group is not locked against deletion while it waits: resolving
-        #    early left a stale id that could point at a group deleted in
-        #    the meantime, so the write would fail *after* the skill was
-        #    already published. Resolving this late still leaves a much
-        #    smaller window (steps 1-4 above) than none at all, but that's
-        #    the same window the pre-refactor code had.
-        group_id = _resolve_group_id(grant_group)
+        group_id = known_group_id if _still_exists(known_group_id) else None
         if group_id is None:
             logger.warning("contribute: group %r not found; skill left ungranted", grant_group)
         else:

@@ -67,6 +67,11 @@ router = APIRouter(
     tags=["agent-schedules"],
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
+admin_router = APIRouter(
+    prefix="/api/v1/agents",
+    tags=["agent-schedules"],
+    dependencies=[Depends(require_admin), Depends(require_agent_profiles_enabled)],
+)
 
 #: Design doc "Storage" — the "unattended fan-out needs a ceiling" cap.
 MAX_SCHEDULES_PER_AGENT = 20
@@ -723,8 +728,8 @@ def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: 
     return True
 
 
-@router.post("/run-due")
-async def run_due_agent_schedules(
+@admin_router.post("/run-due")
+def run_due_agent_schedules(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

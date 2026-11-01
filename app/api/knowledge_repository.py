@@ -15,7 +15,7 @@ from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import DataAppViewerPrincipal
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import log_safe
-from src.knowledge_repository import lease, service, settings
+from src.knowledge_repository import capture, lease, service, settings
 from src.knowledge_repository import paths as kr_paths
 from src.knowledge_repository import search as kr_search
 from src.knowledge_repository.identity import is_own_person
@@ -111,6 +111,18 @@ class LeaseRequest(BaseModel):
     holder_label: str = Field(default="", max_length=200)
 
 
+class CaptureProgress(BaseModel):
+    """How far your Personal Knowledge Repository has been read into your own personal notes: the entity, topic, project and source pages it reads, how many of them are read at their current version, and the notes drawn from them that are saved or wait for you."""
+
+    enabled: bool
+    eligible_files: int
+    captured_files: int
+    remaining_files: int
+    active_notes: int
+    waiting_notes: int
+    queued: bool = False
+
+
 def own_person(request: Request, user=Depends(get_current_user)) -> dict:
     if not settings.feature_enabled():
         raise HTTPException(status_code=404, detail=_DISABLED)
@@ -200,6 +212,49 @@ def set_local_only_paths(body: LocalOnlyPathsRequest, user: dict = Depends(own_p
         {"local_only_paths": len(change.local_only_paths), "removed_from_head": len(change.removed_from_head)},
     )
     return LocalOnlyPathsResponse(local_only_paths=change.local_only_paths, removed_from_head=change.removed_from_head)
+
+
+def _capturing_person(user: dict) -> str:
+    from app.chat.session_memory import repository_capture_on
+
+    if not repository_capture_on():
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "knowledge_repository_capture_disabled",
+                "message": "Notes from Personal Knowledge Repositories are not turned on on this instance "
+                "(knowledge_repository_capture switch)",
+            },
+        )
+    user_id = str(user["id"])
+    if service.own(user_id) is None:
+        raise HTTPException(status_code=404, detail=_NOT_FOUND)
+    return user_id
+
+
+@router.get("/capture", response_model=CaptureProgress)
+def get_capture_progress(user: dict = Depends(own_person)) -> CaptureProgress:
+    """How far your repository has been read into your own personal notes, and how many notes drawn from it are saved or wait for you."""
+    return CaptureProgress(**capture.progress(_capturing_person(user)))
+
+
+@router.post("/capture/backfill", response_model=CaptureProgress, status_code=202)
+def start_capture_backfill(user: dict = Depends(own_person)) -> CaptureProgress:
+    """Start reading the pages of your repository not read yet into your own personal notes, ten pages at a time, through the same checks as after a push. Follow it with `GET /capture`. `409 personal_memory_off` while memory about you is off, `503 capture_backfill_not_queued` when it could not be queued."""
+    user_id = _capturing_person(user)
+    if not capture.capture_on(user_id):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "personal_memory_off", "message": "Memory about you is off; turn it on to fill it"},
+        )
+    started = capture.start_backfill(user_id)
+    if not started["queued"]:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "capture_backfill_not_queued", "message": "The backfill could not be started; try again"},
+        )
+    _audit(user_id, "knowledge_repository.capture_backfill_started", {"remaining_files": started["remaining_files"]})
+    return CaptureProgress(**started)
 
 
 @router.get("/lease", response_model=LeaseState)

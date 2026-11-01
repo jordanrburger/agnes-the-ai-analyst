@@ -9,6 +9,7 @@ import duckdb
 from argon2 import PasswordHasher
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.api._display_name import normalize_display_name
 from app.auth.access import is_user_admin, require_admin
@@ -739,6 +740,30 @@ async def _stop_before_purge(
             )
 
 
+def _owned_content(user_id: str) -> list[str]:
+    from src.repositories import RequiresPostgresBackend, artifacts_repo, design_systems_repo
+
+    owned = []
+    for repo_factory, singular, plural in (
+        (artifacts_repo, "artifact", "artifacts"),
+        (design_systems_repo, "design system", "design systems"),
+    ):
+        try:
+            count = repo_factory().count_for_owner(user_id)
+        except RequiresPostgresBackend:
+            continue
+        if count:
+            owned.append(f"{count} {singular if count == 1 else plural}")
+    return owned
+
+
+def _owned_content_conflict(owned: list[str]) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=f"Cannot delete a user who still owns {' and '.join(owned)}; transfer or delete what they own first",
+    )
+
+
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: str,
@@ -757,10 +782,19 @@ async def delete_user(
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
+    owned = _owned_content(target["id"])
+    if owned:
+        raise _owned_content_conflict(owned)
     target_email = target["email"]
     if hard:
         await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
-    repo.delete(user_id)
+    try:
+        repo.delete(user_id)
+    except sa_exc.IntegrityError:
+        owned = _owned_content(target["id"])
+        if not owned:
+            raise
+        raise _owned_content_conflict(owned) from None
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
     if hard:

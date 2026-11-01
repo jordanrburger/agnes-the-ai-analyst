@@ -55,7 +55,7 @@ def test_dry_run_prints_the_estimate_and_never_builds_an_extractor(seeded_app_bo
     out = capsys.readouterr().out
     assert code == 0
     assert "sample size: 20" in out
-    assert "estimated cost for 20 conversations: $" in out
+    assert "estimated cost for 0 comparable conversations (0 probes skipped)" in out
 
 
 def test_unsupported_purpose_is_refused(capsys):
@@ -63,3 +63,43 @@ def test_unsupported_purpose_is_refused(capsys):
 
     assert code != 0
     assert "session_facets" in capsys.readouterr().err
+
+
+def _stub_session_facets_cost(monkeypatch):
+    group = {
+        "key": "session_facets",
+        "calls": 4,
+        "input_tokens": 200_000,
+        "output_tokens": 20_000,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+    }
+
+    class _Repo:
+        def cost_summary(self, **_kwargs):
+            return [group]
+
+    monkeypatch.setattr("src.repositories.llm_calls_repo", lambda: _Repo())
+
+
+def test_estimate_prices_retries_and_skips_probes(monkeypatch):
+    _stub_session_facets_cost(monkeypatch)
+
+    result = _load_script().estimate_cost("claude-haiku-5-5", 5, comparable=3)
+
+    assert result["per_call_usd"] == pytest.approx(50_000 * 0.10 / 1e6 + 5_000 * 0.50 / 1e6)
+    assert result["total_usd"] == pytest.approx(result["per_call_usd"] * 3)
+    assert result["comparable"] == 3
+
+
+def test_dry_run_counts_only_comparable_conversations(monkeypatch, capsys):
+    _stub_session_facets_cost(monkeypatch)
+    script = _load_script()
+    rows = [{"thread_id": f"t{i}", "is_probe": i < 2} for i in range(5)]
+    monkeypatch.setattr(script, "_stored_rows", lambda sample: rows)
+
+    code = script.main(["--purpose", "session_facets", "--model", "claude-haiku-5-5", "--sample", "5", "--dry-run"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert "estimated cost for 3 comparable conversations (2 probes skipped)" in lines

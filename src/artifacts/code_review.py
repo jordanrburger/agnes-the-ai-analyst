@@ -111,13 +111,19 @@ LLM_MAX_OUTPUT_TOKENS = 1500
 # ---------------------------------------------------------------------------
 
 
+def legacy_model() -> str | None:
+    from app.instance_config import artifacts_config
+
+    return artifacts_config().get("code_review_model")
+
+
 def review_config() -> dict:
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
     return {
         "enabled": bool(cfg.get("code_review_enabled", True)),
-        "model": cfg.get("code_review_model"),
+        "model": legacy_model(),
         "timeout_seconds": int(cfg.get("code_review_timeout_seconds") or 120),
         "max_input_chars": int(cfg.get("code_review_max_input_chars") or 200_000),
         "chunk_chars": int(cfg.get("code_review_chunk_chars") or 60_000),

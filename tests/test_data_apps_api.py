@@ -2224,7 +2224,7 @@ class TestDrafts:
 
         r = client_as_user.delete(f"/api/data-apps/sapp/drafts/{d['slug']}")
         assert r.status_code == 204, r.text
-        assert (d["slug"], "recreate") in fake_runner.stop_calls
+        assert (d["slug"], "purge") in fake_runner.stop_calls
 
         conn = get_system_db()
         try:
@@ -2336,7 +2336,7 @@ class TestDrafts:
             assert DataAppsRepository(conn).get_by_slug(d["slug"]) is None
         finally:
             conn.close()
-        assert (d["slug"], "recreate") in fake_runner.stop_calls
+        assert (d["slug"], "purge") in fake_runner.stop_calls
 
 
 class TestRunnerCallsAreOffloaded:

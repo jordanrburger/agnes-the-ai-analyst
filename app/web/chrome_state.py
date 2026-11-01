@@ -6,7 +6,7 @@ import jinja2
 from fastapi import Request
 
 from app.auth.access import is_user_admin
-from app.web.admin_nav import attention_counts, attention_hints, holder_entries
+from app.web.admin_nav import ADMIN_NAV_RIGHT_FLAGS, attention_counts, attention_hints, holder_entries
 from app.web.nav_availability import (
     agent_conversations_nav_enabled,
     agent_topics_nav_enabled,
@@ -45,12 +45,11 @@ def journey_rail(user_id: object) -> object:
 @jinja2.pass_context
 def admin_nav_holder_entries(ctx) -> list[dict]:
     from app.auth.super_admin import super_admin_mode
-    from app.web.router import _admin_nav_rights, _admin_nav_user
 
-    user = _admin_nav_user(ctx)
+    user = admin_nav_user(ctx)
     if not user or user.get("is_admin") or not super_admin_mode():
         return []
-    rights = _admin_nav_rights(user)
+    rights = admin_nav_rights(user)
     return holder_entries(lambda flag: rights.get(flag, False))
 
 
@@ -146,10 +145,10 @@ def rail_capabilities(user: dict | None) -> dict[str, bool]:
 
 def chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None) -> dict:
     from app.api.agents_admin import _lap
-    from app.web.router import _dev_preview_tokens, _resolve_dev_preview
+    from app.web.dev_preview import dev_preview_tokens, resolve_dev_preview
 
-    _dev_preview = _resolve_dev_preview(request)
-    _forced = _dev_preview_tokens(_dev_preview)
+    _dev_preview = resolve_dev_preview(request)
+    _forced = dev_preview_tokens(_dev_preview)
 
     admin_notice = None
     admin_setup = None
@@ -1092,3 +1091,30 @@ def chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> dic
         "plugins": plugin_summaries,
         "marketplace_count": marketplace_count,
     }
+
+
+def admin_nav_user(ctx) -> dict | None:
+    session = ctx.get("session")
+    user = dict.get(session, "user") if isinstance(session, dict) else None
+    return user if isinstance(user, dict) else None
+
+
+def admin_nav_rights(user: dict | None) -> dict[str, bool]:
+    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, super_admin_mode
+
+    if not super_admin_mode():
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, True)
+    user_id = str((user or {}).get("id") or "")
+    if not user_id:
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
+    try:
+        return memoized(
+            ("admin_nav_rights", user_id),
+            lambda: {
+                "can_read_transcripts": can_read_transcripts(user_id),
+                "can_read_audit_log": can_read_audit_log(user_id),
+            },
+        )
+    except Exception:
+        logger.warning("admin nav rights could not be resolved", exc_info=True)
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)

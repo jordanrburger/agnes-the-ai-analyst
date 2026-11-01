@@ -1,6 +1,7 @@
 import { Button, Modal } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { IndexBody, StateView, type Column } from '../../patterns'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 export interface SamplePreviewModalProps {
   tableId: string
@@ -84,7 +85,9 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
     if (!open) return
     let cancelled = false
     setState({ kind: 'loading' })
-    fetch(`/api/v2/sample/${encodeURIComponent(tableId)}?n=10`, { credentials: 'same-origin' })
+    sessionFetch(`/api/v2/sample/${encodeURIComponent(tableId)}?n=10`, {
+      credentials: 'same-origin',
+    })
       .then(async (res) => {
         if (!res.ok) {
           let message = res.statusText || `HTTP ${res.status}`

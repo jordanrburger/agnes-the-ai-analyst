@@ -192,6 +192,28 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return level
 
 
+def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None) -> dict[str, str | None]:
+    if isinstance(user, PRINCIPAL_TYPES) or admin_sees_every_artifact(user):
+        return {key: effective_level(user, artifact) for key, artifact in artifacts.items()}
+    if repo is None:
+        from src.repositories import artifacts_repo
+
+        repo = artifacts_repo()
+    uid = human_id(user)
+    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
+    levels: dict[str, str | None] = {}
+    for key, artifact in artifacts.items():
+        if artifact["owner_user_id"] == uid:
+            levels[key] = "owner"
+        elif artifact.get("status") == "trashed":
+            levels[key] = None
+        else:
+            levels[key] = grants.get(key) or (
+                "read" if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone" else None
+            )
+    return levels
+
+
 def admin_sees_every_artifact(user: Any) -> bool:
     from app.auth.super_admin import admin_reaches_private_content
 
