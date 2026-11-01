@@ -8,6 +8,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   getSmoothStepPath,
+  getViewportForBounds,
   useReactFlow,
   type Edge,
   type EdgeProps,
@@ -369,6 +370,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 
 const NODE_TYPES = { card: CardNode, group: GroupNode, lanes: LanesNode, anchor: AnchorNode }
 const EDGE_TYPES = { link: LinkEdge }
+const MIN_ZOOM = 0.3
 
 export interface FlowDiagramProps {
   label: string
@@ -377,7 +379,8 @@ export interface FlowDiagramProps {
   lanes?: readonly FlowLane[]
   statuses?: Readonly<Record<string, FlowStatus>>
   selectedId?: string | null
-  focusSelected?: boolean
+  focusSelected?: boolean | 'auto'
+  panOnDrag?: boolean
   onOpen?: (id: string) => void
 }
 
@@ -512,6 +515,7 @@ function Canvas({
   statuses,
   selectedId,
   focusSelected,
+  panOnDrag,
   onOpen,
   narrow,
   layout,
@@ -519,7 +523,15 @@ function Canvas({
   width,
 }: Pick<
   FlowDiagramProps,
-  'label' | 'nodes' | 'edges' | 'lanes' | 'statuses' | 'selectedId' | 'focusSelected' | 'onOpen'
+  | 'label'
+  | 'nodes'
+  | 'edges'
+  | 'lanes'
+  | 'statuses'
+  | 'selectedId'
+  | 'focusSelected'
+  | 'panOnDrag'
+  | 'onOpen'
 > & {
   height: number
   width: number
@@ -538,9 +550,21 @@ function Canvas({
   )
   const { fitView, setViewport } = useReactFlow()
   const overflowing = narrow && overflowsNarrow(width, layout.width)
-  const focusId = focusSelected ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
+  const focusCurrent =
+    focusSelected === true ||
+    (focusSelected === 'auto' &&
+      (narrow ||
+        getViewportForBounds(
+          { x: 0, y: 0, width: layout.width, height: layout.height },
+          width,
+          height,
+          0,
+          1,
+          0.1,
+        ).zoom < (layout.lanes ? 0.6 : MIN_ZOOM)))
+  const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   useEffect(() => {
-    const focus = focusSelected ? layout.nodes.find((node) => node.id === focusId) : undefined
+    const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
     if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
       void setViewport(
@@ -559,16 +583,16 @@ function Canvas({
         minZoom: layout.lanes ? 0.6 : undefined,
         duration: 0,
       })
-  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusSelected])
+  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
   return (
     <ReactFlow
       nodes={flow.nodes}
       edges={flow.edges}
       nodeTypes={NODE_TYPES}
       edgeTypes={EDGE_TYPES}
-      fitView={!narrow && !focusSelected}
+      fitView={!narrow && !focusCurrent}
       fitViewOptions={{ padding: 0.1, maxZoom: 1 }}
-      minZoom={0.3}
+      minZoom={MIN_ZOOM}
       maxZoom={1.6}
       nodesDraggable={false}
       nodesConnectable={false}
@@ -578,7 +602,7 @@ function Canvas({
       deleteKeyCode={null}
       selectionKeyCode={null}
       multiSelectionKeyCode={null}
-      panOnDrag={focusSelected || !narrow || overflowing}
+      panOnDrag={panOnDrag ?? (focusCurrent || !narrow || overflowing)}
       panOnScroll={false}
       zoomOnScroll={false}
       zoomOnDoubleClick={false}
@@ -645,6 +669,7 @@ function Diagram({
   statuses,
   selectedId,
   focusSelected,
+  panOnDrag,
   onOpen,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -732,6 +757,7 @@ function Diagram({
           statuses={statuses}
           selectedId={selectedId}
           focusSelected={focusSelected}
+          panOnDrag={panOnDrag}
           onOpen={onOpen}
           layout={layout}
           height={height}

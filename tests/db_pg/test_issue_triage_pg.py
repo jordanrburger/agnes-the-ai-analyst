@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError
+from connectors.llm.exceptions import LLMQuotaExhaustedError, LLMTimeoutError, LLMTruncatedError
 from src.models.issue_triage import TRIAGE_JOB_KIND
 from tests.db_pg._issue_helpers import add_comment, auth, file_report, repo
 
@@ -159,6 +159,7 @@ def test_a_report_triage_gives_the_support_tracker_is_sent(env):
     assert "`support`: Support. Takes: Agnes itself is broken." in call["system"]
     assert '<untrusted field="title">' in call["prompt"]
     assert call["timeout_s"] == 60.0
+    assert call["max_tokens"] == 1024
     [move] = _moves(row["id"])
     assert (move["move"], move["to_responder_id"], move["confidence"], move["reason"]) == (
         "triage",
@@ -220,6 +221,7 @@ def test_an_unsure_decision_goes_to_the_coordinators_with_the_pick_recorded(env)
         ({"responder_id": "support", "confidence": "high", "reason": "r"}, "TriageAnswerError"),
         ({"responder_id": "support", "confidence": 0.9}, "TriageAnswerError"),
         (LLMQuotaExhaustedError("the provider budget is spent"), "LLMQuotaExhaustedError"),
+        (LLMTruncatedError("the answer stopped at max_tokens"), "LLMTruncatedError"),
     ],
 )
 def test_a_failed_decision_goes_to_the_coordinators(env, answer, error):

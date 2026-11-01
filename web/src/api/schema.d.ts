@@ -40817,6 +40817,17 @@ export interface components {
             remind_agent_ref?: string | null;
             /** Shared Groups */
             shared_groups?: components["schemas"]["ArtifactSharedGroup"][];
+            /**
+             * Shared People
+             * @description Direct (per-person) grants; named to the owner or an admin only.
+             */
+            shared_people?: components["schemas"]["ArtifactSharedPerson"][];
+            /**
+             * Shared People Count
+             * @description How many people the artifact is shared with directly.
+             * @default 0
+             */
+            shared_people_count: number;
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -41049,6 +41060,15 @@ export interface components {
             members?: number | null;
             /** Name */
             name: string;
+        };
+        /** ArtifactSharedPerson */
+        ArtifactSharedPerson: {
+            /** Level */
+            level: string;
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -76390,6 +76410,12 @@ export interface components {
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
+            /**
+             * Viewer Is Deputy
+             * @description True when the caller is an active deputy of the workflow's owner.
+             * @default false
+             */
+            viewer_is_deputy: boolean;
         };
         /** WorkflowStepChangeOut */
         WorkflowStepChangeOut: {

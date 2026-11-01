@@ -36,6 +36,19 @@ export const reachLabel = (artifact: ArtifactDetail, publicLinks: boolean): stri
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
+export const peopleCount = (count: number) =>
+  `${count} ${count === 1 ? 'person' : 'people'} shared directly`
+
+export const accessMeta = (artifact: ArtifactDetail, context: PageContext): string => {
+  const groups = (context.shared_groups ?? []).length
+  const people = context.shared_people_count
+  return [
+    reachLabel(artifact, context.public_links),
+    ...(groups > 0 || people === 0 ? [plural(groups, 'group')] : []),
+    ...(people > 0 ? [peopleCount(people)] : []),
+  ].join(' · ')
+}
+
 export const metaLine = (artifact: ArtifactDetail, context: PageContext): string[] => [
   reachLabel(artifact, context.public_links),
   ...(artifact.head_version ? [`Current version v${artifact.head_version}`] : []),

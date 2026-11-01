@@ -2544,24 +2544,12 @@ def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
 
 
-@chat_app.command("conversation")
-def chat_conversation(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
-    _mutate(
-        as_json,
-        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
-        _conversation_summary,
-    )
-
-
 def _conversation_summary(body: dict) -> str:
     session = body.get("session") or {}
     sid = session.get("id", "")
     link = conversation_link(None, sid)
-    return f"{sid}  {link}" if link else str(sid)
+    line = f"{sid}  {link}" if link else str(sid)
+    return f"{line}\nsource: server"
 
 
 @chat_app.command("conversation-runs")
@@ -2744,14 +2732,41 @@ def chat_topic_read(
     _print_read(body, as_json=as_json, what=f"topic {topic_id}")
 
 
+class _ConversationGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and args[0] not in self.get_help_option_names(ctx):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
 conversation_app = typer.Typer(
+    cls=_ConversationGroup,
     help=(
-        "Your main conversation with an agent — mark what you have read. "
+        "Show your main conversation with an agent, or mark it read.\n\n"
+        "`agnes chat conversation <agent>` is short for `agnes chat conversation show <agent>`. "
         "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
         "`agent_conversations_disabled`."
     ),
 )
 chat_app.add_typer(conversation_app, name="conversation")
+
+
+@conversation_app.command("show")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show your ongoing conversation with an agent.
+
+    Never creates one: 404 until your first message starts it.
+
+    Server-only: conversations are server app-state, never pulled locally, so there is no --scope.
+    """
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
+        _conversation_summary,
+    )
 
 
 def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:

@@ -21,6 +21,7 @@ export type Outcome = DecisionCreate['outcome']
 export type SettingsUpdate = components['schemas']['SettingsUpdate']
 export type ReaderMenuItem = components['schemas']['ArtifactReaderMenuItem']
 export type SharedGroup = components['schemas']['ArtifactSharedGroup']
+export type SharedPerson = components['schemas']['ArtifactSharedPerson']
 export type ContextGraph = components['schemas']['ArtifactContextResponse']
 export type LinksResponse = components['schemas']['ArtifactLinksResponse']
 export type LinkItem = components['schemas']['ArtifactLinkItem']
@@ -40,7 +41,6 @@ export type CodeReview = components['schemas']['ArtifactCodeReview']
 export type CodeReviewDecision = components['schemas']['CodeReviewDecisionBody']
 export type ShareState = components['schemas']['ShareStateResponse']
 export type ShareTarget = components['schemas']['ShareTargetResponse']
-export type ShareUser = components['schemas']['ShareUser']
 export type PersonMatch = components['schemas']['ArtifactPersonMatch']
 
 export type PageSource = { title: string } & (
@@ -287,13 +287,6 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     ),
   shareGroups: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
-  setPeople: (id: string, users: ShareUser[]) =>
-    unwrap(
-      api.PUT('/api/sharing/{resource_type}/{resource_id}', {
-        params: { path: { resource_type: 'artifact', resource_id: id } },
-        body: { users, confirm_broad_share: false },
-      }),
-    ),
   removeGroup: (id: string, groupId: string) =>
     unwrap(
       api.PUT('/api/sharing/{resource_type}/{resource_id}', {

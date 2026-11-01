@@ -114,7 +114,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ## People & access
 
-- [x] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all
+- [x] Section "People & access" (collapse `artifact-access`), status "{reach label} · {n} group(s)" — `#pd-access` — all (TEAG-1147: React adds "· {n} people shared directly", the Who sees what wording, and drops "0 groups" when only people hold it; the section lists the people by name to the owner or an admin, a count to everyone else)
 - [x] Panel modes: groups/people/link editable only by owner+ on a live artifact (`data-edit-groups`); comment rules editable by manage+ on a live artifact (`data-edit-rules`); everyone else reads — `#pd-access-panel` — all (decided, Václav 2026-10-29: owners edit in the shared Share dialog; a manager who is not the owner edits the comment rules in place)
 
 ### Groups with access
@@ -139,7 +139,7 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 - [x] Empty "Not shared with any person directly yet." — `#pd-people-empty` — owner+, not trashed
 - [x] Person search (≥2 chars, 250 ms debounce, out-of-order responses dropped), datalist "Name <email>"; 429 → "Too many searches, try again in a minute." — `#pd-people-add-input` → `GET /api/artifacts/people?q=…&limit=10` — owner+, not trashed (React: design-system Combobox; each term is one cached query, so late answers cannot overwrite newer ones)
 - [x] "Add person" / Enter: exact label or email match; already listed → "{email} already has access to this artifact."; no match → "No person matches “{typed}”. Type at least 2 characters and pick one from the list." — `#pd-people-add`, `addPerson`, `#pd-people-err` — owner+, not trashed
-- [x] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+ (React: the people list saves on its own "Save people" with an "Unsaved changes." marker)
+- [x] New person row "… — added, not saved yet, click Save access" — `newPersonRow` — owner+ (TEAG-1147: React keeps people in the Share dialog's draft; adds, role changes and removals show in the dialog's change summary and save with its Save, in the same request as the groups)
 - [x] Note "A person added here gets Reader access; change the role before saving." — owner+, not trashed
 
 ### Who can open the link
@@ -160,11 +160,11 @@ Sources read: `app/web/router.py` `artifact_detail_page` and helpers (`_artifact
 
 ### Save access
 
-- [x] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed (decided: each part saves on its own — groups with the dialog's Save, people, link and comment rules with their own buttons)
+- [x] "Save access" button + "Unsaved changes." marker shown on any edit — `#pd-access-save`, `#pd-access-dirty`, `markDirty` — manage+, not trashed (decided: each part saves on its own — groups and people with the dialog's Save, link and comment rules with their own buttons)
 - [x] Validation: public + password ticked + no new password and none stored → "Enter a password, or untick Require a password." — `saveBtn` handler — owner+
-- [x] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+) (decided: one request per panel, each sent only when that panel changed)
+- [x] Save order, each part only when changed: (1) comment rules → `PATCH /api/artifacts/{id}` `{comments_open, comments_visible, form_responses}`; (2) groups and/or people in ONE request → `PUT /api/sharing/artifact/{id}` `{group_ids, levels (non-read only), remove_group_ids?, users:[{email, level}]}`; (3) reach change → `PATCH /api/artifacts/{id}` `{instance_audience: everyone|shared}` when not public, then `PUT /api/artifacts/{id}/visibility` `{visibility: public|instance, password?}` when moving to/from public; (4) password → `PUT /api/artifacts/{id}/password` or `DELETE /api/artifacts/{id}/password` — `accessPanel` save — manage+ (2–4 owner+) (decided: one request per panel, each sent only when that panel changed; groups and people share the dialog's one `PUT`, each part only when it changed)
 - [x] All panel controls disabled while saving; label "Saving…"; toast "Access saved" (reload) or "Nothing to save" — `accessPanel` — manage+ (React: each panel disables its own Save while saving; toast "Access saved")
-- [x] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+ (React: each panel names what failed — "Could not save the people / who can open the link / the comment settings: …")
+- [x] Partial failure message "Could not save {the comment settings|the groups|the people|the groups and people|who can open the link|the link and its password|the password}: {reason}" + " Already saved: …." — `fail`, `#pd-access-err` — manage+ (React: each panel names what failed — "Could not save who can open the link / the comment settings: …"; the Share dialog says "No Agnes account for {email}." on `unknown_user`)
 - [x] Refusal wording: `audience_exceeded` (409) → server message + hint, else "The technical account that fetches this artifact's live data may not serve {names|everyone it reaches}. Remove those grants, ask an admin to widen that account's artifact audience, or switch live data to per-reader (viewer) mode."; `group_not_shareable` → "You can only share with groups you belong to. Remove that group, or ask an admin to share it."; `unknown_user` → "No Agnes account for {email}." — `refusal` — manage+ (React: panels show the server's message; the Share dialog keeps its own refusal wording)
 
 ## Summary and tags (head version)

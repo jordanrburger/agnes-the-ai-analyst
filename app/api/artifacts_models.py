@@ -1304,6 +1304,12 @@ class ArtifactSharedGroup(_Out):
     members: int | None = None
 
 
+class ArtifactSharedPerson(_Out):
+    user_id: str
+    name: str
+    level: str
+
+
 class ArtifactHeadSystem(_Out):
     label: str
     href: str | None = Field(
@@ -1381,6 +1387,10 @@ class ArtifactPageContext(_Out):
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
     data_panel: ArtifactDataPanel | None = None
     shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
+    shared_people: list[ArtifactSharedPerson] = Field(
+        default_factory=list, description="Direct (per-person) grants; named to the owner or an admin only."
+    )
+    shared_people_count: int = Field(default=0, description="How many people the artifact is shared with directly.")
     head_content_system: ArtifactHeadSystem | None = Field(
         default=None, description="The content system the head version was written with; null when it has none."
     )

@@ -51,6 +51,7 @@ work — that is worse than not having the flag.
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
 | `agnes notifications list\|count` | the notification inbox is per-user server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes chat conversations` | agent conversations, their topics and read marks are per-user server app-state, never pulled locally; output ends with `source: server`. |
+| `agnes chat conversation [show] <agent>` | your one conversation with an agent is per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
 | `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
 | `agnes admin memory questions show` | open knowledge questions, their history and their paraphrase groups are corporate memory app-state on the server, never pulled locally; text output ends with `source: server`. |

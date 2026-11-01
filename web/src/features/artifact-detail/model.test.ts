@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
 import {
+  accessMeta,
   atLeast,
   collectionManageHref,
   collectionPath,
@@ -50,6 +51,24 @@ describe('artifact detail model', () => {
     expect(
       metaLine(artifact({ visibility: 'public', head_version: 3 }), { ...baseContext, ...context }),
     ).toEqual(['Public link', 'Current version v3', '2 open comments'])
+  })
+
+  it('counts people shared directly beside the groups in the People & access summary', () => {
+    const summary = (groups: number, people: number) =>
+      accessMeta(artifact(), {
+        ...baseContext,
+        public_links: true,
+        shared_groups: Array.from({ length: groups }, (_, i) => ({
+          id: `g${i}`,
+          name: `G${i}`,
+          level: 'read',
+          is_everyone: false,
+        })),
+        shared_people_count: people,
+      })
+    expect(summary(0, 8)).toBe('Groups · 8 people shared directly')
+    expect(summary(2, 1)).toBe('Groups · 2 groups · 1 person shared directly')
+    expect(summary(0, 0)).toBe('Groups · 0 groups')
   })
 
   it('offers the four links to copy', () => {
@@ -188,6 +207,7 @@ const baseContext: PageContext = {
   collection_reader_enabled: false,
   is_collection: false,
   has_pages: false,
+  shared_people_count: 0,
   level: 'read',
   is_owner: false,
   is_page_admin: false,
