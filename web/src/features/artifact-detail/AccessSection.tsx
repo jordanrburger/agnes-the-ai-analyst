@@ -1,7 +1,7 @@
 import { Badge, Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Note } from '../../patterns'
+import { LongList, Note, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { ApiClient } from '../../api/client'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -125,17 +125,30 @@ export function AccessSection({
                 Not shared with any person directly yet.
               </p>
             ) : (
-              people.map((person) => (
-                <div key={person.user_id} className="tw:flex tw:items-center tw:gap-2">
-                  <span>{person.name}</span>
-                  <Badge
-                    variant="pill"
-                    color={person.level !== 'read' ? 'blue-inverse' : 'gray-inverse'}
-                  >
-                    {roleLabel(person.level)}
-                  </Badge>
-                </div>
-              ))
+              <LongList
+                rows={people}
+                noun={{ one: 'person', other: 'people' }}
+                searchFrom={QUICK_FILTER_THRESHOLD}
+                matches={(person, term) => matchesAllTerms(person.name, term)}
+              >
+                {(visible, state) =>
+                  state === 'nothing_found' ? (
+                    <StateView state="nothing_found" message="No person with access matches." />
+                  ) : (
+                    visible.map((person) => (
+                      <div key={person.user_id} className="tw:flex tw:items-center tw:gap-2">
+                        <span>{person.name}</span>
+                        <Badge
+                          variant="pill"
+                          color={person.level !== 'read' ? 'blue-inverse' : 'gray-inverse'}
+                        >
+                          {roleLabel(person.level)}
+                        </Badge>
+                      </div>
+                    ))
+                  )
+                }
+              </LongList>
             )}
           </>
         ) : (
