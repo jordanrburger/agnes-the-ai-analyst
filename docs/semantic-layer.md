@@ -459,8 +459,9 @@ from the mounted page routes (`reserved_model_slugs` in
 (`agnes admin semantic import`) refuse such a name with
 `422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
 the same suffix it uses for two models sharing a name; a model the source
-already stores under a reserved slug keeps it, so its grants and Data Package
-links survive the sync.
+already stores under a reserved slug, or under the `<name>-<stable id>` it was
+given, keeps that slug when its document changes, so its grants and Data
+Package links survive the sync.
 
 ## Ownership: imported models are read-only
 

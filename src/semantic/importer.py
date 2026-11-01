@@ -183,6 +183,14 @@ def allocate_model_slugs(
             slugs[index] = held
             claimed.add(held)
 
+    for exact_only in (True, False):
+        for index, (name, parsed, content_hash) in enumerate(candidates):
+            if slugs[index] is None and name in reserved and _upstream_id(parsed) is None:
+                kept = _held_reserved_slug(name, content_hash, existing_rows, claimed, exact_only)
+                if kept is not None:
+                    slugs[index] = kept
+                    claimed.add(kept)
+
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
             upstream = _upstream_id(parsed)
@@ -190,6 +198,23 @@ def allocate_model_slugs(
             slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked, reserved)
             claimed.add(slugs[index])
     return [slug for slug in slugs if slug is not None]
+
+
+def _held_reserved_slug(
+    name: str, content_hash: str, existing_rows: List[Dict[str, Any]], claimed: set[str], exact_only: bool
+) -> Optional[str]:
+    family = sorted(
+        row["slug"]
+        for row in existing_rows
+        if row["slug"] not in claimed
+        and row["slug"].startswith(f"{name}-")
+        and _upstream_id(row.get("document_json")) is None
+        and _model_name(row.get("document_json")) == name
+    )
+    exact = f"{name}-{content_hash[:12]}"
+    if exact in family:
+        return exact
+    return None if exact_only or not family else family[0]
 
 
 def release_repurposed_access(
