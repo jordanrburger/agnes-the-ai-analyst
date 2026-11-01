@@ -52,6 +52,8 @@ HistoryMove = Literal[
     "support_resolve",
     "support_reopen",
     "support_follow_up",
+    "duplicate",
+    "duplicate_received",
 ]
 RECEIVED_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED, MOVE_REASSIGN, MOVE_WITHDRAW, MOVE_RELINK, MOVE_DECLINE)
 PASSED_ON_MOVES = (MOVE_REASSIGN, MOVE_RELINK)

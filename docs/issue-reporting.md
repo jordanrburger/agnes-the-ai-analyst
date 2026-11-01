@@ -916,6 +916,71 @@ section.
 take part in, except reports from session analysis or a restricted page. The
 participant tables themselves are not exposed.
 
+## Duplicates: the same problem reported twice
+
+Behind the `issue_duplicates` rollout switch (off by default), which also needs
+responder queues (`issue_triage`, `issue_responders` and the rubric) and
+`issue_participants` on. A responder of a report, or an admin, marks it a
+**duplicate** of another report, its original, with a reason
+(`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
+panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
+--reason ... --version N`, MCP `issue_mark_duplicate`). The reporter cannot mark
+their own report. The caller must also see the original and be allowed to add
+people to it (its reporter, a responder of it, or an admin;
+`403 cannot_add_participants` otherwise), since the mark adds people there. The
+two must differ, the duplicate must be open and triaged, and the original must be
+open (`409 original_resolved`). No chain forms: an original that is itself a
+duplicate answers `409 original_is_duplicate` (naming its original when the
+caller can see it), and a report other duplicates are tracked in cannot become a
+duplicate itself (`409 has_duplicates`: mark the other report a duplicate of it
+instead). `version` is the duplicate's `triage.version`, checked like a
+reassign.
+
+**What happens, in one transaction.**
+- The duplicate is resolved here with the note "Tracked in #N". Its reporter
+  sees that note and a "tracked there" notice with a button to open the
+  original instead of the reply box (`duplicate_of` on `GET /api/issues/{id}`;
+  for a viewer who cannot open the original, only its number with
+  `can_open: false`, and the notice says they were not added). Every later reply
+  or file on it, by anyone, answers `409 marked_duplicate` naming the original,
+  so a reply never reopens it silently. There is no unmark: a wrong mark is fixed by replying on the
+  original or filing a new report, as after any resolve.
+- Its reporter, then its participants in the order they were added, join the
+  original as participants, as if the marker had added them, and reach the
+  support tracker through the original's participant sync. People already on
+  the original and its reporter are skipped. Past the original's 20, or for
+  someone without the access right a restricted original needs, the person is
+  left out: listed in the answer's `left_out` (`limit` or `no_access`) and in
+  the original's participant history as `skipped`. Each person added gets the
+  usual "You were added" notification.
+- The duplicate's responder history gets a `duplicate` move naming the
+  original, with the reason and actor; the original's gets a
+  `duplicate_received` move naming the duplicate. Both are staff-only, like
+  every move.
+- A duplicate the support tracker holds on a ticket is withdrawn through the
+  withdraw path: its key is released at once, the move's release row queues
+  `op: "withdraw"` with the reason "Duplicate of #N (KEY): <reason>" (the
+  original's own ticket key, when it has one), and the
+  report moves to the coordinators. Nothing else is sent for that key. This
+  needs `issue_withdraw` on; with it off the mark answers
+  `409 withdraw_not_available` and changes nothing. A duplicate with the
+  support tracker but not yet filed also moves to the coordinators, so a ticket
+  filed while the mark landed is withdrawn as an orphan ticket. The reason is
+  at most 700 characters, so it arrives whole.
+
+**Crossing a decline.** A decline push that lands before the mark bumps the
+version, so a mark read before it answers `409 changed_meanwhile`; marked again,
+the report has no key and nothing is withdrawn. A decline that lands after the
+mark is ignored as `released`. Either way the duplicate ends resolved with its
+old key in `external_key_history`.
+
+**Switch off.** The action and its route are gone (`404 not_found`); reports
+already marked stay resolved, keep `duplicate_of` and keep refusing replies, and
+a withdraw already recorded is still sent.
+
+**Analyst tables.** The mark lives in `issue_duplicates` and the moves table,
+neither of which the analyst tables expose.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the

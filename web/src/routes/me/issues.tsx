@@ -159,6 +159,23 @@ function MyIssuesRoute() {
     },
   })
 
+  const markDuplicate = useMutation({
+    mutationFn: ({ of, reason, version }: { of: string; reason: string; version: number }) =>
+      client.markDuplicate(openId!, of, reason, version),
+    onSuccess: (done) => {
+      const left = done.left_out.length
+      const original = done.duplicate_of.number
+      const tail =
+        left > 0 ? ` ${left} ${left === 1 ? 'person' : 'people'} could not join #${original}.` : ''
+      toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(e.message, 'error')
+      return refresh()
+    },
+  })
+
   const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
     openReport(null),
   )
@@ -271,6 +288,7 @@ function MyIssuesRoute() {
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}
+          onOpenReport={openReport}
           adminPanel={
             detail.data?.triage ? (
               <IssueResponderPanel
@@ -280,6 +298,10 @@ function MyIssuesRoute() {
                 reassigning={reassign.isPending}
                 onResolve={(note, version) => resolve.mutate({ note, version })}
                 resolving={resolve.isPending}
+                onMarkDuplicate={(of, reason, version) =>
+                  markDuplicate.mutate({ of, reason, version })
+                }
+                markingDuplicate={markDuplicate.isPending}
               />
             ) : null
           }

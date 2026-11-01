@@ -463,6 +463,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
     "/api/issues/shared": ("issue shared", "shared_issues_list"),
     "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
     "/api/issues/{issue_id}/participants/{participant}": ("issue participants remove", "issue_participant_remove"),

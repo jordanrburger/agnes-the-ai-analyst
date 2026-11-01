@@ -194,6 +194,7 @@ def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, str
         "reason": move.get("reason"),
         **_actor(move, actors),
         "from_support": move["move"] in SUPPORT_MOVES,
+        "related_number": move.get("related_number"),
         "created_at": move["created_at"],
     }
 
@@ -212,6 +213,24 @@ def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[s
         }
         for m in moves
     ]
+
+
+def _marks_duplicate(
+    repo: Any,
+    row: Mapping[str, Any],
+    triage: Mapping[str, Any],
+    relink: Mapping[str, Any] | None,
+) -> bool:
+    from src.issue_duplicates import duplicates_on
+
+    if row.get("status") == "resolved" or triage.get("state") == "waiting" or not duplicates_on():
+        return False
+    if relink is not None and relink["state"] == "sending":
+        return False
+    key = row.get("external_key")
+    if not key or (triage.get("responder_kind") == "support_tracker" and withdraw_on()):
+        return True
+    return bool(repo.key_released(str(row["id"]), str(key)))
 
 
 def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
@@ -243,6 +262,7 @@ def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str
         and (repo.latest_release(str(row["id"])) is not None or refused)
     )
     return {
+        "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
         "state": triage["state"],
         "version": int(triage["version"]),
         "responder": responder_ref(responder) if responder else None,

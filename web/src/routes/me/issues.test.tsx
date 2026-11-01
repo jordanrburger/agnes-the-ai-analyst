@@ -1285,6 +1285,50 @@ describe('Assigned to my teams', () => {
     await toastShown('Moved #42 to Coordinators.')
   })
 
+  it('marks a duplicate with the original, a reason and the version it read', async () => {
+    let posted: unknown = null
+    let detail: Record<string, unknown> = {
+      ...DETAIL,
+      triage: { ...TRIAGE, marks_duplicate: true },
+    }
+    mount(
+      {
+        ...queue(true),
+        'GET /api/issues/i1': () => json(detail),
+        'POST /api/issues/i1/duplicate': async (req) => {
+          posted = await req.json()
+          detail = {
+            ...DETAIL,
+            status: 'resolved',
+            replies_open: false,
+            duplicate_of: { id: 'i7', number: 7, can_open: true },
+            triage: { ...TRIAGE, version: 4, marks_duplicate: false },
+          }
+          return json({
+            number: 42,
+            version: 4,
+            duplicate_of: { id: 'i7', number: 7 },
+            withdrawn_key: null,
+            added: ['u1'],
+            left_out: [{ user_id: 'u2', email: 'u2@test.com', reason: 'limit' }],
+          })
+        },
+      },
+      PILOT + '?scope=assigned&report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
+    const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
+    expect(button).toBeDisabled()
+    await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
+    await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
+    await userEvent.click(button)
+    await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
+    await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
+    await within(panel).findByText(/duplicate of #7, where it is tracked/)
+    expect(within(panel).getByRole('button', { name: 'Open #7' })).toBeInTheDocument()
+  })
+
   it('sends a released report back to the support tracker and shows it waiting', async () => {
     let posted: unknown = null
     const support = TRIAGE.reassign_to[1]

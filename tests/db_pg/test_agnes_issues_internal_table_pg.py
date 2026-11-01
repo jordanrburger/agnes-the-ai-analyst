@@ -221,6 +221,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
         or "triage" in c
         or "withdraw" in c
         or "relink" in c
+        or "duplicate" in c
         or c in {"state", "confidence", "set_by", "version"}
     }
     detail = seeded_app_both["client"].get(f"/api/issues/{mine['id']}", headers={"Authorization": f"Bearer {token}"})
@@ -231,6 +232,7 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
         ("issue_responder_moves", "issue_id"),
         ("issue_released_keys", "issue_id"),
         ("issue_relinks", "issue_id"),
+        ("issue_duplicates", "issue_id"),
         ("issue_participants", "issue_id"),
         ("issue_participant_events", "issue_id"),
         ("issue_triage_rubric", "id"),

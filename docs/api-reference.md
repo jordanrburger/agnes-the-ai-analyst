@@ -4957,6 +4957,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
 - /api/issues/{issue_id}/reassign
+- /api/issues/{issue_id}/duplicate
 - /api/issues/shared
 - /api/issues/{issue_id}/participants
 - /api/issues/{issue_id}/participants/{participant}
@@ -5272,6 +5273,31 @@ CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
 `issue_participant_remove`, hidden from `tools/list` while the switch is off.
 See `docs/issue-reporting.md` (Participants).
+
+Duplicates, behind the `issue_duplicates` switch, which also needs responder
+queues and `issue_participants` on (`404 not_found` otherwise). `POST
+/api/issues/{issue_id}/duplicate` with `{of, reason, version}` (`reason` at most 700
+characters, so it reaches the support tracker whole) marks a report a
+duplicate of the original `of` (a number or an id), by a responder of the
+duplicate or an admin who can also see the original, answering `{number,
+version, duplicate_of, withdrawn_key, added, left_out}`. In one transaction the
+duplicate is resolved (`resolution_note` "Tracked in #N"), its reporter and
+participants join the original as participants up to 20 (`left_out` names the
+rest with `limit` or `no_access`), a `duplicate` move goes in its responder
+history and a `duplicate_received` move in the original's (`related_number` names
+the other report), and a duplicate the support tracker holds is withdrawn from it
+(`withdrawn_key`). Refusals: `400 missing_reason`, `404 issue_not_found`,
+`403 cannot_add_participants` (the caller may not add people to the original),
+`409 same_report`, `409 original_is_duplicate`, `409 has_duplicates`,
+`409 original_resolved`, `409 withdraw_not_available`
+(the tracker holds it and `issue_withdraw` is off), `409 relink_pending`,
+`409 changed_meanwhile`, `409 not_triaged`, `409 report_resolved`. `GET
+/api/issues/{issue_id}` carries `duplicate_of` (`id`, `number`, `can_open`; no
+`id` for a viewer who cannot open the original) for a marked report, `replies_open: false`, and `triage.marks_duplicate` for staff; a comment or
+file on a marked report answers `409 marked_duplicate`. Audited
+`issue.marked_duplicate`. CLI: `agnes issue duplicate`. MCP (HTTP server only):
+`issue_mark_duplicate`, hidden from `tools/list` while the switch or responder
+queues are off. See `docs/issue-reporting.md` (Duplicates).
 
 `/admin/issues` offers it, in the detail drawer's **External tracker** panel,
 and the required reason is what keeps it deliberate: the Clear button ships
