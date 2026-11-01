@@ -23,6 +23,7 @@ export const KEYS = {
   list: (query: ListQuery) => ['artifacts-filters', 'list', query] as const,
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
+  designSystem: (ref: string) => ['artifacts-filters', 'design-system', ref] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
   contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
@@ -81,6 +82,8 @@ export function artifactsFiltersApi(api: ApiClient) {
       return res.codes?.[String(version)] ?? null
     },
     designSystems: () => unwrap(api.GET('/api/design-systems')),
+    designSystem: (ref: string) =>
+      unwrap(api.GET('/api/design-systems/{ref}', { params: { path: { ref } } })),
     superAdmins: () => unwrap(api.GET('/api/me/super-admins')),
     contentSystems: async () => {
       const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
