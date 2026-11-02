@@ -251,7 +251,7 @@ def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_pa
         return schema
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
-    monkeypatch.setattr(KeboolaClient, "exact_decimal_columns", lambda self, tid: ["amount"])
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: ["amount"])
     monkeypatch.setattr(KeboolaClient, "export_table", lambda self, tid, out, **kw: (Path(out).write_text("id,date\n"), {"exported_rows": 0})[1])
     monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", fake_schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
@@ -273,3 +273,39 @@ def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_pa
         )
     assert exact_requests == [{"exact": False}]
     assert "keep floating-point storage" in caplog.text
+
+
+def test_failed_partitioned_sync_keeps_the_previous_precision_notice(tmp_path, monkeypatch):
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned, read_precision_notice, write_precision_notice
+
+    schema = pa.schema([pa.field("id", pa.int64()), pa.field("date", pa.date32())])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    write_precision_notice(out_dir, ["amount"])
+
+    def failing_export(self, *a, **kw):
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: [])
+    monkeypatch.setattr(KeboolaClient, "export_table", failing_export)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+
+    with pytest.raises(RuntimeError):
+        extract_partitioned(
+            table_config={
+                "id": "in.c-sales.orders", "name": "orders",
+                "bucket": "in.c-sales", "source_table": "orders",
+                "primary_key": ["id"], "partition_by": "date",
+                "partition_granularity": "month", "incremental_window_days": 1,
+                "initial_load_chunk_days": 30,
+            },
+            output_dir=out_dir,
+            last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+            keboola_url="https://kbc.example", keboola_token="tok",
+            now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+    assert read_precision_notice(out_dir) == ["amount"]

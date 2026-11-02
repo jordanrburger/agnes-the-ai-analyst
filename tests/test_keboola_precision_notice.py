@@ -37,7 +37,7 @@ def test_registry_returns_the_recorded_columns(notice_dir):
 
 @pytest.mark.parametrize(
     "override",
-    [{"sync_strategy": "full_refresh"}, {"source_type": "bigquery"}, {"name": "../orders"}],
+    [{"sync_strategy": "full_refresh"}, {"query_mode": "materialized"}, {"source_type": "bigquery"}, {"name": "../orders"}],
 )
 def test_registry_ignores_rows_the_limitation_does_not_cover(notice_dir, override):
     assert keboola_precision_notice(_row(**override)) is None

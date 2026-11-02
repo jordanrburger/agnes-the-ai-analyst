@@ -13196,7 +13196,7 @@ def keboola_freshness_fields(
 
 def keboola_precision_notice(row: dict[str, Any]) -> list[str] | None:
     source_type = (row.get("source_type") or "").lower()
-    if source_type != "keboola" and not (source_type == "" and (row.get("query_mode") or "local") == "local"):
+    if (row.get("query_mode") or "local") != "local" or source_type not in ("keboola", ""):
         return None
     from src.identifier_validation import is_safe_identifier
 

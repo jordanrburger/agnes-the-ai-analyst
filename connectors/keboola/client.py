@@ -438,6 +438,14 @@ class KeboolaClient:
 
         return pa.schema(fields)
 
+    def numeric_columns(self, table_id: str) -> List[str]:
+        column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
+        return [
+            col_name
+            for col_name, col_meta_list in column_metadata.items()
+            if self._resolve_keboola_column(col_meta_list)[0] in DECIMAL_KBC_TYPES
+        ]
+
     def exact_decimal_columns(self, table_id: str) -> List[str]:
         column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
         columns = []

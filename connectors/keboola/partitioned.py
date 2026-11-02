@@ -332,7 +332,7 @@ def extract_partitioned(
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
     try:
-        decimal_columns = client.exact_decimal_columns(table_id)
+        decimal_columns = client.numeric_columns(table_id)
     except Exception:
         decimal_columns = None
     if decimal_columns:
@@ -341,8 +341,6 @@ def extract_partitioned(
             table_id,
             decimal_columns,
         )
-    if decimal_columns is not None:
-        write_precision_notice(output_dir, decimal_columns)
 
     try:
         pyarrow_schema = client.get_pyarrow_schema(table_id, exact=False)
@@ -359,7 +357,7 @@ def extract_partitioned(
         date_columns = []
 
     if last_sync is None:
-        return _first_sync_chunked(
+        result = _first_sync_chunked(
             client=client,
             table_id=table_id,
             output_dir=output_dir,
@@ -373,21 +371,25 @@ def extract_partitioned(
             max_history_days=table_config.get("max_history_days"),
             now=now,
         )
-    return _incremental_sync(
-        client=client,
-        table_id=table_id,
-        output_dir=output_dir,
-        partition_by=partition_by,
-        granularity=granularity,
-        primary_key=primary_key,
-        dtypes=dtypes,
-        date_columns=date_columns,
-        pyarrow_schema=pyarrow_schema,
-        last_sync=last_sync,
-        window_days=table_config.get("incremental_window_days"),
-        max_history_days=table_config.get("max_history_days"),
-        now=now,
-    )
+    else:
+        result = _incremental_sync(
+            client=client,
+            table_id=table_id,
+            output_dir=output_dir,
+            partition_by=partition_by,
+            granularity=granularity,
+            primary_key=primary_key,
+            dtypes=dtypes,
+            date_columns=date_columns,
+            pyarrow_schema=pyarrow_schema,
+            last_sync=last_sync,
+            window_days=table_config.get("incremental_window_days"),
+            max_history_days=table_config.get("max_history_days"),
+            now=now,
+        )
+    if decimal_columns is not None:
+        write_precision_notice(output_dir, decimal_columns)
+    return result
 
 
 def _first_sync_chunked(
