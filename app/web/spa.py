@@ -97,10 +97,8 @@ from app.web.nav_availability import (
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.route_helpers import access_view_target, detail_back, instance_initialized
-from app.web.router import (
-    _build_context,
-    templates,
-)
+from app.web.router import _build_context
+from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
 from src.request_memo import active as request_memo_active
@@ -249,7 +247,7 @@ def _sso_forced(email: str) -> bool:
 
 
 def _debug_enabled() -> bool:
-    from app.web.router import _is_debug
+    from app.web.shell_templates import _is_debug
 
     return _is_debug()
 

@@ -950,7 +950,7 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import router as web_router
+from app.web.server_routes import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
