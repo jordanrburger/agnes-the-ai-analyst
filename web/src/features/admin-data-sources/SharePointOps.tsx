@@ -50,6 +50,7 @@ import {
   factsUnreadyText,
   isFactsPhase,
   liveLine,
+  runClock,
   notIndexedRows,
   notIndexedTotal,
   retryDelay,
@@ -338,7 +339,27 @@ export function SharePointOps({ source, client, api }: Props) {
       : last
   const live =
     liveLine(data) ?? (queued ? 'Queued — waiting for a worker to start the crawl.' : null)
+  const clock = runClock(data)
   const indexingFacts: Fact[] = [
+    ...(clock
+      ? [
+          {
+            label: 'Current run',
+            value: (
+              <>
+                Started <Timestamp value={clock.startedAt} />
+                {clock.elapsed ? ` · ${clock.elapsed} elapsed` : ''}
+                {clock.asOf && (
+                  <>
+                    {' · as of '}
+                    <Timestamp value={clock.asOf} />
+                  </>
+                )}
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       label: 'Indexed',
       value:
