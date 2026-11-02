@@ -16,8 +16,17 @@ describe('focusHashTarget', () => {
     expect(document.activeElement).toHaveAttribute('aria-label', 'Valid until')
   })
 
+  it('falls back to the first lifecycle field while a draft has no expiry date', () => {
+    section('lifecycle', '<input type="text" aria-label="Status">')
+    expect(focusHashTarget('#lifecycle')).toBe(true)
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Status')
+  })
+
   it('moves focus to Add tag for #pd-tags', () => {
-    section('pd-tags', '<button type="button">Remove</button><button type="button">Add tag</button>')
+    section(
+      'pd-tags',
+      '<button type="button">Remove</button><button type="button">Add tag</button>',
+    )
     expect(focusHashTarget('#pd-tags')).toBe(true)
     expect(document.activeElement).toHaveTextContent('Add tag')
   })

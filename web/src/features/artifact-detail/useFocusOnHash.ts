@@ -4,7 +4,9 @@ const FOCUS_DELAY_MS = 350
 const ATTEMPTS = 10
 
 export const HASH_FOCUS: Record<string, (root: HTMLElement) => HTMLElement | null> = {
-  lifecycle: (root) => root.querySelector<HTMLElement>('input[type="date"]'),
+  lifecycle: (root) =>
+    root.querySelector<HTMLElement>('input[type="date"]') ??
+    root.querySelector<HTMLElement>('input, select, button[role="combobox"]'),
   'pd-tags': (root) =>
     Array.from(root.querySelectorAll<HTMLElement>('button')).find(
       (button) => button.textContent?.trim() === 'Add tag',
