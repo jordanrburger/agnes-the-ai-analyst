@@ -158,6 +158,8 @@ from any page publishes the document and all its pages together. The side panel 
 open on the tab you chose when you move between pages. If some pages cannot be published,
 the document is published anyway and the dialog lists those pages with the reason and a
 way to try again. Discarding the document also discards its draft pages.
+Links between the pages of one artifact keep working when the share link changes. A link to
+a page that was deleted or is not published yet shows as plain text.
 While {{ brand }} is updating or restarting, the editor does not give up. Your text stays
 in the editor, the header says {{ brand }} is updating (or that it cannot be reached), and
 the editor tries again by itself, waiting as long as the server asks. Your changes are saved
