@@ -3788,6 +3788,11 @@ the document was authored against. It follows one contract on every surface
 - References are stored by id because a slug can be reused: once a design
   system is deleted, another owner may create one with the same slug, and a
   stored `slug@n` would silently bind to it.
+- A slug that is a fixed path segment under `/api/design-systems/` (today
+  `resolve`) is refused at create and fork with `422 slug_reserved`, because
+  `GET /api/design-systems/<slug>` would reach that route instead of the
+  design system. The set is derived from the router's own routes, so a new
+  fixed route reserves its segment automatically.
 - `artifacts.design_system_ref` is not written by a publish. It is
   recomputed with HEAD (`ArtifactsPgRepository.recompute_head`), so it always
   names the reference of the version readers are served — after a late

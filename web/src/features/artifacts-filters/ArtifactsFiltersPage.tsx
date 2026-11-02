@@ -96,7 +96,7 @@ import {
   appToRow,
   mergeRows,
 } from './appRows'
-import { findSystem, SystemsList, systemSel } from './Systems'
+import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
@@ -489,7 +489,22 @@ export function ArtifactsFiltersPage({
     (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
       ?.content_systems ?? []
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
-  const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const listedDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const unlistedDesignRef =
+    isLibrary && designSystems.data
+      ? unlistedDesignSystemRef(search.sel, listedDesignSystems)
+      : undefined
+  const linkedDesignSystem = useQuery({
+    queryKey: KEYS.designSystem(unlistedDesignRef ?? ''),
+    queryFn: () => api.designSystem(unlistedDesignRef ?? ''),
+    enabled: Boolean(unlistedDesignRef),
+    staleTime: 30_000,
+    retry: false,
+  })
+  const linkedDesignRow = unlistedDesignRef ? linkedDesignSystem.data : undefined
+  const allDesignSystems: DesignSystemRow[] = linkedDesignRow
+    ? [...listedDesignSystems, linkedDesignRow]
+    : listedDesignSystems
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const selectedSystem = isLibrary
     ? findSystem(search.sel, allDesignSystems, allContentSystems)
@@ -498,7 +513,8 @@ export function ArtifactsFiltersPage({
   const selectedDesignSystem = selectedSystem?.kind === 'design' ? selectedSystem.row : undefined
   const selectedLibraryRow = selectedSystem
   const linkedSelection = useRef(search.sel)
-  const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
+  const libraryLoaded =
+    !designSystems.isPending && !contentSystems.isPending && !linkedDesignSystem.isLoading
   const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
   useEffect(() => {
     if (!isLibrary || !libraryLoaded) return
@@ -1510,8 +1526,26 @@ export function ArtifactsFiltersPage({
         onUse={useContentSystem}
       />
     ) : systemOpen ? (
-      designSystems.isPending || contentSystems.isPending ? (
+      !libraryLoaded ? (
         <StateView state="loading" message="Loading details…" />
+      ) : linkedDesignSystem.isError &&
+        !(
+          linkedDesignSystem.error instanceof ApiError && linkedDesignSystem.error.status === 404
+        ) ? (
+        <StateView
+          state="failed"
+          message="The design system could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void linkedDesignSystem.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <StateView
           state="not_found"

@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
 from src.models.semantic_health_mutes import MUTE_SCOPE_FORMS, parse_mute_scope
-from src.semantic.coverage import LOCAL_BUCKET_ID, TAG_DOMAIN_BY_RESOURCE_TYPE
+from src.semantic.coverage import LOCAL_BUCKET_ID, TAG_DOMAIN_BY_RESOURCE_TYPE, tag_resource_exists
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -412,6 +412,11 @@ def create_coverage_tag(
         raise HTTPException(
             status_code=404,
             detail={"error": "unknown_source", "message": f"no source connection {source_id!r}"},
+        )
+    if not tag_resource_exists(resource_type, resource_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "unknown_resource", "message": f"no {resource_type} {resource_id!r}"},
         )
 
     try:

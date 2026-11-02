@@ -92,7 +92,8 @@
     "chat-flow.spec.ts": ["/chat"],
     "shared-globals.spec.ts": ["/admin/users", "/admin/adoption"],
     "data-packages-filters.spec.ts": ["/admin/data-packages"],
-    "spa-portal-tokens.spec.ts": ["/admin/data-packages"]
+    "spa-portal-tokens.spec.ts": ["/admin/data-packages"],
+    "marketplace-trust.spec.ts": ["/marketplace"]
   },
   "selected_always": [
     "instance\\.setup\\.ts",

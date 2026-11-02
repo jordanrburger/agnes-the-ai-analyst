@@ -1,4 +1,4 @@
-import { ApiError } from './errors'
+import { ApiError, rawDetail } from './errors'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -254,6 +254,19 @@ function statusMessage(status: number): string {
 
 const NETWORK_FAILURE = `Could not reach the server. Check your connection. ${RELOAD}`
 
+export function validationMessage(source: unknown): string | undefined {
+  const value = source instanceof ApiError ? source.detail : source
+  const list = Array.isArray(value) ? value : rawDetail(value)
+  if (!Array.isArray(list)) return undefined
+  const first: unknown = list[0]
+  const msg = first && typeof first === 'object' ? (first as { msg?: unknown }).msg : undefined
+  if (typeof msg !== 'string') return undefined
+  const text = msg.replace(/^Value error, /, '').trim()
+  if (!text) return undefined
+  const sentence = text.charAt(0).toUpperCase() + text.slice(1)
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`
+}
+
 export function humanError(error: unknown): string {
   if (!(error instanceof Error)) return `Something went wrong. ${RELOAD}`
   if (!(error instanceof ApiError)) {
@@ -267,10 +280,8 @@ export function humanError(error: unknown): string {
   }
   if (text.startsWith('idle_timeout_s must be between'))
     return MESSAGES.idle_timeout_range as string
-  if (Array.isArray(error.detail)) {
-    const first = error.detail[0] as { msg?: unknown } | undefined
-    if (typeof first?.msg === 'string') return first.msg
-  }
+  const validation = validationMessage(error)
+  if (validation) return validation
   if (!code && text && !text.startsWith('HTTP ') && !text.startsWith('{') && /\s/.test(text))
     return text
   return statusMessage(error.status)

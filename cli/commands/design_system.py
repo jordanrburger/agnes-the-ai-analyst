@@ -11,6 +11,7 @@ starter bundles under `docs/examples/design-systems/*.json` (shape
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -56,17 +57,49 @@ def _load_json(path: Path) -> dict:
         raise typer.Exit(2) from exc
 
 
+_PAGE = 200
+
+
+def _updated_at(row: dict) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(str(row.get("updated_at")))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
+def _list_all(params: dict) -> list[dict]:
+    by_id: dict[str, dict] = {}
+    query = {**params, "order": "id", "limit": _PAGE}
+    while True:
+        resp = api_get(_BASE, params=query)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json().get("data", [])
+        before = len(by_id)
+        by_id.update((row.get("id", ""), row) for row in page)
+        if len(page) < _PAGE:
+            break
+        if len(by_id) == before:
+            typer.echo(
+                f"Warning: the server ignored paging and returned only its newest {len(by_id)} design systems; "
+                "upgrade the server to list them all.",
+                err=True,
+            )
+            break
+        query["after"] = page[-1]["id"]
+    rows = sorted(by_id.values(), key=lambda r: r.get("id", ""))
+    rows.sort(key=_updated_at, reverse=True)
+    return rows
+
+
 @design_system_app.command("list")
 def list_design_systems(
     mine: bool = typer.Option(False, "--mine", help="Only design systems you own"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """The design system catalogue — readable by any signed-in user."""
-    params = {"owner": "me"} if mine else None
-    resp = api_get(_BASE, params=params)
-    if resp.status_code != 200:
-        _fail(resp)
-    rows = resp.json().get("data", [])
+    rows = _list_all({"owner": "me"} if mine else {})
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
         return

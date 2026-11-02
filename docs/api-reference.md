@@ -4789,7 +4789,10 @@ connection.
 `DELETE …/coverage/tags/{tag_id}` maintain the one input the report cannot
 derive: which skill (`marketplace_plugin`), agent (`agent`) or knowledge base
 (`memory_domain`) is *about* a source. 409 when the triple is already tagged,
-404 when the source or tag does not exist.
+404 when the source (`unknown_source`), the tagged resource (`unknown_resource`)
+or the tag does not exist. The report counts only tags whose resource still
+exists, so a tag left behind by a deleted agent, plugin or memory domain does
+not report coverage.
 
 **Postgres-only.** All three routes read `resource_source_tags`, which exists
 on Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on
@@ -6105,7 +6108,7 @@ otherwise — existence itself is not secret here, unlike an artifact).
 - /api/admin/design-systems/import-examples
 - /api/admin/design-systems/examples
 
-`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug). `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
+`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug) and returns at most `limit` rows (default 200, at most 1000), newest update first. To read every design system, pass `order=id` and follow the cursor: each next request sends `after=<id of the last row>` until a page returns fewer than `limit` rows. The id order does not move when a design system is edited, so a full read neither skips nor repeats rows; sort the result yourself if you need newest first. `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,

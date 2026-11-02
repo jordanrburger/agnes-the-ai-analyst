@@ -26,7 +26,7 @@ import logging
 import ssl
 import sys
 from collections.abc import Callable
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlencode
@@ -223,6 +223,14 @@ async def _read_data_app_table(c: httpx.AsyncClient, url: str, headers_fn: Calla
     except httpx.HTTPError:
         return None
     return r.json() if r.status_code == 200 else None
+
+
+def _updated_at(row: dict) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(str(row.get("updated_at")))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
 def _raise_for_status_with_detail(r: httpx.Response) -> None:
@@ -14493,10 +14501,34 @@ def register_foundation_tools(
         "owner_user_id", "head_version", "forked_from", ...}, ...]}``.
         Mirrors ``GET /api/design-systems`` and ``agnes design-system list``.
         """
+        page_size = 200
+        rows: list[dict[str, Any]] = []
+        seen: set[Any] = set()
+        first: dict[str, Any] = {}
+        query: dict[str, Any] = {"order": "id", "limit": page_size}
         async with _self_call_client() as c:
-            r = await c.get(f"{base_url}/api/design-systems", headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
-            return r.json()
+            while True:
+                r = await c.get(
+                    f"{base_url}/api/design-systems",
+                    params=query,
+                    headers=headers_fn(),
+                    timeout=30,
+                )
+                _raise_for_status_with_detail(r)
+                body = r.json()
+                first = first or body
+                page = body.get("data") or []
+                fresh = [row for row in page if row.get("id") not in seen]
+                if page and not fresh:
+                    raise RuntimeError("the server did not page the design-system list; it may be older than this tool")
+                seen.update(row.get("id") for row in fresh)
+                rows.extend(fresh)
+                if len(page) < page_size:
+                    break
+                query["after"] = page[-1]["id"]
+        rows.sort(key=lambda row: row.get("id", ""))
+        rows.sort(key=_updated_at, reverse=True)
+        return {**first, "data": rows}
 
     @tool(read_only=True)
     async def design_system_get(ref: str) -> dict:
