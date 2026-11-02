@@ -1,21 +1,3 @@
-"""Links between the pages of one artifact.
-
-Stored Markdown carries ``[label](agnes-page:home)`` or
-``[label](agnes-page:ap_<id>)``. When a Markdown document is built with the web
-editor on, the renderer turns such a link into one exact marker pair (see
-:func:`start_marker` and :func:`end_marker`) carrying a random per-build nonce that
-is announced once in the document head. Nothing else is ever parsed or rewritten:
-raw HTML, HTML artifacts and documents without that head meta are delivered as
-stored, and authored text cannot forge a marker because it cannot know the nonce.
-
-At reader delivery, after authorization, a single streaming pass over exactly
-that marker pattern resolves each marker against the current state of the same
-artifact. A share-link rotation or a trashed page is therefore reflected on the
-next read, no stored blob is touched, and an unresolved marker degrades to its
-label text. Source reads, ``/raw`` and the Markdown export never reach this
-module.
-"""
-
 from __future__ import annotations
 
 import html
