@@ -462,6 +462,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "my_schedules_list",
+        "my_settings_get",
     }
 )
 
@@ -595,6 +597,14 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
         "agent_schedule_list",

@@ -16,6 +16,7 @@ import { DraftField } from './DraftField'
 import { LintFindings } from './LintFindings'
 import {
   createdName,
+  draftValues,
   filledPayload,
   isLintable,
   lintFindings,
@@ -134,7 +135,8 @@ export function useStudioBuilder(
     if (title) document.title = `${title} — ${brand} Studio`
   }, [title, brand])
   const mode = domain ? studioMode(domain, isAdmin) : 'create'
-  const [values, setValues] = useState<DraftValues>({})
+  const [edits, setValues] = useState<DraftValues>({})
+  const values = useMemo(() => (domain ? draftValues(domain, edits) : edits), [domain, edits])
   const [touched, setTouched] = useState(false)
   const assistant = useStudioAssistant(client, domain?.profile)
   const actions = useStudioActions(client, domain, mode)

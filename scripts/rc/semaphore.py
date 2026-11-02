@@ -72,6 +72,7 @@ def _load(name: str, filename: str) -> ModuleType:
 
 summ = _load("rc_semaphore_summarize_junit", "summarize_junit.py")
 slack = _load("rc_semaphore_slack_message", "slack_message.py")
+shards_mod = _load("rc_semaphore_shards", "shards.py")
 
 
 @dataclass(frozen=True)
@@ -454,7 +455,517 @@ def _write_output(values: dict[str, str]) -> None:
             handle.writelines(f"{key}={value}\n" for key, value in values.items())
 
 
+NO_VERDICT = "NO_VERDICT"
+FINAL_TELEMETRY_STATUS = {GREEN: "info", AMBER: "warning", RED: "error", NO_VERDICT: "error"}
+FINAL_EMOJI = {GREEN: "🟢", AMBER: "🟠", RED: "🔴", NO_VERDICT: "⚪"}
+INSTANCES = ("candidate", "baseline")
+SHARD_FINISHED_SCAN = ("clean", "redacted")
+
+FLAKY = "flaky"
+UPGRADE = "upgrade"
+REGRESSION = "regression"
+PRE_EXISTING = "pre_existing"
+NEW_COVERAGE = "new_coverage"
+KNOWN_NOW_PASSING = "known_now_passing"
+FINDING_ORDER = (UPGRADE, REGRESSION, PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING, FLAKY)
+FINDING_TITLE = {
+    UPGRADE: "Upgrade (RED)",
+    REGRESSION: "Regression (RED)",
+    PRE_EXISTING: "Pre-existing (AMBER)",
+    NEW_COVERAGE: "New coverage (AMBER)",
+    KNOWN_NOW_PASSING: "Known issues now passing (AMBER, remove them from known_issues.yaml)",
+    FLAKY: "Flaky (listed, does not change the colour)",
+}
+
+S0, S1, S2, S3, S4 = "S0", "S1", "S2", "S3", "S4"
+READINESS = "s0/readiness.json"
+COMPARE = "s1/compare.json"
+UPGRADE_RECORD = "s2/upgrade.json"
+PREV_NODES = "prev_release_nodes.txt"
+L2_CULPRITS = "l2-culprits.json"
+RERUN_DIR = "s4/rerun"
+SUITE_DIR = "s3"
+
+
+@dataclass
+class Finding:
+    cls: str
+    key: str
+    node_ids: list[str] = field(default_factory=list)
+    variants: list[str] = field(default_factory=list)
+    message: str = ""
+    reason: str = ""
+    culprit: dict[str, Any] | None = None
+
+
+@dataclass
+class FinalVerdict:
+    verdict: str
+    stage_unfinished: str = ""
+    unfinished: list[str] = field(default_factory=list)
+    counts: dict[str, int] = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)
+    known_failing: list[tuple[str, str]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    def of(self, cls: str) -> list[Finding]:
+        return [finding for finding in self.findings if finding.cls == cls]
+
+
+def _stage_order(unfinished: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    return sorted(unfinished, key=lambda item: item[0])
+
+
+def shard_unfinished(outcome: dict[str, Any] | None) -> str | None:
+    if outcome is None:
+        return "the shard recorded no outcome"
+    for key in ("config", "install"):
+        value = str(outcome.get(key, "success"))
+        if value != "success":
+            return f"{key} did not pass ({value})"
+    code = str(outcome.get("pytest_exit", ""))
+    if code == "":
+        return "the shard did not finish (stopped at its timeout, or cancelled)"
+    if code not in PYTEST_FINISHED:
+        return f"pytest ended with exit code {code} ({PYTEST_EXIT.get(code, 'unknown')})"
+    scan = str(outcome.get("scan", ""))
+    if scan not in SHARD_FINISHED_SCAN:
+        return (
+            "the junit report was withheld by the secret scan"
+            if scan == "leaked"
+            else "the shard wrote no junit report"
+        )
+    return None
+
+
+def _read_known(stages_dir: Path, unfinished: list[tuple[str, str]]) -> tuple[dict[str, Any], list[str]]:
+    path = stages_dir / KNOWN
+    if not path.is_file():
+        return {}, ["known_issues.yaml was not in the stages directory: every failure counts as new."]
+    try:
+        return summ.load_known(path), []
+    except summ.InputError as exc:
+        unfinished.append((S3, summ.scanner.redact(f"known_issues.yaml is invalid ({exc})")))
+        return {}, []
+
+
+def _read_prev_nodes(stages_dir: Path, unfinished: list[tuple[str, str]]) -> frozenset[str]:
+    text = _read_text(stages_dir / PREV_NODES)
+    nodes = frozenset(
+        line.strip().removeprefix(TESTS_PREFIX) for line in text.splitlines() if "::" in line and line.strip()
+    )
+    if not nodes:
+        unfinished.append((S0, f"{PREV_NODES} is missing or lists no test of the previous release"))
+    return nodes
+
+
+def _check_s0(stages_dir: Path, unfinished: list[tuple[str, str]]) -> None:
+    readiness = _read_json(stages_dir / READINESS)
+    if readiness is None:
+        unfinished.append((S0, "no readiness record"))
+    elif readiness.get("ok") is not True:
+        unfinished.append((S0, f"not ready: {summ.clean(str(readiness.get('detail') or 'no reason recorded'))}"))
+
+
+def _check_s1(stages_dir: Path, unfinished: list[tuple[str, str]]) -> None:
+    compare = _read_json(stages_dir / COMPARE)
+    if compare is None:
+        unfinished.append((S1, "no fingerprint comparison of the two instances"))
+    elif compare.get("equal") is not True:
+        differing = ", ".join(summ.clean(str(key)) for key in compare.get("differing") or []) or "unknown keys"
+        unfinished.append((S1, f"the instances are not in the same configuration ({differing})"))
+
+
+def _read_s2(stages_dir: Path, unfinished: list[tuple[str, str]]) -> list[Finding]:
+    record = _read_json(stages_dir / UPGRADE_RECORD)
+    if record is None:
+        unfinished.append((S2, "no upgrade record"))
+        return []
+    findings: list[Finding] = []
+    for check in record.get("checks") or []:
+        if isinstance(check, dict) and check.get("ok") is not True:
+            name = summ.clean(str(check.get("name") or "unnamed check"))
+            findings.append(
+                Finding(UPGRADE, f"upgrade:{name}", [], message=summ.one_line(str(check.get("detail") or ""), 200))
+            )
+    junit_name = record.get("junit")
+    junit = stages_dir / "s2" / junit_name if isinstance(junit_name, str) and junit_name else None
+    if junit is not None and not junit.is_file():
+        unfinished.append((S2, "the upgrade record names a junit report that is missing"))
+    elif junit is not None:
+        try:
+            findings += [
+                Finding(UPGRADE, case.node_id, [case.node_id], message=case.message)
+                for case in summ.parse_junit(junit)
+                if case.outcome == "failed"
+            ]
+        except summ.InputError as exc:
+            unfinished.append((S2, f"the upgrade junit is unreadable ({exc})"))
+    if record.get("ok") is not True and not findings:
+        findings.append(Finding(UPGRADE, "upgrade", [], message="the upgrade check failed"))
+    return findings
+
+
+def _read_instance_shards(
+    stages_dir: Path, instance: str, shards: Sequence[str], unfinished: list[tuple[str, str]]
+) -> list[Any]:
+    cases: list[Any] = []
+    for shard in shards:
+        directory = stages_dir / SUITE_DIR / instance / shard
+        try:
+            outcome = _read_json(directory / OUTCOME)
+        except summ.InputError as exc:
+            unfinished.append((S3, f"{instance}/{shard}: {exc}"))
+            continue
+        problem = shard_unfinished(outcome)
+        if problem is None and not (directory / JUNIT).is_file():
+            problem = "the junit report is missing"
+        if problem is not None:
+            unfinished.append((S3, f"{instance}/{shard}: {problem}"))
+            continue
+        try:
+            parsed = summ.parse_junit(directory / JUNIT)
+        except summ.InputError as exc:
+            unfinished.append((S3, f"{instance}/{shard}: the junit report is unreadable ({exc})"))
+            continue
+        if not parsed:
+            unfinished.append((S3, f"{instance}/{shard}: the junit report holds no tests"))
+            continue
+        if all(case.outcome == "skipped" for case in parsed):
+            unfinished.append((S3, f"{instance}/{shard}: every test was skipped"))
+            continue
+        cases.extend(parsed)
+    return cases
+
+
+def _read_reruns(stages_dir: Path, unfinished: list[tuple[str, str]]) -> dict[str, dict[str, list[str]]]:
+    reruns: dict[str, dict[str, list[str]]] = {}
+    for instance in INSTANCES:
+        path = stages_dir / RERUN_DIR / instance / JUNIT
+        if not path.is_file():
+            unfinished.append((S4, f"{instance}: no re-run report for the failures of the candidate"))
+            reruns[instance] = {}
+            continue
+        try:
+            reruns[instance] = summ.outcomes_by_node(summ.parse_junit(path))
+        except summ.InputError as exc:
+            unfinished.append((S4, f"{instance}: the re-run report is unreadable ({exc})"))
+            reruns[instance] = {}
+    return reruns
+
+
+def _classify_failure(
+    case: Any,
+    *,
+    known: dict[str, Any],
+    prev_nodes: frozenset[str],
+    baseline_first: dict[str, str],
+    reruns: dict[str, dict[str, list[str]]],
+) -> tuple[str, str]:
+    nid = case.node_id
+    candidate_runs = reruns["candidate"].get(nid, [])
+    if "passed" in candidate_runs:
+        return FLAKY, "failed once, passed on the re-run"
+    baseline = [*([baseline_first[nid]] if nid in baseline_first else []), *reruns["baseline"].get(nid, [])]
+    ran = [outcome for outcome in baseline if outcome in summ.BASELINE_RAN]
+    baseline_passed = bool(ran) and all(outcome == "passed" for outcome in ran)
+    if nid not in prev_nodes and not baseline_passed:
+        return NEW_COVERAGE, "the test is not in the previous release"
+    if not ran:
+        return NEW_COVERAGE, "not run on the baseline"
+    if baseline_passed:
+        return REGRESSION, ""
+    if nid in known and all(outcome in ("xfailed", "skipped") for outcome in baseline):
+        return REGRESSION, REASON_OUTSIDE_KNOWN_ISSUE
+    return PRE_EXISTING, ""
+
+
+def _group(raw: Sequence[tuple[str, Any, str]], culprits: dict[str, Any]) -> list[Finding]:
+    grouped: dict[tuple[str, str], Finding] = {}
+    for cls, case, reason in raw:
+        key, variant = summ.group_key(case.node_id)
+        finding = grouped.setdefault(
+            (cls, key), Finding(cls, key, message=summ.one_line(case.message, 240), reason=reason)
+        )
+        finding.node_ids.append(case.node_id)
+        if variant:
+            finding.variants.append(variant)
+        culprit = culprits.get(case.node_id)
+        if finding.culprit is None and isinstance(culprit, dict):
+            finding.culprit = {k: str(culprit[k]) for k in ("pr", "sha", "url") if k in culprit}
+    return list(grouped.values())
+
+
+def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalVerdict:
+    unfinished: list[tuple[str, str]] = []
+    _check_s0(stages_dir, unfinished)
+    _check_s1(stages_dir, unfinished)
+    upgrade_findings = _read_s2(stages_dir, unfinished)
+    known, notes = _read_known(stages_dir, unfinished)
+    prev_nodes = _read_prev_nodes(stages_dir, unfinished)
+    candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
+    baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
+    summary = summ.summarize(candidate_cases, known)
+    counts = {
+        "regression": 0,
+        "upgrade": 0,
+        "pre_existing": 0,
+        "known": len(summary.known_failing),
+        "flaky": 0,
+        "new_coverage": 0,
+        "known_now_passing": len(summary.known_passing),
+        "passed": summary.passed,
+        "total": summary.total,
+    }
+    reruns: dict[str, dict[str, list[str]]] = {"candidate": {}, "baseline": {}}
+    if summary.new_failures and not unfinished:
+        reruns = _read_reruns(stages_dir, unfinished)
+    if unfinished:
+        ordered = _stage_order(unfinished)
+        return FinalVerdict(
+            NO_VERDICT,
+            stage_unfinished=ordered[0][0],
+            unfinished=[f"{stage}: {detail}" for stage, detail in ordered],
+            counts=counts,
+            notes=notes,
+        )
+    culprits = _read_json(stages_dir / L2_CULPRITS) or {}
+    baseline_first = summ.baseline_outcomes(baseline_cases)
+    raw: list[tuple[str, Any, str]] = []
+    for case in summary.new_failures:
+        if not reruns["candidate"].get(case.node_id):
+            return FinalVerdict(
+                NO_VERDICT,
+                stage_unfinished=S4,
+                unfinished=[f"{S4}: the re-run report has no result for {summ.clean(case.node_id)}"],
+                counts=counts,
+                notes=notes,
+            )
+        cls, reason = _classify_failure(
+            case, known=known, prev_nodes=prev_nodes, baseline_first=baseline_first, reruns=reruns
+        )
+        raw.append((cls, case, reason))
+    known_failing: list[tuple[str, str]] = []
+    for case, label in summary.known_failing:
+        if baseline_first.get(case.node_id) == "passed":
+            raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
+        else:
+            known_failing.append((case.node_id, label))
+    counts["known"] = len(known_failing)
+    raw += [(KNOWN_NOW_PASSING, case, entry.label) for case, entry in summary.known_passing]
+    findings = [*upgrade_findings, *_group(raw, culprits)]
+    findings.sort(key=lambda finding: FINDING_ORDER.index(finding.cls))
+    for finding in findings:
+        if finding.cls != KNOWN_NOW_PASSING:
+            counts[finding.cls] += len(finding.node_ids) or 1
+    classes = {finding.cls for finding in findings}
+    if classes & {REGRESSION, UPGRADE}:
+        colour = RED
+    elif classes & {PRE_EXISTING, NEW_COVERAGE, KNOWN_NOW_PASSING}:
+        colour = AMBER
+    else:
+        colour = GREEN
+    return FinalVerdict(
+        colour,
+        counts=counts,
+        findings=findings,
+        known_failing=known_failing,
+        notes=notes,
+    )
+
+
+def _finding_line(finding: Finding, limit: int) -> str:
+    variants = f" ({', '.join(sorted(set(finding.variants)))})" if finding.variants else ""
+    reason = f" ({finding.reason})" if finding.reason and finding.cls != KNOWN_NOW_PASSING else ""
+    message = summ.one_line(finding.message, limit)
+    culprit = ""
+    if finding.culprit:
+        culprit = f" · culprit {summ.clean(finding.culprit.get('pr', ''))} {summ.clean(finding.culprit.get('url', ''))}"
+    return f"- `{summ.clean(finding.key)}`{variants}{reason}" + (f": {message}" if message else "") + culprit.rstrip()
+
+
+def heading(final: FinalVerdict, candidate: Candidate) -> str:
+    tag = summ.clean(candidate.tag)
+    if final.verdict == NO_VERDICT:
+        return f"Release regression {tag}: no verdict ({final.stage_unfinished})"
+    return f"Release regression {tag}: {final.verdict}"
+
+
+def render_final_summary(
+    final: FinalVerdict, candidate: Candidate, last_green: dict[str, Any] | None, *, max_items: int, max_chars: int
+) -> str:
+    more = "- … and {n} more (see the junit artifacts)"
+    counts = final.counts
+    lines = [
+        f"## {heading(final, candidate)}",
+        "",
+        (
+            f"Candidate `{summ.clean(candidate.tag)}` · digest `{summ.clean(candidate.digest)}` · "
+            f"commit `{summ.clean(candidate.commit[:12])}`"
+        ),
+        f"Tests: {counts.get('passed', 0)}/{counts.get('total', 0)} passed on the candidate.",
+        "",
+    ]
+    if final.unfinished:
+        lines += ["**Did not finish:**", "", *[f"- {summ.clean(step)}" for step in final.unfinished], ""]
+    for cls in FINDING_ORDER:
+        found = final.of(cls)
+        lines += [f"**{FINDING_TITLE[cls]}: {len(found)}**", ""]
+        if found:
+            lines += [*_capped([_finding_line(f, max_chars) for f in found], max_items, more), ""]
+    lines += [f"<details><summary><b>Known issues still failing: {len(final.known_failing)}</b></summary>", ""]
+    if final.known_failing:
+        items = [f"- `{summ.clean(nid)}` → {summ.one_line(label, max_chars)}" for nid, label in final.known_failing]
+        lines += [*_capped(items, max_items, more), ""]
+    lines += ["</details>", ""]
+    if last_green:
+        lines.append(
+            f"Last green: `{summ.clean(str(last_green.get('tag', '')))}` "
+            f"(`{summ.clean(str(last_green.get('digest', '')))}`)."
+        )
+    else:
+        lines.append("Last green: none recorded yet.")
+    lines += [*[summ.clean(note) for note in final.notes], f"Run: {summ.clean(candidate.run_url)}"]
+    return summ.scanner.redact("\n".join(lines)) + "\n"
+
+
+def render_final_slack(
+    final: FinalVerdict, candidate: Candidate, *, max_items: int, max_chars: int, colours: Mapping[str, str]
+) -> dict[str, Any]:
+    headline = _slack_text(f"{FINAL_EMOJI[final.verdict]} {heading(final, candidate)}")
+    counts = final.counts
+    fields = [
+        slack.field("Verdict", f"*{_slack_text(final.verdict.replace('_', ' ').lower())}*"),
+        slack.field("Candidate", f"`{_slack_text(candidate.tag)}`"),
+        slack.field("Digest", f"`{_slack_text(short_digest(candidate.digest))}`"),
+        slack.field("Commit", slack.link(candidate.commit_url, candidate.commit[:SHORT_HASH])),
+        slack.field("Tests", _slack_text(f"{counts.get('passed', 0)}/{counts.get('total', 0)} passed")),
+        slack.field("Regression", str(counts.get("regression", 0))),
+        slack.field("Upgrade", str(counts.get("upgrade", 0))),
+        slack.field("Pre-existing", str(counts.get("pre_existing", 0))),
+        slack.field("New coverage", str(counts.get("new_coverage", 0))),
+        slack.field("Flaky", str(counts.get("flaky", 0))),
+    ]
+    sections: list[str] = []
+    if final.unfinished:
+        sections.append("*Did not finish*\n" + "\n".join(f"• {_slack_text(step)}" for step in final.unfinished))
+    for cls in FINDING_ORDER:
+        found = final.of(cls)
+        if not found:
+            continue
+        items = []
+        for finding in found:
+            variants = f" ({_slack_text(', '.join(sorted(set(finding.variants))))})" if finding.variants else ""
+            culprit = ""
+            if finding.culprit and finding.culprit.get("url"):
+                culprit = f" · {slack.link(finding.culprit['url'], 'culprit ' + finding.culprit.get('pr', ''))}"
+            items.append(f"• `{_slack_text(finding.key)}`{variants}{culprit}")
+        sections.append(
+            f"*{_slack_text(FINDING_TITLE[cls])}*\n" + "\n".join(_capped(items, max_items, "• … and {n} more"))
+        )
+    sections.append(slack.link(candidate.run_url, "Release regression run"))
+    return slack.message(headline, sections, colour=colours[final.verdict], fields=fields)
+
+
+def verdict_main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="semaphore.py verdict",
+        description=(
+            "Colour the release regression GREEN, AMBER or RED, or say 'no verdict' when a stage did not finish, "
+            "from the stage directories (s0 readiness, s1 fingerprints, s2 upgrade, s3 shards, s4 re-runs, "
+            "prev_release_nodes.txt, known_issues.yaml, optional l2-culprits.json). Writes the job summary, the "
+            "Slack message, a result record and the last green record, and verdict and telemetry_status to "
+            "$GITHUB_OUTPUT. Exit 2 when an output cannot be written."
+        ),
+    )
+    parser.add_argument("--stages-dir", required=True, type=Path)
+    parser.add_argument("--shards", type=Path, help="shards.yaml naming the shards each instance must have run")
+    parser.add_argument("--expected-shard", action="append", default=None, help="a shard id (repeatable)")
+    parser.add_argument("--candidate-tag", required=True)
+    parser.add_argument("--candidate-digest", required=True)
+    parser.add_argument("--candidate-commit", required=True)
+    parser.add_argument("--run-url", required=True)
+    parser.add_argument("--commit-url", required=True)
+    parser.add_argument("--slack-green", required=True, type=slack.hex_colour)
+    parser.add_argument("--slack-amber", required=True, type=slack.hex_colour)
+    parser.add_argument("--slack-red", required=True, type=slack.hex_colour)
+    parser.add_argument("--slack-none", required=True, type=slack.hex_colour, help="#RRGGBB bar of 'no verdict'")
+    parser.add_argument("--previous-last-green", type=Path)
+    parser.add_argument("--max-items", required=True, type=int)
+    parser.add_argument("--max-message-chars", required=True, type=int)
+    parser.add_argument("--summary-out", required=True, type=Path)
+    parser.add_argument("--slack-out", required=True, type=Path)
+    parser.add_argument("--result-out", required=True, type=Path)
+    parser.add_argument("--last-green-out", required=True, type=Path)
+    args = parser.parse_args(argv)
+    if (args.shards is None) == (args.expected_shard is None):
+        parser.error("give exactly one of --shards and --expected-shard")
+    candidate = Candidate(
+        tag=args.candidate_tag,
+        digest=args.candidate_digest,
+        commit=args.candidate_commit,
+        run_url=args.run_url,
+        commit_url=args.commit_url,
+    )
+    colours = {GREEN: args.slack_green, AMBER: args.slack_amber, RED: args.slack_red, NO_VERDICT: args.slack_none}
+    try:
+        shard_ids = args.expected_shard or [shard.id for shard in shards_mod.load_shards(args.shards)]
+        final = final_verdict(args.stages_dir, expected_shards=shard_ids)
+        previous = _read_json(args.previous_last_green) if args.previous_last_green else None
+    except (summ.InputError, shards_mod.ShardError) as exc:
+        print(f"::error::semaphore: {exc}")
+        return EXIT_UNREADABLE
+    last_green = next_last_green(final.verdict, candidate, previous)
+    record = {
+        "verdict": final.verdict,
+        "telemetry_status": FINAL_TELEMETRY_STATUS[final.verdict],
+        "stage_unfinished": final.stage_unfinished,
+        "unfinished": final.unfinished,
+        "candidate": {"tag": candidate.tag, "digest": candidate.digest, "commit": candidate.commit},
+        "counts": final.counts,
+        "findings": [
+            {
+                "class": finding.cls,
+                "key": finding.key,
+                "node_ids": finding.node_ids,
+                "variants": sorted(set(finding.variants)),
+                "message": summ.scanner.redact(finding.message),
+                "culprit": finding.culprit,
+            }
+            for finding in final.findings
+        ],
+        "run_url": candidate.run_url,
+    }
+    try:
+        args.summary_out.write_text(
+            render_final_summary(
+                final, candidate, last_green, max_items=args.max_items, max_chars=args.max_message_chars
+            ),
+            encoding="utf-8",
+        )
+        args.slack_out.write_text(
+            json.dumps(
+                render_final_slack(
+                    final, candidate, max_items=args.max_items, max_chars=args.max_message_chars, colours=colours
+                )
+            ),
+            encoding="utf-8",
+        )
+        args.result_out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        if last_green is not None:
+            args.last_green_out.write_text(json.dumps(last_green, indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"::error::semaphore: cannot write an output ({type(exc).__name__})")
+        return EXIT_UNREADABLE
+    _write_output({"verdict": final.verdict, "telemetry_status": FINAL_TELEMETRY_STATUS[final.verdict]})
+    print(f"semaphore: {final.verdict}")
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["verdict"]:
+        return verdict_main(arguments[1:])
     parser = argparse.ArgumentParser(
         description=(
             "Colour the RC acceptance run RED, AMBER or GREEN from the tests artifact, known_issues.yaml and "
@@ -483,7 +994,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--slack-out", required=True, type=Path)
     parser.add_argument("--result-out", required=True, type=Path)
     parser.add_argument("--last-green-out", required=True, type=Path)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     candidate = Candidate(
         tag=args.candidate_tag,
         digest=args.candidate_digest,

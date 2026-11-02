@@ -677,6 +677,15 @@ FIELDS: dict[str, _Field] = {
         "overdue until the sweep next runs.",
         "control": "text",
     },
+    "telemetry.export_statement_timeout_s": {
+        "label": "Telemetry export time limit",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long each database read of a telemetry export may take before it "
+        "fails with a timeout. 0 removes the limit.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -2364,6 +2373,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
         "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
+    "features.native_table_definition_push": {
+        "label": "Use the native Keboola table definition",
+        "area": "integrations",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "The metadata push writes the saved column descriptions into the Keboola table definition, and "
+        "the connector reads the column types of a typed table from it instead of the column metadata. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.issue_triage": {
@@ -4504,6 +4523,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Agnes follows the artifacts each person interacts with and records every change, for the person's artifact feed and personal agent. Off by default.",
     },
+    "features.chief_of_staff_enabled": {
+        "label": "Give everyone a Chief of Staff",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Every person in the personal agent audience gets one personal agent of their own, lands on it after sign-in and reaches it with agnes ask. It runs on the instance chat model with no per-person budget yet. Off by default.",
+    },
     "personal_agent.model": {
         "label": "Personal agent model",
         "area": "server",
@@ -4817,6 +4843,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "How many times an agent may ask a contact about one task.",
+    },
+    "autonomous_agent.task_wait_max_days": {
+        "label": "Days ahead an agent may pause its task",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The furthest an agent may put off its own task with task_wait; a later time is refused.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",

@@ -1,10 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BuilderShell, Note } from '../../patterns'
 import { mcpSourceBuilderApi } from '../../features/mcp-source-builder/api'
 import { isDirty, saveBlocker } from '../../features/mcp-source-builder/draft'
 import { registerLabel, saveFailure, saveSource } from '../../features/mcp-source-builder/save'
 import { SourceForm } from '../../features/mcp-source-builder/SourceForm'
+import {
+  discardMcpDraft,
+  readMcpDraft,
+  writeMcpDraft,
+} from '../../features/mcp-source-builder/storedDraft'
 import { useMcpBuilder } from '../../features/mcp-source-builder/useMcpBuilder'
 import { SaveButton } from '../../features/semantic-model-builder/SaveButton'
 
@@ -19,11 +24,17 @@ An **MCP source** is an outside server whose tools Agnes offers to agents. You c
 function McpSourceBuilderRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpSourceBuilderApi(api), [api])
-  const builder = useMcpBuilder(client)
+  const [restored] = useState(readMcpDraft)
+  const builder = useMcpBuilder(client, restored ?? undefined, restored?.messages)
   const { draft, tools, groupIds, groups } = builder
+  const messages = builder.conversation.messages
   const [saving, setSaving] = useState(false)
-  const [savedId, setSavedId] = useState<string | null>(null)
+  const [savedId, setSavedId] = useState<string | null>(restored?.savedId ?? null)
   const [message, setMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!saving) writeMcpDraft({ draft, tools, groupIds, messages, savedId })
+  }, [draft, tools, groupIds, messages, savedId, saving])
 
   const save = () => {
     setSaving(true)
@@ -37,6 +48,7 @@ function McpSourceBuilderRoute() {
       savedId,
     })
       .then((url) => {
+        discardMcpDraft()
         window.location.href = url
       })
       .catch((error: unknown) => {

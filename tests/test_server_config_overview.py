@@ -773,3 +773,4 @@ def test_a_chat_key_does_not_stand_in_for_a_gateway_ai_key(seeded_app, quiet, mo
     monkeypatch.setattr("app.instance_config.get_value", gateway)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chat-only")
     assert "ai_key_missing" in _attention(_overview(seeded_app))
+

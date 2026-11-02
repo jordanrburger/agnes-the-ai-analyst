@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import { lazy, StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { TooltipProvider } from '@keboola/design'

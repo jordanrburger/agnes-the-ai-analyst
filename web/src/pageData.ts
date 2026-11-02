@@ -91,6 +91,11 @@ function valid(fields: Record<string, unknown>): PageFields {
   )
 }
 
+export async function loadPage(api: ApiClient, kind: string): Promise<PageFields> {
+  const loader = PAGE_LOADERS[kind]
+  return loader ? valid(await loader.load(api).catch(() => ({}))) : {}
+}
+
 export function chatReturn(search: URLSearchParams): Bootstrap['chat_return'] {
   const session = search.get('from_chat') ?? ''
   return CHAT_SESSION.test(session)
@@ -117,9 +122,8 @@ export async function pageBootstrap(
   await Promise.all(
     wanted
       .filter(([kind]) => !loaded.has(kind))
-      .map(async ([kind, loader]) => {
-        const fields = await loader.load(api).catch(() => ({}))
-        loaded.set(kind, valid(fields))
+      .map(async ([kind]) => {
+        loaded.set(kind, await loadPage(api, kind))
       }),
   )
   const page = Object.assign({}, ...wanted.map(([kind]) => loaded.get(kind) ?? {})) as PageFields

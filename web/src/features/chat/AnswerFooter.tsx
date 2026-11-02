@@ -109,9 +109,9 @@ export const AnswerFooter = ({
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}
-        onDownComment={(text) => {
-          if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
-        }}
+        onDownComment={(text) =>
+          turnId && text.trim() ? onFeedback(turnId, 'down', text.trim()) : undefined
+        }
         commentPlaceholder="What was wrong? (optional)"
         onRegenerate={onAskAgain}
         regenerateLabel="Ask the same question again"

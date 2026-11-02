@@ -22,7 +22,7 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.filenames import fit_filename
+from src.filenames import fit_filename, has_control_chars
 from src.repositories import (
     audit_repo,
     client_sessions_repo,
@@ -457,6 +457,8 @@ async def upload_artifact(
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
     raw_name = file.filename or f"artifact_{uuid.uuid4().hex[:8]}"
+    if has_control_chars(raw_name):
+        raise HTTPException(status_code=400, detail="invalid_filename")
     filename = Path(raw_name).name  # Strips directory traversal components
     if not filename or filename.startswith("."):
         filename = f"upload_{uuid.uuid4().hex[:8]}"

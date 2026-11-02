@@ -920,10 +920,28 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
 
 
 _human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+_own_person_credential_base = require_session_or_user_pat(allow_stack_surface=True)
 
 
 def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
-    user = _human_credential_base(request, user)
+    return _refuse_sandbox(request, _human_credential_base(request, user))
+
+
+def require_own_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _refuse_sandbox(request, _own_person_credential_base(request, user))
+    if is_mcp_connector_credential(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal(
+                "connector_credential_not_allowed",
+                "This action is reserved for a person in the web UI or with the token `agnes auth login` stores. "
+                "A connector token cannot do it.",
+            ),
+        )
+    return user
+
+
+def _refuse_sandbox(request: Request, user: dict) -> dict:
     denied = HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=_credential_refusal(
