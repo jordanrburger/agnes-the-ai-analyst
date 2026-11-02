@@ -48,7 +48,7 @@ GET /api/attachments/{source}/{attachment_id}/download
 GET /api/auth/keboola/projects
 GET /api/broker/data-apps.git/{slug}/{path}
 GET /api/catalog/metrics/{metric_path}
-GET /api/catalog/profile/{table_name:path}
+GET /api/catalog/profile/{table_name}
 GET /api/chat/sessions/{chat_id}/files/download
 GET /api/chat/sessions/{chat_id}/files/raw
 GET /api/chat/sessions/{chat_id}/files/thumb
