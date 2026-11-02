@@ -298,9 +298,10 @@ describe('chat stream: close codes', () => {
     const t = await connected()
     t.drop(CLOSE.serviceRestart)
     expect(t.frames.some((f) => f.type === 'error' && f.kind === 'server_restarting')).toBe(true)
-    t.deps.mintTicket.mockRejectedValue(new Error('down'))
+    const mint = vi.mocked(t.deps.mintTicket)
+    mint.mockRejectedValue(new Error('down'))
     await vi.advanceTimersByTimeAsync(30_000)
-    expect(t.deps.mintTicket.mock.calls.length).toBeGreaterThan(4)
+    expect(mint.mock.calls.length).toBeGreaterThan(4)
     expect(t.phase()).toBe('reconnecting')
   })
 
