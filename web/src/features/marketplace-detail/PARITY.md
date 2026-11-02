@@ -11,7 +11,7 @@ accepted it.
 
 - [x] Trust level beside the title: **Organization** (building mark, "Published by your organization") for a
       curated or organization-published item, **Verified** for a verified community item, **Community** otherwise —
-      `_trustmark.html` `level_for`, `mark(form='label')` (React: `AuthorTrust level="org"`; ported, U5, TEAG-1186)
+      `_trustmark.html` `level_for`, `mark(form='label')` (React: `AuthorTrust level="org"`, also on the Library row's `Provenance` so both say the same; ported, U5, TEAG-1186)
 
 ## Quarantine note
 

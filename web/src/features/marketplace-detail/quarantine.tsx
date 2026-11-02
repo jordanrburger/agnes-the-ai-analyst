@@ -231,8 +231,8 @@ export function quarantineNote(viewer: FleaViewer | null): ReactNode {
       {b.body}
       {b.lines.length > 0 && (
         <ul>
-          {b.lines.map((l) => (
-            <li key={l}>{l}</li>
+          {b.lines.map((l, i) => (
+            <li key={`${i}-${l}`}>{l}</li>
           ))}
         </ul>
       )}

@@ -94,13 +94,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
 export function Provenance({ entry, iconOnly = false }: { entry: Entry; iconOnly?: boolean }) {
   if (entry.section.key === 'mcp_source') return null
   if (entry.page.trust_level === 'org' || entry.page.marketplace_builtin)
-    return (
-      <AuthorTrust
-        level="verified"
-        title="Verified: published by your organization"
-        iconOnly={iconOnly}
-      />
-    )
+    return <AuthorTrust level="org" iconOnly={iconOnly} />
   if (entry.page.verified) return <AuthorTrust level="verified" iconOnly={iconOnly} />
   return null
 }
