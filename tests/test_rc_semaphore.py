@@ -363,3 +363,332 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     assert slack_payload["text"] == "🟢 RC acceptance v2026.42.0: GREEN"
     assert slack_payload["attachments"][0]["color"] == COLOURS[sem.GREEN]
     assert "Last green: `v2026.42.0`" in out["summary"].read_text()
+
+
+SHARDS = ("api", "ui")
+PASS_RUN = {"pytest_exit": "0", "scan": "clean"}
+FAIL_RUN = {"pytest_exit": "1", "scan": "clean"}
+
+
+def _write(path: Path, content: str | dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+
+
+def _stages(
+    root: Path,
+    *,
+    candidate: dict[str, list[str]] | None = None,
+    baseline: dict[str, list[str]] | None = None,
+    rerun_candidate: list[str] | None = None,
+    rerun_baseline: list[str] | None = None,
+    prev: tuple[str, ...] = ("test_smoke.py::test_a", "test_smoke.py::test_b"),
+    upgrade: dict | None = None,
+    compare: dict | None = None,
+    readiness: dict | None = None,
+    known: str | None = None,
+    culprits: dict | None = None,
+    outcomes: dict[tuple[str, str], dict | None] | None = None,
+) -> Path:
+    passing = [_case("test_smoke", "test_a"), _case("test_smoke", "test_b")]
+    cand = {"api": passing, "ui": []} if candidate is None else candidate
+    base = {"api": passing, "ui": []} if baseline is None else baseline
+    _write(root / "s0" / "readiness.json", {"ok": True} if readiness is None else readiness)
+    _write(root / "s1" / "compare.json", {"equal": True, "differing": []} if compare is None else compare)
+    _write(root / "s2" / "upgrade.json", {"ok": True, "checks": []} if upgrade is None else upgrade)
+    _write(root / "prev_release_nodes.txt", "\n".join(f"tests/remote/{node}" for node in prev) + "\n")
+    for instance, runs in (("candidate", cand), ("baseline", base)):
+        for shard in SHARDS:
+            outcome = (outcomes or {}).get(
+                (instance, shard), FAIL_RUN if any("<failure" in c for c in runs.get(shard, [])) else PASS_RUN
+            )
+            if outcome is not None:
+                _write(root / "s3" / instance / shard / "outcome.json", outcome)
+            if shard in runs:
+                _write(root / "s3" / instance / shard / "junit.xml", _junit(runs[shard]))
+    if rerun_candidate is not None:
+        _write(root / "s4" / "rerun" / "candidate" / "junit.xml", _junit(rerun_candidate))
+    if rerun_baseline is not None:
+        _write(root / "s4" / "rerun" / "baseline" / "junit.xml", _junit(rerun_baseline))
+    if known is not None:
+        _write(root / "known_issues.yaml", known)
+    if culprits is not None:
+        _write(root / "l2-culprits.json", culprits)
+    return root
+
+
+def _final_of(root: Path):
+    return sem.final_verdict(root, expected_shards=SHARDS)
+
+
+def _failing(module: str = "test_cli", name: str = "test_x") -> str:
+    return _case(module, name, FAIL)
+
+
+def test_final_all_passing_is_green(tmp_path):
+    final = _final_of(_stages(tmp_path))
+    assert final.verdict == "GREEN"
+    assert final.counts["passed"] == 2 and final.counts["total"] == 2
+    assert final.findings == []
+
+
+def test_final_failed_twice_on_the_candidate_and_passed_twice_on_the_baseline_is_a_regression(tmp_path):
+    prev = ("test_cli.py::test_x",)
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
+        prev=prev,
+    )
+    final = _final_of(root)
+    assert final.verdict == "RED"
+    assert final.counts["regression"] == 1
+    assert [f.key for f in final.of("regression")] == ["test_cli.py::test_x"]
+
+
+def test_final_failing_on_both_in_the_previous_release_is_pre_existing_and_amber(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_failing()], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_failing(), _failing()],
+        prev=("test_cli.py::test_x",),
+    )
+    final = _final_of(root)
+    assert final.verdict == "AMBER"
+    assert final.counts["pre_existing"] == 1
+
+
+def test_final_a_test_absent_from_the_previous_release_that_fails_on_both_is_new_coverage_and_amber(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_failing()], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_failing(), _failing()],
+    )
+    final = _final_of(root)
+    assert final.verdict == "AMBER"
+    assert final.counts["new_coverage"] == 1 and final.counts["pre_existing"] == 0
+
+
+def test_final_a_new_test_that_passes_on_the_baseline_is_still_a_regression(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
+    )
+    assert _final_of(root).verdict == "RED"
+
+
+def test_final_a_failure_that_passes_on_the_rerun_is_flaky_and_green(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        rerun_candidate=[_failing(), _case("test_cli", "test_x")],
+        rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
+        prev=("test_cli.py::test_x",),
+    )
+    final = _final_of(root)
+    assert final.verdict == "GREEN"
+    assert final.counts["flaky"] == 1
+    assert [f.cls for f in final.findings] == ["flaky"]
+
+
+def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
+    known = "test_auth_guards.py::test_known:\n  issue: TEAG-1\n  note: one\ntest_smoke.py::test_a:\n  issue: TEAG-2\n  note: two\n"
+    xfail_api = [_case("test_smoke", "test_a"), _case("test_auth_guards", "test_known", XFAIL)]
+    root = _stages(tmp_path, candidate={"api": xfail_api, "ui": []}, baseline={"api": xfail_api, "ui": []}, known=known)
+    final = _final_of(root)
+    assert final.verdict == "AMBER"
+    assert final.counts["known"] == 1 and final.counts["known_now_passing"] == 1
+
+
+def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_the_known_way_is_a_regression(tmp_path):
+    known = "test_cli.py::test_x:\n  issue: TEAG-1\n  note: one\n"
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_case("test_cli", "test_x", XFAIL), _case("test_cli", "test_x", XFAIL)],
+        prev=("test_cli.py::test_x",),
+        known=known,
+    )
+    final = _final_of(root)
+    assert final.verdict == "RED"
+    assert final.of("regression")[0].reason == sem.REASON_OUTSIDE_KNOWN_ISSUE
+
+
+def test_final_a_failed_upgrade_is_red(tmp_path):
+    upgrade = {"ok": False, "checks": [{"name": "grants", "ok": False, "detail": "a grant was lost"}]}
+    final = _final_of(_stages(tmp_path, upgrade=upgrade))
+    assert final.verdict == "RED"
+    assert final.counts["upgrade"] == 1
+
+
+@pytest.mark.parametrize(
+    ("override", "stage"),
+    [
+        pytest.param({"readiness": {"ok": False, "detail": "rc-qa runs another build"}}, "S0", id="not-ready"),
+        pytest.param({"compare": {"equal": False, "differing": ["engine"]}}, "S1", id="fingerprints-differ"),
+        pytest.param(
+            {"outcomes": {("candidate", "api"): {"pytest_exit": "", "scan": "clean"}}}, "S3", id="shard-timeout"
+        ),
+        pytest.param({"outcomes": {("baseline", "ui"): None}}, "S3", id="shard-without-outcome"),
+        pytest.param(
+            {"outcomes": {("candidate", "ui"): {"pytest_exit": "1", "scan": "deleted"}}}, "S3", id="scan-deleted"
+        ),
+    ],
+)
+def test_final_an_unfinished_stage_is_no_verdict_never_red(tmp_path, override, stage):
+    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": []}, **override)
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT"
+    assert final.stage_unfinished == stage
+
+
+def test_final_a_missing_stage_record_is_no_verdict(tmp_path):
+    root = _stages(tmp_path)
+    (root / "s2" / "upgrade.json").unlink()
+    assert _final_of(root).stage_unfinished == "S2"
+    (root / "prev_release_nodes.txt").unlink()
+    assert _final_of(root).stage_unfinished == "S0"
+
+
+def test_final_candidate_failures_without_a_rerun_report_are_no_verdict(tmp_path):
+    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": []}, rerun_candidate=[_failing()])
+    final = _final_of(root)
+    assert final.verdict == "NO_VERDICT"
+    assert final.stage_unfinished == "S4"
+
+
+def test_final_ui_variants_of_one_page_make_one_finding(tmp_path):
+    ids = ["chromium-1440-home", "firefox-1440-home", "webkit-1440-home", "chromium-1440-profile"]
+    cases = [_case("ui.test_pages", f"test_axe[{variant}]", FAIL) for variant in ids]
+    root = _stages(
+        tmp_path,
+        candidate={"api": [], "ui": cases},
+        baseline={"api": [], "ui": cases},
+        rerun_candidate=cases + cases,
+        rerun_baseline=cases + cases,
+        prev=tuple(f"ui/test_pages.py::test_axe[{variant}]" for variant in ids),
+    )
+    final = _final_of(root)
+    assert final.counts["pre_existing"] == 4
+    keys = sorted(f.key for f in final.findings)
+    assert keys == ["ui/test_pages.py::test_axe[home]", "ui/test_pages.py::test_axe[profile]"]
+    home = next(f for f in final.findings if f.key.endswith("[home]"))
+    assert sorted(home.variants) == ["chromium-1440", "firefox-1440", "webkit-1440"]
+
+
+def test_final_an_l2_culprit_is_attached_to_the_finding(tmp_path):
+    root = _stages(
+        tmp_path,
+        candidate={"api": [_failing()], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        rerun_candidate=[_failing(), _failing()],
+        rerun_baseline=[_case("test_cli", "test_x")] * 2,
+        prev=("test_cli.py::test_x",),
+        culprits={"test_cli.py::test_x": {"pr": "#12", "sha": "abc", "url": "https://example.test/pr/12"}},
+    )
+    assert _final_of(root).of("regression")[0].culprit == {
+        "pr": "#12",
+        "sha": "abc",
+        "url": "https://example.test/pr/12",
+    }
+
+
+def _run_verdict(root: Path, tmp_path: Path, monkeypatch, *extra: str):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    github_output = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
+    out = tmp_path / "out"
+    out.mkdir()
+    argv = [
+        "verdict",
+        "--stages-dir",
+        str(root),
+        "--expected-shard",
+        "api",
+        "--expected-shard",
+        "ui",
+        "--candidate-tag",
+        CANDIDATE.tag,
+        "--candidate-digest",
+        CANDIDATE.digest,
+        "--candidate-commit",
+        CANDIDATE.commit,
+        "--run-url",
+        "https://example.test/run/1",
+        "--commit-url",
+        "https://example.test/commit/1",
+        "--slack-green",
+        "#2EB67D",
+        "--slack-amber",
+        "#ECB22E",
+        "--slack-red",
+        "#E01E5A",
+        "--slack-none",
+        "#9E9E9E",
+        "--max-items",
+        "5",
+        "--max-message-chars",
+        "120",
+        "--summary-out",
+        str(out / "summary.md"),
+        "--slack-out",
+        str(out / "slack.json"),
+        "--result-out",
+        str(out / "result.json"),
+        "--last-green-out",
+        str(out / "last-green.json"),
+        *extra,
+    ]
+    code = sem.main(argv)
+    return code, out, github_output
+
+
+def test_final_cli_writes_the_outputs_for_a_red_verdict_and_redacts_secrets(tmp_path, monkeypatch):
+    leaking = _case("test_cli", "test_x", f'<failure message="503 for Authorization: Bearer {FAKE_JWT}">t</failure>')
+    root = _stages(
+        tmp_path / "stages",
+        candidate={"api": [leaking], "ui": []},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        rerun_candidate=[leaking, leaking],
+        rerun_baseline=[_case("test_cli", "test_x")] * 2,
+        prev=("test_cli.py::test_x",),
+    )
+    code, out, github_output = _run_verdict(root, tmp_path, monkeypatch)
+    assert code == 0
+    summary = (out / "summary.md").read_text(encoding="utf-8")
+    assert summary.startswith(f"## Release regression {CANDIDATE.tag}: RED")
+    assert FAKE_JWT not in summary and FAKE_JWT not in (out / "slack.json").read_text(encoding="utf-8")
+    result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert result["verdict"] == "RED" and result["counts"]["regression"] == 1
+    assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=RED", "telemetry_status=error"]
+    assert not (out / "last-green.json").exists()
+    assert json.loads((out / "slack.json").read_text(encoding="utf-8"))["text"].endswith(f"{CANDIDATE.tag}: RED")
+
+
+def test_final_cli_green_records_the_last_green_and_no_verdict_names_the_stage(tmp_path, monkeypatch):
+    code, out, github_output = _run_verdict(_stages(tmp_path / "green"), tmp_path / "g", monkeypatch)
+    assert code == 0
+    assert json.loads((out / "last-green.json").read_text(encoding="utf-8"))["tag"] == CANDIDATE.tag
+    assert "telemetry_status=info" in github_output.read_text(encoding="utf-8")
+    root = _stages(tmp_path / "unfinished", compare={"equal": False, "differing": ["engine"]})
+    code, out, github_output = _run_verdict(root, tmp_path / "n", monkeypatch)
+    assert code == 0
+    assert (
+        (out / "summary.md")
+        .read_text(encoding="utf-8")
+        .startswith(f"## Release regression {CANDIDATE.tag}: no verdict (S1)")
+    )
+    assert github_output.read_text(encoding="utf-8").splitlines() == ["verdict=NO_VERDICT", "telemetry_status=error"]
+    assert not (out / "last-green.json").exists()
