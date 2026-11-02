@@ -482,16 +482,15 @@ def facts_prune_excluded(
     """Remove fact-graph evidence from documents the exclude paths keep out.
 
     Deletes the claims of every document matching the connection's
-    ``exclude_paths`` (set with ``facts-config --exclude-path``), then
-    removes the nodes and edges left with no evidence. Works in bounded
-    requests and repeats until nothing is left, so it can be stopped and
-    run again. ``--dry-run`` reports the counts only. Collections another
-    connection also routes into are left alone.
+    ``exclude_paths`` (set with ``facts-config --exclude-path``), then removes
+    the nodes and edges left with no evidence, in bounded requests until none
+    are left; it can be stopped and run again. ``--dry-run`` only counts. In a
+    collection other connections route into, only what all exclude goes.
 
     Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
     least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
     a facts-extraction pass runs or a submitted batch is still being
-    collected for the connection.
+    collected for any connection feeding a pruned collection.
     """
     totals = {"files_pruned": 0, "claims_deleted": 0, "edges_swept": 0, "nodes_swept": 0}
     while True:
@@ -506,10 +505,12 @@ def facts_prune_excluded(
             if as_json:
                 typer.echo(json.dumps(body, indent=2))
                 return
+            skipped = body.get("shared_collections_skipped")
+            why = " (another connection has no exclude paths, so nothing there can match)" if skipped else ""
             typer.echo(
                 f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
                 f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
-                f"shared_collections_skipped={body.get('shared_collections_skipped')}"
+                f"shared_collections_skipped={skipped}{why}"
             )
             return
         for key in totals:

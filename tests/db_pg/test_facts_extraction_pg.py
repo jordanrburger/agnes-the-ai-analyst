@@ -2676,25 +2676,85 @@ def test_an_excluded_document_in_a_submitted_batch_keeps_its_ledger_entry(monkey
     assert docs_state["done_before"]["status"] == EXCLUDED_STATUS
 
 
-def test_prune_leaves_a_collection_another_connection_shares(pg_env, monkeypatch):
+SECOND_CONNECTION_ID = "conn-facts-2"
+
+
+def _extract_then_share_the_collection(pg_env, monkeypatch, *, first: list[str], second: list[str]) -> dict:
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
-    _set_exclude_paths(["*/data room/*"])
+    assert _run(StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)}))["docs_extracted"] == 2
+    _set_exclude_paths(first)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE nodes SET created_at = now() - interval '1 day'"))
+
     from src.repositories import source_connections_repo
 
     source_connections_repo().create(
-        id="conn-facts-2",
+        id=SECOND_CONNECTION_ID,
         name="SharePoint 2",
         source_type="sharepoint",
-        config={"scopes": [{"source_scope_id": "site:2", "collection_id": CORPUS_A, "anonymize": False}]},
+        config={
+            "scopes": [{"source_scope_id": "site:2", "collection_id": CORPUS_A, "anonymize": False}],
+            "extraction": {"facts": {"exclude_paths": second}},
+        },
+    )
+    return source_connections_repo().get(CONNECTION_ID)
+
+
+def _claim_files(pg_env) -> list[str]:
+    with pg_env.connect() as conn:
+        return conn.execute(sa.text("SELECT corpus_file_id FROM claims ORDER BY 1")).scalars().all()
+
+
+def test_prune_of_a_shared_collection_takes_only_what_every_connection_excludes(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(
+        pg_env, monkeypatch, first=["*/data room/*", "*/notes/*"], second=["*/data room/*"]
     )
 
     from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
 
-    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (1, 1, 1)
+    assert dry["shared_collections_skipped"] == 0
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
+    assert _claim_files(pg_env) == ["cf_own"]
+
+
+def test_prune_leaves_a_shared_collection_when_another_connection_excludes_nothing(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(pg_env, monkeypatch, first=["*/data room/*"], second=[])
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+
     dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
     assert dry["shared_collections_skipped"] == 1
-    assert dry["files_excluded"] == 0
+    assert (dry["files_excluded"], dry["claims"]) == (0, 0)
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (0, 0)
+    assert _claim_files(pg_env) == ["cf_own", "cf_room"]
+
+
+def test_prune_of_a_shared_collection_refuses_while_the_other_connection_is_extracting(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(
+        pg_env, monkeypatch, first=["*/data room/*"], second=["*/data room/*"]
+    )
+
+    from connectors.sharepoint.facts_exclusions import PruneRefused, prune_excluded_evidence
+    from connectors.sharepoint.facts_extraction import save_state
+    from connectors.sharepoint.state_store import facts_pass_lock
+
+    with facts_pass_lock(SECOND_CONNECTION_ID):
+        with pytest.raises(PruneRefused) as running:
+            prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert running.value.error == "facts_extraction_running"
+
+    save_state(SECOND_CONNECTION_ID, {"version": 1, "docs": {"cf_room": {"status": "batch-submitted"}}})
+    with pytest.raises(PruneRefused) as in_flight:
+        prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert in_flight.value.error == "facts_batch_in_flight"
+    assert _claim_files(pg_env) == ["cf_own", "cf_room"]
 
 
 def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_second(pg_env):

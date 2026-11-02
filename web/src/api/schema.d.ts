@@ -9873,15 +9873,17 @@ export interface paths {
          *     repeatedly until ``done`` is true; ``agnes admin sharepoint
          *     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
          *     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
-         *     nothing. A collection another SharePoint connection also routes into is
-         *     left alone, because its claims may come from that connection's passes.
+         *     nothing. In a collection other SharePoint connections also route into, a
+         *     file is pruned only when every one of them excludes it, because any other
+         *     connection would extract it again.
          *
          *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
          *     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
          *     ``exclude_paths``; ``409 facts_extraction_running`` while a
-         *     facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
-         *     any of its documents sit in a submitted batch, so no extraction result
-         *     can land after the prune.
+         *     facts-extraction pass runs for it or another connection feeding a pruned
+         *     collection and ``409 facts_batch_in_flight`` while any of their documents
+         *     sit in a submitted batch, so no extraction result can land after the
+         *     prune.
          */
         post: operations["prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post"];
         delete?: never;
@@ -51628,7 +51630,7 @@ export interface components {
          *     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
          *     real call reports what it deleted and swept and whether it is ``done``.
          *     ``shared_collections_skipped`` counts collections another connection
-         *     also routes into, which a prune leaves alone.
+         *     routes into with no exclude paths, where nothing can match.
          */
         FactsPruneExcludedResult: {
             /** Claims */

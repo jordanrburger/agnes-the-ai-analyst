@@ -1270,9 +1270,57 @@ what those documents already contributed: `agnes admin sharepoint
 facts-prune-excluded <connection_id> --dry-run` counts it, and the same
 command without `--dry-run` deletes those claims in batches, then removes
 the nodes and edges left without evidence. It can be stopped and run again,
-refuses while a facts pass or a submitted batch is in progress for the
-connection, and leaves alone any collection another connection also routes
-into, since that connection's passes extract the same files.
+and the dry run's counts are what the real run deletes.
+
+Every pass walks each collection its connection routes into, so with two
+connections on one collection a file excluded by only one of them is still
+extracted by the other. A prune therefore removes a file's evidence from a
+shared collection only when every connection routing into it excludes the
+file: at least one pattern from each must match. A collection where another
+connection has no exclude paths can match nothing, and the response counts it
+as `shared_collections_skipped`, which is what a dry run reporting zero files
+usually means. Set the patterns on each connection first. The command refuses
+while a facts pass or a submitted batch is in progress for any connection
+feeding a collection it would prune.
+
+**Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
+selection, delete and sweep code against a scratch database restored from a
+dump, without the app or connection config, and prints wall time and counts:
+
+```bash
+python3 scripts/ops/facts_prune_rehearsal.py --dsn "$SCRATCH_DSN" --corpus-id <collection> \
+  --exclude-path '*/data room/*' [--apply] [--batch 2000] [--sweep-limit 20000] [--json report.json]
+```
+
+Without `--apply` it only counts, in a read-only transaction. It refuses a
+database named `agnes`, the production default. It takes one pattern list, so
+it matches a prune exactly when every connection on the collection holds those
+patterns; with differing lists, it counts more than the real prune would.
+
+Restore the whole schema first, then the data of the tables below. A plain
+`pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
+not restore and the delete would look faster than it is:
+
+```bash
+pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+pg_dump --data-only --disable-triggers \
+  -t corpus_files -t sp_file_bindings -t claims -t nodes -t edges \
+  -t node_aliases -t node_alias_sources -t node_alias_file_sources \
+  -t node_collection_membership -t edge_collection_membership \
+  -t node_collection_type_counts -t graph_collection_stats \
+  -t node_collection_acl_membership \
+  "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+```
+
+A prune reads `corpus_files` and `sp_file_bindings` and writes the other eleven.
+`--disable-triggers` needs a superuser on the scratch database. Without it the
+restore fails: the `claims` trigger cannot find its helper functions under
+`pg_dump`'s empty search path, and `sp_file_bindings` references `sp_drives` and
+`sp_acl_sets`, which are not dumped. `source_connections` stays empty, because
+the script takes its patterns as arguments.
+
+Dump every table whole. The orphan sweep covers the entire graph, so a partial
+`claims` would make it delete nodes and edges that still have evidence.
 
 **Dated claims.** Every claim a pass writes carries a `document_date`, which
 the graph's "latest date wins" attribute rule and the newest-first evidence
