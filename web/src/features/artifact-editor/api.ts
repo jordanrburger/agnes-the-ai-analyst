@@ -62,6 +62,7 @@ export interface ErrorBody {
   base_deleted?: boolean
   artifact_id?: string
   page_id?: string
+  retry_after?: number
   root_working_copy_id?: string
   pages?: { working_copy_id: string; title?: string; code?: string; message?: string }[]
 }
@@ -70,8 +71,30 @@ export function errorBody(error: unknown): ErrorBody {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
     return error.detail as ErrorBody
   }
+  if (error instanceof ApiError && error.body && typeof error.body === 'object') {
+    return error.body as ErrorBody
+  }
   return {}
 }
+
+const UPGRADE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504])
+const DEFAULT_RETRY_SECONDS = 15
+const MAX_RETRY_SECONDS = 60
+
+export function isTransient(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  return UPGRADE_STATUSES.has(error.status) || errorBody(error).error === 'server_upgrading'
+}
+
+export function retryAfterSeconds(error: unknown): number {
+  const given = errorBody(error).retry_after
+  if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0)
+    return DEFAULT_RETRY_SECONDS
+  return Math.min(Math.ceil(given), MAX_RETRY_SECONDS)
+}
+
+export const UPDATING_STATUS = 'Agnes is updating — your changes will be saved'
+export const UPDATING_RETRY = 'Agnes is updating, try again in a minute.'
 
 export function errorCode(error: unknown): string {
   return errorBody(error).error ?? ''
@@ -82,6 +105,7 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function readableError(error: unknown, fallback: string): string {
+  if (isTransient(error)) return UPDATING_RETRY
   const body = errorBody(error)
   if (body.message) return body.hint ? `${body.message} (${body.hint})` : body.message
   if (error instanceof ApiError) return `${fallback} (HTTP ${error.status})`
@@ -338,6 +362,14 @@ export function editorApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId }, query: { status: 'open' } } as never,
         }),
       ),
+    serverBuild: async (): Promise<string> => {
+      const info = (await unwrap(api.GET('/api/version'))) as {
+        build_tag?: string
+        deployed_at?: string
+        version?: string
+      }
+      return `${info.version ?? ''}|${info.build_tag ?? ''}|${info.deployed_at ?? ''}`
+    },
     baseVersion: (artifactId: string, version: number) =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/versions/{number}', {

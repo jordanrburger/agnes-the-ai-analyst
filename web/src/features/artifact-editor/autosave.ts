@@ -1,4 +1,13 @@
-import { errorBody, errorCode, isNetworkError, readableError, type Draft } from './api'
+import {
+  errorBody,
+  errorCode,
+  isNetworkError,
+  isTransient,
+  readableError,
+  retryAfterSeconds,
+  UPDATING_STATUS,
+  type Draft,
+} from './api'
 
 export type SaveState = 'saved' | 'unsaved' | 'saving' | 'offline' | 'failed' | 'conflict'
 
@@ -31,6 +40,7 @@ export interface AutosaverOptions {
   acknowledged: string
   onStatus: (status: SaveStatus) => void
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
+  onRecovered?: () => void
   validate?: (draft: Draft) => string | null
   suspended?: () => boolean
   debounceMs?: number
@@ -47,6 +57,7 @@ export class Autosaver {
   private blocked = false
   private lastResult: FlushResult = 'saved'
   private contention = 0
+  private interrupted = false
 
   constructor(private readonly options: AutosaverOptions) {
     this.revisionNow = options.revision
@@ -160,6 +171,10 @@ export class Autosaver {
         this.revisionNow = saved.revision
         this.ackKey = key
         this.contention = 0
+        if (this.interrupted) {
+          this.interrupted = false
+          this.options.onRecovered?.()
+        }
         this.options.onAcknowledged(draft, saved.revision, key)
       } catch (error) {
         return this.failed(error)
@@ -188,7 +203,15 @@ export class Autosaver {
       this.retry = setTimeout(() => void this.run(), delay)
       return 'offline'
     }
+    if (isTransient(error)) {
+      this.interrupted = true
+      this.lastResult = 'offline'
+      this.options.onStatus({ state: 'unsaved', message: UPDATING_STATUS })
+      this.retry = setTimeout(() => void this.run(), retryAfterSeconds(error) * 1000)
+      return 'offline'
+    }
     if (isNetworkError(error)) {
+      this.interrupted = true
       this.lastResult = 'offline'
       this.options.onStatus({ state: 'offline' })
       this.retry = setTimeout(() => void this.run(), this.options.retryMs ?? 5000)

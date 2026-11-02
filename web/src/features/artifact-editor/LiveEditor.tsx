@@ -143,7 +143,11 @@ export function LiveEditor({
   const latestFresh = useRef<WorkingCopy | null>(null)
   const [handingOff, setHandingOff] = useState(false)
   const [handoffStuck, setHandoffStuck] = useState(false)
+  const [newBuild, setNewBuild] = useState(false)
+  const buildAtOpen = useRef<string | null>(null)
+  const recoveredRef = useRef<() => void>(() => undefined)
   const cancelHandoff = useRef<(() => void) | null>(null)
+  const handoffUrl = useRef('')
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -335,6 +339,7 @@ export function LiveEditor({
       },
       onStatus: showStatus,
       suspended: () => lockedRef.current,
+      onRecovered: () => recoveredRef.current(),
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
@@ -691,6 +696,42 @@ export function LiveEditor({
     }
   }, [api, copy.id])
 
+  const leaveTo = async (url: string): Promise<void> => {
+    handoffUrl.current = url
+    const outcome = await leaveAfterSave(
+      async () => (await saverRef.current?.flush()) ?? undefined,
+      () => {
+        editor?.setEditable(false)
+        setHandingOff(true)
+        setHandoffStuck(false)
+        cancelHandoff.current?.()
+        cancelHandoff.current = startHandoff(
+          () => hardNavigate(url),
+          () => setHandoffStuck(true),
+          HANDOFF_WAIT_MS,
+        )
+      },
+    )
+    if (outcome === 'unsaved')
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+  }
+
+  const checkBuild = useCallback(async (): Promise<void> => {
+    try {
+      const current = await api.serverBuild()
+      if (buildAtOpen.current === null) buildAtOpen.current = current
+      else if (current !== buildAtOpen.current) setNewBuild(true)
+    } catch {
+      return
+    }
+  }, [api])
+
+  recoveredRef.current = () => void checkBuild()
+
+  useEffect(() => {
+    void checkBuild()
+  }, [checkBuild])
+
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
     const latest = latestFresh.current
     if (!latest) return false
@@ -705,23 +746,7 @@ export function LiveEditor({
       )
     )
       return false
-    const outcome = await leaveAfterSave(
-      async () => (await saverRef.current?.flush()) ?? undefined,
-      () => {
-        const url = `/artifacts/edit/${encodeURIComponent(copy.id)}`
-        editor?.setEditable(false)
-        setHandingOff(true)
-        setHandoffStuck(false)
-        cancelHandoff.current?.()
-        cancelHandoff.current = startHandoff(
-          () => hardNavigate(url),
-          () => setHandoffStuck(true),
-          HANDOFF_WAIT_MS,
-        )
-      },
-    )
-    if (outcome === 'unsaved')
-      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+    await leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     return true
   }
 
@@ -1254,17 +1279,30 @@ export function LiveEditor({
           />
         </div>
       )}
+      {newBuild && !handingOff && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="neutral"
+            action={{
+              label: 'Reload',
+              onClick: () => void leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+            }}
+          >
+            A new version of Agnes is available — reload when convenient.
+          </Note>
+        </div>
+      )}
       {handingOff && (
         <div style={{ padding: '8px 16px' }}>
           {handoffStuck ? (
             <Note
               tone="warn"
-              action={{ label: 'Reload', onClick: () => void leaveIfIdentityChanged() }}
+              action={{ label: 'Reload', onClick: () => void leaveTo(handoffUrl.current) }}
             >
-              Still opening the published page. Editing stays locked until it opens.
+              Still reloading the page. Editing stays locked until it loads.
             </Note>
           ) : (
-            <Note tone="neutral">Opening the published page…</Note>
+            <Note tone="neutral">Reloading the page…</Note>
           )}
         </div>
       )}
