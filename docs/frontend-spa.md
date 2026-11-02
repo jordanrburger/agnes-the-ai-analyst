@@ -12,7 +12,8 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
 
 The Artifacts reader host (`artifacts.<host>`) is neither: its pages are
 self-contained documents built in `app/artifacts/pages.py` under their own
-CSP, with no session, rail or shell. It stays server-rendered (decision D65);
+CSP, with no rail or shell and its own sign-in (the `pub_session` cookie the
+handoff mints, never the app's session). It stays server-rendered (decision D65);
 a reader page that needs React mounts an island the way the collection map
 does (`app/artifacts/collection_map_reader.py`).
 
