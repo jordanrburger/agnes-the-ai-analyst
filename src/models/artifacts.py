@@ -1104,6 +1104,11 @@ class ArtifactWorkingCopy(Base):
     artifact_id: Mapped[str | None] = mapped_column(
         String, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
+    page_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("artifact_pages.id", ondelete="CASCADE", name="fk_artifact_working_copies_page"),
+        nullable=True,
+    )
     title: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     markdown: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
@@ -1122,12 +1127,14 @@ class ArtifactWorkingCopy(Base):
     __table_args__ = (
         Index("ix_artifact_working_copies_owner", "owner_user_id", "updated_at"),
         Index(
-            "uq_artifact_working_copies_artifact_owner",
+            "uq_artifact_working_copies_target_owner",
             "artifact_id",
+            text("(coalesce(page_id, 'home'))"),
             "owner_user_id",
             unique=True,
             postgresql_where=text("artifact_id IS NOT NULL"),
         ),
+        Index("ix_artifact_working_copies_page", "page_id", postgresql_where=text("page_id IS NOT NULL")),
         CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
     )
 

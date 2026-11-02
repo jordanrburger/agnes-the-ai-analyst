@@ -198,8 +198,25 @@ def artifact_ask_redirect(request: Request, user: dict, artifact_id: str, pub: d
     if pub.get("head_version") is None or not artifact_askable(request, user, pub):
         return None
     if bound_artifact_chat_supported():
-        return bound_artifact_chat_url(artifact_id, number)
-    return f"/chat?artifact={quote(str(artifact_id), safe='')}"
+        url = bound_artifact_chat_url(artifact_id, number)
+    else:
+        url = f"/chat?artifact={quote(str(artifact_id), safe='')}"
+    return url + artifact_ask_page_suffix(request, pub)
+
+
+def artifact_ask_page_suffix(request: Request, pub: dict) -> str:
+    from urllib.parse import urlencode
+
+    from app.artifacts.edit_entry import EDIT_PAGE_PROMPT_TEMPLATE, prompt_title
+    from app.artifacts.headers import main_origin
+
+    page_id = request.query_params.get("page") or ""
+    if not page_id or len(page_id) > 200:
+        return ""
+    page_title = prompt_title(request.query_params.get("page_title"))
+    page_url = f"{main_origin()}/artifacts/{quote(str(pub['id']), safe='')}?page={quote(page_id, safe='')}"
+    prompt = EDIT_PAGE_PROMPT_TEMPLATE.format(page_title=page_title, title=prompt_title(pub.get("title")), url=page_url)
+    return "&" + urlencode([("page", page_id), ("q", prompt)])
 
 
 def artifact_ask_refusal(request: Request, user: dict, pub: dict) -> dict:

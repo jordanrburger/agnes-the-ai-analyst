@@ -326,6 +326,9 @@ class NotMarkdownSource(_Coded):
     CODE = "source_not_markdown"
     STATUS = 409
 
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
 
 class ModeMismatch(_Coded):
     CODE = "mode_mismatch"

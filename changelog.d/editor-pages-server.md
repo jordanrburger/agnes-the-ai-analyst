@@ -1,0 +1,5 @@
+### Added
+- **The web editor can now hold a draft of one page of an artifact.** A working copy targets the artifact's home page or one of its pages (`page_id`, new in every working-copy response); opening a page draft seeds it from the page's live Markdown, publishing it goes through the same per-page publish as the CLI and MCP and is retry-safe, and the receipt names the page (`page_id`, page head version, page reader URL when the Collection reader is on). Page drafts exist only where Artifact Pages are enabled: with that switch off, or while the page is in the bin, a draft stays readable and deletable but cannot be saved, previewed, rebased, published or sent to the assistant, and turning the switch off during a publish cancels it. Comment-based assistance is refused for page drafts. Collection members now say whether the viewer can open them in the editor (`can_edit`), and the draft list carries `artifact_title`.
+
+### Fixed
+- **A page that names a design system in its header now publishes the way it previews.** Creating or publishing a page through the API, CLI or MCP no longer fails on a design system that the preview renders.

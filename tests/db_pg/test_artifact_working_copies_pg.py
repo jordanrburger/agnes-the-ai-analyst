@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import time
 from io import BytesIO
 
 import pytest
@@ -1171,3 +1172,720 @@ def test_the_chat_routes_answer_like_their_siblings_when_the_switch_is_off(env, 
         assert answer.status_code == 404 and answer.json()["detail"]["error"] == "artifact_web_editor_disabled"
     switch["on"] = True
     assert len(_chat_of(env, wc).json()["turns"]) == 1
+
+
+@pytest.fixture
+def pages_switch(monkeypatch, switch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"knowledge": True, "reader": False}
+
+    def fake(name):
+        if name == "artifact_knowledge_spaces":
+            return state["knowledge"]
+        if name == "artifact_collection_reader":
+            return state["reader"]
+        return real(name)
+
+    monkeypatch.setattr(switches, "switch_value", fake)
+    return state
+
+
+def _home_and_page(env, markdown="# Details\n\nfirst page text", title="Details"):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nhome text"}, headers=owner).json()
+    page = c.post(f"/api/artifacts/{pub['id']}/pages", json={"title": title, "markdown": markdown}, headers=owner)
+    assert page.status_code == 201, page.text
+    return pub, page.json()
+
+
+def _open_page(env, pub, page, who="owner"):
+    return env["c"].post(BASE, json={"artifact_id": pub["id"], "page_id": page["id"]}, headers=env[who])
+
+
+def _page_draft(env, pub, page, markdown=None):
+    wc = _open_page(env, pub, page).json()
+    if markdown is None:
+        return wc
+    saved = _save(env, wc, markdown=markdown)
+    assert saved.status_code == 200, saved.text
+    return saved.json()
+
+
+def _page_versions(page_id: str) -> list[int]:
+    from src.repositories import artifact_pages_repo
+
+    return sorted(int(v["number"]) for v in artifact_pages_repo().versions(page_id))
+
+
+def test_a_page_draft_is_separate_from_the_home_draft_and_every_lookup_names_its_target(env, pages_switch):
+    from src.artifacts.working_copies import working_copies
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    opened = _open_page(env, pub, page)
+    assert opened.status_code == 201, opened.text
+    wc = opened.json()
+    assert wc["page_id"] == page["id"] and wc["artifact_id"] == pub["id"]
+    assert wc["markdown"].startswith("# Details") and wc["base_version"] == 1
+    assert wc["pinned"] is False and wc["title"] == "Details"
+
+    home = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
+    assert home.status_code == 201 and home.json()["id"] != wc["id"]
+    assert home.json()["page_id"] is None and "home text" in home.json()["markdown"]
+    assert (
+        c.post(BASE, json={"artifact_id": pub["id"], "page_id": "home"}, headers=owner).json()["id"]
+        == home.json()["id"]
+    )
+    again = _open_page(env, pub, page)
+    assert again.status_code == 200 and again.json()["id"] == wc["id"]
+
+    repo = artifact_working_copies_repo()
+    assert repo.get_for_artifact(pub["id"], "analyst1", None)["id"] == home.json()["id"]
+    assert repo.get_for_artifact(pub["id"], "analyst1", page["id"])["id"] == wc["id"]
+
+    listed = {w["id"]: w for w in c.get(BASE, headers=owner).json()["data"]}
+    assert listed[wc["id"]]["page_id"] == page["id"] and listed[wc["id"]]["artifact_title"] == "Memo"
+    assert listed[home.json()["id"]]["page_id"] is None
+    saved = _save(env, wc, markdown="# Details\n\nsecond")
+    assert saved.json()["page_id"] == page["id"]
+    assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["page_id"] == page["id"]
+
+    artifacts_repo()
+    svc = working_copies()
+    artifact = artifacts_repo().get(pub["id"])
+    html = _save(
+        env, {**wc, "revision": saved.json()["revision"]}, markdown="# Details\n\nwith a note.[^1]\n\n[^1]: the note"
+    )
+    assert html.status_code == 200
+    c.delete(f"{BASE}/{home.json()['id']}", headers=owner)
+    assert svc.edit_route("analyst1", artifact)[0] == "editor"
+    assert svc.edit_route("analyst1", artifact, page["id"])[0] == "agnes"
+
+
+def test_opening_a_page_draft_refuses_what_is_not_a_page_of_this_artifact_or_not_markdown(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    other = c.post("/api/artifacts", json={"markdown": "# Other"}, headers=owner).json()
+    foreign = c.post(BASE, json={"artifact_id": other["id"], "page_id": page["id"]}, headers=owner)
+    assert foreign.status_code == 404 and foreign.json()["detail"]["error"] == "not_found"
+    missing = c.post(BASE, json={"artifact_id": pub["id"], "page_id": "ap_missing"}, headers=owner)
+    assert missing.status_code == 404
+    bare = c.post(BASE, json={"page_id": page["id"]}, headers=owner)
+    assert bare.status_code == 400 and bare.json()["detail"]["error"] == "invalid_content"
+    empty = c.post(BASE, json={"artifact_id": pub["id"], "page_id": ""}, headers=owner)
+    assert empty.status_code == 400 and empty.json()["detail"]["error"] == "invalid_content"
+    assert c.get(BASE, headers=owner).json()["data"] == []
+
+    pages_switch["reader"] = True
+    html = c.post(
+        f"/api/artifacts/{pub['id']}/pages",
+        json={"title": "Dash", "html": "<html><body>x</body></html>", "markdown_source": "# Dash\n\nx"},
+        headers=owner,
+    )
+    assert html.status_code == 201, html.text
+    refused = _open_page(env, pub, html.json())
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "source_not_markdown"
+    assert (
+        refused.json()["detail"]["artifact_id"] == pub["id"]
+        and refused.json()["detail"]["page_id"] == html.json()["id"]
+    )
+
+
+def test_a_forged_draft_pointing_at_another_artifacts_page_cannot_save_or_adopt_receipts(env, pages_switch):
+    from src.repositories import artifact_pages_repo, artifact_working_copies_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    other = c.post("/api/artifacts", json={"markdown": "# Other"}, headers=owner).json()
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nmine")
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_working_copies SET artifact_id = :a WHERE id = :id"),
+            {"a": other["id"], "id": wc["id"]},
+        )
+        conn.execute(
+            sa.text("UPDATE artifact_page_versions SET publish_token = :t WHERE page_id = :p AND number = 1"),
+            {"t": f"wc:{wc['id']}:{wc['revision']}", "p": page["id"]},
+        )
+    assert _save(env, wc, markdown="# x").status_code == 404
+    refused = _publish(env, wc)
+    assert refused.status_code == 404 and refused.json()["detail"]["error"] == "not_found"
+    row = artifact_working_copies_repo().get(wc["id"])
+    assert row["published_revision"] is None and row["published_version"] is None
+    assert _page_versions(page["id"]) == [1]
+    assert artifact_pages_repo().get(pub["id"], page["id"])["head_version"] == 1
+
+
+def test_a_lost_page_publish_response_is_retried_into_the_same_page_receipt(env, pages_switch):
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nsecond text")
+    first = _publish(env, wc)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["artifact_id"] == pub["id"] and body["page_id"] == page["id"]
+    assert body["version"] == 2 and body["head_version"] == 2 and body["pinned"] is False
+    assert body["url"] is None and body["share_id"] == pub["share_id"]
+    assert artifacts_repo().get(pub["id"])["head_version"] == 1
+
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET base_version = 1, published_revision = NULL, "
+                "published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    retry = _publish(env, wc)
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == body
+    assert _page_versions(page["id"]) == [1, 2]
+    receipt = c.get(f"{BASE}/{wc['id']}", headers=owner).json()
+    assert receipt["published_version"] == 2 and receipt["base_version"] == 2 and receipt["page_id"] == page["id"]
+
+    pages_switch["reader"] = True
+    moved = _save(env, receipt, markdown="# Details\n\nthird text").json()
+    with_url = _publish(env, moved).json()
+    assert with_url["url"].endswith(f"/pages/{page['id']}") and with_url["version"] == 3
+
+
+def test_a_page_whose_header_names_a_design_system_publishes_the_way_it_previews(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    bundle = {"tokens": {"color": {"$type": "color", "bg": {"$value": "#ffffff"}}}, "roles": {}, "guidance": "# G"}
+    ds = c.post("/api/design-systems", json={"slug": "house", "name": "House"}, headers=owner).json()
+    assert c.post("/api/design-systems/house/versions", json={"bundle": bundle}, headers=owner).status_code == 201
+    header = f"---\nagnes:\n  design_system: {ds['id']}@1\n---\n\n"
+    pub, page = _home_and_page(env)
+
+    styled = c.post(
+        f"/api/artifacts/{pub['id']}/pages", json={"title": "Styled", "markdown": header + "# Styled\n"}, headers=owner
+    )
+    assert styled.status_code == 201, styled.text
+    via_api = c.post(
+        f"/api/artifacts/{pub['id']}/pages/{page['id']}/versions",
+        json={"markdown": header + "# Details\n\nstyled", "base_version": 1},
+        headers=owner,
+    )
+    assert via_api.status_code == 201, via_api.text
+    wc = _page_draft(env, pub, page, markdown=header + "# Details\n\nstyled again")
+    published = _publish(env, wc)
+    assert published.status_code == 200, published.text
+    assert published.json()["version"] == 3
+
+
+def test_turning_pages_off_mid_session_freezes_operations_but_keeps_the_draft_readable(env, pages_switch, reader):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nmy words")
+    spare = _page_draft(env, pub, page)
+    code_path = _code_path(env, wc)
+
+    pages_switch["knowledge"] = False
+    assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["markdown"] == "# Details\n\nmy words"
+    assert [w["id"] for w in c.get(BASE, headers=owner).json()["data"]] == [wc["id"]]
+    calls = (
+        _save(env, wc, markdown="# x"),
+        _publish(env, wc),
+        _rebase(env, wc, 1),
+        _mint(env, wc),
+        _open_page(env, pub, page),
+    )
+    for call in calls:
+        assert call.status_code == 404, call.text
+        assert call.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    assert reader.get(code_path).status_code == 404
+    assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["revision"] == wc["revision"]
+
+    pages_switch["knowledge"] = True
+    resumed = _save(env, wc, markdown="# Details\n\nback again")
+    assert resumed.status_code == 200 and resumed.json()["page_id"] == page["id"]
+    pages_switch["knowledge"] = False
+    assert c.delete(f"{BASE}/{spare['id']}", headers=owner).status_code == 204
+
+
+def test_turning_pages_off_during_an_in_flight_page_publish_cancels_it_and_keeps_the_draft(
+    env, pages_switch, store, monkeypatch
+):
+    from src.repositories import artifact_pages_repo
+
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nlate words")
+    real_put = store.put_bytes
+
+    def flip(*args, **kwargs):
+        pages_switch["knowledge"] = False
+        return real_put(*args, **kwargs)
+
+    monkeypatch.setattr(store, "put_bytes", flip)
+    cancelled = _publish(env, wc)
+    assert cancelled.status_code == 404
+    assert cancelled.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    monkeypatch.setattr(store, "put_bytes", real_put)
+    assert _page_versions(page["id"]) == [1]
+    assert artifact_pages_repo().has_reserved(page["id"]) is False
+    kept = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"])
+    assert kept.status_code == 200 and kept.json()["published_revision"] is None
+
+    pages_switch["knowledge"] = True
+    again = _publish(env, wc)
+    assert again.status_code == 200 and again.json()["version"] == 3
+    assert _page_versions(page["id"]) == [1, 3]
+
+
+def test_losing_access_hides_a_page_draft_and_its_titles(env, pages_switch):
+    from src.repositories import artifacts_repo
+
+    c = env["c"]
+    pub, page = _home_and_page(env)
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    reader_level = _open_page(env, pub, page, who="other")
+    assert reader_level.status_code == 403 and reader_level.json()["detail"]["error"] == "insufficient_level"
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    wc = _open_page(env, pub, page, who="other").json()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {}, actor_id="analyst1")
+    assert c.get(f"{BASE}/{wc['id']}", headers=env["other"]).status_code == 404
+    assert _save(env, wc, markdown="# x", who="other").status_code == 404
+    assert _publish_as(env, wc, "other").status_code == 404
+    listed = c.get(BASE, headers=env["other"]).json()["data"]
+    assert len(listed) == 1 and listed[0]["access_lost"] is True
+    assert listed[0]["title"] == "" and listed[0]["page_id"] is None and listed[0]["artifact_title"] is None
+    assert c.delete(f"{BASE}/{wc['id']}", headers=env["other"]).status_code == 204
+
+
+def test_a_trashed_then_restored_page_resumes_the_same_draft(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nwhile it lived")
+    assert c.delete(f"/api/artifacts/{pub['id']}/pages/{page['id']}", headers=owner).status_code == 204
+
+    assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["markdown"] == "# Details\n\nwhile it lived"
+    for call in (_save(env, wc, markdown="# x"), _publish(env, wc), _mint(env, wc), _open_page(env, pub, page)):
+        assert call.status_code == 409 and call.json()["detail"]["error"] == "invalid_state", call.text
+    assert _rebase(env, wc, 1).status_code == 409
+
+    assert c.post(f"/api/artifacts/{pub['id']}/pages/{page['id']}/restore", headers=owner).status_code == 204
+    resumed = _save(env, wc, markdown="# Details\n\nafter the bin")
+    assert resumed.status_code == 200 and resumed.json()["id"] == wc["id"]
+    assert _open_page(env, pub, page).json()["id"] == wc["id"]
+    assert _publish(env, resumed.json()).status_code == 200
+
+
+def test_concurrent_opens_of_one_page_draft_make_exactly_one_draft(env, pages_switch):
+    from src.repositories import artifact_working_copies_repo
+
+    pub, page = _home_and_page(env)
+    statuses: list[int] = []
+    ids: list[str] = []
+    barrier = threading.Barrier(4)
+
+    def attempt() -> None:
+        barrier.wait()
+        r = _open_page(env, pub, page)
+        statuses.append(r.status_code)
+        ids.append(r.json()["id"])
+
+    threads = [threading.Thread(target=attempt) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(statuses) == [200, 200, 200, 201]
+    assert len(set(ids)) == 1
+    with artifact_working_copies_repo().engine.connect() as conn:
+        count = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_working_copies WHERE page_id = :p"), {"p": page["id"]}
+        ).scalar()
+    assert count == 1
+
+
+def test_purging_a_page_or_its_artifact_drops_the_page_drafts_and_leaves_the_home_draft(env, pages_switch):
+    from src.repositories import artifact_pages_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    page_draft = _page_draft(env, pub, page)
+    home_draft = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    with artifact_pages_repo().engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_pages WHERE id = :p"), {"p": page["id"]})
+    assert c.get(f"{BASE}/{page_draft['id']}", headers=owner).status_code == 404
+    assert c.get(f"{BASE}/{home_draft['id']}", headers=owner).status_code == 200
+
+    pub2, page2 = _home_and_page(env, title="Second")
+    kept = _page_draft(env, pub2, page2)
+    assert c.delete(f"/api/artifacts/{pub2['id']}", headers=owner).status_code == 204
+    assert c.delete(f"/api/artifacts/{pub2['id']}/purge", headers=owner).status_code == 204
+    assert c.get(f"{BASE}/{kept['id']}", headers=owner).status_code == 404
+
+
+def test_a_subpage_can_be_slides_and_publishing_it_leaves_the_presentation_setting_alone(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    before = c.get(f"/api/artifacts/{pub['id']}", headers=owner).json()["presentation"]
+    deck = "---\nagnes:\n  mode: slides\n---\n\n# One\n\n---\n\n# Two\n"
+    wc = _page_draft(env, pub, page, markdown=deck)
+    assert wc["mode"] == "slides"
+    published = _publish(env, wc)
+    assert published.status_code == 200, published.text
+    after = c.get(f"/api/artifacts/{pub['id']}", headers=owner).json()
+    assert after["presentation"] == before and after["head_version"] == 1
+
+
+def test_a_reserved_page_version_means_publish_in_progress_and_an_aborted_one_never_blocks(env, pages_switch):
+    from src.repositories import artifact_pages_repo
+
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nsecond")
+    repo = artifact_pages_repo()
+    with repo.engine.begin() as conn:
+        repo.reserve(
+            conn,
+            page_id=page["id"],
+            number=2,
+            title="Details",
+            note=None,
+            base_version=1,
+            author_user_id="other1",
+            author_agent_id=None,
+            html_key="k/index.html",
+            source_key="k/source.md",
+            publish_token=None,
+        )
+    blocked = _publish(env, wc)
+    assert blocked.status_code == 409 and blocked.json()["detail"]["error"] == "publish_in_progress"
+    rebase = _rebase(env, wc, 1)
+    assert rebase.status_code == 409 and rebase.json()["detail"]["error"] == "publish_in_progress"
+
+    with repo.engine.begin() as conn:
+        repo.abort(conn, page["id"], 2)
+    assert repo.get(pub["id"], page["id"])["latest_version"] == 2
+    published = _publish(env, wc)
+    assert published.status_code == 200, published.text
+    assert published.json()["version"] == 3 and _page_versions(page["id"]) == [1, 3]
+
+
+def test_a_page_draft_rebases_onto_the_newest_page_version_and_publishes_on_top(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nmy edit")
+    newer = c.post(
+        f"/api/artifacts/{pub['id']}/pages/{page['id']}/versions",
+        json={"markdown": "# Details\n\ntheir edit", "base_version": 1},
+        headers=owner,
+    )
+    assert newer.status_code == 201, newer.text
+    behind = _publish(env, wc)
+    assert behind.status_code == 409 and behind.json()["detail"]["error"] == "base_not_head"
+    assert behind.json()["detail"]["head_version"] == 2
+    wrong = _rebase(env, wc, 1)
+    assert wrong.status_code == 409 and wrong.json()["detail"]["head_version"] == 2
+    moved = _rebase(env, wc, 2)
+    assert moved.status_code == 200 and moved.json()["base_version"] == 2 and moved.json()["page_id"] == page["id"]
+    published = _publish(env, moved.json())
+    assert published.status_code == 200 and published.json()["version"] == 3
+    assert published.json()["head_version"] == 3
+
+
+def test_publish_and_preview_share_one_page_title_rule(env, pages_switch, reader, store):
+    from src.repositories import artifact_pages_repo
+
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="## Section\n\nno top heading")
+    preview = reader.get(_code_path(env, wc))
+    published = _publish(env, wc).json()
+    version = artifact_pages_repo().version(page["id"], published["version"])
+    html = store.get_bytes(version["html_key"]).decode("utf-8")
+    assert version["title"] == "Details"
+    assert _page_title(html) == "Details" == _page_title(preview.text)
+
+    current = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    headed = _save(env, current, markdown="# Renamed page\n\ntext", title="Old draft title").json()
+    preview = reader.get(_code_path(env, headed))
+    published = _publish(env, headed).json()
+    version = artifact_pages_repo().version(page["id"], published["version"])
+    assert version["title"] == "Renamed page" == _page_title(preview.text)
+
+    current = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    long_heading = _save(env, current, markdown="# " + "x" * 501 + "\n\ntext", title="Notes").json()
+    published = _publish(env, long_heading)
+    assert published.status_code == 200
+    assert artifact_pages_repo().version(page["id"], published.json()["version"])["title"] == "Notes"
+
+
+def test_publishing_a_page_refuses_summary_and_keywords(env, pages_switch):
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nx")
+    refused = _publish(env, wc, summary="no place for this")
+    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_content"
+    assert _publish(env, wc, keywords=["a"]).status_code == 400
+    assert _publish(env, wc, summary=None).status_code == 200
+
+
+def test_collection_members_say_whether_the_viewer_can_edit_them(env, pages_switch):
+    from src.repositories import artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    made = {
+        name: c.post("/api/artifacts", json={"markdown": f"# {name}"}, headers=owner).json()
+        for name in ("Hub", "Editable", "ReadOnly", "Hidden")
+    }
+    assert (
+        c.put(f"/api/artifacts/{made['Hub']['id']}/collection", json={"enabled": True}, headers=owner).status_code
+        == 204
+    )
+    for name in ("Editable", "ReadOnly", "Hidden"):
+        r = c.put(f"/api/artifacts/{made['Hub']['id']}/collection-members/{made[name]['id']}", json={}, headers=owner)
+        assert r.status_code == 204, r.text
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, made["Hub"]["id"], {"other1": "read"}, actor_id="analyst1")
+        repo.replace_user_grants(conn, made["Editable"]["id"], {"other1": "manage"}, actor_id="analyst1")
+        repo.replace_user_grants(conn, made["ReadOnly"]["id"], {"other1": "read"}, actor_id="analyst1")
+
+    url = f"/api/artifacts/{made['Hub']['id']}/collection-members"
+    theirs = c.get(url, headers=env["other"]).json()
+    items = {item["id"]: item for item in theirs["data"]}
+    assert set(items) == {made["Editable"]["id"], made["ReadOnly"]["id"]} and theirs["partial"] is True
+    assert items[made["Editable"]["id"]]["can_edit"] is True
+    assert items[made["ReadOnly"]["id"]]["can_edit"] is False
+    mine = c.get(url, headers=owner).json()
+    assert len(mine["data"]) == 3 and all(item["can_edit"] for item in mine["data"]) and mine["partial"] is False
+    inverse = c.get(f"/api/artifacts/{made['Editable']['id']}/collections", headers=env["other"]).json()
+    assert [item["id"] for item in inverse["data"]] == [made["Hub"]["id"]]
+
+
+def test_a_page_publish_takes_the_quota_counter_before_the_artifact_row_like_a_home_publish(env, pages_switch):
+    from src.artifacts.service import _utc_day, service
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    repo = artifacts_repo()
+    key = f"{pub['id']}:{service()._actor_key({'id': 'analyst1', 'agent_id': None})}"
+    result: dict = {}
+
+    def publish() -> None:
+        result["r"] = env["c"].post(
+            f"/api/artifacts/{pub['id']}/pages/{page['id']}/versions",
+            json={"markdown": "# Details\n\nnext", "base_version": 1},
+            headers=env["owner"],
+        )
+
+    with repo.engine.connect() as conn, conn.begin():
+        repo.bump_counter(conn, "versions", key, _utc_day())
+        worker = threading.Thread(target=publish)
+        worker.start()
+        time.sleep(1.0)
+        assert repo.get_in(conn, pub["id"], for_update=True) is not None
+    worker.join(30)
+    assert result["r"].status_code == 201, result["r"].text
+
+
+def test_a_retried_page_publish_does_not_spend_the_daily_quota_again(env, pages_switch):
+    from src.artifacts.service import _utc_day, service
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nsecond")
+    key = f"{pub['id']}:{service()._actor_key({'id': 'analyst1', 'agent_id': None})}"
+    assert _publish(env, wc).status_code == 200
+    spent = artifacts_repo().read_counter("versions", key, _utc_day())
+    with artifact_working_copies_repo_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET published_revision = NULL, published_version = NULL WHERE id = :i"
+            ),
+            {"i": wc["id"]},
+        )
+    assert _publish(env, wc).status_code == 200
+    assert artifacts_repo().read_counter("versions", key, _utc_day()) == spent
+
+
+def artifact_working_copies_repo_engine():
+    from src.repositories import artifact_working_copies_repo
+
+    return artifact_working_copies_repo().engine
+
+
+@pytest.mark.parametrize("operation", ["save", "rebase"])
+@pytest.mark.parametrize("change", ["trash", "switch_off"])
+def test_a_save_or_rebase_revalidates_the_page_under_lock_when_it_changes_after_the_check(
+    env, pages_switch, operation, change
+):
+    from src.repositories import artifact_pages_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nkept")
+    result: dict = {}
+
+    def attempt() -> None:
+        if operation == "save":
+            result["r"] = _save(env, wc, markdown="# Details\n\nlost")
+        else:
+            result["r"] = _rebase(env, wc, 1, markdown="# Details\n\nlost")
+
+    repo = artifact_pages_repo()
+    with repo.engine.connect() as conn, conn.begin():
+        conn.execute(sa.text("SELECT 1 FROM artifact_pages WHERE id = :p FOR UPDATE"), {"p": page["id"]})
+        worker = threading.Thread(target=attempt)
+        worker.start()
+        time.sleep(1.0)
+        assert worker.is_alive()
+        if change == "trash":
+            conn.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = :p"), {"p": page["id"]})
+        else:
+            pages_switch["knowledge"] = False
+    worker.join(30)
+    refused = result["r"]
+    expected = "invalid_state" if change == "trash" else "artifact_knowledge_spaces_disabled"
+    assert refused.status_code in (404, 409) and refused.json()["detail"]["error"] == expected, refused.text
+    pages_switch["knowledge"] = True
+    kept = c.get(f"{BASE}/{wc['id']}", headers=owner).json()
+    assert kept["markdown"] == "# Details\n\nkept" and kept["revision"] == wc["revision"]
+
+
+def test_the_page_switch_is_rechecked_under_the_locks_of_the_page_finalize(env, pages_switch, store, monkeypatch):
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nlate")
+    repo = artifacts_repo()
+    real_put = store.put_bytes
+    held: dict = {}
+
+    def hook(*args, **kwargs):
+        out = real_put(*args, **kwargs)
+        if not held:
+            conn = repo.engine.connect()
+            trans = conn.begin()
+            repo.get_in(conn, pub["id"], for_update=True)
+            held["conn"] = conn
+
+            def release() -> None:
+                time.sleep(1.0)
+                pages_switch["knowledge"] = False
+                trans.commit()
+                conn.close()
+
+            threading.Thread(target=release).start()
+        return out
+
+    monkeypatch.setattr(store, "put_bytes", hook)
+    refused = _publish(env, wc)
+    monkeypatch.setattr(store, "put_bytes", real_put)
+    assert refused.status_code == 404
+    assert refused.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    assert _page_versions(page["id"]) == [1]
+
+
+def test_a_page_the_editor_cannot_keep_intact_returns_the_agnes_handoff_instead_of_opening(env, pages_switch):
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env, markdown="# Details\n\nCopyright &copy; 2026")
+    refused = _open_page(env, pub, page)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "source_not_markdown"
+    detail = refused.json()["detail"]
+    assert detail["artifact_id"] == pub["id"] and detail["page_id"] == page["id"] and detail["reason"] == "entity"
+    assert c.get(BASE, headers=owner).json()["data"] == []
+
+
+@pytest.mark.parametrize("chat_on", [True, False])
+def test_the_agnes_handoff_for_a_page_names_the_page_in_both_routes(env, pages_switch, monkeypatch, chat_on):
+    from urllib.parse import unquote
+
+    from app.artifacts.edit_entry import edit_entry
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    _page_draft(env, pub, page, markdown="# Details\n\nwith a note.[^1]\n\n[^1]: the note")
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: chat_on)
+    artifact = {**artifacts_repo().get(pub["id"]), "chat_enabled": True}
+    entry = edit_entry(None, {"id": "analyst1"}, artifact, "manage", {"id": page["id"], "title": "Details"})
+    assert entry is not None and entry.route == "agnes"
+    url = unquote(entry.agnes_url)
+    assert page["id"] in url and "Details" in url
+    assert url.startswith(f"/artifacts/{pub['share_id']}/ask?" if chat_on else "/chat?q=")
+
+
+def test_the_edit_route_of_an_existing_page_draft_follows_the_pages_switch_and_the_bin(env, pages_switch):
+    from src.artifacts.working_copies import working_copies
+    from src.repositories import artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    _page_draft(env, pub, page, markdown="# Details\n\nfine")
+    artifacts_repo()
+    svc = working_copies()
+    artifact = artifacts_repo().get(pub["id"])
+    assert svc.edit_route("analyst1", artifact, page["id"])[0] == "editor"
+    pages_switch["knowledge"] = False
+    assert svc.edit_route("analyst1", artifact, page["id"])[0] == "none"
+    pages_switch["knowledge"] = True
+    assert c.delete(f"/api/artifacts/{pub['id']}/pages/{page['id']}", headers=owner).status_code == 204
+    assert svc.edit_route("analyst1", artifact, page["id"])[0] == "none"
+
+
+def test_the_single_draft_response_says_why_it_is_blocked_without_changing_anything(env, pages_switch):
+    from src.repositories import artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nwords")
+    home = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+
+    def blocked(draft):
+        r = c.get(f"{BASE}/{draft['id']}", headers=owner)
+        assert r.status_code == 200, r.text
+        return r.json()["blocked"]
+
+    assert blocked(wc) is None and blocked(home) is None
+    pages_switch["knowledge"] = False
+    assert blocked(wc)["code"] == "artifact_knowledge_spaces_disabled" and blocked(home) is None
+    pages_switch["knowledge"] = True
+    assert c.delete(f"/api/artifacts/{pub['id']}/pages/{page['id']}", headers=owner).status_code == 204
+    assert blocked(wc)["code"] == "invalid_state" and blocked(wc)["message"]
+    assert c.post(f"/api/artifacts/{pub['id']}/pages/{page['id']}/restore", headers=owner).status_code == 204
+    assert blocked(wc) is None
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    theirs = _open_page(env, pub, page, who="other").json()
+    mine = c.get(f"{BASE}/{theirs['id']}", headers=env["other"]).json()
+    assert mine["blocked"] is None
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    lowered = c.get(f"{BASE}/{theirs['id']}", headers=env["other"]).json()
+    assert lowered["blocked"]["code"] == "insufficient_level"
+    assert lowered["revision"] == theirs["revision"]
+    after = c.get(f"{BASE}/{wc['id']}", headers=owner).json()
+    assert after["revision"] == wc["revision"] and after["markdown"] == "# Details\n\nwords"
+
+
+def test_a_token_retry_on_the_last_quota_slot_returns_the_existing_page_version(env, pages_switch, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.artifacts.errors import QuotaExceeded
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.service import _utc_day, service
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    svc = ArtifactPagesService(service())
+    actor = {"id": "analyst1", "agent_id": None, "level": "owner"}
+    args = {"actor": actor, "artifact_id": pub["id"], "page_id": page["id"], "markdown": "# Details\n\nnext"}
+    first = svc.publish(**args, base_version=1, publish_token="wc:token:1")
+    key = f"{pub['id']}:{service()._actor_key(actor)}"
+    spent = artifacts_repo().read_counter("versions", key, _utc_day())
+    capped = {**artifacts_limits(), "max_versions_per_day": spent}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+
+    again = ArtifactPagesService(service()).publish(**args, base_version=1, publish_token="wc:token:1")
+    assert again["number"] == first["number"]
+    with pytest.raises(QuotaExceeded):
+        ArtifactPagesService(service()).publish(**args, base_version=first["number"], publish_token="wc:token:2")
+    assert artifacts_repo().read_counter("versions", key, _utc_day()) == spent

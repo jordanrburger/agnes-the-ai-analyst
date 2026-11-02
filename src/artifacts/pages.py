@@ -94,6 +94,19 @@ class ArtifactPagesService:
             raise InvalidContent("markdown_source is only valid with html")
         return {"markdown": markdown}
 
+    def _validated(self, title: str, note: str | None, content: dict) -> Any:
+        from src.artifacts.service import RefChange
+
+        return self.artifacts.validate_version_input(
+            title=title,
+            note=note,
+            summary=None,
+            keywords=None,
+            content=content,
+            design_systems=self.artifacts._design_repo(content, RefChange.of(None)),
+            design_store=self.artifacts.store,
+        )["built"]
+
     def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
         parent = self._parent(actor, artifact_id)
         if include_trashed:
@@ -202,9 +215,7 @@ class ArtifactPagesService:
         self._parent(actor, artifact_id, write=True)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        built = self.artifacts.validate_version_input(
-            title=title, note=None, summary=None, keywords=None, content=self._content(markdown, html, markdown_source)
-        )["built"]
+        built = self._validated(title, None, self._content(markdown, html, markdown_source))
         page_id = "ap_" + uuid4().hex
         try:
             self.artifacts._write_version(
@@ -254,13 +265,7 @@ class ArtifactPagesService:
         selected_title = title if title is not None else page["title"]
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        built = self.artifacts.validate_version_input(
-            title=selected_title,
-            note=note,
-            summary=None,
-            keywords=None,
-            content=self._content(markdown, html, markdown_source),
-        )["built"]
+        built = self._validated(selected_title, note, self._content(markdown, html, markdown_source))
         return self.artifacts._write_version(
             artifact_id=artifact_id,
             actor=actor,
@@ -320,6 +325,9 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         with self.repo.engine.begin() as conn:
+            used = self.artifacts.repo.bump_counter(
+                conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
+            )
             parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
             if parent is None or parent["status"] == "trashed":
                 raise NotFound("Artifact not found")
@@ -342,9 +350,14 @@ class ArtifactPagesService:
                     .first()
                 )
                 if row:
+                    self.artifacts.repo.bump_counter(
+                        conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day(), -1
+                    )
                     if row["state"] == "live":
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
+            if used > self.artifacts.limits["max_versions_per_day"]:
+                raise QuotaExceeded("Daily artifact publication limit reached")
             newest = conn.execute(
                 sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
                 {"page": page_id},
@@ -357,11 +370,6 @@ class ArtifactPagesService:
             ).scalar_one()
             if count >= self.artifacts.limits["max_live_versions"]:
                 raise RetentionFull("This page has reached its version limit")
-            used = self.artifacts.repo.bump_counter(
-                conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
-            )
-            if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
             number = page["latest_version"] + 1
             prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
             html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"
@@ -384,8 +392,14 @@ class ArtifactPagesService:
                 html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
             )
             with self.repo.engine.begin() as conn:
+                from app.artifacts.knowledge import enabled
+
                 parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
                 page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
+                if not enabled():
+                    raise ArtifactError(
+                        "artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled"
+                    )
                 if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
                     raise NotFound("Page was removed during publication")
                 self._require_edit(actor, parent)

@@ -13,7 +13,6 @@ from app.artifacts import access as pub_access
 from app.artifacts.access import human_id
 from app.auth.dependencies import get_current_user
 from src.artifacts.errors import ArtifactError
-from src.artifacts.service import reader_urls_for
 from src.artifacts.working_copies import OMITTED, WorkingCopies, working_copies
 from src.audit_helpers import log_safe
 
@@ -24,9 +23,18 @@ router = APIRouter(
 )
 
 
+class WorkingCopyBlocked(BaseModel):
+    code: str
+    message: str
+
+
 class WorkingCopyOut(BaseModel):
     id: str
     artifact_id: str | None = None
+    page_id: str | None = Field(
+        default=None,
+        description="The page of the artifact this draft edits; null is the home page.",
+    )
     title: str
     markdown: str
     mode: Literal["document", "slides"]
@@ -34,6 +42,10 @@ class WorkingCopyOut(BaseModel):
     base_version: int | None = None
     published_revision: int | None = None
     published_version: int | None = None
+    blocked: WorkingCopyBlocked | None = Field(
+        default=None,
+        description="Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -41,6 +53,10 @@ class WorkingCopyOut(BaseModel):
 class WorkingCopySaved(BaseModel):
     id: str
     artifact_id: str | None = None
+    page_id: str | None = Field(
+        default=None,
+        description="The page of the artifact this draft edits; null is the home page.",
+    )
     title: str
     mode: Literal["document", "slides"]
     revision: int
@@ -61,6 +77,10 @@ class WorkingCopyCreated(WorkingCopyOut):
 class WorkingCopySummary(BaseModel):
     id: str
     artifact_id: str | None = None
+    page_id: str | None = Field(
+        default=None,
+        description="The page of the artifact this draft edits; null is the home page.",
+    )
     title: str
     mode: Literal["document", "slides"]
     revision: int
@@ -68,6 +88,10 @@ class WorkingCopySummary(BaseModel):
     published_revision: int | None = None
     published_version: int | None = None
     size_bytes: int
+    artifact_title: str | None = Field(
+        default=None,
+        description="The title of the artifact the draft belongs to; null for an unpublished document or when access was lost.",
+    )
     access_lost: bool = Field(
         default=False,
         description="True when the person can no longer open the artifact this copy was taken from; the entry carries no title or text and can only be deleted.",
@@ -87,6 +111,11 @@ class WorkingCopyCreate(BaseModel):
         default=None,
         max_length=200,
         description="Open this artifact's Markdown source for editing. Omitted: start a new document.",
+    )
+    page_id: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.",
     )
     title: str | None = Field(default=None, max_length=500)
     mode: Literal["document", "slides"] | None = None
@@ -124,6 +153,9 @@ class WorkingCopyPublish(BaseModel):
 
 class WorkingCopyPublished(BaseModel):
     artifact_id: str
+    page_id: str | None = Field(
+        default=None, description="The page that was published; null when the home page (the artifact) was."
+    )
     version: int
     url: str | None = None
     share_id: str | None = None
@@ -171,7 +203,9 @@ def create_working_copy(
 ) -> dict:
     user, user_id = who
     row, created, pinned = _run(
-        lambda: svc.create(user, user_id, artifact_id=body.artifact_id, title=body.title, mode=body.mode)
+        lambda: svc.create(
+            user, user_id, artifact_id=body.artifact_id, title=body.title, mode=body.mode, page_id=body.page_id
+        )
     )
     if not created:
         response.status_code = 200
@@ -180,7 +214,7 @@ def create_working_copy(
             user_id=user_id,
             action="artifact.working_copy.create",
             resource=row["id"],
-            params={"artifact_id": row["artifact_id"], "mode": row["mode"]},
+            params={"artifact_id": row["artifact_id"], "page_id": row["page_id"], "mode": row["mode"]},
         )
     return {**row, "pinned": pinned}
 
@@ -201,7 +235,12 @@ def get_working_copy(
     working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
 ) -> dict:
     user, user_id = who
-    return _run(lambda: svc.get(user, user_id, working_copy_id))
+
+    def load() -> dict:
+        row = svc.get(user, user_id, working_copy_id)
+        return {**row, "blocked": svc.blocked(user, row)}
+
+    return _run(load)
 
 
 @router.put("/{working_copy_id}", response_model=WorkingCopySaved)
@@ -249,6 +288,7 @@ def rebase_working_copy(
         resource=working_copy_id,
         params={
             "artifact_id": row["artifact_id"],
+            "page_id": row["page_id"],
             "to_version": body.to_version,
             "revision": row["revision"],
             "replaced_text": body.markdown is not None,
@@ -274,7 +314,7 @@ def delete_working_copy(
         user_id=user_id,
         action="artifact.working_copy.delete",
         resource=working_copy_id,
-        params={"artifact_id": row["artifact_id"], "revision": row["revision"]},
+        params={"artifact_id": row["artifact_id"], "page_id": row.get("page_id"), "revision": row["revision"]},
     )
     return Response(status_code=204)
 
@@ -303,17 +343,14 @@ def publish_working_copy(
         user_id=user_id,
         action="artifact.working_copy.publish",
         resource=str(artifact.get("id") or version["artifact_id"]),
-        params={"working_copy_id": working_copy_id, "version": version["number"], "revision": body.revision},
+        params={
+            "working_copy_id": working_copy_id,
+            "page_id": result.get("page_id"),
+            "version": version["number"],
+            "revision": body.revision,
+        },
     )
-    urls = reader_urls_for(artifact, svc.config) if artifact else {}
-    return {
-        "artifact_id": version["artifact_id"],
-        "version": int(version["number"]),
-        "url": urls.get("url"),
-        "share_id": artifact.get("share_id"),
-        "head_version": artifact.get("head_version"),
-        "pinned": result["pinned"],
-    }
+    return svc.published_body(result)
 
 
 @router.post("/{working_copy_id}/preview-code", response_model=WorkingCopyPreviewCode)

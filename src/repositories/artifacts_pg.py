@@ -431,7 +431,9 @@ class ArtifactsPgRepository:
                     levels[key] = level
             return levels
 
-    def get_in(self, conn: Connection, artifact_id: str, *, for_update: bool = False) -> dict[str, Any] | None:
+    def get_in(
+        self, conn: Connection, artifact_id: str, *, for_update: bool = False, for_share: bool = False
+    ) -> dict[str, Any] | None:
         """:meth:`get`, in the caller's transaction.
 
         The live-data refresh needs it: its fencing check ("is this still the
@@ -445,7 +447,7 @@ class ArtifactsPgRepository:
         change are serialized: the change either lands first and the fence
         sees it, or waits for the snapshots and then retires them.
         """
-        lock = " FOR UPDATE" if for_update else ""
+        lock = " FOR UPDATE" if for_update else " FOR SHARE" if for_share else ""
         row = (
             conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v{lock}"), {"v": artifact_id})
             .mappings()

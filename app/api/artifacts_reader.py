@@ -2891,8 +2891,8 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
     from src.artifacts.page_design import render_page
-    from src.artifacts.working_copies import page_title
-    from src.repositories import artifacts_repo
+    from src.artifacts.working_copies import page_title, subpage_title
+    from src.repositories import artifact_pages_repo, artifacts_repo
 
     row = _preview_code_row(c, working_copy_id)
     if row is None:
@@ -2901,7 +2901,10 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     title = row["title"] or ""
     if row["artifact_id"] is not None:
         artifact = artifacts_repo().get(row["artifact_id"])
-        if artifact is not None:
+        if artifact is not None and row.get("page_id") is not None:
+            page = artifact_pages_repo().get(row["artifact_id"], row["page_id"])
+            title = subpage_title(row["markdown"], title, page["title"] if page else "")
+        elif artifact is not None:
             title = page_title(row["markdown"], title, artifact["title"]) or ""
     svc = _service()
     built = render_page(
@@ -2951,6 +2954,13 @@ def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
         artifact = artifacts_repo().get(row["artifact_id"])
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
+            return None
+    if row.get("page_id") is not None:
+        from src.artifacts.working_copies import working_copies
+
+        try:
+            working_copies().operable(user, row)
+        except ArtifactError:
             return None
     return row
 

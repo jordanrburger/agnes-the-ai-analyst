@@ -1167,7 +1167,7 @@ def reader_menu_script_tag(
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str, version: int | None = None) -> str:
+def ask_page_path(ref: str, version: int | None = None, page: dict | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -1180,7 +1180,12 @@ def ask_page_path(ref: str, version: int | None = None) -> str:
     can add a path segment.
     """
     path = f"/artifacts/{quote(str(ref), safe='')}/ask"
-    return path if version is None else f"{path}?v={int(version)}"
+    params: list[tuple[str, str]] = []
+    if version is not None:
+        params.append(("v", str(int(version))))
+    if page is not None:
+        params += [("page", str(page["id"])), ("page_title", str(page.get("title") or ""))]
+    return f"{path}?{urlencode(params)}" if params else path
 
 
 def _html_attr(name: str, value: str) -> str:

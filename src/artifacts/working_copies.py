@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy.engine import Connection
+
 from src.artifacts import covers, ids
 from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
@@ -34,6 +36,22 @@ MODES: tuple[str, ...] = ("document", "slides")
 SLIDES_FRONT_MATTER = "---\nagnes:\n  mode: slides\n---\n\n"
 MAX_TITLE_CHARS = 500
 OMITTED: Any = object()
+HOME_PAGE = "home"
+MAX_PAGE_ID_CHARS = 200
+
+
+def normalize_page_id(value: Any) -> str | None:
+    if value is None or value == HOME_PAGE:
+        return None
+    if not isinstance(value, str) or not value or len(value) > MAX_PAGE_ID_CHARS:
+        raise InvalidContent("page_id must be the id of a page, or home")
+    return value
+
+
+def pages_switch_on() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled()
 
 
 def switch_on() -> bool:
@@ -67,9 +85,15 @@ def mode_of(markdown: str) -> str:
 
 class WorkingCopies:
     def __init__(
-        self, repo: Any, artifacts_factory: Callable[[], ArtifactsService], artifact_repo: Any, config: dict
+        self,
+        repo: Any,
+        artifacts_factory: Callable[[], ArtifactsService],
+        artifact_repo: Any,
+        config: dict,
+        pages_repo: Any = None,
     ) -> None:
         self.repo = repo
+        self._pages_repo = pages_repo
         self._artifacts_factory = artifacts_factory
         self._artifacts: ArtifactsService | None = None
         self.artifact_repo = artifact_repo
@@ -80,6 +104,24 @@ class WorkingCopies:
         if self._artifacts is None:
             self._artifacts = self._artifacts_factory()
         return self._artifacts
+
+    @property
+    def pages_repo(self) -> Any:
+        if self._pages_repo is None:
+            from src.repositories import artifact_pages_repo
+
+            self._pages_repo = artifact_pages_repo()
+        return self._pages_repo
+
+    @staticmethod
+    def require_pages_enabled() -> None:
+        if not pages_switch_on():
+            raise ArtifactError(
+                "artifact_knowledge_spaces_disabled",
+                404,
+                "pages are not enabled on this instance",
+                hint="your draft is kept; ask an admin to turn on features.artifact_knowledge_spaces",
+            )
 
     @staticmethod
     def require_enabled() -> None:
@@ -141,6 +183,34 @@ class WorkingCopies:
                 raise WorkingCopyNotFound("no such working copy")
         return row
 
+    def _page_row(self, artifact_id: str, page_id: str) -> dict:
+        return self._check_page(self.pages_repo.get(artifact_id, page_id))
+
+    @staticmethod
+    def _check_page(page: dict | None) -> dict:
+        if page is None or page["head_version"] is None:
+            raise NotFound("no such page")
+        if page["trashed_at"] is not None:
+            raise InvalidState("this page is in the bin", hint="restore the page; your draft is kept")
+        return page
+
+    def operable(self, user: Any, row: dict) -> dict:
+        if row.get("page_id") is None:
+            return row
+        self.require_pages_enabled()
+        if row.get("artifact_id") is None:
+            raise NotFound("no such page")
+        self._editable_artifact(user, row["artifact_id"])
+        self._page_row(row["artifact_id"], row["page_id"])
+        return row
+
+    def blocked(self, user: Any, row: dict) -> dict | None:
+        try:
+            self.operable(user, row)
+        except ArtifactError as exc:
+            return {"code": exc.code, "message": exc.message}
+        return None
+
     def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
         from app.artifacts.access import effective_level
 
@@ -168,6 +238,8 @@ class WorkingCopies:
                     row = {
                         "id": row["id"],
                         "artifact_id": None,
+                        "page_id": None,
+                        "artifact_title": None,
                         "title": "",
                         "mode": "document",
                         "revision": row["revision"],
@@ -179,6 +251,10 @@ class WorkingCopies:
                         "updated_at": row["updated_at"],
                         "access_lost": True,
                     }
+                else:
+                    row = {**row, "artifact_title": artifact["title"]}
+            else:
+                row = {**row, "artifact_title": None}
             data.append(row)
         next_cursor = encode_cursor(data[-1]) if has_more and data else None
         return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
@@ -201,10 +277,28 @@ class WorkingCopies:
         return row
 
     def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:
+        return self._check_editable(user, self.artifact_repo.get(artifact_id))
+
+    def page_guard(self, user: Any, row: dict) -> Callable[[Connection], None] | None:
+        if row.get("page_id") is None:
+            return None
+
+        def check(conn: Connection) -> None:
+            if row.get("artifact_id") is None:
+                raise NotFound("no such page")
+            artifact = self.artifact_repo.get_in(conn, row["artifact_id"], for_share=True)
+            page = self.pages_repo.get(row["artifact_id"], row["page_id"], conn=conn, share=True)
+            self.require_pages_enabled()
+            self._check_editable(user, artifact)
+            self._check_page(page)
+
+        return check
+
+    @staticmethod
+    def _check_editable(user: Any, artifact: dict | None) -> tuple[dict, str]:
         from app.artifacts.access import at_least, effective_level
         from app.switches import switch_value
 
-        artifact = self.artifact_repo.get(artifact_id)
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
             raise NotFound("no such artifact")
@@ -233,10 +327,16 @@ class WorkingCopies:
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
 
-    def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None]:
-        existing = self.repo.get_for_artifact(artifact["id"], user_id)
+    def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None]:
+        if page_id is not None:
+            _page, closed = self._page_gate(artifact["id"], page_id)
+            if closed is not None:
+                return closed
+        existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
             return self._route_for(str(existing.get("markdown") or ""))
+        if page_id is not None:
+            return self._page_edit_route(artifact["id"], page_id)
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
@@ -247,6 +347,32 @@ class WorkingCopies:
         if stored is None:
             return "agnes", None
         return self._route_for(stored[1])
+
+    def _page_gate(self, artifact_id: str, page_id: str) -> tuple[dict | None, tuple[str, str | None] | None]:
+        if not pages_switch_on():
+            return None, ("none", None)
+        try:
+            return self._page_row(artifact_id, page_id), None
+        except ArtifactError:
+            return None, ("none", None)
+
+    def _page_edit_route(self, artifact_id: str, page_id: str) -> tuple[str, str | None]:
+        page, closed = self._page_gate(artifact_id, page_id)
+        if page is None:
+            return closed or ("none", None)
+        version = self.pages_repo.version(page_id, int(page["head_version"]))
+        if version is None:
+            return "none", None
+        if version.get("source_type") != "markdown":
+            return "agnes", None
+        source = self._page_source(version)
+        if source is None:
+            return "agnes", None
+        return self._route_for(source)
+
+    def _page_source(self, version: dict) -> str | None:
+        raw = self.artifacts.store.get_bytes(version["source_key"])
+        return None if raw is None else raw.decode("utf-8")
 
     def _route_for(self, markdown: str) -> tuple[str, str | None]:
         try:
@@ -271,19 +397,84 @@ class WorkingCopies:
             self.repo.record_publish(
                 parts[1], user_id, revision=revision, version=int(version["number"]), artifact_id=artifact_id
             )
-            return self.repo.get_for_artifact(artifact_id, user_id)
+            return self.repo.get_for_artifact(artifact_id, user_id, None)
         return None
 
     def create(
-        self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
+        self,
+        user: Any,
+        user_id: str,
+        *,
+        artifact_id: str | None,
+        title: str | None,
+        mode: str | None,
+        page_id: str | None = None,
     ) -> tuple[dict, bool, bool]:
         self.require_enabled()
+        target = normalize_page_id(page_id)
+        if target is not None and artifact_id is None:
+            raise InvalidContent("page_id needs an artifact_id")
         with self.repo.owner_lock(user_id):
-            return self._create_locked(user, user_id, artifact_id=artifact_id, title=title, mode=mode)
+            return self._create_locked(user, user_id, artifact_id=artifact_id, title=title, mode=mode, page_id=target)
+
+    def _create_page_locked(self, user: Any, user_id: str, artifact_id: str, page_id: str) -> tuple[dict, bool, bool]:
+        self.require_pages_enabled()
+        self._editable_artifact(user, artifact_id)
+        page = self._page_row(artifact_id, page_id)
+        existing = self.repo.get_for_artifact(artifact_id, user_id, page_id)
+        if existing is not None:
+            return existing, False, False
+        self._check_room(user_id)
+        version = self.pages_repo.version(page_id, int(page["head_version"]))
+        if version is None:
+            raise NotFound("this page has no live version")
+        handoff = {"artifact_id": artifact_id, "page_id": page_id}
+        if version.get("source_type") != "markdown":
+            raise NotMarkdownSource(
+                "this page is not written in Markdown, so it cannot be opened in the editor",
+                hint="edit it with Agnes instead",
+                extra=handoff,
+            )
+        source = self._page_source(version)
+        if source is None:
+            raise NotMarkdownSource("the Markdown source of this page is missing", extra=handoff)
+        self._check_size(source)
+        route, reason = self._route_for(source)
+        if route != "editor":
+            raise NotMarkdownSource(
+                "this page uses something the editor cannot keep intact, so it cannot be opened in the editor",
+                hint="edit it with Agnes instead",
+                extra={**handoff, "reason": reason},
+            )
+        row = self.repo.create(
+            working_copy_id=ids.new_id(),
+            owner_user_id=user_id,
+            artifact_id=artifact_id,
+            page_id=page_id,
+            title=page["title"],
+            markdown=source,
+            mode=mode_of(source),
+            base_version=int(version["number"]),
+        )
+        if row is None:
+            existing = self.repo.get_for_artifact(artifact_id, user_id, page_id)
+            if existing is None:
+                raise WorkingCopyNotFound("no such working copy")
+            return existing, False, False
+        return row, True, False
 
     def _create_locked(
-        self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
+        self,
+        user: Any,
+        user_id: str,
+        *,
+        artifact_id: str | None,
+        title: str | None,
+        mode: str | None,
+        page_id: str | None = None,
     ) -> tuple[dict, bool, bool]:
+        if artifact_id is not None and page_id is not None:
+            return self._create_page_locked(user, user_id, artifact_id, page_id)
         if artifact_id is None:
             self._check_room(user_id)
             chosen = self._check_mode(mode or "document")
@@ -300,7 +491,7 @@ class WorkingCopies:
             )
             return row, True, False
         artifact, _level = self._editable_artifact(user, artifact_id)
-        existing = self.repo.get_for_artifact(artifact_id, user_id)
+        existing = self.repo.get_for_artifact(artifact_id, user_id, None)
         if existing is not None:
             return existing, False, artifact.get("head_mode") == "pinned"
         adopted = self._adopt_lost_receipt(user_id, artifact_id)
@@ -312,10 +503,13 @@ class WorkingCopies:
             raise NotMarkdownSource(
                 "this artifact is not written in Markdown, so it cannot be opened in the editor",
                 hint="edit it with Agnes instead",
+                extra={"artifact_id": artifact_id, "page_id": None},
             )
         stored = self.artifacts.read_source(artifact_id, int(version["number"]))
         if stored is None:
-            raise NotMarkdownSource("the Markdown source of this version is missing")
+            raise NotMarkdownSource(
+                "the Markdown source of this version is missing", extra={"artifact_id": artifact_id, "page_id": None}
+            )
         source = stored[1]
         self._check_size(source)
         row = self.repo.create(
@@ -328,7 +522,7 @@ class WorkingCopies:
             base_version=int(version["number"]),
         )
         if row is None:
-            existing = self.repo.get_for_artifact(artifact_id, user_id)
+            existing = self.repo.get_for_artifact(artifact_id, user_id, None)
             if existing is None:
                 raise WorkingCopyNotFound("no such working copy")
             return existing, False, pinned
@@ -345,7 +539,7 @@ class WorkingCopies:
         expected_revision: int,
     ) -> dict:
         self.require_enabled()
-        self.readable(user, user_id, working_copy_id)
+        row = self.operable(user, self.readable(user, user_id, working_copy_id))
         if not isinstance(markdown, str):
             raise InvalidContent("markdown must be text")
         self._check_size(markdown)
@@ -357,6 +551,7 @@ class WorkingCopies:
             title=clean,
             markdown=markdown,
             mode=mode_of(markdown),
+            guard=self.page_guard(user, row),
         )
         if updated is None:
             latest = self.readable(user, user_id, working_copy_id)
@@ -378,12 +573,52 @@ class WorkingCopies:
         )
         current = recorded or self.repo.get(row["id"]) or row
         artifact = self.artifact_repo.get(version["artifact_id"]) or {}
+        page_id = row.get("page_id")
+        page = self.pages_repo.get(version["artifact_id"], page_id) if page_id else None
         return {
             "working_copy": current,
             "artifact": artifact,
             "version": version,
-            "pinned": artifact.get("head_mode") == "pinned",
+            "page": page,
+            "page_id": page_id,
+            "pinned": False if page_id else artifact.get("head_mode") == "pinned",
         }
+
+    def published_body(self, result: dict) -> dict:
+        from src.artifacts.collections import reader_enabled
+        from src.artifacts.service import reader_urls_for
+
+        artifact, version, page = result["artifact"], result["version"], result.get("page")
+        base = (reader_urls_for(artifact, self.config) if artifact else {}).get("url")
+        if page is None:
+            url, head = base, artifact.get("head_version")
+        else:
+            url = f"{base}/pages/{page['id']}" if base and reader_enabled() else None
+            head = page.get("head_version")
+        return {
+            "artifact_id": version["artifact_id"],
+            "page_id": result.get("page_id"),
+            "version": int(version["number"]),
+            "url": url,
+            "share_id": artifact.get("share_id"),
+            "head_version": head,
+            "pinned": result["pinned"],
+        }
+
+    def _page_pair(self, row: dict) -> dict:
+        if row.get("artifact_id") is None:
+            raise NotFound("no such page")
+        page = self.pages_repo.get(row["artifact_id"], row["page_id"])
+        if page is None:
+            raise NotFound("no such page")
+        return page
+
+    def _prior_receipt(self, row: dict, token: str) -> dict | None:
+        if row.get("page_id") is None:
+            return self.artifact_repo.find_version_by_publish_token(token)
+        self._page_pair(row)
+        found = self.pages_repo.receipt(row["page_id"], token)
+        return None if found is None else {**found, "artifact_id": row["artifact_id"]}
 
     def publish(
         self,
@@ -397,16 +632,18 @@ class WorkingCopies:
         snapshot_cover: Any = None,
     ) -> dict:
         self.require_enabled()
-        row = self.readable(user, user_id, working_copy_id)
+        row = self.operable(user, self.readable(user, user_id, working_copy_id))
+        if row.get("page_id") is not None and (summary not in (OMITTED, None) or keywords not in (OMITTED, None)):
+            raise InvalidContent("a page has no summary or keywords", hint="leave them out when publishing a page")
         token = publish_token(working_copy_id, revision)
         with self.repo.publish_lock(working_copy_id) as held:
             if not held:
                 raise PublishInProgress("this working copy is being published", hint="retry in a few seconds")
-            prior = self.artifact_repo.find_version_by_publish_token(token)
+            prior = self._prior_receipt(row, token)
             if prior is not None:
                 return self._receipt(user_id, row, revision, prior)
             self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
-            row = self.readable(user, user_id, working_copy_id, body=True)
+            row = self.operable(user, self.readable(user, user_id, working_copy_id, body=True))
             if int(row["revision"]) != int(revision):
                 raise StaleRevision(
                     f"the working copy is at revision {row['revision']}, not {revision}",
@@ -424,7 +661,7 @@ class WorkingCopies:
             try:
                 version = self._publish_row(user, user_id, row, token, summary, keywords, snapshot)
             except ArtifactError:
-                prior = self.artifact_repo.find_version_by_publish_token(token)
+                prior = self._prior_receipt(row, token)
                 if prior is not None:
                     return self._receipt(user_id, row, revision, prior)
                 raise
@@ -433,7 +670,16 @@ class WorkingCopies:
     def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
         published = row["published_revision"]
         newest: tuple[int, dict] | None = None
-        for version in self.artifact_repo.list_live_versions_by_token_prefix(f"wc:{row['id']}:"):
+        prefix = f"wc:{row['id']}:"
+        if row.get("page_id") is not None:
+            self._page_pair(row)
+            candidates = [
+                {**v, "artifact_id": row["artifact_id"]}
+                for v in self.pages_repo.list_live_versions_by_token_prefix(row["page_id"], prefix)
+            ]
+        else:
+            candidates = self.artifact_repo.list_live_versions_by_token_prefix(prefix)
+        for version in candidates:
             try:
                 number = int(str(version["publish_token"]).rsplit(":", 1)[1])
             except (IndexError, ValueError):
@@ -462,6 +708,8 @@ class WorkingCopies:
     ) -> dict:
         markdown = row["markdown"]
         actor = {"id": user_id, "agent_id": None}
+        if row.get("page_id") is not None:
+            return self._publish_page(user, user_id, row, token)
         if row["artifact_id"] is None:
             cfg = self.config
             self.artifacts.create(
@@ -529,6 +777,44 @@ class WorkingCopies:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
 
+    def _publish_page(self, user: Any, user_id: str, row: dict, token: str) -> dict:
+        from src.artifacts.pages import ArtifactPagesService
+
+        artifact, level = self._editable_artifact(user, row["artifact_id"])
+        page_id = row["page_id"]
+        page = self._page_row(artifact["id"], page_id)
+        base_number = row["base_version"]
+        base = self.pages_repo.version(page_id, int(base_number)) if base_number is not None else None
+        if base is None:
+            newest = self._newest_page_live(page_id)
+            raise BaseNotHead(
+                f"the version this draft was taken from (v{base_number}) no longer exists",
+                hint="open the newest version and choose how to carry your changes over",
+                extra={"head_version": newest["number"], "base_version": base_number, "base_deleted": True},
+            )
+        actor = {"id": user_id, "agent_id": None, "level": level}
+        try:
+            written = ArtifactPagesService(self.artifacts, self.pages_repo).publish(
+                actor=actor,
+                artifact_id=artifact["id"],
+                page_id=page_id,
+                markdown=row["markdown"],
+                base_version=int(base_number),
+                title=subpage_title(row["markdown"], row["title"], page["title"]),
+                publish_token=token,
+            )
+        except BaseNotHead:
+            if self.pages_repo.has_reserved(page_id):
+                raise self._in_flight() from None
+            raise
+        return {**written, "artifact_id": artifact["id"]}
+
+    def _newest_page_live(self, page_id: str) -> dict:
+        versions = self.pages_repo.versions(page_id)
+        if not versions:
+            raise NotFound("this page has no live version")
+        return max(versions, key=lambda v: int(v["number"]))
+
     def _reserved_ahead(self, artifact_id: str) -> bool:
         listed = self.artifact_repo.list_versions(artifact_id, states=("live", "reserved"))
         live = [int(v["number"]) for v in listed if v["state"] == "live"]
@@ -557,16 +843,21 @@ class WorkingCopies:
         title: Any = OMITTED,
     ) -> dict:
         self.require_enabled()
-        row = self.readable(user, user_id, working_copy_id)
+        row = self.operable(user, self.readable(user, user_id, working_copy_id))
         if row["artifact_id"] is None:
             raise InvalidState(
                 "this working copy has not been published yet, so there is no newer version to move onto",
                 hint="publish it first",
             )
         artifact, _level = self._editable_artifact(user, row["artifact_id"])
-        newest = self._newest_live(artifact["id"])
-        if self._reserved_ahead(artifact["id"]):
-            raise self._in_flight()
+        if row.get("page_id") is not None:
+            newest = self._newest_page_live(row["page_id"])
+            if self.pages_repo.has_reserved(row["page_id"]):
+                raise self._in_flight()
+        else:
+            newest = self._newest_live(artifact["id"])
+            if self._reserved_ahead(artifact["id"]):
+                raise self._in_flight()
         if int(to_version) != int(newest["number"]):
             raise BaseNotHead(
                 f"v{newest['number']} is the newest version, not v{to_version}",
@@ -592,6 +883,7 @@ class WorkingCopies:
             title=new_title,
             markdown=new_markdown,
             mode=new_mode,
+            guard=self.page_guard(user, row),
         )
         if updated is None:
             latest = self.readable(user, user_id, working_copy_id)
@@ -604,7 +896,7 @@ class WorkingCopies:
 
     def preview_source(self, user: Any, user_id: str, working_copy_id: str, revision: int) -> dict:
         self.require_enabled()
-        row = self.readable(user, user_id, working_copy_id)
+        row = self.operable(user, self.readable(user, user_id, working_copy_id))
         if int(row["revision"]) != int(revision):
             raise StaleRevision(
                 f"the working copy is at revision {row['revision']}, not {revision}",
@@ -623,6 +915,13 @@ def page_title(markdown: str, title: str, artifact_title: str | None) -> str | N
     return None
 
 
+def subpage_title(markdown: str, title: str, page_title: str) -> str:
+    heading = derived_markdown_title(markdown)
+    if heading and len(heading) <= MAX_TITLE_CHARS:
+        return heading
+    return (title or "").strip() or page_title
+
+
 def working_copies() -> WorkingCopies:
     from app.instance_config import artifacts_config
     from src.artifacts.service import service
@@ -631,4 +930,14 @@ def working_copies() -> WorkingCopies:
     return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
 
 
-__all__ = ["OMITTED", "WorkingCopies", "mode_of", "page_title", "publish_token", "switch_on", "working_copies"]
+__all__ = [
+    "OMITTED",
+    "WorkingCopies",
+    "mode_of",
+    "normalize_page_id",
+    "page_title",
+    "publish_token",
+    "subpage_title",
+    "switch_on",
+    "working_copies",
+]

@@ -23,7 +23,13 @@ class ArtifactPagesPgRepository:
             return [dict(row) for row in rows]
 
     def get(
-        self, artifact_id: str, page_id: str, *, conn: Connection | None = None, lock: bool = False
+        self,
+        artifact_id: str,
+        page_id: str,
+        *,
+        conn: Connection | None = None,
+        lock: bool = False,
+        share: bool = False,
     ) -> dict[str, Any] | None:
         if conn is None:
             with self.engine.connect() as opened:
@@ -32,7 +38,7 @@ class ArtifactPagesPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page"
-                    + (" FOR UPDATE" if lock else "")
+                    + (" FOR UPDATE" if lock else " FOR SHARE" if share else "")
                 ),
                 {"artifact": artifact_id, "page": page_id},
             )
@@ -116,6 +122,30 @@ class ArtifactPagesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def has_reserved(self, page_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :id AND state = 'reserved')"
+                    ),
+                    {"id": page_id},
+                ).scalar()
+            )
+
+    def list_live_versions_by_token_prefix(self, page_id: str, prefix: str) -> builtins.list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_page_versions WHERE page_id = :id AND state = 'live' "
+                        "AND publish_token IS NOT NULL AND starts_with(publish_token, :p) ORDER BY number DESC"
+                    ),
+                    {"id": page_id, "p": prefix},
+                ).mappings()
+            ]
 
     def trash(
         self, artifact_id: str, page_id: str, *, trashed: bool, conn: Connection | None = None

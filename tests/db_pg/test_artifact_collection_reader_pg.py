@@ -719,3 +719,13 @@ def test_map_depth_boundary_page_continuation_is_reachable(collection, monkeypat
     assert boundary["has_more"] is terminal_collection
     if terminal_collection:
         assert urlsplit(boundary["explore_url"]).path == f"/p/share-{ids[-1]}/map"
+
+
+def test_members_are_never_editable_for_a_non_person_principal(collection):
+    svc, principal = collection
+    svc.put_member(user=principal, artifact_id="collection", member_artifact_id="visible")
+    agent_rows, _ = svc.list_members(user=principal, artifact_id="collection")
+    assert [row["id"] for row in agent_rows] == ["visible"] and agent_rows[0]["can_edit"] is False
+    person = {"id": "curator", "email": "curator@example.com", "is_admin": False}
+    person_rows, _ = svc.list_members(user=person, artifact_id="collection")
+    assert person_rows[0]["can_edit"] is True

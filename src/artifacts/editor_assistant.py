@@ -189,13 +189,15 @@ def _fresh_user(user_id: str) -> dict:
     return {**row, "is_admin": admin}
 
 
-def _authorize(svc: Any, user_id: str, working_copy_id: str) -> dict:
+def _authorize(svc: Any, user_id: str, working_copy_id: str, *, operate: bool = True) -> dict:
     from app.artifacts.access import artifacts_enabled
 
     if not artifacts_enabled():
         raise WorkingCopyNotFound("no such working copy")
     _require_switches()
-    return svc.readable(_fresh_user(user_id), user_id, working_copy_id)
+    user = _fresh_user(user_id)
+    row = svc.readable(user, user_id, working_copy_id)
+    return svc.operable(user, row) if operate else row
 
 
 def _check_history(history: list[dict] | None) -> list[dict]:
@@ -251,6 +253,11 @@ def _open_comment(row: dict, user_id: str, comment_id: str) -> dict:
 
     if row.get("artifact_id") is None:
         raise InvalidContent("this document has no published comments to work from")
+    if row.get("page_id") is not None:
+        raise InvalidContent(
+            "comments belong to the artifact's home page, not to this page",
+            hint="ask for the change in your own words instead",
+        )
     thread = service().get_comment(actor=_fresh_user(user_id), artifact_id=row["artifact_id"], thread_id=comment_id)
     if thread.get("status") != "open":
         raise NotFound("no such comment thread")
