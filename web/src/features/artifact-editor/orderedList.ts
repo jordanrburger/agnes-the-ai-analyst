@@ -31,18 +31,25 @@ function nextFence(open: string, text: string): string {
   return closing[0] === open[0] && closing.length >= open.length ? '' : open
 }
 
-function unmask(value: unknown): unknown {
-  if (typeof value === 'string') return value.split(MASK).join('')
-  if (Array.isArray(value)) return value.map(unmask)
-  if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, unmask(entry)]))
-  return value
+function unmask(value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach(unmask)
+    return
+  }
+  if (!value || typeof value !== 'object') return
+  const record = value as Record<string, unknown>
+  for (const key of Object.keys(record)) {
+    const entry = record[key]
+    if (typeof entry === 'string') record[key] = entry.split(MASK).join('')
+    else unmask(entry)
+  }
 }
 
 export function alignOrderedContinuations(src: string): string {
   const lines = src.split('\n')
   const first = ITEM.exec(lines[0] ?? '')
-  if (src.includes(MASK) || !first || /\t/.test(first[1] ?? '') || (first[1]?.length ?? 0) >= 4) return src
+  if (src.includes(MASK) || !first || /\t/.test(first[1] ?? '') || (first[1]?.length ?? 0) >= 4)
+    return src
   const out: string[] = []
   let marked = 0
   let content = 0
@@ -50,6 +57,8 @@ export function alignOrderedContinuations(src: string): string {
   let fence = ''
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at] ?? ''
+    const lineColumns = columnsOf(/^[ \t]*/.exec(line)?.[0] ?? '', 0)
+    if (fence && line.trim() !== '' && lineColumns < content) fence = ''
     const item = fence ? null : ITEM.exec(line)
     if (item) {
       const indent = item[1] ?? ''
@@ -77,7 +86,8 @@ export function alignOrderedContinuations(src: string): string {
     const inner = aligned ? dropColumns(line, content) : line
     const pushed = aligned ? ' '.repeat(marked) + inner : line
     out.push(fence && ITEM.test(pushed) ? pushed.replace(/^\s*/, (lead) => lead + MASK) : pushed)
-    fence = nextFence(fence, inner.trim())
+    const relative = columnsOf(/^[ \t]*/.exec(inner)?.[0] ?? '', 0)
+    if (relative < 4 || fence) fence = nextFence(fence, inner.trim())
   }
   return out.join('\n')
 }
@@ -88,10 +98,12 @@ export const MarkdownOrderedList = OrderedList.extend({
   markdownTokenizer: baseTokenizer && {
     ...baseTokenizer,
     tokenize(src, tokens, lexer) {
-      const token = baseTokenizer.tokenize(alignOrderedContinuations(src), tokens, lexer)
+      const aligned = alignOrderedContinuations(src)
+      const token = baseTokenizer.tokenize(aligned, tokens, lexer)
       if (!token) return token
+      if (!src.includes(MASK) && aligned.includes(MASK)) unmask(token)
       const count = String(token.raw ?? '').split('\n').length
-      return { ...(unmask(token) as object), raw: src.split('\n', count).join('\n') }
+      return { ...token, raw: src.split('\n', count).join('\n') }
     },
   },
 })
