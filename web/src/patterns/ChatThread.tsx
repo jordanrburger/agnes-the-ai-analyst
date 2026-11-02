@@ -9,6 +9,7 @@ import {
 } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
+import { ListRow } from './ListRow'
 import { useLookNext } from './look'
 import { ThinkingOrb, type ThinkingMoment } from './motion'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
@@ -154,42 +155,30 @@ export interface ChatSourceGroup {
 }
 
 function ChatSourceRow({ item }: { item: ChatSourceItem }) {
-  const body = (
+  const title = (
     <>
-      <span className="chat-source__icon">{item.icon}</span>
-      <span className="chat-source__label">{item.label}</span>
-      <span className="chat-source__kind">{item.kind}</span>
+      {item.label} <span className="chat-source__kind">{item.kind}</span>
     </>
   )
   if (item.href !== undefined)
     return (
-      <a
-        className="chat-source"
+      <ListRow
         href={item.href}
-        title={item.title}
-        target={item.external ? '_blank' : undefined}
-        rel={item.external ? 'noreferrer' : undefined}
+        newTab={item.external}
+        mark={item.icon}
+        title={title}
+        tooltip={item.title}
         onClick={(event) => {
           if (!item.onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
             return
           event.preventDefault()
           item.onOpen()
         }}
-      >
-        {body}
-      </a>
+      />
     )
   if (item.onOpen)
-    return (
-      <button type="button" className="chat-source" title={item.title} onClick={item.onOpen}>
-        {body}
-      </button>
-    )
-  return (
-    <span className="chat-source chat-source--static" title={item.title}>
-      {body}
-    </span>
-  )
+    return <ListRow mark={item.icon} title={title} tooltip={item.title} onClick={item.onOpen} />
+  return <ListRow interactive={false} mark={item.icon} title={title} tooltip={item.title} />
 }
 
 export function ChatSourceList({ groups }: { groups: readonly ChatSourceGroup[] }) {

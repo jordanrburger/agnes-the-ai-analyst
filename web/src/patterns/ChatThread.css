@@ -645,62 +645,12 @@ button.chat-agent-chip:focus-visible {
 .chat-sources__list {
   display: flex;
   flex-direction: column;
-  margin: 0 -8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.chat-source {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--ds-radius-md, 8px);
-  background: transparent;
-  color: var(--ds-text-primary);
-  font: inherit;
-  font-size: var(--fs-13, 13px);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-.chat-source:hover {
-  background: var(--ds-state-hover);
-}
-
-.chat-source:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
-}
-
-.chat-source--static {
-  cursor: default;
-}
-
-.chat-source--static:hover {
-  background: transparent;
-}
-
-.chat-source__icon {
-  display: inline-flex;
-  flex: none;
-  color: var(--ds-text-muted);
-}
-
-.chat-source__label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-source__kind {
-  flex: none;
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
 }

@@ -79,7 +79,6 @@ export const AnswerProvenance = ({
           icon: SOURCE_ICONS[claim.kind],
           label: claimLabel(claim),
           kind: claimKindWord(claim),
-          title: claimTitle(claim),
           href: href || undefined,
           external: claim.kind === 'artifact' && href !== '',
           ref,
@@ -100,7 +99,7 @@ export const AnswerProvenance = ({
     const named = entries.filter(({ verdict }) => verdict === 'neutral')
     const items = (list: typeof entries, close: () => void): ChatSourceItem[] =>
       list.map(({ item }) => {
-        const { ref, anchor, title: _title, ...shown } = item
+        const { ref, anchor, ...shown } = item
         return {
           ...shown,
           onOpen: ref
