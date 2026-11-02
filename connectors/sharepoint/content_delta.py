@@ -48,7 +48,7 @@ from connectors.sharepoint.crawler import (
     save_state,
     stored_ctag_matcher,
 )
-from connectors.sharepoint.drive_paths import connection_collection_ids, scope_kind
+from connectors.sharepoint.drive_paths import scope_kind
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
     RequiresPostgresBackend,
@@ -104,11 +104,11 @@ class _Route:
         return [self.target.root_item_id] if self.target.root_item_id else []
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Peer:
     connection_id: str
-    kinds: tuple[str, ...]
-    collections: frozenset[str]
+    kinds: list[str]
+    folders: dict[str, list[str] | None]
 
 
 @dataclass
@@ -146,32 +146,73 @@ def _crawl_in_flight(connection_id: str) -> bool:
         return False
 
 
-def _peers(connection_id: str) -> tuple[_Peer, ...]:
+def _crawl_kinds(connection_id: str) -> list[str]:
+    return ["crawl", *state_store.list_kinds(connection_id, "crawl:")]
+
+
+def _add_folder(folders: dict[str, list[str] | None], collection_id: str, folder_id: str | None) -> None:
+    if folder_id is None:
+        folders[collection_id] = None
+        return
+    current = folders.setdefault(collection_id, [])
+    if current is not None:
+        current.append(folder_id)
+
+
+def _peer_folders(config: dict[str, Any], drive_id: str) -> dict[str, list[str] | None]:
+    folders: dict[str, list[str] | None] = {}
+    for scope in config.get("scopes") or []:
+        if not isinstance(scope, dict) or not scope.get("source_scope_id") or not scope.get("collection_id"):
+            continue
+        scope_id = str(scope["source_scope_id"])
+        kind = scope_kind(scope_id)
+        if kind == "folder" and str(scope.get("drive_id") or "") == drive_id:
+            _add_folder(folders, str(scope["collection_id"]), scope_id)
+        elif kind == "site" or scope_id == drive_id:
+            _add_folder(folders, str(scope["collection_id"]), None)
+    for zone in config.get("acl_zones") or []:
+        if not isinstance(zone, dict) or not zone.get("collection_id") or not zone.get("zone_item_id"):
+            continue
+        if str(zone.get("drive_id") or "") == drive_id:
+            _add_folder(folders, str(zone["collection_id"]), str(zone["zone_item_id"]))
+    return folders
+
+
+def _peers(connection_id: str, drive_id: str) -> tuple[_Peer, ...]:
     peers: list[_Peer] = []
     for other in source_connections_repo().list("sharepoint"):
         other_id = str(other["id"])
-        collections = frozenset(connection_collection_ids(other.get("config") or {}))
-        if other_id == connection_id or not collections:
+        folders = _peer_folders(other.get("config") or {}, drive_id)
+        if other_id == connection_id or not folders:
             continue
-        kinds = ("crawl", *state_store.list_kinds(other_id, "crawl:"))
-        peers.append(_Peer(other_id, kinds, collections))
+        peers.append(_Peer(other_id, _crawl_kinds(other_id), folders))
     return tuple(peers)
 
 
-def _tracked_by_peer(run: _Run, collection_id: str, stable_id: str) -> bool:
-    return any(
-        collection_id in peer.collections and state_store.crawl_item_tracked(peer.connection_id, peer.kinds, stable_id)
-        for peer in run.peers
-    )
-
-
-def _delete_unshared(run: _Run, collection_id: str, stable_id: str) -> bool:
-    if _tracked_by_peer(run, collection_id, stable_id):
-        logger.info(
-            "sharepoint content delta: kept %s in %s, another connection still tracks it", stable_id, collection_id
-        )
+def _peer_tracks(peer: _Peer, stable_id: str) -> bool:
+    if state_store.crawl_item_tracked(peer.connection_id, peer.kinds, stable_id):
+        return True
+    current = _crawl_kinds(peer.connection_id)
+    if current == peer.kinds:
         return False
-    return bool(run.ingestor.delete(collection_id, stable_id))
+    peer.kinds[:] = current
+    return state_store.crawl_item_tracked(peer.connection_id, peer.kinds, stable_id)
+
+
+async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
+    stable_id = _stable_id(item_id)
+    for peer in run.peers:
+        if collection_id not in peer.folders:
+            continue
+        folders = peer.folders[collection_id]
+        if await run.parents.in_scope(item_id, folders or [], whole_drive=folders is None) is False:
+            continue
+        if await _run_blocking(None, _peer_tracks, peer, stable_id):
+            logger.info(
+                "sharepoint content delta: kept %s in %s, another connection still tracks it", stable_id, collection_id
+            )
+            return False
+    return bool(await _run_blocking(None, run.ingestor.delete, collection_id, stable_id))
 
 
 def _stable_id(item_id: str) -> str:
@@ -302,7 +343,7 @@ async def _delete_everywhere(run: _Run, item_id: str, *, reconciled: bool) -> No
     stable_id = _stable_id(item_id)
     deleted = False
     for collection_id in _candidate_collections(run.routes, run.drive_id):
-        if await _run_blocking(None, _delete_unshared, run, collection_id, stable_id):
+        if await _delete_unshared(run, collection_id, item_id):
             deleted = True
     if deleted:
         run.stats.add(**{"reconciled_deleted" if reconciled else "deleted": 1})
@@ -328,9 +369,8 @@ def _collections_left(run: _Run, verdicts: list[bool | None]) -> list[str]:
 
 
 async def _delete_from(run: _Run, item_id: str, collections: list[str]) -> None:
-    stable_id = _stable_id(item_id)
     for collection_id in collections:
-        if await _run_blocking(None, _delete_unshared, run, collection_id, stable_id):
+        if await _delete_unshared(run, collection_id, item_id):
             run.stats.add(deleted=1)
 
 
@@ -586,7 +626,7 @@ async def _execute(
                 anonymization_key=anonymization_key,
                 detector=detector,
                 shard_key=shard_key,
-                peers=await _run_blocking(None, _peers, connection_id),
+                peers=await _run_blocking(None, _peers, connection_id, drive_id),
             )
             return await _run_rounds(run, retry_failed)
     finally:
