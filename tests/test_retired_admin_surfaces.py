@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._page_refusal import closed_guard, page_bootstrap
+
 # label in the admin sidebar → (env var that re-exposes it, a page whose GET
 # must stop answering while it is hidden)
 SURFACES = {
@@ -42,14 +44,9 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _row(label: str) -> str:
-    """The served markup for a sidebar row's LABEL.
-
-    Rows carrying a one-line gloss wrap the label in its own span, so the
-    older `>{label}</a>` shape no longer matches them — it would report every
-    glossed row as absent and quietly pass the hidden-by-default assertions
-    for the wrong reason. Matching the label span covers both shapes."""
-    return f">{label}</span>"
+def _rows(client, token: str) -> set[str]:
+    admin = page_bootstrap(client, "/admin", headers=_auth(token))["nav"]["admin"]
+    return {entry["label"] for section in admin["sections"] for entry in (section, *section["tabs"], *section["items"])}
 
 
 # --- 1. no entry point ------------------------------------------------------
@@ -61,9 +58,7 @@ def test_sidebar_row_is_absent_by_default(seeded_app, label):
     test_web_admin_nav.py walks to prove every admin page has a home in the
     column) — they just must not RENDER. So this asserts on the served HTML,
     not on the inventory."""
-    resp = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert _row(label) not in resp.text
+    assert label not in _rows(seeded_app["client"], seeded_app["admin_token"])
 
 
 @pytest.mark.usefixtures("server_rail")
@@ -74,14 +69,13 @@ def test_sidebar_row_comes_back_with_its_flag(seeded_app, monkeypatch, label):
     that row and no other."""
     env_var, _ = SURFACES[label]
     monkeypatch.setenv(env_var, "1")
-    resp = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert _row(label) in resp.text
+    rows = _rows(seeded_app["client"], seeded_app["admin_token"])
+    assert label in rows
 
     # ...and only that row: the four are independent switches, not one.
     for other, (_, _page) in SURFACES.items():
         if other != label:
-            assert _row(other) not in resp.text, f"{env_var} also exposed {other!r}"
+            assert other not in rows, f"{env_var} also exposed {other!r}"
 
 
 @pytest.mark.usefixtures("server_rail")
@@ -89,13 +83,11 @@ def test_studio_suggestions_row_follows_the_studio_flag(seeded_app, monkeypatch)
     """The moderation queue reads `get_studio_enabled()` on its own route, so
     an unconditional row would have become a link to a redirect the moment
     Studio's default flipped."""
-    c = seeded_app["client"]
-    resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert "Studio suggestions" not in resp.text
+    c, token = seeded_app["client"], seeded_app["admin_token"]
+    assert "Studio suggestions" not in _rows(c, token)
 
     monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-    resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert "Studio suggestions" in resp.text
+    assert "Studio suggestions" in _rows(c, token)
 
 
 @pytest.mark.usefixtures("server_rail")
@@ -105,12 +97,12 @@ def test_news_has_no_user_facing_entry_point(seeded_app, monkeypatch):
 
     resp = c.get(page, headers=headers)
     assert resp.status_code == 200
-    assert 'href="/news"' not in resp.text
+    assert page_bootstrap(c, page, headers=headers)["nav"]["can"]["can_news"] is False
     assert '"href": "/news"' not in resp.text
 
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     resp = c.get(page, headers=headers)
-    assert 'href="/news"' in resp.text
+    assert page_bootstrap(c, page, headers=headers)["nav"]["can"]["can_news"] is True
     assert '"href": "/news"' in resp.text
 
 
@@ -144,9 +136,7 @@ def test_admin_dashboard_signals_do_not_point_at_the_hidden_hub(seeded_app):
 @pytest.mark.parametrize("label", sorted(SURFACES))
 def test_page_redirects_home_by_default(seeded_app, label):
     _, page = SURFACES[label]
-    resp = seeded_app["client"].get(page, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code in (302, 307), page
-    assert resp.headers.get("location") == "/", page
+    assert closed_guard(seeded_app["client"], page, headers=_auth(seeded_app["admin_token"])), page
 
 
 @pytest.mark.parametrize("label", sorted(SURFACES))
@@ -160,6 +150,4 @@ def test_page_answers_again_with_its_flag(seeded_app, monkeypatch, label):
 def test_news_reader_redirects_too(seeded_app):
     """Not just the admin editor: /news is the reader half of the same
     surface, and its content source is the editor."""
-    resp = seeded_app["client"].get("/news", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code in (302, 307)
-    assert resp.headers.get("location") == "/"
+    assert closed_guard(seeded_app["client"], "/news", headers=_auth(seeded_app["analyst_token"])) == "news"
