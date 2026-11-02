@@ -1,0 +1,10 @@
+config_version: 1
+
+instance:
+  name: "Agnes release regression stack"
+  subtitle: "Throwaway stack"
+  copyright: "Agnes"
+  brand: "Agnes"
+
+data_source:
+  type: "csv"
