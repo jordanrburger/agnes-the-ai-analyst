@@ -186,6 +186,7 @@ class SessionListOut(BaseModel):
     source: Literal["server"] = "server"
     sessions: list[SessionSummaryOut]
     invitations: list[MyInvitationOut]
+    my_sharing_rules: str | None = None
 
 
 class SessionMessageIn(BaseModel):
@@ -381,7 +382,7 @@ def invite_to_collaborative_session(
     except cs.CollaborativeError as exc:
         raise _from(exc) from exc
     _audit(user, "collaborative_session.invite", channel["id"], {"invitations": [r["id"] for r in rows]})
-    return {"invitations": cs.invitation_views(channel, rows)}
+    return {"invitations": cs.invitation_views(channel, rows, viewer_id=user["id"])}
 
 
 @router.post("/collaborative-sessions/{session_id}/invitations/{invitation_id}/accept", response_model=SessionOut)

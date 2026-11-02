@@ -19,4 +19,5 @@
   they lend (connections, data, skills; never memory notes, standing instructions or the Personal
   Knowledge Repository, and no channel accepts a memory note captured from the repository), fixed
   rules refuse any change and any deleting, granting, sending or administering tool before the judge, and when the judge cannot
-  answer only a read inside the picked scope goes ahead. Migration `0464_channel_shared_context`.
+  answer only a read inside the picked scope goes ahead. A person's guard rails start from their
+  Sharing Rules where they set any, and they narrow them from there. Migration `0464_channel_shared_context`.

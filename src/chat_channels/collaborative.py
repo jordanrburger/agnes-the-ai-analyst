@@ -81,6 +81,21 @@ def default_guard_rails(title: str) -> str:
     return f"Only for work on this session's goal: «{title}»."
 
 
+def sharing_rules_of(user_id: str) -> str | None:
+    try:
+        from src.agent_exchanges.settings import enabled
+
+        if not enabled():
+            return None
+        from src.repositories import agent_exchanges_repo
+
+        policy = agent_exchanges_repo().policy_get(user_id) or {}
+    except Exception:
+        logger.warning("sharing rules unreadable for a guard rail draft", exc_info=True)
+        return None
+    return str(policy.get("rules") or "").strip() or None
+
+
 def _clean_line(text: str | None, limit: int) -> str | None:
     if not text:
         return None
@@ -416,12 +431,17 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             user_id,
             exc_info=True,
         )
-        return False
+        raise CollaborativeError(503, "artifact_access_not_revoked", user_id=user_id) from None
     if diff is None or not (diff.removed or diff.lowered):
         return False
     _repo().take_artifact_grant(channel["id"], user_id, artifact["id"])
     _audit_artifact_access(owner["id"], artifact["id"], channel["id"], added=None, removed=user_id)
     return True
+
+
+def revoke_artifact_access_of_members(channel: dict) -> None:
+    for member in _channels().list_members(channel["id"]):
+        revoke_artifact_access(channel, member["user_id"])
 
 
 def _notify_invited(channel: dict, inviter: dict, person: dict, invitation: dict) -> None:
@@ -569,6 +589,10 @@ def promote(
         _repo().put_member_guard_rails(channel["id"], user["id"], rails)
         lend_harness(channel, user, scope)
         ensure_member_session(channel, user)
+        channel = channels.get_channel(channel["id"]) or channel
+        if artifact:
+            grant_artifact_access(channel, user)
+        invitations = invite(channel, user, people, message)
     except Exception:
         logger.warning("promotion of %s failed half-way; archiving %s", source, channel["id"], exc_info=True)
         try:
@@ -576,10 +600,6 @@ def promote(
         except Exception:
             logger.warning("could not archive the half-built session %s", channel["id"], exc_info=True)
         raise
-    channel = channels.get_channel(channel["id"]) or channel
-    if artifact:
-        grant_artifact_access(channel, user)
-    invitations = invite(channel, user, people, message)
     return {"channel": channel, "imported": imported, "invitations": invitations}
 
 
@@ -793,7 +813,7 @@ def harness_uses(channel: dict, user: dict, *, limit: int) -> list[dict]:
     ]
 
 
-def invitation_views(channel: dict, rows: list[dict], info: dict | None = None) -> list[dict]:
+def invitation_views(channel: dict, rows: list[dict], *, viewer_id: str, info: dict | None = None) -> list[dict]:
     from src.repositories import users_repo
 
     if info is None:
@@ -806,7 +826,7 @@ def invitation_views(channel: dict, rows: list[dict], info: dict | None = None) 
             **_person_view(r["user_id"], info),
             "invited_by": _person_view(r["invited_by_user_id"], info),
             "message": r.get("message"),
-            "drafted_guard_rails": r.get("drafted_guard_rails"),
+            "drafted_guard_rails": r.get("drafted_guard_rails") if r["user_id"] == viewer_id else None,
             "status": r["status"],
             "created_at": r["created_at"],
             "answered_at": r.get("answered_at"),
@@ -863,7 +883,7 @@ def detail_view(channel: dict, user: dict, *, imported_messages: int | None = No
         "consent_text": CONSENT_TEXT,
         "imported_messages": imported_messages,
         "members": member_views,
-        "invitations": invitation_views(channel, invitations, info),
+        "invitations": invitation_views(channel, invitations, viewer_id=user["id"], info=info),
         "created_at": channel["created_at"],
         "archived": channel.get("archived_at") is not None,
     }
@@ -937,7 +957,12 @@ def list_view(user: dict, *, conversation_id: str | None) -> dict:
         }
         for i in invitations
     ]
-    return {"source": "server", "sessions": sessions, "invitations": invites}
+    return {
+        "source": "server",
+        "sessions": sessions,
+        "invitations": invites,
+        "my_sharing_rules": sharing_rules_of(user["id"]),
+    }
 
 
 def question_view(row: dict, info: dict) -> dict:
@@ -1003,7 +1028,7 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
             raise CollaborativeError(409, "question_not_open", question_status=question["status"])
         overturned = repo.overturn_refusal(question_id, note=cleaned)
         if overturned is None:
-            raise CollaborativeError(409, "question_not_open", question_status=question["status"])
+            raise CollaborativeError(409, "question_not_open", question_status=_question_status_now(question))
         ids = {overturned["lender_user_id"]} | (
             {overturned["asker_user_id"]} if overturned.get("asker_user_id") else set()
         )
@@ -1017,10 +1042,16 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
         call_note=f"{decision}ed by {cc.display_name(user)}" + (f": {cleaned}" if cleaned else ""),
     )
     if answered is None:
-        raise CollaborativeError(409, "question_not_open", question_status=question["status"])
+        raise CollaborativeError(409, "question_not_open", question_status=_question_status_now(question))
     ids = {answered["lender_user_id"]} | ({answered["asker_user_id"]} if answered.get("asker_user_id") else set())
     info = users_repo().get_info_by_ids(sorted(ids))
     return question_view(answered, info)
+
+
+def _question_status_now(question: dict) -> str:
+    from src.repositories import chat_channel_contributions_repo
+
+    return (chat_channel_contributions_repo().get_question(question["id"]) or question)["status"]
 
 
 def retry_text(question: dict, decision: str, note: str | None) -> str:

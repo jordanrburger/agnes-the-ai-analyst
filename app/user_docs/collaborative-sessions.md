@@ -29,7 +29,7 @@ You confirm the consent below. The session's main session starts with the messag
 
 ## When you are invited
 
-The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". Change them as you like, then accept with the consent below. You can also decline.
+The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". If you have set Sharing Rules, the draft starts from those instead, and only you see it. Change them as you like, then accept with the consent below. You can also decline.
 
 ## Guard rails
 
@@ -70,7 +70,7 @@ The owner, and a manager, can remove a person from the session with `agnes chann
 
 ## Archiving a session
 
-When the work is done, the owner or a manager can archive the session with `agnes collab archive <session id>`. A running answer ends, and nobody can write in the session or use anyone's harness through it again. Its members can still read it (`agnes collab list` marks it archived). You cannot undo archiving.
+When the work is done, the owner or a manager can archive the session with `agnes collab archive <session id>`. A running answer ends, and nobody can write in the session or use anyone's harness through it again. Its members can still read it (`agnes collab list` marks it archived), and the editor access to the session's artifact that joining gave them ends. You cannot undo archiving.
 
 ## What you agree to
 

@@ -118,3 +118,36 @@ def test_a_note_captured_from_the_repository_is_never_contributed(monkeypatch):
     assert cc.check_item(cc.KIND_NOTE, "mi-1", {}, LENDER) == ("repository_derived_note", {})
     note["source_kind"] = None
     assert cc.check_item(cc.KIND_NOTE, "mi-1", {}, LENDER)[0] is None
+
+
+def test_another_members_tool_results_stay_with_the_member_who_lent_the_tool(monkeypatch):
+    import src.repositories as repos
+    from app.api import chat_channels as api
+
+    call = {
+        "id": "call-1",
+        "tool": "list_accounts",
+        "contribution_id": "con-1",
+        "contributor_user_id": LENDER["id"],
+        "arguments": {"name": "Acme"},
+        "result_summary": "Acme: renewal at risk",
+        "status": "done",
+        "created_at": "2026-11-02",
+    }
+    monkeypatch.setattr(
+        repos,
+        "chat_channel_contributions_repo",
+        lambda: SimpleNamespace(
+            tool_calls_for_turns=lambda turn_ids: {"turn-1": [call]},
+            list_for_channel=lambda channel_id, include_ended: [],
+        ),
+    )
+    monkeypatch.setattr(api, "_names", lambda ids: {})
+    monkeypatch.setattr("src.chat_channels.contributions.is_contributed", lambda channel: True)
+    page = [{"author_kind": "agent", "turn_id": "turn-1"}]
+
+    lender_view = api._tool_calls({"id": "ch-1"}, page, LENDER["id"])["turn-1"][0]
+    member_view = api._tool_calls({"id": "ch-1"}, page, "u-asker")["turn-1"][0]
+    assert lender_view["arguments"] == {"name": "Acme"} and lender_view["result_summary"] == "Acme: renewal at risk"
+    assert member_view["arguments"] == {} and member_view["result_summary"] is None
+    assert member_view["tool"] == "list_accounts" and member_view["status"] == "done"

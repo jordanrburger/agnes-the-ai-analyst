@@ -201,18 +201,15 @@ def _exact_precedent(
     args_digest: str,
     rails_digest: str,
     *,
-    mutating: bool,
     asker_user_id: str | None,
     asking_message: str = "",
 ) -> dict | None:
     for p in precedents:
         if p.get("key") != key or p.get("arguments_hash") != args_digest or p.get("rails_hash") != rails_digest:
             continue
-        if mutating and p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
+        if p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
             continue
         decided_by = p.get("decided_by")
-        if decided_by == DECIDED_BY_STORED_ALLOW and p.get("asker_user_id") != asker_user_id:
-            continue
         if (
             decided_by in (DECIDED_BY_CLASSIFIER, DECIDED_BY_STORED_ALLOW)
             and (p.get("asking_message") or "") != asking_message[:SUMMARY_MAX_CHARS]
@@ -359,7 +356,6 @@ def decide(
         key,
         args_digest,
         rails_digest,
-        mutating=mutating,
         asker_user_id=principal.actor_user_id,
         asking_message=asking_message,
     )

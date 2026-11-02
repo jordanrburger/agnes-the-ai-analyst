@@ -200,7 +200,9 @@ def draft_guard_rails(
             seen.add(user_id)
             people.append({**person, "id": user_id})
     fallback = collab.default_guard_rails(cc._clean(str(title or "")))
-    drafts = {p["id"]: fallback for p in people}
+    ruled = {p["id"]: rules for p in people if (rules := collab.sharing_rules_of(p["id"]))}
+    drafts = {p["id"]: ruled.get(p["id"], fallback) for p in people}
+    people = [p for p in people if p["id"] not in ruled]
     if not people:
         return drafts
     try:
@@ -221,9 +223,9 @@ def draft_guard_rails(
     except (LLMError, ValueError) as exc:
         logger.warning("guard rail draft failed: %s", type(exc).__name__)
         return drafts
-    parsed = parse_drafts(raw, set(drafts))
-    missing = [user_id for user_id in drafts if user_id not in parsed]
+    parsed = parse_drafts(raw, set(lends))
+    missing = [user_id for user_id in lends if user_id not in parsed]
     if missing:
-        logger.warning("guard rail draft fell back to the default for %d of %d invitees", len(missing), len(drafts))
+        logger.warning("guard rail draft fell back to the default for %d of %d invitees", len(missing), len(lends))
     drafts.update(parsed)
     return drafts

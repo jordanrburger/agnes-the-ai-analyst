@@ -42,7 +42,9 @@ const PromoteDialog = ({
   const [goal, setGoal] = useState('')
   const [people, setPeople] = useState<PersonOption[]>([])
   const [message, setMessage] = useState('')
-  const [rails, setRails] = useState('')
+  const list = useQuery({ queryKey: collabKeys.list, queryFn: () => client.list() })
+  const [editedRails, setRails] = useState<string | null>(null)
+  const rails = editedRails ?? list.data?.my_sharing_rules ?? ''
   const [scope, setScope] = useState<HarnessScope>(EMPTY_SCOPE)
   const [consent, setConsent] = useState(false)
   const promote = useMutation({
@@ -88,7 +90,16 @@ const PromoteDialog = ({
             Cancel
           </Button>
           <Button
-            disabled={busy || !consent || !title.trim() || !rails.trim()}
+            disabled={busy}
+            disabledReason={
+              !title.trim()
+                ? 'Give the session a title.'
+                : !rails.trim()
+                  ? 'Write your guard rails first.'
+                  : !consent
+                    ? 'Tick the consent first.'
+                    : undefined
+            }
             onClick={() => promote.mutate()}
           >
             {busy ? 'Starting…' : 'Start the session'}
@@ -123,7 +134,7 @@ const PromoteDialog = ({
           api={api}
           id="collab-promote-people"
           people={people}
-          disabled={busy}
+          busy={busy}
           onChange={setPeople}
         />
         <div className="tw:flex tw:flex-col tw:gap-1">

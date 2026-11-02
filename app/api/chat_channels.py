@@ -864,6 +864,7 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
             channel = repo.update_channel(channel_id, name=body.name, description=body.description)
             _audit(user, "chat_channel.update", f"chat_channel:{channel_id}", {})
         if body.archived:
+            _end_session_artifact_access(channel)
             channel, cancelled = repo.archive_channel(channel_id)
             _audit(user, "chat_channel.archive", f"chat_channel:{channel_id}", {"cancelled_turns": len(cancelled)})
             channel_turns.schedule_revocation(cancelled)
@@ -874,7 +875,7 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
 
 @router.delete("/chat-channels/{channel_id}", status_code=204)
 def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
-    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only)."""
+    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` and no change when that fails)."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
     _erase_channel(channel_id)
@@ -882,8 +883,23 @@ def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
     return Response(status_code=204)
 
 
+def _end_session_artifact_access(channel: dict) -> None:
+    from src.chat_channels.collaborative import CollaborativeError, revoke_artifact_access_of_members
+    from src.chat_channels.contributions import is_collaborative
+
+    if not is_collaborative(channel):
+        return
+    try:
+        revoke_artifact_access_of_members(channel)
+    except CollaborativeError as exc:
+        raise _error(exc.status, exc.code, **exc.detail) from exc
+
+
 def _erase_channel(channel_id: str) -> None:
     repo = chat_channel_repo()
+    channel = repo.get_channel(channel_id)
+    if channel is not None:
+        _end_session_artifact_access(channel)
     running = repo.running_turns(channel_id=channel_id)
     seat_ids = repo.delete_channel(channel_id)
     channel_turns.schedule_revocation(
@@ -987,10 +1003,15 @@ def set_member_role(
     }
 
 
+def _is_last_owner(channel_id: str, user_id: str) -> bool:
+    owners = [m["user_id"] for m in chat_channel_repo().list_members(channel_id) if m["role"] == pg.ROLE_OWNER]
+    return owners == [user_id]
+
+
 @router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
-    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go."""
-    from src.chat_channels.collaborative import note_member_gone, revoke_artifact_access
+    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too (`503 artifact_access_not_revoked` and no change when that fails) and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go."""
+    from src.chat_channels.collaborative import CollaborativeError, note_member_gone, revoke_artifact_access
     from src.chat_channels.contributions import is_collaborative
 
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
@@ -1000,6 +1021,12 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         target = chat_channel_repo().get_member(channel_id, member_user_id)
         if target is not None and target["role"] == pg.ROLE_OWNER and member["role"] != pg.ROLE_OWNER:
             raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER])
+    revoked = False
+    if is_collaborative(_channel) and not _is_last_owner(channel_id, member_user_id):
+        try:
+            revoked = revoke_artifact_access(_channel, member_user_id)
+        except CollaborativeError as exc:
+            raise _error(exc.status, exc.code, **exc.detail) from exc
     try:
         cancelled = chat_channel_repo().remove_member(channel_id, member_user_id)
     except pg.MemberNotFound as exc:
@@ -1008,9 +1035,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         raise _error(409, "last_owner") from exc
     channel_turns.schedule_revocation(cancelled)
     ended = _end_contributions_of(_channel, member_user_id, user)
-    revoked = False
     if is_collaborative(_channel):
-        revoked = revoke_artifact_access(_channel, member_user_id)
         note_member_gone(_channel, member_user_id, left=leaving)
     _audit(
         user,
@@ -1116,7 +1141,7 @@ def _end_contributions_of(channel: dict, member_user_id: str, user: dict) -> int
     return len(ended)
 
 
-def _tool_calls(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
+def _tool_calls(channel: dict, page: list[dict], viewer_id: str) -> dict[str, list[dict]]:
     from src.chat_channels.contributions import is_contributed
     from src.repositories import chat_channel_contributions_repo
 
@@ -1141,8 +1166,8 @@ def _tool_calls(channel: dict, page: list[dict]) -> dict[str, list[dict]]:
                 "contribution_title": (rows.get(c.get("contribution_id") or "") or {}).get("title"),
                 "contributed_by_user_id": c.get("contributor_user_id"),
                 "contributed_by_name": names.get(c.get("contributor_user_id") or ""),
-                "arguments": c.get("arguments") or {},
-                "result_summary": c.get("result_summary"),
+                "arguments": (c.get("arguments") or {}) if c.get("contributor_user_id") in (None, viewer_id) else {},
+                "result_summary": c.get("result_summary") if c.get("contributor_user_id") in (None, viewer_id) else None,
                 "status": c["status"],
                 "guard_rails": list(c.get("guard_rails") or []),
                 "blocked_by": c.get("blocked_by"),
@@ -1301,7 +1326,7 @@ def update_thread(thread_id: str, body: ChatChannelUpdateThreadBody, user: dict 
 
 @router.get("/chat-channel-threads/{thread_id}/messages", response_model=ChatChannelMessageListOut)
 def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: dict = Depends(_person)) -> dict:
-    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. `limit` is 1 to 200."""
+    """One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. In `tool_calls`, a call to another member's item shows no `arguments` or `result_summary`: only that member reads them. `limit` is 1 to 200."""
     check_limit(limit, channel_config.MAX_PAGE_SIZE)
     if limit < 1 or after_seq < 0:
         raise HTTPException(
@@ -1322,7 +1347,7 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     agent_names = _agent_names({m["agent_id"] for m in page if m.get("agent_id")})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
     used = _used_contributions(channel, page)
-    calls = _tool_calls(channel, page)
+    calls = _tool_calls(channel, page, user["id"])
     views = [_message_view(m, names, agent_names) for m in page]
     for view in views:
         if view["author_kind"] == "agent" and view["turn_id"] in used:
@@ -1717,6 +1742,9 @@ def admin_list_channels(include_archived: bool = True, limit: int = 200, _admin:
 @admin_router.post("/chat-channels/{channel_id}/archive", response_model=ChatChannelAdminOut)
 def admin_archive_channel(channel_id: str, admin: dict = Depends(require_admin)) -> dict:
     """Archive a channel (admins): it becomes read-only and its running turn is cancelled."""
+    existing = chat_channel_repo().get_channel(channel_id)
+    if existing is not None:
+        _end_session_artifact_access(existing)
     try:
         channel, cancelled = chat_channel_repo().archive_channel(channel_id)
     except pg.ChannelNotFound as exc:

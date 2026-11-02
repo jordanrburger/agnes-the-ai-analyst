@@ -65,7 +65,7 @@ def test_own_harness_in_own_member_session_skips_the_decision_function(monkeypat
     assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-petr", thread_id="th-ana"), "u-ana")
 
 
-def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_allows_to_the_asker():
+def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_allows_to_the_asker():
     rails = "My GitHub only for issues about the offsite."
     args = {"owner": "keboola", "repo": "agnes", "title": "x"}
     precedents = [
@@ -80,22 +80,15 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_
     digest = gate.arguments_hash(args)
     rails_digest = gate.rails_hash(rails)
 
-    assert gate._exact_precedent(precedents, "tool-1", digest, rails_digest, mutating=True, asker_user_id="u-petr")
-    assert (
-        gate._exact_precedent(precedents, "tool-1", digest, rails_digest, mutating=True, asker_user_id="u-ana") is None
-    )
-    assert gate._exact_precedent(precedents, "tool-1", digest, rails_digest, mutating=False, asker_user_id="u-ana")
-    assert (
-        gate._exact_precedent(precedents, "tool-2", digest, rails_digest, mutating=False, asker_user_id="u-petr")
-        is None
-    )
+    assert gate._exact_precedent(precedents, "tool-1", digest, rails_digest, asker_user_id="u-petr")
+    assert gate._exact_precedent(precedents, "tool-1", digest, rails_digest, asker_user_id="u-ana") is None
+    assert gate._exact_precedent(precedents, "tool-2", digest, rails_digest, asker_user_id="u-petr") is None
     assert (
         gate._exact_precedent(
             precedents,
             "tool-1",
             digest,
             gate.rails_hash(rails + " Nothing else."),
-            mutating=False,
             asker_user_id="u-petr",
         )
         is None
@@ -116,7 +109,6 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_
         "tool-1",
         digest,
         rails_digest,
-        mutating=True,
         asker_user_id="u-ana",
         asking_message="Cancel the event e1",
     )
@@ -126,7 +118,6 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_mutating_
             "tool-1",
             digest,
             rails_digest,
-            mutating=True,
             asker_user_id="u-ana",
             asking_message="Cancel the check event e1 this session created",
         )

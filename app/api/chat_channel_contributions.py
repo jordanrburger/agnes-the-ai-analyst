@@ -1067,24 +1067,24 @@ def put_contribution_guard_rails(
         for r in repo.guard_rails_for([contribution_id]).get(contribution_id, [])
     }
     after = {(r["text"], tuple(r.get("enforce") or [])) for r in rails}
-    try:
-        repo.set_contribution_guard_rails(contribution_id, rails)
-    except cpg.ContributionNotLive as exc:
-        raise _error(409, "contribution_not_live", current_status=exc.status) from exc
-    updated = repo.get(contribution_id)
     if (
         not before <= after
-        and updated["status"] == cpg.STATUS_ACTIVE
+        and row["status"] == cpg.STATUS_ACTIVE
         and repo.get_policy(channel_id).get("approval_required")
         and member["role"] not in MANAGER_ROLES
     ):
-        updated = repo.set_status(
+        repo.set_status(
             contribution_id,
             status=cpg.STATUS_PENDING,
             reason="guard_rails_loosened",
             by_user_id=user["id"],
             only_from=(cpg.STATUS_ACTIVE,),
         )
+    try:
+        repo.set_contribution_guard_rails(contribution_id, rails)
+    except cpg.ContributionNotLive as exc:
+        raise _error(409, "contribution_not_live", current_status=exc.status) from exc
+    updated = repo.get(contribution_id)
     _audit(
         user["id"],
         "chat_channel.guard_rails_update",

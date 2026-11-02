@@ -72,7 +72,17 @@ const InvitationForm = ({
           <Note tone="danger">{collabErrorText(error, 'That did not work. Try again.')}</Note>
         )}
         <div className="tw:flex tw:gap-2">
-          <Button disabled={busy || !consent || !rails.trim()} onClick={() => accept.mutate()}>
+          <Button
+            disabled={busy}
+            disabledReason={
+              !rails.trim()
+                ? 'Write your guard rails first.'
+                : !consent
+                  ? 'Tick the consent first.'
+                  : undefined
+            }
+            onClick={() => accept.mutate()}
+          >
             {accept.isPending ? 'Joining…' : 'Accept and join'}
           </Button>
           <Button variant="secondary" disabled={busy} onClick={() => decline.mutate()}>

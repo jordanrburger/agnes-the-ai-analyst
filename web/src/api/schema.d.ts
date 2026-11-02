@@ -31052,7 +31052,7 @@ export interface paths {
         };
         /**
          * List Messages
-         * @description One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. `limit` is 1 to 200.
+         * @description One page of the thread's messages in order, after `after_seq`. The agent's answers are the messages whose `author_kind` is `agent`; `system` messages are typed notes (`turn_failed:<code>`, `answer_withheld:<code>`, `member_joined:<user_id>`, `member_left:<user_id>`, `member_removed:<user_id>`) that carry no content; a member note's `subject_name` names the person it is about. A message imported from the conversation a Collaborative Session was promoted from carries `imported_from_conversation_id`. In `tool_calls`, a call to another member's item shows no `arguments` or `result_summary`: only that member reads them. `limit` is 1 to 200.
          */
         get: operations["list_messages_api_v1_chat_channel_threads__thread_id__messages_get"];
         put?: never;
@@ -31247,7 +31247,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Channel
-         * @description Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only).
+         * @description Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` and no change when that fails).
          */
         delete: operations["delete_channel_api_v1_chat_channels__channel_id__delete"];
         options?: never;
@@ -31543,7 +31543,7 @@ export interface paths {
         post?: never;
         /**
          * Remove Member
-         * @description Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go.
+         * @description Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too (`503 artifact_access_not_revoked` and no change when that fails) and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go.
          */
         delete: operations["remove_member_api_v1_chat_channels__channel_id__members__member_user_id__delete"];
         options?: never;
@@ -71403,6 +71403,8 @@ export interface components {
         SessionListOut: {
             /** Invitations */
             invitations: components["schemas"]["MyInvitationOut"][];
+            /** My Sharing Rules */
+            my_sharing_rules?: string | null;
             /** Sessions */
             sessions: components["schemas"]["SessionSummaryOut"][];
             /**

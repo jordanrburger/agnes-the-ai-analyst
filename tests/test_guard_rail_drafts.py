@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from connectors.llm.exceptions import LLMTimeoutError
+from src.chat_channels import collaborative as collab
 from src.chat_channels import guard_rail_drafts as gd
 from src.chat_channels.collaborative import default_guard_rails
 
@@ -138,3 +139,36 @@ def test_many_invitees_raise_the_output_budget(monkeypatch):
 
     assert set(drafts) == {p["id"] for p in people}
     assert extractor.calls[0]["max_tokens"] == 10 * gd.TOKENS_PER_INVITEE
+
+
+def test_sharing_rules_start_the_draft_and_only_the_invitee_sees_them(monkeypatch):
+    extractor = _use(monkeypatch, _Extractor(answer=_answer(("u-renat", RENAT_DRAFT))))
+    rules = {"u-petr": "Nothing about salaries."}
+    monkeypatch.setattr(collab, "sharing_rules_of", lambda user_id: rules.get(user_id))
+
+    drafts = gd.draft_guard_rails(
+        owner={"id": "u-owner"},
+        invitees=[{"id": "u-petr"}, {"id": "u-renat"}],
+        title="Q3",
+        goal="",
+        message=None,
+        channel_id="ch-1",
+    )
+    assert drafts == {"u-petr": "Nothing about salaries.", "u-renat": RENAT_DRAFT}
+    assert "Nothing about salaries." not in str(extractor.calls)
+
+    invitation = {
+        "id": "inv-1",
+        "user_id": "u-petr",
+        "invited_by_user_id": "u-owner",
+        "drafted_guard_rails": drafts["u-petr"],
+        "status": "pending",
+        "created_at": "2026-11-02",
+    }
+    info = {"u-petr": {}, "u-owner": {}}
+    seen = {
+        viewer: collab.invitation_views({"id": "ch-1"}, [invitation], viewer_id=viewer, info=info)[0]
+        for viewer in ("u-petr", "u-owner")
+    }
+    assert seen["u-petr"]["drafted_guard_rails"] == "Nothing about salaries."
+    assert seen["u-owner"]["drafted_guard_rails"] is None

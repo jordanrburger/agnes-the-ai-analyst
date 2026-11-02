@@ -9,13 +9,13 @@ export const InviteesField = ({
   api,
   id,
   people,
-  disabled,
+  busy,
   onChange,
 }: {
   api: ApiClient
   id: string
   people: readonly PersonOption[]
-  disabled: boolean
+  busy: boolean
   onChange: (people: PersonOption[]) => void
 }) => {
   const search = useCallback(
@@ -33,7 +33,7 @@ export const InviteesField = ({
         id={id}
         source="artifact-people"
         search={search}
-        disabled={disabled}
+        disabled={busy}
         taken={(person) => (people.some((p) => p.id === person.id) ? 'Already added' : null)}
         onChange={(person) => {
           if (person && !people.some((p) => p.id === person.id)) onChange([...people, person])
@@ -51,7 +51,7 @@ export const InviteesField = ({
                   <Button
                     variant="invisible"
                     size="small"
-                    disabled={disabled}
+                    disabled={busy}
                     onClick={() => onChange(people.filter((p) => p.id !== person.id))}
                   >
                     Remove

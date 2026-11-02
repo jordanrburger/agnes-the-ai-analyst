@@ -52,7 +52,11 @@ const GuardRailsForm = ({
           <Button variant="invisible" onClick={onDone}>
             Cancel
           </Button>
-          <Button disabled={save.isPending || !markdown.trim()} onClick={() => save.mutate()}>
+          <Button
+            disabled={save.isPending}
+            disabledReason={markdown.trim() ? undefined : 'Write your guard rails first.'}
+            onClick={() => save.mutate()}
+          >
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </>
@@ -160,7 +164,10 @@ export const InviteDialog = ({
             Cancel
           </Button>
           <Button
-            disabled={invite.isPending || invitees.length === 0}
+            disabled={invite.isPending}
+            disabledReason={
+              invitees.length === 0 ? 'Add at least one person to invite.' : undefined
+            }
             onClick={() => invite.mutate()}
           >
             {invite.isPending ? 'Sending…' : 'Send invitations'}
@@ -173,7 +180,7 @@ export const InviteDialog = ({
           api={api}
           id="collab-invite-people"
           people={people}
-          disabled={invite.isPending}
+          busy={invite.isPending}
           onChange={setPeople}
         />
         <div className="tw:flex tw:flex-col tw:gap-1">
