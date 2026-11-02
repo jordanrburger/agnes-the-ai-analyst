@@ -782,9 +782,7 @@ jobs:
           python-version: "3.13"
 
       - name: Agent rules on added lines (advisory)
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/verify_syncmap.py --base "$BASE" --agent-rules --annotations
+        run: python3 scripts/verify_syncmap.py --base "$(git merge-base HEAD^1 HEAD^2)" --agent-rules --annotations
 
   suite-cost:
     if: github.event_name == 'pull_request'
