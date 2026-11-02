@@ -439,6 +439,13 @@ class UpdateToolRequest(BaseModel):
             raise ValueError("source_id must be a non-empty string when provided")
         return v
 
+    @field_validator("original_name", "exposed_name", "mutating", "enabled")
+    @classmethod
+    def _check_not_null(cls, v: Any) -> Any:
+        if v is None:
+            raise ValueError("must not be null when provided")
+        return v
+
     @field_validator("input_schema")
     @classmethod
     def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -2875,8 +2882,8 @@ async def create_mcp_tool(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise HTTPException(status_code=409, detail="tool_id_exists")
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2962,8 +2969,8 @@ async def update_mcp_tool(
         repo.upsert(**merged)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict")
     fresh = repo.get(tool_id)
     newly_live = (
         fresh is not None
@@ -3273,8 +3280,8 @@ async def add_mcp_tool_grant(
         raise HTTPException(status_code=404, detail="user_group_not_found")
     try:
         repo.add_grant(tool_id, group_id, allow_mutating=payload.allow_mutating)
-    except duckdb.ConstraintException as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+        raise HTTPException(status_code=409, detail="mcp_tool_grant_conflict")
     # Report the STORED flag, not the request's: with allow_mutating omitted
     # (None) an existing grant keeps whatever it had.
     stored = next(
