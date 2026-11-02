@@ -95,6 +95,9 @@ split evenly across on-ontology types. Off-ontology types are left out, because
 there is no definition to judge them against, and the skipped count is reported.
 The same `--seed` gives the same Claims while they still exist, so runs compare.
 
+Claims are judged one type at a time in rotation, in a random order within each
+type, so a run that stops at the cap has still covered every type evenly.
+
 For each Claim, the judge sees only the stored Quote, the Node's name and type,
 and the Ontology's type definition, and answers two questions:
 
@@ -109,7 +112,29 @@ the whole graph weighted by each type's Claims.
 | `yes`, `no` | The rate |
 | `cannot_tell` | Its own count, left out of the rate |
 | Provider refusal, provider error, unusable response, empty Quote | `not_judged`, by kind, never as "no" |
-| Not reached after the cap or a spent account | `not_judged.not_reached` |
+| Reply cut off at the token limit | `not_judged.truncated`, charged like any other call |
+| Not reached after the cap, a spent account or a model the provider doesn't have | `not_judged.not_reached` |
+
+**When the whole-graph rate is withheld.** A type with many Claims and few answers
+would otherwise set that rate almost alone. It is `null` and listed under
+`unavailable`, with the reason in `weighted_rate_withheld`, separately for each
+question. Per-type rates are always reported.
+
+| Reason | Means |
+|---|---|
+| `too_many_not_judged` | More than 10% of the Claims with a Quote got no answer, for any reason. |
+| `too_few_answers:<types>` | These types have fewer than 5 `yes` or `no` answers, or fewer than all their Claims if they have under 5. |
+| `mostly_cannot_tell` | More than half of the judged Claims got `cannot_tell` on this question. |
+
+**What `is_type` measures.** Whether one stored Quote shows the type, not whether
+the type is right. The judge sees a single sentence or two. "Northwind Trading
+renewed its contract" names a company but doesn't say it is a client, so
+`cannot_tell` is the honest answer for it, and a high `cannot_tell` count on a type
+doesn't mean the type is doubtful. The `is_type` rate is only over the Quotes that
+do show a type, which aren't a fair sample of that type, so a high rate is weak
+evidence and a `no` is the useful signal. To see whether a type's `cannot_tell`
+answers are of this kind, read them with `--show-failures`, which lists everything
+that wasn't `yes` on both questions.
 
 It can't tell you:
 
@@ -125,6 +150,22 @@ Cost and data:
 - `--max-usd` is required. Before each call the run checks that the worst case
   still fits, then stops at the cap and reports what it judged. Add `--dry-run`
   to print the count and estimate without any calls.
+- It prints two numbers before the first call. The estimate is for planning: the
+  most tokens the prompt could be, 400 output tokens and a 10% allowance for
+  retries. "At most" is the ceiling: every call retried and using its whole token
+  limit. The answer itself is about 20 tokens, but a first real run on Opus used at
+  least 180 output tokens a call, which fits a Claude 5 model thinking first and
+  being billed for it. `usage` in the report gives the real tokens, so check the
+  estimate against it after a run.
+- `--judge-model` picks the model: a tier (`light`, `standard`, `heavy`, or `haiku`,
+  `sonnet`, `opus`) or a model id. With `llm_model_routing` on, a tier follows
+  `ai.tiers`. The default is the instance's `ai.model`, which may be a costly one,
+  so read the model it prints, or use `--dry-run` first. A model the provider
+  doesn't have, such as one not enabled in Vertex Model Garden, stops the run at the
+  first call, at no cost. Compare runs only when they use the same model and `--seed`,
+  because a different judge can answer differently about the same Claim.
+- Replies get up to 1,500 tokens, because a Claude 5 model spends the same limit on
+  thinking first, and a reply cut off there gives no answer at all.
 - It calls the instance's own `ai:` provider through `connectors/llm`, or the
   key saved in its vault, so Quotes stay within that customer's account. It
   never falls back: it ignores `ANTHROPIC_API_KEY`-style environment keys, and
@@ -183,8 +224,16 @@ docker compose exec app python /tmp/qr/scripts/facts_quality_report.py --json /t
 docker compose cp app:/tmp/report.json ./report.json
 ```
 
-Copy anchors and checks files the same way, and delete them from `/tmp`
-afterwards, because they hold real names.
+Copy anchors and checks files the same way, then give them to the app user, or
+they report as `bad_file:PermissionError` and that layer doesn't run. Delete them
+from `/tmp` afterwards, because they hold real names:
+
+```bash
+docker compose cp anchors.yaml app:/tmp/anchors.yaml
+docker compose exec -u root app chown agnes /tmp/anchors.yaml
+docker compose exec app python /tmp/qr/scripts/facts_quality_report.py --anchors /tmp/anchors.yaml --json /tmp/report.json --redact
+docker compose exec -u root app rm /tmp/anchors.yaml
+```
 
 **What it costs the database:**
 
