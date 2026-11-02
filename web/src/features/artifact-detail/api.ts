@@ -444,8 +444,12 @@ export const artifactDetailApi = (api: ApiClient) => ({
         versionPath(id, number),
       ),
     ),
-  openEditor: (id: string) =>
-    unwrap(api.POST('/api/artifacts/working-copies', { body: { artifact_id: id } })),
+  openEditor: (id: string, pageId?: string) =>
+    unwrap(
+      api.POST('/api/artifacts/working-copies', {
+        body: { artifact_id: id, ...(pageId ? { page_id: pageId } : {}) },
+      }),
+    ),
 })
 
 export type ArtifactDetailApi = ReturnType<typeof artifactDetailApi>

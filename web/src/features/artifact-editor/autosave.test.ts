@@ -1,0 +1,73 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Autosaver, digest } from './autosave'
+
+const draft = { markdown: 'text', title: 'Title', mode: 'document' as const }
+
+function make(suspended: { value: boolean }, saved: { value: number }) {
+  const save = vi.fn(async () => ({ revision: ++saved.value }))
+  const saver = new Autosaver({
+    read: () => draft,
+    save,
+    revision: 1,
+    acknowledged: digest({ ...draft, markdown: 'older' }),
+    onStatus: () => undefined,
+    onAcknowledged: () => undefined,
+    suspended: () => suspended.value,
+    debounceMs: 10,
+    retryMs: 10,
+  })
+  return { saver, save }
+}
+
+describe('autosave while the page is read-only', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('writes nothing on a touch, a flush or a timer, and keeps the change dirty', async () => {
+    const suspended = { value: true }
+    const { saver, save } = make(suspended, { value: 1 })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await saver.flush()).toBe('failed')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('saves the kept change once the lock is gone and the saver resumes', async () => {
+    const suspended = { value: true }
+    const { saver, save } = make(suspended, { value: 1 })
+    saver.touch()
+    suspended.value = false
+    saver.resume()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a save acknowledged while suspended as saved and clears the Saving status', async () => {
+    vi.useRealTimers()
+    const suspended = { value: false }
+    const statuses: string[] = []
+    let release: () => void = () => undefined
+    const save = vi.fn(
+      () =>
+        new Promise<{ revision: number }>((resolve) => {
+          release = () => resolve({ revision: 2 })
+        }),
+    )
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => statuses.push(status.state),
+      onAcknowledged: () => undefined,
+      suspended: () => suspended.value,
+    })
+    const flushed = saver.flush()
+    suspended.value = true
+    release()
+    expect(await flushed).toBe('saved')
+    suspended.value = false
+    saver.resume()
+    expect(statuses.at(-1)).toBe('saved')
+  })
+})

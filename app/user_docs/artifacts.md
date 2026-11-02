@@ -148,7 +148,7 @@ tab loses nothing; the next time you open the working copy, {{ brand }} offers t
 this browser still held. Your working copies are listed under **Open in the editor, not
 published** at the top of [Artifacts](/artifacts), where you can open or
 discard them. Each says when it was last saved: *Unpublished changes* for an
-edit of a published artifact, *New page, never published* for a new document.
+edit of a published artifact, *New artifact, never published* for a new document.
 An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.
@@ -314,6 +314,39 @@ goes away when you publish or discard the working copy.
 - **If it changed somewhere else.** If the same working copy was saved from
   another tab, you choose between the other version and yours. You can download
   your text first.
+
+### Editing the pages of an artifact
+
+Where Artifact Pages are enabled, the editor edits one page of an artifact at a time:
+the homepage, or one of its Markdown pages. Open the **Pages** tab of the side panel to see
+them. A page where you already have a draft says **Draft**. Choosing another page saves your
+current text first and only then opens the other page; if the save does not go through, you stay
+where you are and the header says why. A page written in HTML is listed but not opened here;
+open it with {{ brand }}. On the page of an artifact, a Markdown page offers **Edit in editor**
+as the main action, and **Edit as text** keeps the plain form for any page the editor cannot open.
+
+**New page** asks for a title and publishes the page as soon as you choose **Create and
+publish page**, so readers see it right away. It is created once; if the connection drops,
+check the page list before you try again. If the page was created but its draft would not open
+(for example because you have reached the limit of working copies), choose **Open it again**.
+Rename a page by editing its first heading and publishing. Moving a page to the bin, restoring
+it and changing the order stay on the artifact page.
+
+Publishing a page publishes a new version of that page only: there is no summary, keyword,
+cover or presentation setting, and the comments button is not shown. When it is done, **Open
+the page** takes you to the page itself. If Pages are switched off, the page is in the bin or
+you lose access, the draft stays in the editor, read-only, with the reason in a note and nothing is
+saved; you can still read, download or delete it. When the cause is gone (**Check again**
+refreshes it), the kept changes are saved again and you carry on. **Open in the
+editor, not published** lists a page draft with the page title and the artifact it belongs to.
+
+When the artifact is an Artifact Collection, the **Collection** tab lists the members you can
+open. **Open** goes to the member (its reader link where the reader is on). **Edit** is offered
+only where you may edit the member, and opens its homepage in the editor. *Some members are
+hidden from you* means other members exist that you cannot see. An artifact that belongs to
+collections lists them under **Part of**. The editor does not change who is in a collection. If
+the collection shows a generated index as its homepage and the collection reader is on, a note
+says readers see that index instead of the text you are editing.
 
 Some documents cannot be edited here without risking changes you did not make:
 documents with HTML written inside the text, footnotes, or special-character

@@ -35,6 +35,7 @@ export function TopBar({
   mode,
   onMode,
   busy,
+  locked = false,
   panel,
   actions,
   onBack,
@@ -50,6 +51,7 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
+  locked?: boolean
   panel: { label: string; open: boolean; onToggle: () => void } | null
   actions?: ReactNode
   onBack: () => void
@@ -82,6 +84,7 @@ export function TopBar({
           value={title}
           placeholder="Untitled document"
           autoComplete="off"
+          disabled={locked}
           onValueChange={onTitle}
         />
       </div>
@@ -104,6 +107,7 @@ export function TopBar({
         size="small"
         aria-label="Document type"
         value={mode}
+        disabled={locked}
         onValueChange={(next) => {
           if (next === 'document' || next === 'slides') onMode(next)
         }}

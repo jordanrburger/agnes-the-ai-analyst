@@ -2,7 +2,8 @@ import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListSearch, Timestamp } from '../../patterns'
+import { ListRow, ListSearch } from '../../patterns'
+import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
@@ -38,6 +39,13 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll =
       void fetchNextPage()
   }, [fetchAll, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
   return list
+}
+
+export function copyStatus(copy: WorkingCopySummary): string {
+  if (!copy.artifact_id) return 'New artifact, never published'
+  return copy.page_id && copy.artifact_title
+    ? `Page of ${copy.artifact_title} · Unpublished changes`
+    : 'Unpublished changes'
 }
 
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
@@ -110,41 +118,43 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           No working copy matches. Clear the search to see them all.
         </p>
       )}
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
+      <div style={{ display: 'grid', gap: 4 }}>
         {shown.map((row) => (
-          <li
+          <ListRow
             key={row.id}
-            style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
-          >
-            <span style={{ flex: '1 1 200px', minWidth: 0 }}>
-              <strong style={{ fontWeight: 500 }}>
-                {row.access_lost
-                  ? 'Working copy of an artifact you can no longer open'
-                  : row.title || 'Untitled document'}
-              </strong>
-              <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--ds-text-muted)' }}>
-                {row.access_lost
-                  ? 'Only deleting is possible · last saved '
-                  : `${row.artifact_id ? 'Unpublished changes' : 'New page, never published'} · last saved `}
-                <Timestamp value={row.updated_at} mode="relative" />
+            interactive={false}
+            title={
+              row.access_lost
+                ? 'Working copy of an artifact you can no longer open'
+                : row.title || 'Untitled document'
+            }
+            sub={row.access_lost ? 'Only deleting is possible' : copyStatus(row)}
+            meta={`Last saved ${relativeAgo(row.updated_at)}`}
+            action={
+              <span style={{ display: 'flex', gap: 8 }}>
+                {!row.access_lost && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => window.location.assign(editorPath(row.id))}
+                  >
+                    Open
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  onClick={() => setAsking(row)}
+                >
+                  Discard
+                </Button>
               </span>
-            </span>
-            {!row.access_lost && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                onClick={() => window.location.assign(editorPath(row.id))}
-              >
-                Open
-              </Button>
-            )}
-            <Button type="button" variant="invisible" size="small" onClick={() => setAsking(row)}>
-              Discard
-            </Button>
-          </li>
+            }
+          />
         ))}
-      </ul>
+      </div>
       {list.hasNextPage && (
         <Button
           type="button"

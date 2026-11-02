@@ -32,6 +32,7 @@ export interface AutosaverOptions {
   onStatus: (status: SaveStatus) => void
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
   validate?: (draft: Draft) => string | null
+  suspended?: () => boolean
   debounceMs?: number
   retryMs?: number
 }
@@ -65,6 +66,11 @@ export class Autosaver {
       this.options.onStatus({ state: 'conflict' })
       return
     }
+    if (this.options.suspended?.()) {
+      this.clearTimers()
+      this.options.onStatus({ state: 'unsaved' })
+      return
+    }
     if (!this.running) this.options.onStatus({ state: 'unsaved' })
     this.clearTimers()
     this.timer = setTimeout(() => void this.run(), this.options.debounceMs ?? 1500)
@@ -74,6 +80,16 @@ export class Autosaver {
     this.clearTimers()
     if (this.blocked) return 'conflict'
     return this.run()
+  }
+
+  resume(): void {
+    if (this.stopped || this.blocked) return
+    if (digest(this.options.read()) !== this.ackKey) {
+      this.touch()
+      return
+    }
+    this.lastResult = 'saved'
+    this.options.onStatus({ state: 'saved' })
   }
 
   markConflict(): void {
@@ -101,6 +117,10 @@ export class Autosaver {
   }
 
   private run(): Promise<FlushResult> {
+    if (this.options.suspended?.()) {
+      this.clearTimers()
+      return Promise.resolve(digest(this.options.read()) === this.ackKey ? 'saved' : 'failed')
+    }
     if (this.running) return this.running
     this.running = this.loop().finally(() => {
       this.running = null
@@ -113,6 +133,15 @@ export class Autosaver {
       if (this.stopped) return this.lastResult
       const draft = this.options.read()
       const key = digest(draft)
+      if (this.options.suspended?.()) {
+        if (key === this.ackKey) {
+          this.lastResult = 'saved'
+          this.options.onStatus({ state: 'saved' })
+          return 'saved'
+        }
+        this.options.onStatus({ state: 'unsaved' })
+        return 'failed'
+      }
       if (key === this.ackKey) {
         this.options.onStatus({ state: 'saved' })
         this.lastResult = 'saved'

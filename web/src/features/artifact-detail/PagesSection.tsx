@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useCallback, useId, useState } from 'react'
 import {
   AppLink,
@@ -188,6 +189,7 @@ function PageRead({
   page,
   pageVersion,
   canEdit,
+  editorEnabled,
   readerEnabled,
   readerHref,
   onClose,
@@ -198,6 +200,7 @@ function PageRead({
   page: SpacePage
   pageVersion?: number
   canEdit: boolean
+  editorEnabled: boolean
   readerEnabled: boolean
   readerHref: (url: string | null | undefined) => string | null | undefined
   onClose: () => void
@@ -205,6 +208,13 @@ function PageRead({
 }) {
   const [version, setVersion] = useState<number | undefined>()
   const [search, setSearch] = useState('')
+  const openInEditor = useMutation({
+    mutationFn: () => client.openEditor(artifactId, page.id),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    meta: { errorShownInline: true },
+  })
   const content = useQuery({
     queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version, readerEnabled],
     enabled: canEdit || !readerEnabled,
@@ -257,6 +267,7 @@ function PageRead({
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
   const htmlEditingUnavailable = !readerEnabled && content.data?.source_type === 'html'
+  const viaEditor = editorEnabled && page.source_type === 'markdown' && version === undefined
   const openUrl = pageVersion
     ? history.data?.find((row) => row.number === pageVersion)?.reader_url
     : page.reader_url
@@ -282,9 +293,18 @@ function PageRead({
           <Button variant="invisible" onClick={onClose}>
             Close
           </Button>
-          {canEdit && content.data && version === undefined && (
+          {canEdit && viaEditor && (
             <Button
               variant="secondary"
+              disabled={openInEditor.isPending}
+              onClick={() => openInEditor.mutate()}
+            >
+              {openInEditor.isPending ? 'Opening…' : 'Edit in editor'}
+            </Button>
+          )}
+          {canEdit && content.data && version === undefined && (
+            <Button
+              variant={viaEditor ? 'invisible' : 'secondary'}
               disabled={htmlEditingUnavailable}
               onClick={() =>
                 content.data &&
@@ -299,7 +319,7 @@ function PageRead({
                 })
               }
             >
-              Edit page
+              {viaEditor ? 'Edit as text' : 'Edit page'}
             </Button>
           )}
         </>
@@ -318,6 +338,11 @@ function PageRead({
         content.data && <ProseBlock source={content.data.content} />
       )}
       {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
+      {openInEditor.isError && (
+        <Note tone="danger" action={{ label: 'Retry', onClick: () => openInEditor.mutate() }}>
+          Could not open the editor. Try again, or edit the page as text.
+        </Note>
+      )}
       {!readerEnabled && version !== undefined && (
         <Button variant="secondary" onClick={() => setVersion(undefined)}>
           Show current version
@@ -410,6 +435,7 @@ export function PagesSection({
   const readerHref = (url: string | null | undefined) =>
     collectionReaderHref(url, readerUrl, collectionPath.at(-1), collectionPath, viewHints)
   const cache = useQueryClient()
+  const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
@@ -560,6 +586,7 @@ export function PagesSection({
           page={selected}
           pageVersion={pageVersion}
           canEdit={canEdit}
+          editorEnabled={canEdit && webEditor}
           readerEnabled={readerEnabled}
           readerHref={readerHref}
           onClose={() => onSelectPage(undefined)}
