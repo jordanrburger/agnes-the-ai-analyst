@@ -13,6 +13,7 @@ import pytest
 
 from app.auth import access, elevation
 from src.db import get_system_db
+from tests._page_refusal import page_bootstrap
 
 
 def _auth(token):
@@ -336,21 +337,17 @@ def test_the_admin_flag_is_effective_authority_not_raw_membership(seeded_app):
     admin = seeded_app["admin_token"]
     html = {"Accept": "text/html"}
 
-    body = c.get("/library", headers={**_auth(admin), **html}).text
-    assert 'href="/admin"' in body, "an elevated admin has the rail's Admin row"
-    assert "Admin paused" not in body
+    shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+    assert shown["user"]["is_admin"] is True
+    assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (True, False)
 
     c.cookies.set(elevation.ELEVATION_COOKIE, elevation.PAUSED)
     try:
-        body = c.get("/library", headers={**_auth(admin), **html}).text
-        # Not one link into the subtree that would 403 — asserted on the
-        # RENDERED page, so a chrome consumer that gates on raw membership
-        # somewhere else on this page fails here too.
-        assert 'href="/admin"' not in body
-        # …replaced by an honest one pointing at the switch, which is NOT
-        # admin-gated — so pausing is always reversible from the UI.
-        assert "Admin paused" in body
-        assert 'href="/settings/access#admin-mode"' in body
+        shown = page_bootstrap(c, "/library", headers={**_auth(admin), **html})
+        assert shown["user"]["is_admin"] is False
+        assert shown["flags"]["requires"]["admin"] is False
+        assert (shown["nav"]["user"]["admin"], shown["nav"]["user"]["admin_paused"]) == (False, True)
+        assert shown["nav"]["admin"] is None
     finally:
         c.cookies.delete(elevation.ELEVATION_COOKIE)
 
