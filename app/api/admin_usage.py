@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
+from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -60,7 +61,6 @@ from connectors.llm.routing import (
     routing_enabled,
     tier_of,
 )
-from src.audit_context import auto_client_ip, auto_correlation_id
 from src.audit_helpers import log_safe
 from src.chat_cost import CHAT_COST_WINDOWS, build_payload, window_since
 from src.llm_pricing import aggregate_cost_usd, known_model, resolve_price_key
@@ -106,22 +106,11 @@ def export_usage(
 
     CSV: standard library `csv.writer`, one row per event with all columns.
     JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
-    Both are read from the cursor into an anonymous temporary file before the
-    response starts, so a failed read answers an error and never a short body.
+    Both are written to an anonymous temporary file before the response starts,
+    so a failed read answers an error and never a short body. The Postgres
+    backend feeds that file from a server-side cursor.
     Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
     """
-    filters: dict = {"username": user_id, "source": source}
-    if since:
-        try:
-            filters["since"] = datetime.fromisoformat(since.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid since: {since}")
-    if until:
-        try:
-            filters["until"] = datetime.fromisoformat(until.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid until: {until}")
-
     audit_params = {
         "format": format,
         "since": since,
@@ -129,24 +118,18 @@ def export_usage(
         "user_id": user_id,
         "source": source,
     }
-    log_export = partial(
-        log_safe,
-        user_id=user.get("id"),
-        action="usage.export",
-        client_ip=auto_client_ip(),
-        correlation_id=auto_correlation_id(),
-        client_kind="web",
-    )
+    log_export = partial(log_safe, user_id=user.get("id"), action="usage.export", client_kind="web")
+    filters: dict = {"username": user_id, "source": source}
+    for name, value in (("since", since), ("until", until)):
+        if value:
+            try:
+                filters[name] = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                log_export(params={**audit_params, "row_count": 0}, result="error")
+                raise HTTPException(status_code=400, detail=f"invalid {name}: {value}") from None
+
     try:
-        cols, rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
-        if not reads_transcript_derived(user):
-            rows = _without_transcript_columns(cols, rows, user.get("id"))
-        if format == "parquet":
-            rows = list(rows)
-            row_count = len(rows)
-            response = _stream_parquet(cols, rows)
-        else:
-            response, row_count = _spooled_response(format, cols, rows)
+        response, row_count = _export_response(format, filters, user)
     except TimeoutError:
         log_export(params={**audit_params, "row_count": 0}, result="timeout")
         raise HTTPException(status_code=504, detail="export timed out; narrow the since/until window") from None
@@ -155,6 +138,20 @@ def export_usage(
         raise
     log_export(params={**audit_params, "row_count": row_count}, result="success")
     return response
+
+
+def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+    cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
+    try:
+        rows = source_rows
+        if not reads_transcript_derived(user):
+            rows = _without_transcript_columns(cols, rows, user.get("id"))
+        if format == "parquet":
+            materialized = list(rows)
+            return _stream_parquet(cols, materialized), len(materialized)
+        return _spooled_response(format, cols, rows)
+    finally:
+        source_rows.close()
 
 
 def _without_transcript_columns(cols, rows, own_id):
@@ -197,9 +194,26 @@ _SPOOLED_FORMATS = {
 }
 
 
+class _SpooledResponse(StreamingResponse):
+    def __init__(self, spool, **kwargs) -> None:
+        self._spool = spool
+
+        def chunks():
+            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
+                yield chunk
+
+        super().__init__(chunks(), **kwargs)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._spool.close()
+
+
 def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
     spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
-    spool = tempfile.TemporaryFile()
+    spool = tempfile.TemporaryFile(dir=get_temp_root())
     try:
         sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
         row_count = spool_rows(cols, rows, sink)
@@ -211,13 +225,8 @@ def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
         spool.close()
         raise
 
-    def gen():
-        with spool:
-            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
-                yield chunk
-
-    response = StreamingResponse(
-        gen(),
+    response = _SpooledResponse(
+        spool,
         media_type=media_type,
         headers={"Content-Disposition": f"attachment; filename={filename}", "Content-Length": str(size)},
     )

@@ -540,6 +540,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Telemetry export statement bound (seconds, `0` = no bound; a read over it answers 504) | `telemetry.export_statement_timeout_s` | `300` | `get_usage_export_statement_timeout_ms()` |
 | `audit_log` retention (days, `0` = keep forever) | `audit.retention_days` | `365` | `get_audit_retention_days()` |
 | `sync_history` retention (days, `0` = keep forever) | `retention.sync_history_days` | `0` | `get_sync_history_retention_days()` |
 | `llm_usage` retention (days, `0` = keep forever) | `retention.llm_usage_days` | `0` | `get_llm_usage_retention_days()` |

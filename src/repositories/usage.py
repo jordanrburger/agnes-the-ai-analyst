@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from itertools import repeat
 from typing import Any
@@ -752,11 +752,11 @@ class UsageRepository:
             params.append(filters["source"])
         return " AND ".join(where), params
 
-    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Iterator[tuple]]:
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
         """Full-width usage_events read for the admin export.
 
-        Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is an
-        iterator, as on Postgres, over a fully materialised result: this
+        Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is a
+        generator, as on Postgres, over a fully materialised result: this
         backend's connection is shared, so no cursor stays open between calls.
         A query over ``timeout_ms`` raises ``TimeoutError``.
         """
@@ -774,7 +774,7 @@ class UsageRepository:
         finally:
             if deadline is not None:
                 deadline.cancel()
-        return cols, iter(rows)
+        return cols, (row for row in rows)
 
     def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.

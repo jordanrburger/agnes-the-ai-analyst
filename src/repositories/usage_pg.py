@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -930,11 +930,11 @@ class UsagePgRepository:
             params["source"] = filters["source"]
         return " AND ".join(where), params
 
-    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Iterator[tuple]]:
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
         """Full-width usage_events read for the admin export.
 
         Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is a lazy
-        iterator over a server-side cursor that holds one pooled connection
+        generator over a server-side cursor that holds one pooled connection
         until it is exhausted or closed. The scan and sort run before this
         returns, so a query over ``timeout_ms`` raises ``TimeoutError`` here;
         the bound then applies to each later fetch.
@@ -942,7 +942,7 @@ class UsagePgRepository:
         stream = self._stream_export_events(filters, timeout_ms)
         return next(stream), stream
 
-    def _stream_export_events(self, filters: dict, timeout_ms: int) -> Iterator[Any]:
+    def _stream_export_events(self, filters: dict, timeout_ms: int) -> Generator[Any]:
         where_sql, params = self._export_where(filters)
         statement = sa.text(f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at")
         try:
