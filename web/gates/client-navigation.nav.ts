@@ -43,11 +43,12 @@ interface Archetype {
 const viaAccount = (href: string) => async (page: Page) => {
   const account = page.getByRole('button', { name: /^Account — / }).first()
   const link = page.locator(`#userMenuPanel a[href="${href}"]:visible`).first()
+  const from = page.url()
   await expect(async () => {
+    if (page.url() !== from) return
     if ((await account.getAttribute('aria-expanded')) !== 'true') await account.click()
-    await expect(link).toBeVisible({ timeout: 1_000 })
+    await link.click({ timeout: 1_000 })
   }).toPass()
-  await link.click()
 }
 
 const click = (href: string) =>
