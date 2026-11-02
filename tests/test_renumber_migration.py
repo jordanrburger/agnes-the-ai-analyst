@@ -285,7 +285,9 @@ def test_prepare_refuses_a_symlink_retargeted_from_mains(tmp_path, monkeypatch):
     assert prepared["symlinks"] == ["AGENTS.md"]
 
 
-def test_prepare_renumbers_past_mains_own_symlink_even_when_the_branch_changed_its_target(tmp_path, monkeypatch):
+def test_prepare_renumbers_past_mains_own_symlink_even_when_the_branch_edited_the_file_it_points_at(
+    tmp_path, monkeypatch
+):
     repo = _repo(tmp_path)
     (repo / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
     (repo / "AGENTS.md").symlink_to("CLAUDE.md")

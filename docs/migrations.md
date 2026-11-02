@@ -266,13 +266,15 @@ old parent, and renumbers it itself when merging `main` conflicts in
    `no-auto-renumber` label each leave a pull request to the notice below.
 2. *prepare* first refuses a branch with a symlink that `main` does not have at
    the same path with the same target (added, retargeted, or gone from `main`).
-   It decides from git objects, before touching a file, because the renumber
-   follows symlinks and runs again in the job that holds the push token; the
-   tree it would push is checked the same way. Then it merges `main` at the
-   commit that triggered the run and runs `renumber_migration.py --merge` on the
-   branch with `main`'s copy of the script. It refuses, untouched, a merge that
-   conflicts outside `migrations/HEAD`, and a renumber that prints a warning (a
-   pushed copy whose repair cannot be right).
+   It decides from git objects, before reading or writing a file, because the
+   renumber follows symlinks and runs again in the job that holds the push
+   token; the tree it would push is checked the same way. A pull request that
+   adds a symlink, such as a new `.agents/skills/` link, is renumbered by hand.
+   Then it merges `main` at the commit that triggered the run and runs
+   `renumber_migration.py --merge` on the branch with `main`'s copy of the
+   script. It refuses, untouched, a merge that conflicts outside
+   `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
+   repair cannot be right).
 3. *prove* runs the checks a person would, in a job whose token can only read:
    `alembic heads` names the one new head, `tests/test_alembic_revision_ratchet.py`
    and `tests/test_alembic_revision_id_length.py` pass, an empty database
@@ -290,8 +292,8 @@ old parent, and renumbers it itself when merging `main` conflicts in
 CI runs again on the new head. A person's approval carries over, because
 `main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
 Devin's verdict is withdrawn and comes back once Devin has analysed the new
-head. The author pulls before their next push. Anything the workflow refuses
-gets the notice below, with the reason on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
+head clean. The author pulls before their next push. Anything the workflow
+refuses gets the notice below, with the reason on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
 branch other than `main`, it pushes nothing and only comments: a push with the
 default Actions token would start no CI on the new head.
 

@@ -5,11 +5,11 @@ The migration-renumber workflow runs four steps after a migration lands on main:
   select  lists the open, non-draft pull requests from this repository whose own revisions
           no longer sit on main's head (a fork, a stacked pull request, a reused id or the
           `no-auto-renumber` label keeps a pull request on the comment-only notice);
-  prepare refuses, from git objects and before touching a file, a branch with a symlink that
-          main does not have at the same path with the same target; merges main into the pull
-          request with `renumber_migration.py --merge` and refuses when that merge conflicts
-          anywhere but migrations/HEAD, or when a pushed copy could not be repaired; it reads
-          revision files as data and never runs the branch's code;
+  prepare refuses, from git objects and before reading or writing a file, a branch with a
+          symlink that main does not have at the same path with the same target; merges main
+          into the pull request with `renumber_migration.py --merge` and refuses when that merge
+          conflicts anywhere but migrations/HEAD, or when a pushed copy could not be repaired; it
+          reads revision files as data and never runs the branch's code;
   prove   runs the checks a person would, executing the branch's code in a job that holds a
           read-only token: one Alembic head, the revision ratchet, an upgrade from an empty
           database, and an upgrade from each old id through its boot repair, on Postgres;
@@ -125,8 +125,8 @@ def _symlink_refusal(paths: list[str]) -> dict[str, Any]:
         "status": "symlinks",
         "detail": (
             f"the branch has symlinks that main does not have at the same path with the same target: {names}{more}. "
-            "This workflow would follow them while it holds its push token, so remove them, or merge main if main "
-            "changed them"
+            "This workflow would follow them while it holds its push token, so it leaves this branch for you to "
+            "renumber by hand"
         ),
         "symlinks": paths,
     }
@@ -288,8 +288,8 @@ def success_comment(prepared: dict[str, Any], proof: dict[str, Any], sha: str, b
         f"Proven before the push ([run]({run_url})):\n\n{_proof_lines(proof)}\n\n"
         "Pull before you push again (`git pull --no-rebase`): a push that does not contain this commit is "
         "rejected. CI runs again on the new head. A person's approval carries over; an approval from Devin's "
-        "verdict is withdrawn and comes back once Devin has analysed the new head. Auto-merge stays armed if it "
-        f"was. Add the `{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
+        "verdict is withdrawn and comes back once Devin has analysed the new head clean. Auto-merge stays armed "
+        f"if it was. Add the `{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
         f"\n\n{MARKER.format(head=prepared['head'], sha=sha)}{FOOTER}"
     )
 
