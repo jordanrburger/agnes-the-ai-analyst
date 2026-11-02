@@ -131,9 +131,10 @@ class Collections:
 
     def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool]:
         from app.artifacts.access import at_least, effective_level
+        from app.auth.session_principal import PRINCIPAL_TYPES
         from app.switches import switch_value
 
-        editor_on = bool(switch_value("artifact_web_editor"))
+        editor_on = bool(switch_value("artifact_web_editor")) and not isinstance(user, PRINCIPAL_TYPES)
         final_frozen = not switch_value("artifact_settings_redesign")
         visible = []
         partial = False

@@ -2667,5 +2667,4 @@ def test_a_page_draft_gets_no_comment_assistance_and_no_turns_once_pages_are_off
     assert off.status_code == 404 and off.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
     assert env["holder"]["extractor"].calls == calls
     assert c.get(f"{BASE}/{draft['id']}/assist/chat", headers=owner).status_code == 200
-    cleared = c.delete(f"{BASE}/{draft['id']}/assist/chat", headers=owner)
-    assert cleared.status_code == 404 and cleared.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    assert c.delete(f"{BASE}/{draft['id']}/assist/chat", headers=owner).status_code == 200

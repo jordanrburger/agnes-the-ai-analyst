@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy.engine import Connection
+
 from src.artifacts import covers, ids
 from src.artifacts.builder import derived_markdown_title, slides_mode
 from src.artifacts.editor_editability import REASON_SIZE, editor_editability
@@ -182,7 +184,10 @@ class WorkingCopies:
         return row
 
     def _page_row(self, artifact_id: str, page_id: str) -> dict:
-        page = self.pages_repo.get(artifact_id, page_id)
+        return self._check_page(self.pages_repo.get(artifact_id, page_id))
+
+    @staticmethod
+    def _check_page(page: dict | None) -> dict:
         if page is None or page["head_version"] is None:
             raise NotFound("no such page")
         if page["trashed_at"] is not None:
@@ -265,10 +270,26 @@ class WorkingCopies:
         return row
 
     def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:
+        return self._check_editable(user, self.artifact_repo.get(artifact_id))
+
+    def page_guard(self, user: Any, row: dict) -> Callable[[Connection], None] | None:
+        if row.get("page_id") is None:
+            return None
+
+        def check(conn: Connection) -> None:
+            self.require_pages_enabled()
+            if row.get("artifact_id") is None:
+                raise NotFound("no such page")
+            self._check_editable(user, self.artifact_repo.get_in(conn, row["artifact_id"], for_share=True))
+            self._check_page(self.pages_repo.get(row["artifact_id"], row["page_id"], conn=conn, share=True))
+
+        return check
+
+    @staticmethod
+    def _check_editable(user: Any, artifact: dict | None) -> tuple[dict, str]:
         from app.artifacts.access import at_least, effective_level
         from app.switches import switch_value
 
-        artifact = self.artifact_repo.get(artifact_id)
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
             raise NotFound("no such artifact")
@@ -298,6 +319,10 @@ class WorkingCopies:
         return head, False
 
     def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None]:
+        if page_id is not None:
+            _page, closed = self._page_gate(artifact["id"], page_id)
+            if closed is not None:
+                return closed
         existing = self.repo.get_for_artifact(artifact["id"], user_id, page_id)
         if existing is not None:
             return self._route_for(str(existing.get("markdown") or ""))
@@ -314,13 +339,18 @@ class WorkingCopies:
             return "agnes", None
         return self._route_for(stored[1])
 
-    def _page_edit_route(self, artifact_id: str, page_id: str) -> tuple[str, str | None]:
+    def _page_gate(self, artifact_id: str, page_id: str) -> tuple[dict | None, tuple[str, str | None] | None]:
         if not pages_switch_on():
-            return "none", None
+            return None, ("none", None)
         try:
-            page = self._page_row(artifact_id, page_id)
+            return self._page_row(artifact_id, page_id), None
         except ArtifactError:
-            return "none", None
+            return None, ("none", None)
+
+    def _page_edit_route(self, artifact_id: str, page_id: str) -> tuple[str, str | None]:
+        page, closed = self._page_gate(artifact_id, page_id)
+        if page is None:
+            return closed or ("none", None)
         version = self.pages_repo.version(page_id, int(page["head_version"]))
         if version is None:
             return "none", None
@@ -400,6 +430,13 @@ class WorkingCopies:
         if source is None:
             raise NotMarkdownSource("the Markdown source of this page is missing", extra=handoff)
         self._check_size(source)
+        route, reason = self._route_for(source)
+        if route != "editor":
+            raise NotMarkdownSource(
+                "this page uses something the editor cannot keep intact, so it cannot be opened in the editor",
+                hint="edit it with Agnes instead",
+                extra={**handoff, "reason": reason},
+            )
         row = self.repo.create(
             working_copy_id=ids.new_id(),
             owner_user_id=user_id,
@@ -493,7 +530,7 @@ class WorkingCopies:
         expected_revision: int,
     ) -> dict:
         self.require_enabled()
-        self.operable(user, self.readable(user, user_id, working_copy_id))
+        row = self.operable(user, self.readable(user, user_id, working_copy_id))
         if not isinstance(markdown, str):
             raise InvalidContent("markdown must be text")
         self._check_size(markdown)
@@ -505,6 +542,7 @@ class WorkingCopies:
             title=clean,
             markdown=markdown,
             mode=mode_of(markdown),
+            guard=self.page_guard(user, row),
         )
         if updated is None:
             latest = self.readable(user, user_id, working_copy_id)
@@ -836,6 +874,7 @@ class WorkingCopies:
             title=new_title,
             markdown=new_markdown,
             mode=new_mode,
+            guard=self.page_guard(user, row),
         )
         if updated is None:
             latest = self.readable(user, user_id, working_copy_id)

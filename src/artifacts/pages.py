@@ -325,6 +325,11 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         with self.repo.engine.begin() as conn:
+            used = self.artifacts.repo.bump_counter(
+                conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
+            )
+            if used > self.artifacts.limits["max_versions_per_day"]:
+                raise QuotaExceeded("Daily artifact publication limit reached")
             parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
             if parent is None or parent["status"] == "trashed":
                 raise NotFound("Artifact not found")
@@ -347,6 +352,9 @@ class ArtifactPagesService:
                     .first()
                 )
                 if row:
+                    self.artifacts.repo.bump_counter(
+                        conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day(), -1
+                    )
                     if row["state"] == "live":
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
@@ -362,11 +370,6 @@ class ArtifactPagesService:
             ).scalar_one()
             if count >= self.artifacts.limits["max_live_versions"]:
                 raise RetentionFull("This page has reached its version limit")
-            used = self.artifacts.repo.bump_counter(
-                conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
-            )
-            if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
             number = page["latest_version"] + 1
             prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
             html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"
@@ -391,12 +394,12 @@ class ArtifactPagesService:
             with self.repo.engine.begin() as conn:
                 from app.artifacts.knowledge import enabled
 
+                parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
+                page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
                 if not enabled():
                     raise ArtifactError(
                         "artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled"
                     )
-                parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
-                page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
                 if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
                     raise NotFound("Page was removed during publication")
                 self._require_edit(actor, parent)

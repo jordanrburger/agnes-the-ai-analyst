@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 _COLUMNS = (
@@ -193,8 +193,11 @@ class ArtifactWorkingCopiesPgRepository:
         title: str,
         markdown: str,
         mode: str,
+        guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             row = (
                 conn.execute(
                     sa.text(
@@ -230,8 +233,11 @@ class ArtifactWorkingCopiesPgRepository:
         title: str | None = None,
         markdown: str | None = None,
         mode: str | None = None,
+        guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             row = (
                 conn.execute(
                     sa.text(

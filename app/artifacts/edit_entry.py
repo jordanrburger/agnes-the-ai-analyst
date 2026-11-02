@@ -67,7 +67,8 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dic
     if not user_may_start_chat(app, user):
         return None
     if artifact_chat_enabled() and artifact.get("chat_enabled"):
-        agnes_url = pages.ask_page_path(str(artifact["share_id"]))
+        named = None if page is None else {"id": page["id"], "title": prompt_title(page.get("title"))}
+        agnes_url = pages.ask_page_path(str(artifact["share_id"]), None, named)
     else:
         agnes_url = edit_chat_path(artifact.get("title"), str(artifact["id"]), page)
     return EditEntry(state="edit", route="agnes", reason=REASON_TEXT.get(reason or ""), agnes_url=agnes_url)

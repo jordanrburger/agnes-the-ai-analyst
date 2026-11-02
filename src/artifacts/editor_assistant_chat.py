@@ -65,7 +65,7 @@ def read(svc: Any, user_id: str, working_copy_id: str) -> dict[str, Any]:
 
 
 def clear(svc: Any, user_id: str, working_copy_id: str) -> dict[str, Any]:
-    core._authorize(svc, user_id, working_copy_id)
+    core._authorize(svc, user_id, working_copy_id, operate=False)
 
     def change(raw: Any) -> tuple[Any, dict[str, Any]]:
         fresh = {"generation": _envelope(raw)["generation"] + 1, "turns": []}

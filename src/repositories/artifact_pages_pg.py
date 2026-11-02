@@ -23,7 +23,13 @@ class ArtifactPagesPgRepository:
             return [dict(row) for row in rows]
 
     def get(
-        self, artifact_id: str, page_id: str, *, conn: Connection | None = None, lock: bool = False
+        self,
+        artifact_id: str,
+        page_id: str,
+        *,
+        conn: Connection | None = None,
+        lock: bool = False,
+        share: bool = False,
     ) -> dict[str, Any] | None:
         if conn is None:
             with self.engine.connect() as opened:
@@ -32,7 +38,7 @@ class ArtifactPagesPgRepository:
             conn.execute(
                 sa.text(
                     "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page"
-                    + (" FOR UPDATE" if lock else "")
+                    + (" FOR UPDATE" if lock else " FOR SHARE" if share else "")
                 ),
                 {"artifact": artifact_id, "page": page_id},
             )
