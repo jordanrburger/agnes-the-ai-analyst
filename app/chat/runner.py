@@ -462,6 +462,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "my_schedules_list",
+        "my_settings_get",
     }
 )
 
