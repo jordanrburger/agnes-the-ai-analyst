@@ -12,6 +12,7 @@ export const ChatLanding = ({
   view,
   brand,
   branded,
+  brandMark,
   agentId,
   picker,
   composer,
@@ -20,6 +21,7 @@ export const ChatLanding = ({
   view: LandingView
   brand: string
   branded: boolean
+  brandMark: string | null
   agentId: string | null
   picker: ReactNode
   composer: ReactNode
@@ -37,7 +39,7 @@ export const ChatLanding = ({
         {view.greeting.text}
       </p>
       {branded && !agentId ? (
-        <LogoOrMonogram name={brand} seed={brand} size={88} />
+        <LogoOrMonogram name={brand} src={brandMark} seed={brand} size={88} />
       ) : (
         <AgentAvatar
           seed={agentId ?? 'default'}
