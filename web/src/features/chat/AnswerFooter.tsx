@@ -106,6 +106,7 @@ export const AnswerFooter = ({
             : []),
         ]}
         onCopy={() => toast.success('Message copied')}
+        onCopyError={() => toast.warning("Couldn't copy to clipboard")}
         vote={vote}
         onVote={rate}
         labels={{ up: 'Good answer', down: 'Bad answer' }}

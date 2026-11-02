@@ -6,10 +6,9 @@ import {
   PromptInput,
   SuggestedPrompt,
   ThinkingIndicator,
-  useFileDropTarget,
 } from '@keboola/design'
 import { Paperclip } from '@keboola/design/icons'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { KindTile, Note } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
@@ -37,6 +36,7 @@ export interface BuildPaneProps {
   save: () => Promise<BuilderAgent | null>
   apply: (writes: AgentPatch) => void
   onComposerWork?: (pending: boolean) => void
+  dropFiles?: RefObject<((files: File[]) => void) | null>
 }
 
 const ASSISTANT = 'The assistant'
@@ -170,8 +170,6 @@ function pickFile(accept: string, onPick: (file: File) => void) {
   input.click()
 }
 
-const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
-
 export function BuildPane(props: BuildPaneProps) {
   const conv = useBuildConversation(props)
   const { isNew, onComposerWork } = props
@@ -180,7 +178,6 @@ export function BuildPane(props: BuildPaneProps) {
     onComposerWork?.(composerWork)
   }, [composerWork, onComposerWork])
   const textarea = useRef<HTMLTextAreaElement | null>(null)
-  const zone = useRef<HTMLDivElement | null>(null)
   const state = conv.busy ? 'busy' : conv.noModel ? 'readonly' : 'idle'
   const chips =
     !conv.busy &&
@@ -198,19 +195,17 @@ export function BuildPane(props: BuildPaneProps) {
       ? 'Add a note, or just send it.'
       : 'Tell me what this agent should do — or attach a file…'
 
-  const drop = useFileDropTarget({
-    noClick: true,
-    noKeyboard: true,
-    multiple: true,
-    disabled: props.readOnly,
-    onFilesChange: (files) => {
+  const { dropFiles } = props
+  useEffect(() => {
+    if (!dropFiles) return
+    dropFiles.current = (files) => {
       const [first, ...rest] = files
       if (first)
         conv.takeFile(
           first,
           rest.map((file) => file.name),
         )
-    },
+    }
   })
 
   const focusBox = () => window.setTimeout(() => textarea.current?.focus(), 0)
@@ -252,30 +247,8 @@ export function BuildPane(props: BuildPaneProps) {
     return () => box.removeEventListener('paste', onPaste)
   }, [])
 
-  useEffect(() => {
-    const guard = (event: DragEvent) => {
-      if (!hasFiles(event)) return
-      if (event.target instanceof Node && zone.current?.contains(event.target)) return
-      event.preventDefault()
-    }
-    window.addEventListener('dragover', guard)
-    window.addEventListener('drop', guard)
-    return () => {
-      window.removeEventListener('dragover', guard)
-      window.removeEventListener('drop', guard)
-    }
-  }, [])
-
-  const root = drop.getRootProps()
   return (
-    <div
-      {...root}
-      ref={(node) => {
-        zone.current = node
-        if (typeof root.ref === 'function') root.ref(node)
-      }}
-      className={`builder-shell__chat${drop.isDragActive ? ' tw:ring-2 tw:ring-primary' : ''}`}
-    >
+    <div className="builder-shell__chat">
       {conv.engineName === 'stub' && (
         <Note tone="warn">
           Scripted stand-in — no AI credential is configured (or <code>AGNES_BUILDER_STUB</code> is

@@ -868,6 +868,43 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     _ops_table(
+        "llm_error_links_recent",
+        "Ops: how each recent failed LLM call relates to its chat turn",
+        "One row per failed call of `llm_errors_recent` (the same 200 calls, same `id`): the chat turn and session "
+        "it ran in and how many calls of the same purpose that turn made, so a failure that a later call recovered "
+        "can be told from one that ended the turn. No account, prompt or response; calls made for a person's own "
+        "memory are left out.",
+        {
+            "id": "Call id (uuid); joins `llm_errors_recent.id`.",
+            "created_at": "When the call ended.",
+            "turn_id": "Chat turn the call ran in; empty for background work and for a call in a conversation marked private. Joins `turn_outcomes_recent.turn_id`.",
+            "session_id": "Chat session the call ran in; empty when there is none or the conversation is marked private.",
+            "calls_same_purpose_in_turn": "Calls of the same purpose the turn made, failures included; empty without a turn.",
+            "ok_after": "Of those, calls that succeeded after this failure; empty without a turn.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_recent",
+        "Ops: recent chat turns with their outcome and cost",
+        "The 2000 most recent chat turns of the last 90 days, one row per turn, with how it ended and what its LLM "
+        "calls cost in total, retries included. Turns of a conversation marked private are left out, as are calls "
+        "made for a person's own memory. No account, prompt or answer.",
+        {
+            "turn_id": "Chat turn id; joins `llm_calls_recent.turn_id` and `llm_error_links_recent.turn_id`.",
+            "session_id": "Chat session the turn belongs to; joins `llm_calls_recent.session_id`.",
+            "started_at": "When the turn was reserved.",
+            "ended_at": "When the outcome was recorded; empty while the turn is open.",
+            "exec_state": "reserved, delivered, ambiguous, ended or quiesced.",
+            "outcome": "How the turn ended, as recorded; empty while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "duration_ms": "Milliseconds from reservation to the recorded outcome.",
+            "calls": "LLM calls attributed to the turn, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of the turn's calls.",
+        },
+    ),
+    _ops_table(
         "llm_calls_recent",
         "Ops: recent LLM calls",
         "The 2000 most recent LLM calls of the last 90 days, one row per call, with tokens, cost, latency and the "

@@ -1,7 +1,7 @@
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
-  - '@keboola/design@16.1.0'
+  - '@keboola/design@17.1.0'
   - '@keboola/brand-registry@2.1.0 || 3.1.0'
   - '@keboola/codemirror-lang-sql@0.7.4'
 overrides:
@@ -12,4 +12,4 @@ overrides:
   source-map-js: '>=1.2.2'
   seroval: '>=1.6.11 <1.7.0'
 patchedDependencies:
-  '@keboola/design@16.1.0': patches/@keboola__design@16.1.0.patch
+  '@keboola/design@17.1.0': patches/@keboola__design@17.1.0.patch

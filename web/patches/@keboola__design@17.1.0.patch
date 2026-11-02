@@ -1,7 +1,7 @@
-diff --git a/dist/AIKit-Cf5plya2.js b/dist/AIKit-Cf5plya2.js
-index 199e93188277fedeadb38dfa95f0fedfc65da02b..a891953598bfa49c6d8ff283d4dfa2e5df4f2211 100644
---- a/dist/AIKit-Cf5plya2.js
-+++ b/dist/AIKit-Cf5plya2.js
+diff --git a/dist/AIKit-DyysN1kS.js b/dist/AIKit-DyysN1kS.js
+index dcea8ce93f721c87bd447a7c7a9c7bbdac316f1e..01554293dbdea98aab0d7607a03f79a51467cfda 100644
+--- a/dist/AIKit-DyysN1kS.js
++++ b/dist/AIKit-DyysN1kS.js
 @@ -44,7 +44,12 @@ const AnswerCommentInput = ({ placeholder, onSubmit }) => {
  		const comment = text.trim();
  		if (!comment || comment === lastSubmittedRef.current) return;
@@ -16,10 +16,10 @@ index 199e93188277fedeadb38dfa95f0fedfc65da02b..a891953598bfa49c6d8ff283d4dfa2e5
  	};
  	const handleKeyDown = (event) => {
  		if (event.key !== "Enter") return;
-diff --git a/dist/ZoomableSvg-BRPGgaWJ.js b/dist/ZoomableSvg-BRPGgaWJ.js
-index f6305ab7738abf69b2d4e17641771658f083c70c..039a9bdac23e8ff381759840e00fbc4f4264b0c2 100644
---- a/dist/ZoomableSvg-BRPGgaWJ.js
-+++ b/dist/ZoomableSvg-BRPGgaWJ.js
+diff --git a/dist/ZoomableSvg-CIOqAYpd.js b/dist/ZoomableSvg-CIOqAYpd.js
+index 7656d6baa46c788c3f0ddf2b9a7c24bdcefeee13..a091943d70ad3ea6a469de4d9ace81bd92b7ba99 100644
+--- a/dist/ZoomableSvg-CIOqAYpd.js
++++ b/dist/ZoomableSvg-CIOqAYpd.js
 @@ -81,17 +81,42 @@ const svgToPngBlob = async (svg, background) => {
  	});
  };
@@ -132,7 +132,7 @@ index 1fedebb5e4aa8547d88fc5ee631d43aea9901a3d..fa9fe9b604c3e28f4200961be98004b9
  		margin: {
  			top: 8,
 diff --git a/dist/markdown-editor.js b/dist/markdown-editor.js
-index 733193dc63c004e3c9fc935475d7640fa8e20ab6..3aa96184ce1e92aaea6f5f10393ff9d2fb86fa86 100644
+index 71f879d722d7997ca0d8f92bb8aa34e602b7f6c7..88cdbcbf74f9ef3f4b62cf806f8525f35d175d4c 100644
 --- a/dist/markdown-editor.js
 +++ b/dist/markdown-editor.js
 @@ -64,6 +64,13 @@ const ImageNodeComponent = ({ src, alt }) => {

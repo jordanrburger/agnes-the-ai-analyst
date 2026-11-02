@@ -8,4 +8,4 @@ and is tracked in keboola/agnes-the-ai-analyst#3132 (parity audit 2026-11-02, ro
 - [x] `#ev-N` permalinks: every event's card is addressable and `/admin/sessions/…#ev-12` scrolls to it on load and on `hashchange`; a result's index lands on its call — `followHash`, `cardByIdx` (React: `id="ev-N"` on each card, `locateEvent`)
 - [x] Per-block Pretty/Raw switch and Copy on a tool's input and output — `block()` (React: `Payload`)
 - [x] Attributes drawer: uuid, tool_use_id, duration, tokens, model — `attrsDrawer` (React: `Attributes`, a fold under each tool call)
-- [ ] Turn timeline (span waterfall) and JSON-tree / CSV payload views — not restored here; the audit's recommendation names Next error, Raw/Copy, anchors and Attributes
+- [x] Turn timeline (span waterfall) and JSON-tree / CSV payload views — `renderTimeline`, `renderWaterfall`, `computeWaterfall`, `renderJsonTree`, `renderTable`, `classifyContent` (React: `TranscriptTimeline`, `TurnWaterfall`, `computeWaterfall`, `TranscriptPayload` Tree / Table modes, `JsonTree`, `classifyPayload`)

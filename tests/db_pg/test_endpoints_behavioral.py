@@ -1765,6 +1765,7 @@ class TestFactsPruneExcludedSmoke:
         r = client.post(path, headers=headers, json={"dry_run": True})
         assert r.status_code == 200, r.text
         assert r.json()["files_excluded"] == 0
+        assert r.json()["files_kept_for_copy"] == 0
 
 
 class TestFactsResetNoClaimsSmoke:
