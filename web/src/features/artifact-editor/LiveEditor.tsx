@@ -499,9 +499,7 @@ export function LiveEditor({
 
   const revalidate = useCallback(async () => {
     try {
-      const outcome = await revalidateLock(
-        () => api.get(copy.id),
-      )
+      const outcome = await revalidateLock(() => api.get(copy.id))
       if (outcome.cleared) setServerLock(null)
       else if (outcome.blocked)
         setServerLock({
