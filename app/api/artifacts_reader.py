@@ -937,6 +937,18 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     return payload
 
 
+def _imported(row: dict, *extra: str) -> dict:
+    stamp = row.get("imported_created_at")
+    out = {
+        "imported_author_name": row.get("imported_author_name"),
+        "imported_created_at": _version_time(stamp) if stamp else None,
+        "imported_original_id": row.get("imported_original_id"),
+    }
+    for key in extra:
+        out[key] = row.get(key)
+    return out
+
+
 def _version_time(value: object) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
@@ -966,6 +978,7 @@ def _version_payload(
         # changed" badge and its diff link?
         "queries_changed": bool(row.get("queries_hash"))
         and (base_row is None or base_row.get("queries_hash") != row.get("queries_hash")),
+        **_imported(row),
     }
 
 
@@ -1014,6 +1027,7 @@ def _thread_payload(
                 "created_at": str(thread.get("created_at") or ""),
                 "author_name": _author_label(thread, names),
                 "author_key": key_of(thread),
+                **_imported(thread, "imported_status_by_name"),
                 "mentions": [{"name": m.get("name")} for m in thread.get("mentions") or []],
                 "mine": bool(viewer_id) and thread.get("author_user_id") == viewer_id,
                 "replies": [
@@ -1023,6 +1037,7 @@ def _thread_payload(
                         "created_at": str(reply.get("created_at") or ""),
                         "author_name": _author_label(reply, names),
                         "author_key": key_of(reply),
+                        **_imported(reply),
                         "mine": bool(viewer_id) and reply.get("author_user_id") == viewer_id,
                         "mentions": [{"name": m.get("name")} for m in reply.get("mentions") or []],
                     }

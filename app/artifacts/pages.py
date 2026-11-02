@@ -1442,6 +1442,13 @@ def _version_row(share_id: str, version: dict, older: int | None, head_version: 
     author = version.get("author")
     if author:
         bits.append(html.escape(str(author)))
+    imported_name = str(version.get("imported_author_name") or "").strip()
+    imported_at = version.get("imported_created_at")
+    if imported_name or imported_at:
+        origin = "Originally" + (f" {html.escape(imported_name)}" if imported_name else "")
+        if imported_at:
+            origin += ("," if imported_name else "") + f" {_when(imported_at)}"
+        bits.append(origin)
     if created:
         bits.append(_when(created))
     if isinstance(size, int):

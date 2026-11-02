@@ -1,3 +1,4 @@
+import { shortDate, toDate } from '../../patterns/moment'
 import type { CommentThread } from './api'
 
 export const COMMENT_TITLE_MAX = 200
@@ -36,10 +37,21 @@ export const commentStatusText = (row: CommentThread) =>
       ? 'Dismissed'
       : 'Open'
 
+export const originallyLabel = (row: {
+  imported_author_name?: string | null
+  imported_created_at?: string | null
+}): string | null => {
+  const name = row.imported_author_name?.trim()
+  const at = toDate(row.imported_created_at)
+  const parts = [name, at ? shortDate(at) : ''].filter(Boolean)
+  return parts.length ? `Originally ${parts.join(', ')}` : null
+}
+
 export const commentMeta = (row: CommentThread) => {
   const replies = (row.replies ?? []).length
   return [
     row.author_name || 'a reader',
+    ...(originallyLabel(row) ? [originallyLabel(row) as string] : []),
     `on v${row.version_number ?? '?'}`,
     ...(replies ? [`${replies} ${replies === 1 ? 'reply' : 'replies'}`] : []),
   ].join(' · ')

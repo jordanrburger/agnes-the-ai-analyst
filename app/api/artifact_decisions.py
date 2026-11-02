@@ -76,6 +76,10 @@ class DecisionOut(BaseModel):
     source_threads: list[DecisionSource]
     created_at: datetime
     updated_at: datetime
+    imported_author_name: str | None = None
+    imported_created_at: datetime | None = None
+    imported_original_id: str | None = None
+    imported_recorder_name: str | None = None
 
 
 class DecisionsResponse(BaseModel):

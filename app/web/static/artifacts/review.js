@@ -142,6 +142,15 @@
     return "unknown";
   }
 
+  function originallyNode(row) {
+    var name = row && row.imported_author_name ? String(row.imported_author_name).trim() : "";
+    var stamp = row && row.imported_created_at ? row.imported_created_at : "";
+    if (!name && !stamp) { return null; }
+    var node = el("span", "rv-hint", "Originally" + (name ? " " + name : "") + (name && stamp ? "," : "") + (stamp ? " " : ""));
+    if (stamp) { node.appendChild(when(stamp)); }
+    return node;
+  }
+
   function statusLabel(thread) {
     if (thread.status === "addressed") {
       return thread.addressed_in_version ? "Addressed in v" + thread.addressed_in_version : "Addressed";
@@ -790,6 +799,8 @@
 
     var top = el("div", "rv-thread-top");
     top.appendChild(whoNode(thread));
+    var threadOrigin = originallyNode(thread);
+    if (threadOrigin) { top.appendChild(threadOrigin); }
     top.appendChild(el("span", "rv-when")).appendChild(when(thread.created_at));
     if (thread.version_number !== headVersion) {
       top.appendChild(badge("v" + thread.version_number));
@@ -819,6 +830,8 @@
         if (targetReplyId === reply.id) { row.classList.add("is-target"); }
         var head = el("div", "rv-thread-top");
         head.appendChild(whoNode(reply));
+        var replyOrigin = originallyNode(reply);
+        if (replyOrigin) { head.appendChild(replyOrigin); }
         head.appendChild(el("span", "rv-when")).appendChild(when(reply.created_at));
         if (peopleFilter.indexOf(personKey(reply)) !== -1) {
           row.classList.add("is-match");

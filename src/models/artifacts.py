@@ -181,9 +181,27 @@ class Artifact(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
+    imported_from: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    import_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    import_digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    import_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
     __table_args__ = (
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
+        Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
+        CheckConstraint(
+            "import_state IS NULL OR import_state IN ('importing', 'failed')", name="ck_artifacts_import_state"
+        ),
+        Index(
+            "uq_artifacts_owner_import_digest",
+            "owner_user_id",
+            "import_digest",
+            unique=True,
+            postgresql_where=text("import_digest IS NOT NULL AND (import_state IS NULL OR import_state = 'importing')"),
+        ),
         CheckConstraint("presentation IN ('off', 'available', 'start')", name="ck_artifacts_presentation"),
         CheckConstraint(
             "expiry_reminder_days IS NULL OR (expiry_reminder_days >= 0 AND expiry_reminder_days <= 365)",
@@ -256,6 +274,11 @@ class ArtifactVersion(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         Index("ix_artifact_versions_state", "artifact_id", "state"),
@@ -370,6 +393,11 @@ class ArtifactCommentThread(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
 
+    imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_status_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     __table_args__ = (
         Index("ix_pub_comment_threads_pub_version", "artifact_id", "version_number"),
         Index("ix_pub_comment_threads_pub_status", "artifact_id", "status", "created_at"),
@@ -393,6 +421,10 @@ class ArtifactCommentReply(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+    imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (Index("ix_pub_comment_replies_thread", "thread_id"),)
 
@@ -749,6 +781,11 @@ class ArtifactDecision(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
+
+    imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_recorder_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
@@ -1214,6 +1251,9 @@ class ArtifactPageVersion(Base):
     publish_token: Mapped[str | None] = mapped_column(String)
     reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    imported_author_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ArtifactCollection(Base):

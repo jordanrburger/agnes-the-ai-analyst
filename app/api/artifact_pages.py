@@ -178,6 +178,9 @@ class PageVersion(BaseModel):
     author_user_id: str | None = None
     author_agent_id: str | None = None
     finalized_at: datetime | None = None
+    imported_author_name: str | None = None
+    imported_created_at: datetime | None = None
+    imported_original_id: str | None = None
 
 
 class PageVersions(BaseModel):
