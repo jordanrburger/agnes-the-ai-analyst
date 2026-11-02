@@ -2188,6 +2188,64 @@ def knowledge(
     typer.echo("\nsource: server")
 
 
+_EXPORT_TIMEOUT_S = 600.0
+_EXPORT_READ_LIMIT = 4 * 1024**3
+
+
+@artifact_app.command("export", rich_help_panel=_SECTION_FIND)
+def export_cmd(
+    artifact_id: str = _ARTIFACT_REF,
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="File to write (default: <artifact id>.zip in the current directory)"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download a whole artifact as one ZIP: all versions, pages, comments, decisions and settings.
+
+    Needs Editor access (or admin). People appear by display name only; sharing, links,
+    passwords, webhooks and live-data settings are never included. The archive is checked
+    before it is written, and prints its path, size and counts.
+
+    Server-only: the archive is built on the server and never assembled locally.
+    """
+    from src.artifacts import transfer
+
+    target = output or Path(f"{artifact_id}.zip")
+    if target.exists() and not force:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1)
+    resp = api_get(f"{_BASE}/{artifact_id}/export", timeout=_EXPORT_TIMEOUT_S)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    partial = target.with_name(target.name + ".part")
+    partial.write_bytes(resp.content)
+    try:
+        manifest = transfer.validate_archive(
+            partial, transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT)
+        )
+    except transfer.ArchiveInvalid as exc:
+        partial.unlink(missing_ok=True)
+        typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    partial.replace(target)
+    summary = {
+        "path": str(target),
+        "bytes": target.stat().st_size,
+        "export_id": manifest.export_id,
+        **manifest.counts(),
+    }
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2))
+        return
+    typer.echo(f"Wrote {summary['path']} ({summary['bytes']} bytes)")
+    typer.echo(
+        f"{summary['versions']} versions, {summary['pages']} pages, {summary['comments']} comments "
+        f"({summary['replies']} replies), {summary['decisions']} decisions"
+    )
+    typer.echo("source: server")
+
+
 link_app = typer.Typer(help="Link artifacts to each other as related.", no_args_is_help=True)
 artifact_app.add_typer(link_app, name="link", rich_help_panel=_SECTION_FIND)
 

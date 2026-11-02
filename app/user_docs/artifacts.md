@@ -769,6 +769,24 @@ comments** expands to the comments the draft came from, and the same comments
 can be read in the form's *Comments it came from* list. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
 
+## Exporting an artifact
+
+An Editor (or an admin) can download a whole artifact as one ZIP file: every
+version still kept, its Pages (including trashed ones), all comments, replies
+and form responses, decisions, related links, the cover image and the
+artifact's settings. Run `agnes artifact export <id>`; the file is named
+`<id>.zip` unless you pass `-o`, and the command prints its size and how many
+versions, Pages, comments and decisions it holds. This is available when your
+instance has knowledge spaces turned on.
+
+Only names appear for people: the file holds no accounts, emails, groups,
+sharing, reader link, password, webhooks or live-data settings, so it is safe
+to keep as a record of the artifact but is not a backup of who may open it.
+The archive is built from one consistent read and checked before you get it;
+if a stored file is missing the export stops with an error instead of handing
+you an incomplete ZIP. One export counts as one of your hourly exports for
+that artifact.
+
 ## Live data
 
 An artifact can include named queries that run against the data in
@@ -1519,6 +1537,7 @@ agnes artifact links <id>          # the reader link and friends
 agnes artifact knowledge <id>      # everything about one artifact in one read, where turned on
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
+agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 ```
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,

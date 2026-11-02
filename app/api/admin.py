@@ -1521,6 +1521,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "action_call_max_bytes",
         "max_working_copies_per_user",
         "max_working_copy_bytes",
+        "max_transfer_bytes",
     }
 )
 
@@ -1532,6 +1533,7 @@ _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copies_per_user": (1, 10000),
     "max_working_copy_bytes": (1024, 104857600),
+    "max_transfer_bytes": (1048576, 4294967296),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3510,7 +3512,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
-        "(web editor working-copy caps) and "
+        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes (the size cap of an artifact ZIP export) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3574,6 +3576,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("limits", "max_transfer_bytes"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -5828,6 +5831,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
                         "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_transfer_bytes": {
+                    "kind": "int",
+                    "default": 536870912,
+                    "hint": (
+                        "Largest artifact ZIP export or import, in bytes (1048576 to 4294967296). An export that "
+                        "would exceed it is refused. Read per call."
                     ),
                 },
                 "max_working_copy_bytes": {

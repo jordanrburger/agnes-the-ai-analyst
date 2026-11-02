@@ -1103,6 +1103,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
         "cap deletes one before starting another.",
     },
+    "artifacts.limits.max_transfer_bytes": {
+        "label": "Largest artifact ZIP",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact ZIP export or import may hold, 1 MiB to 4 GiB. An export over it "
+        "is refused.",
+    },
     "artifacts.limits.max_working_copy_bytes": {
         "label": "Largest working copy",
         "area": "server",
