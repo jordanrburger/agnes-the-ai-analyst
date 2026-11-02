@@ -43,6 +43,7 @@ from src.corporate_memory.curation import (
     curated_domain_ids,
     curator_tools_on,
     explicit_curated_domain_ids,
+    metric_owner_domains,
     metric_owner_scope,
     sees_domains,
     sees_proposal,
@@ -847,10 +848,20 @@ class MemorySourceGapPromotionIn(BaseModel):
 
 
 class _Reviewer:
-    def __init__(self, user: dict, curated: set[str] | None, owned: frozenset[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        user: dict,
+        curated: set[str] | None,
+        owned: frozenset[str] = frozenset(),
+        owned_domains: frozenset[str] = frozenset(),
+    ) -> None:
         self.user = user
         self.curated = curated
         self.owned = owned
+        self.owned_domains = owned_domains
+
+    def owner_sees(self, row: dict[str, Any], models: dict[str, Any] | None = None) -> bool:
+        return owner_may_see(self.owned, row, models, self.owned_domains)
 
     @property
     def id(self) -> str:
@@ -860,10 +871,10 @@ class _Reviewer:
         return sees_domains(self.curated, domain_ids)
 
     def sees_proposal(self, row: dict[str, Any]) -> bool:
-        return sees_proposal(self.curated, row) or owner_may_see(self.owned, row)
+        return sees_proposal(self.curated, row) or self.owner_sees(row)
 
     def owns_only(self, row: dict[str, Any]) -> bool:
-        return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
+        return not sees_proposal(self.curated, row) and self.owner_sees(row)
 
     @cached_property
     def _quote_domains(self) -> set[str] | None:
@@ -881,7 +892,7 @@ class _Reviewer:
     def may_decide(self, row: dict[str, Any]) -> bool:
         if row["status"] not in OPEN_STATUSES:
             return False
-        if self.curated is None or owner_may_see(self.owned, row):
+        if self.curated is None or self.owner_sees(row):
             return True
         payload = row.get("payload") or {}
         domains = set(payload.get("domain_ids") or [])
@@ -908,7 +919,7 @@ def _proposal_reviewer(user: dict = Depends(require_person_credential)) -> _Revi
         if elevation_paused(user["id"]) and is_user_admin(user["id"]):
             raise HTTPException(status_code=403, detail={"error": "admin_elevation_paused"})
         raise _forbidden()
-    return _Reviewer(user, curated, owned)
+    return _Reviewer(user, curated, owned, metric_owner_domains(user, owned))
 
 
 def _iso(value: Any) -> str | None:
@@ -1632,7 +1643,7 @@ def _owner_page(
 ) -> _ProposalPage:
     models: dict[str, Any] = {}
     rows = improvement_proposals_repo().list(limit=None, **scope)
-    visible = [r for r in rows if owner_may_see(reviewer.owned, r, models)]
+    visible = [r for r in rows if reviewer.owner_sees(r, models)]
     counts = _tally([row["status"] for row in visible])
     in_status = [r for r in visible if _in_status(r["status"], status)]
     marker = _decode_cursor(cursor)
@@ -1841,6 +1852,7 @@ def decide_memory_proposal(
             edits=edits,
             curated=reviewer.curated,
             owned_metric_ids=reviewer.owned,
+            owner_domain_ids=reviewer.owned_domains,
             expected_statement=body.expected_statement,
             expected_title=body.expected_title,
             as_new_item=body.as_new_item is True,

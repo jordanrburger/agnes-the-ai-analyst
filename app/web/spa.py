@@ -1267,14 +1267,22 @@ def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
 
 
 def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
-    from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_proposal
+    from src.corporate_memory.curation import (
+        curated_domain_ids,
+        metric_owner_domains,
+        metric_owner_scope,
+        sees_proposal,
+    )
     from src.repositories import improvement_proposals_repo
     from src.semantic.metric_owner_routes import owner_may_see
 
     row = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation())
     if row is None:
         return "not_a_curator"
-    if sees_proposal(curated_domain_ids(user), row) or owner_may_see(metric_owner_scope(user), row):
+    if sees_proposal(curated_domain_ids(user), row):
+        return None
+    owned = metric_owner_scope(user)
+    if owner_may_see(owned, row, readable_domains=metric_owner_domains(user, owned)):
         return None
     return "not_a_curator"
 

@@ -348,3 +348,36 @@ def test_a_fix_gap_on_an_owned_metric_goes_to_its_owner_and_never_into_memory(ow
     dismissed = c.patch(f"/api/memory/proposals/{fix}", json={"decision": "reject", "note": "logo replaced"}, headers=owners["owner_a"])
     assert dismissed.status_code == 200, dismissed.text
     assert dismissed.json()["proposal"]["status"] == "rejected"
+
+
+def test_a_fix_gap_from_a_domain_the_owner_cannot_read_stays_out_of_their_reach(owners):
+    from app.resource_types import ResourceType
+    from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    c = owners["client"]
+    finance = memory_domains_repo().create(
+        name="Finance", slug="finance", description="restricted", icon=None, color=None, created_by="admin1"
+    )
+    open_gap = _gap()
+    restricted = _gap(domain_ids=[finance])
+
+    def waiting(headers):
+        return {f["id"] for f in c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=headers).json()["findings"]}
+
+    owner = owners["owner_a"]
+    assert waiting(owner) == {open_gap}
+    assert c.get(f"/api/memory/proposals/{open_gap}", headers=owner).status_code == 200
+    assert c.get(f"/api/memory/proposals/{restricted}", headers=owner).status_code == 403
+    refused = c.patch(f"/api/memory/proposals/{restricted}", json={"decision": "reject", "note": "no"}, headers=owner)
+    assert refused.status_code == 403
+    assert waiting(owners["admin"]) == {open_gap, restricted}
+
+    group = user_groups_repo().create(name="finance readers", description=None, created_by="admin1")
+    user_group_members_repo().add_member("owner_a", group["id"], source="admin")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=ResourceType.MEMORY_DOMAIN.value, resource_id=finance, assigned_by="admin1"
+    )
+    assert waiting(owner) == {open_gap, restricted}
+    assert c.get(f"/api/memory/proposals/{restricted}", headers=owner).status_code == 200
+    decided = c.patch(f"/api/memory/proposals/{restricted}", json={"decision": "reject", "note": "fixed"}, headers=owner)
+    assert decided.status_code == 200, decided.text

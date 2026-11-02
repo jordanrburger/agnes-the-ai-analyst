@@ -38,6 +38,15 @@ def owned_metric_ids(user_id: str | None) -> frozenset[str]:
     return frozenset(metric_id for metric_id, owner in live_owners().items() if owner == user_id)
 
 
+def readable_memory_domain_ids(user_id: str | None) -> frozenset[str]:
+    if not user_id:
+        return frozenset()
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
+    return frozenset(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value))
+
+
 def finding_scope(payload: Mapping[str, Any]) -> str:
     return str(payload.get("scope") or ORG_SCOPE)
 
@@ -48,7 +57,10 @@ def finding_metric_id(payload: Mapping[str, Any]) -> str | None:
 
 
 def owner_may_see(
-    owned: frozenset[str], proposal: Mapping[str, Any], models: dict[str, Any] | None = None
+    owned: frozenset[str],
+    proposal: Mapping[str, Any],
+    models: dict[str, Any] | None = None,
+    readable_domains: frozenset[str] = frozenset(),
 ) -> bool:
     from src.corporate_memory.source_gaps import GAP_FIX, SOURCE_GAP, gap_kind
     from src.semantic.annotation_review import TARGET_KIND
@@ -59,7 +71,11 @@ def owner_may_see(
     if finding_scope(payload) != ORG_SCOPE or payload.get("admin_only") is True:
         return False
     if proposal.get("target_kind") == SOURCE_GAP:
-        return gap_kind(payload) == GAP_FIX and finding_metric_id(payload) in owned
+        return (
+            gap_kind(payload) == GAP_FIX
+            and finding_metric_id(payload) in owned
+            and set(payload.get("domain_ids") or []) <= readable_domains
+        )
     return metric_id_for_finding(payload, models) in owned
 
 

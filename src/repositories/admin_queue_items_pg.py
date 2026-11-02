@@ -236,7 +236,8 @@ class AdminQueueItemsPgRepository:
     def owner_waiting(self, metric_id: str) -> dict[str, list[dict[str, Any]]]:
         findings_sql = (
             "SELECT p.id, p.target_kind, COALESCE(NULLIF(p.payload ->> 'title', ''), p.subject) AS title, "
-            "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, p.created_at "
+            "p.payload ->> 'address' AS address, p.payload ->> 'model_id' AS model_id, "
+            "COALESCE(p.payload -> 'domain_ids', '[]'::jsonb) AS domain_ids, p.created_at "
             "FROM improvement_proposals p "
             f"WHERE (p.target_kind = 'semantic_model' OR ({_FIX_GAP})) "
             f"AND p.status IN {_OPEN_PROPOSAL_STATUSES} AND {_OWNER_FINDING} "
