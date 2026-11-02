@@ -167,6 +167,7 @@ export function FormulaDialog({
   initial,
   kind,
   insideTable,
+  insideOrdered,
   onApply,
   onRemove,
   onClose,
@@ -174,6 +175,7 @@ export function FormulaDialog({
   initial: string
   kind: 'inline' | 'block'
   insideTable: boolean
+  insideOrdered: boolean
   onApply: (raw: string) => void
   onRemove: (() => void) | null
   onClose: () => void
@@ -192,7 +194,7 @@ export function FormulaDialog({
       onClose()
       return
     }
-    const problem = formulaProblem(normalized, insideTable, block)
+    const problem = formulaProblem(normalized, insideTable, block, insideOrdered)
     if (problem) {
       setError(problem)
       return

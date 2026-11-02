@@ -61,7 +61,7 @@ import { RefusedView } from './RefusedView'
 import { captureSnapshot } from './snapshot'
 import { newestOf, targetReader } from './target'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
-import { insideTableAt, type FormulaKind, type FormulaTarget } from './mathNodes'
+import { insideOrderedAt, insideTableAt, type FormulaKind, type FormulaTarget } from './mathNodes'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
 import {
@@ -1156,6 +1156,10 @@ export function LiveEditor({
               ? insideTableAt(editor.state.doc, formula.target.pos)
               : editor.isActive('table')
           }
+          insideOrdered={insideOrderedAt(
+            editor.state.doc,
+            formula.target ? formula.target.pos : editor.state.selection.from,
+          )}
           onClose={() => setDialog(null)}
           onApply={(raw) => {
             const target = formula.target

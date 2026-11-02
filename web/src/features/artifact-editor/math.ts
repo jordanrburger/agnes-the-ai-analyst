@@ -342,10 +342,17 @@ function kindProblem(raw: string, block: boolean): string | null {
   return 'This is not a formula that fits inside a sentence. Write it between $ ... $ or \\( ... \\).'
 }
 
-export function formulaProblem(raw: string, insideTable: boolean, block: boolean): string | null {
+export function formulaProblem(
+  raw: string,
+  insideTable: boolean,
+  block: boolean,
+  insideOrdered = false,
+): string | null {
   if (!raw.trim()) return 'Write the formula first.'
   if (raw.length > MAX_FORMULA_CHARS) return `Keep a formula under ${MAX_FORMULA_CHARS} characters.`
   if (/\n[ \t]*\n/.test(raw)) return 'A formula cannot contain an empty line.'
+  if (insideOrdered && block && raw.includes('\n'))
+    return 'A formula on its own line cannot span several lines in a list that has numbered items. Write it on one line.'
   if (insideTable && raw.includes('|'))
     return 'A table cell cannot hold a bar. Write \\mid or \\vert instead.'
   if (kindProblem(raw, block))

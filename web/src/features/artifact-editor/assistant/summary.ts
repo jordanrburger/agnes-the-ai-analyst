@@ -3,6 +3,7 @@ import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { serializeContent } from '../document'
+import { MATH_NODES } from '../mathNodes'
 import { emphasisNodes } from './emphasis'
 
 let documentCharLimit = 16000
@@ -137,6 +138,8 @@ export function hasSummarizableText(doc: PmNode): boolean {
     if (node.isText) {
       if (node.text?.trim() && !node.marks.some((mark) => mark.type.name === 'code')) found = true
     } else if (node.type.name === 'image' && String(node.attrs.alt ?? '').trim()) {
+      found = true
+    } else if (MATH_NODES.has(node.type.name) && String(node.attrs.raw ?? '').trim()) {
       found = true
     }
     return true

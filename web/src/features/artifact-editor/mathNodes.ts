@@ -34,6 +34,23 @@ export function insideTableAt(doc: PmNode, pos: number): boolean {
   return false
 }
 
+const LIST_NODES = new Set(['orderedList', 'bulletList', 'taskList'])
+
+export function insideOrderedAt(doc: PmNode, pos: number): boolean {
+  const $pos = doc.resolve(Math.min(Math.max(pos, 0), doc.content.size))
+  for (let depth = 1; depth <= $pos.depth; depth += 1) {
+    const node = $pos.node(depth)
+    if (!LIST_NODES.has(node.type.name)) continue
+    let found = node.type.name === 'orderedList'
+    node.descendants((child) => {
+      if (child.type.name === 'orderedList') found = true
+      return !found
+    })
+    return found
+  }
+  return false
+}
+
 export function leafTextOf(node: PmNode): string {
   return MATH_NODES.has(node.type.name) ? String(node.attrs.raw ?? '') : ' '
 }

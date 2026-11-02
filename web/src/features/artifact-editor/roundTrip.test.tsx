@@ -14,6 +14,7 @@ import { detectMode, withMode } from './frontMatter'
 import { locateQuote } from './highlight'
 import { KEPT, MATH_CORPUS, MODES, REFUSED } from './roundTrip.corpus'
 import { texOf } from './math'
+import { insideOrderedAt } from './mathNodes'
 
 type Opened = { refusal: string } | { editor: Editor; frontMatter: string }
 
@@ -168,6 +169,27 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
     expect(written).toContain('\\$x\\$')
     expect(save(written)).toBe(written)
+  })
+
+  it('knows when a position sits in a list that has numbered items', () => {
+    const where = (source: string, text: string) => {
+      const editor = new Editor({
+        extensions: editorExtensions(),
+        content: source,
+        contentType: 'markdown',
+      })
+      let found = false
+      editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text?.includes(text)) found = insideOrderedAt(editor.state.doc, pos)
+        return true
+      })
+      editor.destroy()
+      return found
+    }
+    expect(where('1. item\n', 'item')).toBe(true)
+    expect(where('- item\n\n  1. nested\n', 'item')).toBe(true)
+    expect(where('- item\n', 'item')).toBe(false)
+    expect(where('plain\n', 'plain')).toBe(false)
   })
 
   it('keeps the marks around a formula, not only the formula', () => {

@@ -34,6 +34,8 @@ describe('the formula dialect', () => {
     ['$a\nb$', ['$a\nb$']],
     ['open $x and no close', []],
     ['\u2474$x$', []],
+    ['Value $a `code` b$ end', ['$a `code` b$']],
+    ['`code $a` and $b$', ['$b$']],
     ['$x$\u{1D7D9}', []],
     ['\u{1F4A1}$x$', ['$x$']],
     ['![alt $x$](a.png) $y$', ['$y$']],
@@ -75,6 +77,9 @@ describe('the formula dialect', () => {
     expect(formulaProblem('$a$ and $b$', false, false)).not.toBeNull()
     expect(formulaProblem('$x$', false, true)).not.toBeNull()
     expect(formulaProblem('$$x$$', false, true)).toBeNull()
+    expect(formulaProblem('$$x\ny$$', false, true, true)).not.toBeNull()
+    expect(formulaProblem('$$x\ny$$', false, true, false)).toBeNull()
+    expect(formulaProblem('$$x$$', false, true, true)).toBeNull()
   })
 
   it('finds a multi-line formula only with one exact container prefix', () => {
