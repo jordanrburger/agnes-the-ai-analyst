@@ -185,14 +185,15 @@ def _try_pandas_fallback(
             parsed = pd.to_datetime(series, errors="coerce", utc=True, format="mixed")
             present = series.notna() & (series.astype(str).str.strip() != "")
             unparsed = int((present & parsed.isna()).sum())
-            if unparsed:
+            if unparsed and unparsed == int(present.sum()):
                 logger.warning(
-                    "Column %r: %d value(s) are not parseable as %s; keeping the column as text so no value is lost",
+                    "Column %r: no value is parseable as %s; keeping the column as text",
                     name,
-                    unparsed,
                     target,
                 )
                 return None
+            if unparsed:
+                logger.warning("Column %r: %d value(s) not parseable as %s -> NULL", name, unparsed, target)
             naive = parsed.dt.tz_convert(None)
             return pa.Array.from_pandas(naive, type=target)
         except Exception as e:

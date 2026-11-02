@@ -43,13 +43,20 @@ def test_timestamptz_target_reads_the_space_before_z(tmp_path):
     assert pq.read_table(path).column("ts").to_pylist() == [UTC_8_40.replace(tzinfo=dt.UTC)]
 
 
-def test_a_column_with_an_unparsable_value_stays_text(tmp_path):
+def test_a_stray_unparsable_value_becomes_null_and_the_column_stays_typed(tmp_path):
     path = tmp_path / "t.parquet"
-    _write(path, bad=["2026-10-20 08:40:01", "not a date"], good=["2026-10-20 08:40:01", None])
-    _retype_parquet_streaming(path, pa.schema([("bad", pa.timestamp("us")), ("good", pa.timestamp("us"))]))
+    _write(path, ts=["2026-10-20 08:40:01", "0000-00-00 00:00:00"])
+    _retype_parquet_streaming(path, pa.schema([("ts", pa.timestamp("us"))]))
     table = pq.read_table(path)
-    assert table.column("bad").to_pylist() == ["2026-10-20 08:40:01", "not a date"]
-    assert table.schema.field("good").type == pa.timestamp("us")
+    assert table.schema.field("ts").type == pa.timestamp("us")
+    assert table.column("ts").to_pylist() == [UTC_8_40, None]
+
+
+def test_a_column_where_nothing_parses_stays_text(tmp_path):
+    path = tmp_path / "t.parquet"
+    _write(path, bad=["not a date", "also not"])
+    _retype_parquet_streaming(path, pa.schema([("bad", pa.timestamp("us"))]))
+    assert pq.read_table(path).column("bad").to_pylist() == ["not a date", "also not"]
 
 
 def test_pandas_fallback_keeps_mixed_formats_instead_of_nulling_them():
@@ -58,10 +65,16 @@ def test_pandas_fallback_keeps_mixed_formats_instead_of_nulling_them():
     assert result.column("ts").to_pylist() == [UTC_8_40, UTC_8_40, None]
 
 
-def test_pandas_fallback_keeps_the_column_when_a_value_is_unparsable():
+def test_pandas_fallback_nulls_a_stray_unparsable_value():
     table = pa.table({"ts": pa.array(["2026-10-20 08:40:01", "not a date"], pa.string())})
     result = apply_schema_to_table(table, pa.schema([("ts", pa.timestamp("us"))]))
-    assert result.column("ts").to_pylist() == ["2026-10-20 08:40:01", "not a date"]
+    assert result.column("ts").to_pylist() == [UTC_8_40, None]
+
+
+def test_pandas_fallback_keeps_the_column_when_nothing_parses():
+    table = pa.table({"ts": pa.array(["nope", "not a date"], pa.string())})
+    result = apply_schema_to_table(table, pa.schema([("ts", pa.timestamp("us"))]))
+    assert result.column("ts").to_pylist() == ["nope", "not a date"]
 
 
 def test_all_null_timestamp_history_is_reloaded_once(tmp_path):

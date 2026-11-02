@@ -276,6 +276,7 @@ def _unparsable_timestamp_columns(src_parquet: Path, targets: dict) -> list[str]
     checks = []
     for name in names:
         q = quote_ident(name)
+        checks.append(f"count(*) FILTER (WHERE NULLIF(trim({q}), '') IS NOT NULL)")
         checks.append(
             f"count(*) FILTER (WHERE NULLIF(trim({q}), '') IS NOT NULL AND {_timestamp_cast_sql(q, targets[name])} IS NULL)"
         )
@@ -287,7 +288,7 @@ def _unparsable_timestamp_columns(src_parquet: Path, targets: dict) -> list[str]
         counts = conn.execute(f"SELECT {', '.join(checks)} FROM read_parquet('{safe_src}')").fetchone()
     finally:
         conn.close()
-    return [name for name, bad in zip(names, counts) if bad]
+    return [name for i, name in enumerate(names) if counts[2 * i] and counts[2 * i] == counts[2 * i + 1]]
 
 
 def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
@@ -343,7 +344,7 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
             casts.pop(name)
             timestamp_targets.pop(name)
             logger.warning(
-                "Column %r: values are not parseable as %s; keeping the column as text so no value is lost",
+                "Column %r: no value is parseable as %s; keeping the column as text",
                 name,
                 target_types[name],
             )
