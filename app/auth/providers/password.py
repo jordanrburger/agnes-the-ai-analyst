@@ -134,7 +134,7 @@ def build_sign_in_url(request: Request, path: str) -> str:
 
 
 def _any_row_holds_password(rows: list[dict]) -> bool:
-    return any(row.get("password_hash") for row in rows)
+    return any(row.get("password_hash") and bool(row.get("active", True)) for row in rows)
 
 
 def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:

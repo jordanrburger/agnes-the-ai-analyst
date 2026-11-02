@@ -10,5 +10,5 @@
   those providers is on, a person with no password is sent to sign-in from
   **First Time? Sign Up**, gets no reset link from **Forgot password**, and an
   earlier setup or reset link stops working, and neither can a magic link be used
-  to set a password. Existing passwords and the reset link an admin sends keep
-  working.
+  to set a password. Existing passwords keep working, and an admin can still send
+  a reset link; one sent before this release has to be sent again.

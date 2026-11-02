@@ -1045,6 +1045,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
     )
     unknown_reset = client.post("/auth/password/reset", data={"email": "ghost@corp.example"}, follow_redirects=False)
     assert no_password_reset.status_code == unknown_reset.status_code == 200
+    assert no_password_reset.text == unknown_reset.text
     assert not repo.get_by_id("no-password").get("reset_token")
 
     magic_link_token = "magic-link-token"
