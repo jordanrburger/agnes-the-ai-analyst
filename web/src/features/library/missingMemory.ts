@@ -13,13 +13,19 @@ export const missingMemory = (
   sectionKeys: readonly string[] | undefined,
   requested: string | undefined,
   isAdmin: boolean,
+  loadFailed: boolean,
 ): MissingMemory | null => {
-  if (!sectionKeys || requested !== MEMORY_SECTION || sectionKeys.includes(MEMORY_SECTION))
+  if (
+    !sectionKeys ||
+    loadFailed ||
+    requested !== MEMORY_SECTION ||
+    sectionKeys.includes(MEMORY_SECTION)
+  )
     return null
   return isAdmin
     ? {
         heading: 'Nothing in Memory yet',
-        body: `${ABOUT} You are the admin here: create a memory collection and share it with a group, and it appears here for everyone in that group.`,
+        body: `${ABOUT} You are the admin here: create a memory collection and share it with a group, and it appears on this page for everyone in that group.`,
         action: { label: 'Open corporate memory', href: '/admin/improvement/items' },
       }
     : {
