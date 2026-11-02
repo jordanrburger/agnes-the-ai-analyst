@@ -1045,6 +1045,7 @@ export function LiveEditor({
               rows={rows}
               busy={switchBusy}
               beforeCreate={settle}
+              onRefresh={refreshDrafts}
               onCreated={async (made) => {
                 addCreated(made)
                 return openCopy(made.id)

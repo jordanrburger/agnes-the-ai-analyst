@@ -1,5 +1,5 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { GroupHeading, ListRow, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { errorCode, isNetworkError, readableError, type DraftPage, type EditorApi } from './api'
@@ -58,6 +58,7 @@ export function DraftPagesPanel({
   busy,
   beforeCreate,
   onCreated,
+  onRefresh,
   onOpen,
 }: {
   api: EditorApi
@@ -67,6 +68,7 @@ export function DraftPagesPanel({
   busy: boolean
   beforeCreate: () => Promise<boolean>
   onCreated: (made: { id: string; title: string }) => Promise<boolean>
+  onRefresh: () => Promise<unknown>
   onOpen: (id: string) => void
 }) {
   const titleId = useId()
@@ -76,27 +78,12 @@ export function DraftPagesPanel({
   const [problem, setProblem] = useState<string | null>(null)
   const [unopened, setUnopened] = useState<{ id: string; title: string } | null>(null)
   const [pagesOff, setPagesOff] = useState(false)
-  const uncertain = useRef<Set<string> | null>(null)
 
   const finish = async (made: { id: string; title: string }) => {
-    uncertain.current = null
     setCreating(false)
     setTitle('')
     const opened = await onCreated({ id: made.id, title: made.title })
     setUnopened(opened ? null : { id: made.id, title: made.title })
-  }
-
-  const lookFor = async (name: string, known: Set<string>) => {
-    try {
-      const fresh = await api.get(currentId)
-      return (
-        (fresh.draft_pages ?? []).find(
-          (page) => !known.has(page.id) && page.title.trim() === name,
-        ) ?? null
-      )
-    } catch {
-      return 'unknown' as const
-    }
   }
 
   const create = async () => {
@@ -109,18 +96,6 @@ export function DraftPagesPanel({
         setProblem('Your latest changes are not saved yet. Try again in a moment.')
         return
       }
-      if (uncertain.current) {
-        const found = await lookFor(name, uncertain.current)
-        if (found === 'unknown') {
-          setProblem('The pages could not be checked, so nothing was created. Try again.')
-          return
-        }
-        if (found) {
-          await finish(found)
-          return
-        }
-      }
-      const known = new Set([currentId, ...rows.map((row) => row.id)])
       try {
         const made = await api.create({ parent_working_copy_id: rootId, title: name })
         await finish({ id: made.id, title: made.title })
@@ -131,16 +106,9 @@ export function DraftPagesPanel({
           return
         }
         if (!isNetworkError(error)) throw error
-        uncertain.current = uncertain.current ?? known
-        const found = await lookFor(name, uncertain.current)
-        if (found && found !== 'unknown') {
-          await finish(found)
-          return
-        }
+        await onRefresh().catch(() => undefined)
         setProblem(
-          found === 'unknown'
-            ? 'The connection dropped and the pages could not be checked. Reload before trying again.'
-            : 'The connection dropped before the page was created. Try again.',
+          'We could not confirm that the page was created. Check the list of pages before you create it again.',
         )
       }
     } catch (error) {

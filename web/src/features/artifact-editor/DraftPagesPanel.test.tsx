@@ -20,6 +20,7 @@ function mount(over: {
       busy={false}
       beforeCreate={over.beforeCreate ?? (() => Promise.resolve(true))}
       onCreated={over.onCreated ?? (() => Promise.resolve(true))}
+      onRefresh={() => Promise.resolve()}
       onOpen={onOpen}
     />,
   )
@@ -49,44 +50,37 @@ describe('creating a draft page', () => {
 })
 
 describe('creating a draft page when the answer is lost', () => {
-  function mountWith(create: ReturnType<typeof vi.fn>, get: ReturnType<typeof vi.fn>) {
+  it('refreshes the list, warns, opens nothing and creates again only when asked', async () => {
+    const create = vi.fn().mockRejectedValue(new TypeError('network'))
+    const onRefresh = vi.fn().mockResolvedValue(undefined)
     const onCreated = vi.fn().mockResolvedValue(true)
+    const onOpen = vi.fn()
     render(
       <DraftPagesPanel
-        api={{ create, get } as unknown as EditorApi}
+        api={{ create } as unknown as EditorApi}
         rootId="root1"
         currentId="root1"
         rows={[]}
         busy={false}
         beforeCreate={() => Promise.resolve(true)}
         onCreated={onCreated}
-        onOpen={vi.fn()}
+        onRefresh={onRefresh}
+        onOpen={onOpen}
       />,
     )
-    return onCreated
-  }
-
-  it('opens the page the server already made instead of creating a second one', async () => {
-    const create = vi.fn().mockRejectedValue(new TypeError('network'))
-    const get = vi.fn().mockResolvedValue({ draft_pages: [{ id: 'c9', title: 'Fresh' }] })
-    const onCreated = mountWith(create, get)
     await createPage()
-    await vi.waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'c9', title: 'Fresh' }))
+    await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
     expect(create).toHaveBeenCalledTimes(1)
-  })
-
-  it('checks again before a retry and does not create twice when the page appeared late', async () => {
-    const create = vi.fn().mockRejectedValue(new TypeError('network'))
-    const get = vi
-      .fn()
-      .mockResolvedValueOnce({ draft_pages: [] })
-      .mockResolvedValue({ draft_pages: [{ id: 'c9', title: 'Fresh' }] })
-    const onCreated = mountWith(create, get)
-    await createPage()
-    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    expect(onCreated).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Fresh')
+    await vi.waitFor(() =>
+      expect((screen.getByRole('button', { name: 'Create page' }) as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Create page' }))
-    await vi.waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'c9', title: 'Fresh' }))
-    expect(create).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
   })
 })
 
@@ -107,6 +101,7 @@ describe('creating a draft page while pages are turned off', () => {
         busy={false}
         beforeCreate={() => Promise.resolve(true)}
         onCreated={() => Promise.resolve(true)}
+        onRefresh={() => Promise.resolve()}
         onOpen={vi.fn()}
       />,
     )
