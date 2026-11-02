@@ -1081,7 +1081,13 @@
       credentials: "same-origin",
       ...(init || {}),
     });
-    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    if (!r.ok) {
+      const err = new Error(`${r.status} ${r.statusText}`);
+      try {
+        err.detail = (await r.json()).detail;
+      } catch (_) {}
+      throw err;
+    }
     if (r.status === 204 || r.headers.get("content-length") === "0") return null;
     return r.json();
   }
@@ -1226,8 +1232,17 @@
     railSectionsSync();
   }
 
+  function refusedTitleHint(err) {
+    const detail = err && err.detail;
+    return detail && detail.kind === "invalid_title" && typeof detail.hint === "string"
+      ? detail.hint
+      : null;
+  }
+
   function railFailed(what, err) {
-    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+    if (window.appToast) {
+      window.appToast({ msg: `${what}: ${refusedTitleHint(err) || (err && err.message)}`, kind: "error" });
+    }
   }
 
   function announceChange(change) {
