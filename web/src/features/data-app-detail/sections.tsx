@@ -786,7 +786,8 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         <Button
           type="submit"
           variant={save.isPending || !name || !value ? 'secondary' : 'primary'}
-          disabled={save.isPending || !name || !value}
+          disabled={save.isPending}
+          disabledReason={!name ? 'Enter a name.' : !value ? 'Enter a value.' : undefined}
         >
           {secret ? 'Save secret' : 'Save variable'}
         </Button>
@@ -1039,7 +1040,14 @@ export function FilesSection({
           <Button
             type="submit"
             variant="primary"
-            disabled={upload.isPending || !picked || !destPath.trim()}
+            disabled={upload.isPending}
+            disabledReason={
+              !picked
+                ? 'Choose a file first.'
+                : !destPath.trim()
+                  ? 'Enter where to put it.'
+                  : undefined
+            }
           >
             {upload.isPending ? 'Uploading…' : 'Upload'}
           </Button>

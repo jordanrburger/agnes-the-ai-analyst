@@ -320,7 +320,10 @@ export function useArtifactDetailPage(
             </Button>
           )
         ) : entry?.state === 'final' && can.manage ? (
-          <Button variant="secondary" disabled>
+          <Button
+            variant="secondary"
+            disabledReason="This page is final. Reopen it as a draft to edit it."
+          >
             Reopen as draft to edit
           </Button>
         ) : undefined

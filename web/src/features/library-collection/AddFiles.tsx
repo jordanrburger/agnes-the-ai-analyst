@@ -70,7 +70,8 @@ export const AddFiles = ({ page, busy, onUpload }: AddFilesProps) => {
           id="lib-upload-btn"
           type="button"
           variant="primary"
-          disabled={busy || files.length === 0}
+          disabled={busy}
+          disabledReason={files.length === 0 ? 'Choose files to upload.' : undefined}
           onClick={() => void onUpload(files).then(() => setFiles([]))}
         >
           {busy ? 'Uploading…' : 'Upload'}

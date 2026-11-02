@@ -121,7 +121,8 @@ function sourceFact(
         <Button
           variant="secondary"
           size="small"
-          disabled={(Boolean(reason) && !choose) || updating}
+          disabled={updating}
+          disabledReason={reason && !choose ? reason : undefined}
           onClick={onUpdateFromAgent}
           aria-describedby={reason ? `tpl-source-${t.id}` : undefined}
         >

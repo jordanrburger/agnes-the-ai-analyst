@@ -91,7 +91,8 @@ export const FolderReindex = ({ client, collectionId, panel, queryKey }: FolderR
         type="button"
         variant="secondary"
         size="small"
-        disabled={busy || confirming}
+        disabled={busy}
+        disabledReason={confirming ? 'Confirm or cancel the reindex below.' : undefined}
         onClick={() => (panel.size_level ? setConfirming(true) : start(false))}
       >
         Reindex folder “{panel.path}”

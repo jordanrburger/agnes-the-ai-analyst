@@ -453,7 +453,14 @@ export function TriggersSection({
               </Note>
             )}
             <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-              <Button variant="primary" disabled={creating || atLimit} onClick={create}>
+              <Button
+                variant="primary"
+                disabled={creating}
+                disabledReason={
+                  atLimit ? `An agent can have at most ${TRIGGER_LIMIT} triggers.` : undefined
+                }
+                onClick={create}
+              >
                 {atLimit
                   ? `Limit reached (${TRIGGER_LIMIT})`
                   : creating

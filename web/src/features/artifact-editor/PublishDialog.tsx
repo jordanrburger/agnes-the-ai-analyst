@@ -158,7 +158,8 @@ export function PublishDialog({
           <Button
             type="button"
             variant="primary"
-            disabled={publish.isPending || already}
+            disabled={publish.isPending}
+            disabledReason={already ? 'This revision is already published.' : undefined}
             onClick={() => publish.mutate()}
           >
             {publish.isPending
