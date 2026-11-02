@@ -29,6 +29,7 @@ jobs:
       INPUTS_BRANCH: ci/test-maintenance-inputs
       FRAGMENT_WINDOW: 3 days ago
       SWITCH_MAX_AGE_DAYS: "14"
+      RUN_LOOKBACK: "10"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,18 +44,19 @@ jobs:
         run: |
           mkdir -p reports
           fetch() {
-            workflow=$1; artifact=$2; extra=$3
-            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --branch main --status success $extra --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-            if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact"; then
-              echo "$artifact from run $run_id"
-              echo "$run_id" > "reports/$artifact.run"
-            else
-              echo "::warning title=Test maintenance inputs::no $artifact artifact found"
-            fi
+            workflow=$1; artifact=$2; filter=$3
+            for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --status success $filter --limit "$RUN_LOOKBACK" --json databaseId --jq '.[].databaseId'); do
+              if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact" 2>/dev/null; then
+                echo "$artifact from run $run_id"
+                echo "$run_id" > "reports/$artifact.run"
+                return 0
+              fi
+            done
+            echo "::warning title=Test maintenance inputs::no $artifact artifact found"
           }
-          fetch ci.yml feature-coverage "--event push"
-          fetch selection-recall-weekly.yml selection-recall-reports ""
-          fetch test-health.yml test-health ""
+          fetch ci.yml feature-coverage "--event merge_group"
+          fetch selection-recall-weekly.yml selection-recall-reports "--branch main"
+          fetch test-health.yml test-health "--branch main"
 
       - name: Report rollout switches
         run: python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --json > reports/switches.json || [ -s reports/switches.json ]
