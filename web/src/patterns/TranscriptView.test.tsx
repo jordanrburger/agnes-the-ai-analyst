@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TRANSCRIPT_EVENTS, TRANSCRIPT_TURN_COSTS } from './fixtures/transcript'
-import { buildTurns, toolRuns } from './transcript'
+import { buildTurns, errorEventKeys, toolRuns } from './transcript'
 import { TranscriptView } from './TranscriptView'
 
 describe('buildTurns', () => {
@@ -81,5 +81,25 @@ describe('TranscriptView', () => {
   it('shows the empty state for a transcript with no events', () => {
     render(<TranscriptView events={[]} emptyText="nothing here" />)
     expect(screen.getByText('nothing here')).toBeInTheDocument()
+  })
+})
+
+describe('TranscriptView tools for debugging a session', () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined
+  })
+  afterEach(() => window.history.replaceState(null, '', window.location.pathname))
+
+  it('jumps to the next failed call and focuses it', async () => {
+    const failing = errorEventKeys(buildTurns(TRANSCRIPT_EVENTS))
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    fireEvent.click(screen.getByRole('button', { name: `Next error (${failing.length})` }))
+    await waitFor(() => expect(document.activeElement?.id).toBe(`ev-${failing[0]}`))
+  })
+
+  it('opens the turn a #ev-N link points at', async () => {
+    window.history.replaceState(null, '', '#ev-0')
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    await waitFor(() => expect(document.activeElement?.id).toBe('ev-0'))
   })
 })

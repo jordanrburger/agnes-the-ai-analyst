@@ -226,3 +226,45 @@ export function formatTokens(n: number): string {
 export function formatUsd(n: number): string {
   return n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`
 }
+
+export interface CardLocation {
+  turnKey: string
+  runKey: number | null
+  cardKey: number
+}
+
+export function locateEvent(
+  turns: readonly TranscriptTurn[],
+  eventIndex: number,
+): CardLocation | null {
+  let found: CardLocation | null = null
+  for (const turn of turns) {
+    for (const run of toolRuns(turn.cards)) {
+      const cards = run.type === 'card' ? [run.card] : run.cards
+      for (const card of cards) {
+        if (card.key > eventIndex) return found
+        found = {
+          turnKey: turn.key,
+          runKey: run.type === 'run' ? run.key : null,
+          cardKey: card.key,
+        }
+      }
+    }
+  }
+  return found
+}
+
+export function errorEventKeys(turns: readonly TranscriptTurn[]): number[] {
+  return turns.flatMap((turn) =>
+    turn.cards.filter((card) => card.group === 'tool' && isErrorCard(card)).map((card) => card.key),
+  )
+}
+
+export function prettyPayload(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return parsed !== null && typeof parsed === 'object' ? JSON.stringify(parsed, null, 2) : text
+  } catch {
+    return text
+  }
+}
