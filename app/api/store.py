@@ -3687,6 +3687,7 @@ async def create_entity(
     # .skill intake errors). _intake_bundle_to_scratch owns cleanup of its
     # own temp file; the try/finally here owns the scratch dir.
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_"))
+    uncommitted_entity_dir: Path | None = None
     try:
         await _intake_bundle_to_scratch(file, type, scratch)
 
@@ -3733,6 +3734,7 @@ async def create_entity(
         if _suffixed_already_taken(suffixed, exclude_archived=True):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         plugin_dir = _plugin_dir(entity_id)
+        uncommitted_entity_dir = _entity_dir(entity_id)
         file_size = _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
@@ -3833,6 +3835,7 @@ async def create_entity(
             if not conflicting:
                 raise
             raise _owner_name_conflict(conflicting) from None
+        uncommitted_entity_dir = None
         _audit(
             conn,
             user["id"],
@@ -3890,6 +3893,15 @@ async def create_entity(
         # from the admin UI — no silent auto-approval. v46: no separate
         # attribution write needed in either branch — `MarketplaceItemLookup`
         # resolves flea entities via `store_entities.name` at event time.
+    except BaseException:
+        if uncommitted_entity_dir is not None:
+            try:
+                row_persisted = repo.get(entity_id) is not None
+            except Exception:
+                row_persisted = True
+            if not row_persisted:
+                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
