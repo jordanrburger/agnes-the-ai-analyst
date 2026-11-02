@@ -104,25 +104,64 @@ export function isAlreadyPublished(target: {
   return target.publishedRevision === target.revision && (target.pendingPages ?? 0) === 0
 }
 
+const REASONS: Record<string, string> = {
+  invalid_content: 'Its text cannot be published as a page yet.',
+  too_large: 'It is too large to publish.',
+  quota_exceeded: 'The daily publishing limit was reached.',
+  storage_failed: 'It could not be stored. Try again.',
+  storage_unavailable: 'Storage is not available right now. Try again.',
+  build_failed: 'It could not be built. Try again.',
+  publish_in_progress: 'It is still being published. Try again in a moment.',
+  pages_off: 'Pages are turned off for this instance.',
+  conflict: 'Its page id is already used by something else.',
+}
+
+export function readableReason(error: { code?: string; message?: string } | null | undefined): string {
+  if (!error) return 'It was not published.'
+  const known = error.code ? REASONS[error.code] : undefined
+  if (known) return known
+  const message = (error.message ?? '').trim()
+  if (message && /\s/.test(message) && !/^[a-z_]+$/.test(message)) return message
+  return 'It was not published. Try again.'
+}
+
 export interface UnpublishedPage {
   id: string
   title: string
   reason: string
+  kind: 'failed' | 'newer'
 }
 
 export function unpublishedPages(
   result: Published,
   titles: Readonly<Record<string, string>>,
 ): UnpublishedPage[] {
-  return (result.pages ?? [])
-    .filter((page) => page.outcome === 'failed' || page.outcome === 'blocked')
-    .map((page) => ({
-      id: page.working_copy_id,
-      title: titles[page.working_copy_id] ?? 'Untitled page',
-      reason: page.error?.message ?? 'It was not published.',
-    }))
+  const out: UnpublishedPage[] = []
+  for (const page of result.pages ?? []) {
+    const title = titles[page.working_copy_id] ?? 'Untitled page'
+    if (page.outcome === 'failed' || page.outcome === 'blocked')
+      out.push({ id: page.working_copy_id, title, reason: readableReason(page.error), kind: 'failed' })
+    else if (page.unpublished_changes)
+      out.push({
+        id: page.working_copy_id,
+        title,
+        reason: 'Published, newer edits are not published yet.',
+        kind: 'newer',
+      })
+  }
+  return out
+}
+
+export function failedCount(pages: readonly UnpublishedPage[]): number {
+  return pages.filter((page) => page.kind === 'failed').length
 }
 
 export function partialHeadline(count: number): string {
   return `Document published; ${count} ${pagesNoun(count)} still unpublished`
+}
+
+export function discardBody(draftPages: number): string {
+  return draftPages > 0
+    ? `This deletes your unpublished text and its ${draftPages} draft ${pagesNoun(draftPages)}. Published versions are not affected.`
+    : 'Your unpublished text is deleted. Published versions are not affected.'
 }

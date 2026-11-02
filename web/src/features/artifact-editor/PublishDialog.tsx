@@ -13,7 +13,14 @@ import {
   type Published,
 } from './api'
 import { publishWithCover } from './coverCapture'
-import { isAlreadyPublished, pagesNoun, partialHeadline, unpublishedPages } from './documentPages'
+import {
+  failedCount,
+  isAlreadyPublished,
+  pagesNoun,
+  partialHeadline,
+  readableReason,
+  unpublishedPages,
+} from './documentPages'
 
 function parseKeywords(text: string): string[] {
   return text
@@ -50,6 +57,7 @@ export function PublishDialog({
   onClose,
   captureCover,
   pageTitles,
+  onOpenPage,
 }: {
   api: EditorApi
   target: PublishTarget
@@ -60,6 +68,7 @@ export function PublishDialog({
   onClose: () => void
   captureCover?: () => Promise<string | null>
   pageTitles?: Readonly<Record<string, string>>
+  onOpenPage?: (workingCopyId: string) => void
 }) {
   const [summary, setSummary] = useState(memo.current.summary)
   const [keywords, setKeywords] = useState(memo.current.keywords)
@@ -114,7 +123,8 @@ export function PublishDialog({
       onPublished(result)
     },
     onError: (error) => {
-      if (errorCode(error) === 'base_not_head') onBehind(errorBody(error).base_deleted === true)
+      if (errorCode(error) === 'base_not_head' && parentId === null)
+        onBehind(errorBody(error).base_deleted === true)
     },
     meta: { errorShownInline: true },
   })
@@ -129,11 +139,58 @@ export function PublishDialog({
   const invalid = code === 'pages_invalid' ? (errorBody(publish.error).pages ?? []) : []
   const error =
     publish.isError &&
-    !['base_not_head', 'finalized', 'publish_in_progress', 'pages_invalid'].includes(code)
+    !['base_not_head', 'finalized', 'publish_in_progress', 'pages_invalid'].includes(code) &&
+    !(code === 'base_not_head' && parentId !== null)
       ? isNetworkError(publish.error)
         ? 'The connection dropped. Press Publish again; it is never published twice.'
         : readableError(publish.error, 'Could not publish')
       : undefined
+
+  const openAction = (id: string) =>
+    onOpenPage ? { label: 'Open page', onClick: () => onOpenPage(id) } : undefined
+  const problems = (
+    <>
+      {code === 'finalized' && (
+        <Note tone="warn" heading="This artifact is final">
+          Reopen it as a draft on the artifact page, then publish again.
+        </Note>
+      )}
+      {code === 'publish_in_progress' && (
+        <Note tone="neutral">
+          The last publish is still finishing. Try again in a few seconds, or change the text a
+          little, which lets you publish it again.
+        </Note>
+      )}
+      {code === 'base_not_head' && parentId !== null && (
+        <Note
+          tone="warn"
+          heading="The homepage of this document changed elsewhere"
+          action={
+            onOpenPage
+              ? { label: 'Open the homepage', onClick: () => onOpenPage(parentId) }
+              : undefined
+          }
+        >
+          Open the homepage to review the newer version, then publish again.
+        </Note>
+      )}
+      {invalid.length > 0 && (
+        <Note
+          heading="Some pages cannot be published yet"
+          items={invalid.map((page) => ({
+            id: page.working_copy_id,
+            tone: 'danger' as const,
+            title: page.title ?? pageTitles?.[page.working_copy_id] ?? 'Untitled page',
+            detail: readableReason(page),
+            action: openAction(page.working_copy_id),
+          }))}
+        >
+          Nothing new was published. The pages are saved as drafts. Fix what is listed, then
+          choose Publish again.
+        </Note>
+      )}
+    </>
+  )
 
   if (done) {
     const details = subpage
@@ -147,7 +204,7 @@ export function PublishDialog({
     return (
       <DialogShell
         open
-        title={partial ? partialHeadline(left.length) : 'Published'}
+        title={partial ? partialHeadline(failedCount(left)) : 'Published'}
         body={
           subpage
             ? `Version ${done.version} of this page is live.`
@@ -178,17 +235,19 @@ export function PublishDialog({
           </>
         }
       >
-        {partial && (
+        {problems}
+        {left.length > 0 && (
           <Note
-            heading="These pages are still drafts"
+            heading="Pages that need attention"
             items={left.map((page) => ({
               id: page.id,
               tone: 'warn' as const,
               title: page.title,
               detail: page.reason,
+              action: openAction(page.id),
             }))}
           >
-            Their text is kept. Fix the reason, then try again, or publish them later.
+            The pages are saved as drafts. Fix what is listed, then choose Try the pages again.
           </Note>
         )}
       </DialogShell>
@@ -232,32 +291,9 @@ export function PublishDialog({
         </>
       }
     >
-      {code === 'finalized' && (
-        <Note tone="warn" heading="This artifact is final">
-          Reopen it as a draft on the artifact page, then publish again.
-        </Note>
-      )}
-      {code === 'publish_in_progress' && (
-        <Note tone="neutral">
-          The last publish is still finishing. Try again in a few seconds, or change the text a
-          little, which lets you publish it again.
-        </Note>
-      )}
+      {problems}
       {already && (
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
-      )}
-      {invalid.length > 0 && (
-        <Note
-          heading="Some pages cannot be published yet"
-          items={invalid.map((page) => ({
-            id: page.working_copy_id,
-            tone: 'danger' as const,
-            title: page.title ?? pageTitles?.[page.working_copy_id] ?? 'Untitled page',
-            detail: page.message ?? 'Not valid.',
-          }))}
-        >
-          Nothing new was published. Fix or discard them, then publish again.
-        </Note>
       )}
       {homeFields && open.length > 0 && (
         <Note

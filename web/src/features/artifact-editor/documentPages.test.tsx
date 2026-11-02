@@ -5,7 +5,9 @@ import {
   carryPanel,
   documentKey,
   effectivePanel,
+  discardBody,
   isAlreadyPublished,
+  readableReason,
   receiptForOpenCopy,
   resetPanels,
   usePanelPreference,
@@ -90,5 +92,22 @@ describe('applying a publish result to the open copy', () => {
     const target = { revision: 3, publishedRevision: 3 }
     expect(isAlreadyPublished({ ...target, pendingPages: 0 })).toBe(true)
     expect(isAlreadyPublished({ ...target, pendingPages: 2 })).toBe(false)
+  })
+})
+
+describe('wording', () => {
+  it('turns internal codes into sentences and keeps server sentences', () => {
+    expect(readableReason({ code: 'invalid_content', message: 'invalid_content' })).toBe(
+      'Its text cannot be published as a page yet.',
+    )
+    expect(readableReason({ code: 'other', message: 'The title is empty.' })).toBe(
+      'The title is empty.',
+    )
+  })
+
+  it('counts draft pages the same way wherever it names them', () => {
+    expect(discardBody(1)).toContain('its 1 draft page.')
+    expect(discardBody(3)).toContain('its 3 draft pages.')
+    expect(discardBody(0)).toBe('Your unpublished text is deleted. Published versions are not affected.')
   })
 })

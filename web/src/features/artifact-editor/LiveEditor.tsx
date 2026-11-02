@@ -8,7 +8,15 @@ import { Note, StateView, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
-import { errorCode, KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
+import {
+  errorCode,
+  KEYS,
+  readableError,
+  type Draft,
+  type DraftPage,
+  type EditorApi,
+  type WorkingCopy,
+} from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
@@ -35,7 +43,7 @@ import {
   carryPanel,
   documentKey,
   effectivePanel,
-  pagesNoun,
+  discardBody,
   receiptForOpenCopy,
   usePanelPreference,
   writePanel,
@@ -127,7 +135,7 @@ export function LiveEditor({
   const panelKey = documentKey(copy, artifactId)
   const preference = usePanelPreference(panelKey)
   const reloadAfterRef = useRef(false)
-  const draftList = copy.draft_pages ?? []
+  const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
@@ -623,18 +631,59 @@ export function LiveEditor({
     }
   }
 
-  const openCopy = async (id: string) => {
-    if (switchingRef.current) return
+  const openCopy = async (id: string): Promise<boolean> => {
+    if (switchingRef.current) return false
     switchingRef.current = true
     setSwitchBusy(true)
     try {
-      if (!(await settle())) return
+      if (!(await settle())) return false
       void queryClient.invalidateQueries({ queryKey: KEYS.mine })
       await navigate({ to: '/artifacts/edit/$working_copy_id', params: { working_copy_id: id } })
+      return true
+    } catch {
+      return false
     } finally {
       switchingRef.current = false
       setSwitchBusy(false)
     }
+  }
+
+  const refreshDrafts = useCallback(async (): Promise<void> => {
+    try {
+      const fresh = await api.get(copy.id)
+      setDraftList(fresh.draft_pages ?? [])
+    } catch {
+      return
+    }
+  }, [api, copy.id])
+
+  useEffect(() => {
+    const onFocus = () => void refreshDrafts()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshDrafts])
+
+  const addCreated = (made: { id: string; title: string }) =>
+    setDraftList((list) =>
+      list.some((page) => page.id === made.id)
+        ? list
+        : [
+            ...list,
+            {
+              id: made.id,
+              title: made.title,
+              planned_page_id: '',
+              position: list.length + 1,
+              revision: 1,
+              updated_at: new Date().toISOString(),
+            },
+          ],
+    )
+
+  const openDialogFresh = async (next: DialogName) => {
+    await refreshDrafts()
+    if (next === 'discard') setDialog('discard')
+    else await withSettled(next)
   }
 
   const withSettled = async (next: DialogName) => {
@@ -788,15 +837,9 @@ export function LiveEditor({
     }
   }
 
-  const discardBody = copy.parent_working_copy_id
+  const discardText = copy.parent_working_copy_id
     ? 'This draft page is deleted. The rest of the document is not affected.'
-    : draftList.length > 0
-      ? `Your unpublished text is deleted, and so ${
-          draftList.length === 1
-            ? 'is its 1 draft page'
-            : `are its ${draftList.length} draft ${pagesNoun(draftList.length)}`
-        }. Published versions are not affected.`
-      : 'Your unpublished text is deleted. Published versions are not affected.'
+    : discardBody(draftList.length)
 
   const discard = useMutation({
     mutationFn: async () => {
@@ -943,8 +986,36 @@ export function LiveEditor({
               currentId={copy.id}
               rows={rows}
               busy={switchBusy}
+              beforeCreate={settle}
+              onCreated={async (made) => {
+                addCreated(made)
+                return openCopy(made.id)
+              }}
               onOpen={(id) => void openCopy(id)}
             />
+          ),
+        }
+      : null
+  const draftsOnlyTab: PanelTab | null =
+    artifactId !== null && pagesOff && rows.length > 0
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <Note tone="warn">
+                Pages are turned off, so these draft pages cannot be published. You can still open
+                them or discard them with the document.
+              </Note>
+              <DraftPageRows
+                rows={rows}
+                currentId={copy.id}
+                busy={switchBusy}
+                heading="Not published yet"
+                onOpen={(id) => void openCopy(id)}
+              />
+            </div>
           ),
         }
       : null
@@ -993,7 +1064,7 @@ export function LiveEditor({
             <StateView state="loading" message="Loading pages" />
           ),
         }
-      : null)
+      : draftsOnlyTab)
   const collectionTab: PanelTab | null =
     artifactId && pagesQuery.isSuccess && (hasCollectionContext(collection) || collection.failed)
       ? {
@@ -1063,7 +1134,7 @@ export function LiveEditor({
           pagesTab
             ? {
                 open: panelOpen && activeTab === 'pages',
-                count: rows.length > 0 ? rows.length + 1 : 0,
+                count: rows.length,
                 onToggle: () =>
                   panelOpen && activeTab === 'pages'
                     ? setPanel(false, 'pages')
@@ -1074,9 +1145,9 @@ export function LiveEditor({
         actions={slotContext ? <PageButton context={slotContext} /> : null}
         onBack={leaveToList}
         onPreview={() => void withSettled('preview')}
-        onPublish={() => void withSettled('publish')}
+        onPublish={() => void openDialogFresh('publish')}
         onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
-        onDiscard={() => setDialog('discard')}
+        onDiscard={() => void openDialogFresh('discard')}
         localBackup={localBackup}
       />
       {editor && (
@@ -1264,6 +1335,10 @@ export function LiveEditor({
             pendingPages: draftList.length,
           }}
           pageTitles={titles}
+          onOpenPage={(id) => {
+            setDialog(null)
+            void openCopy(id)
+          }}
           onPublished={(result) => {
             publishMemo.current = {
               summary: '',
@@ -1273,9 +1348,9 @@ export function LiveEditor({
             }
             const action = receiptForOpenCopy(copy, result)
             void saverRef.current?.flush()
+            carryPanel(panelKey, result.artifact_id)
             if (action.kind === 'apply') {
               setPublishedRevision(saverRef.current?.revision ?? revision)
-              carryPanel(panelKey, action.artifactId)
               setArtifactId(action.artifactId)
               setBaseVersion(action.version)
               if ((result.pages?.length ?? 0) > 0) reloadAfterRef.current = true
@@ -1288,11 +1363,12 @@ export function LiveEditor({
           }}
           onKeepEditing={() => {
             setDialog(null)
-            void saverRef.current?.flush()
-            if (reloadAfterRef.current) {
-              reloadAfterRef.current = false
-              onReload()
-            }
+            const reload = reloadAfterRef.current
+            reloadAfterRef.current = false
+            void (async () => {
+              await saverRef.current?.flush()
+              if (reload) onReload()
+            })()
           }}
           onBehind={(deleted) => void openRebase('publish', deleted)}
           onClose={() => setDialog(null)}
@@ -1321,7 +1397,7 @@ export function LiveEditor({
       <ConfirmAction
         open={dialog === 'discard'}
         title="Discard this working copy?"
-        body={discardBody}
+        body={discardText}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}

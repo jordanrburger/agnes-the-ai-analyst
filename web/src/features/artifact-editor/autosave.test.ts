@@ -105,3 +105,38 @@ describe('autosave while the document is being published', () => {
     saver.dispose()
   })
 })
+
+describe('autosave backs off while the document is being published', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('waits longer after each refusal, says why, and stops when disposed', async () => {
+    const save = vi.fn(async () => {
+      throw new ApiError('busy', 409, [], { error: 'document_publishing' })
+    })
+    const messages: (string | undefined)[] = []
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => messages.push(status.message),
+      onAcknowledged: () => undefined,
+      debounceMs: 10,
+      retryMs: 100,
+    })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(save).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(messages).toContain('Waiting for the publish to finish')
+    saver.dispose()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(save).toHaveBeenCalledTimes(3)
+  })
+})

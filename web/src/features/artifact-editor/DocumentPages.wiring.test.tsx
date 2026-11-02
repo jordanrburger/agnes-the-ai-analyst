@@ -1,0 +1,160 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { EditorPage } from './EditorPage'
+import { readPanel, resetPanels, writePanel } from './documentPages'
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useBlocker: () => ({ status: 'idle' }),
+  useRouteContext: () => ({
+    bootstrap: { instance: { brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit' } },
+  }),
+}))
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+const stamp = '2026-01-01T00:00:00Z'
+
+function draft(id: string, title: string, position: number) {
+  return { id, title, position, planned_page_id: `ap_${id}`, revision: 3, updated_at: stamp }
+}
+
+function copy(over: Record<string, unknown>) {
+  return {
+    id: 'c1',
+    title: 'Child',
+    markdown: '# Child\n',
+    mode: 'document',
+    revision: 3,
+    created_at: stamp,
+    updated_at: stamp,
+    ...over,
+  }
+}
+
+interface Calls {
+  list: string[]
+  bodies: Record<string, unknown>
+}
+
+function serve(handlers: Record<string, (n: number) => Response>): Calls {
+  const calls: Calls = { list: [], bodies: {} }
+  const counts: Record<string, number> = {}
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const key = `${req.method} ${new URL(req.url).pathname}`
+    calls.list.push(key)
+    if (req.method === 'POST') calls.bodies[key] = await req.json().catch(() => null)
+    counts[key] = (counts[key] ?? 0) + 1
+    const handler = handlers[key]
+    if (!handler) return json({ detail: { error: 'not_found' } }, 404)
+    return handler(counts[key] ?? 1)
+  })
+  return calls
+}
+
+function open(id: string) {
+  const client = createApiClient('csrf', 'http://localhost')
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <EditorPage client={client} workingCopyId={id} userId="u1" />
+    </QueryClientProvider>,
+  )
+}
+
+const published = {
+  artifact_id: 'art1',
+  version: 1,
+  pinned: false,
+  status: 'complete',
+  home: { artifact_id: 'art1', version: 1, pinned: false },
+  pages: [
+    {
+      working_copy_id: 'c1',
+      outcome: 'published',
+      unpublished_changes: false,
+      receipt: { artifact_id: 'art1', page_id: 'ap_c1', version: 1, pinned: false },
+    },
+  ],
+}
+
+beforeEach(() => resetPanels())
+afterEach(() => vi.unstubAllGlobals())
+
+describe('a draft page of a new document in the editor', () => {
+  const child = (drafts: unknown[]) =>
+    copy({
+      parent_working_copy_id: 'root1',
+      parent_title: 'Doc',
+      draft_pages: drafts,
+    })
+
+  it('moves the panel preference to the artifact id when its publish goes through the document', async () => {
+    writePanel('root1', { open: true, tab: 'pages' })
+    const calls = serve({
+      'GET /api/artifacts/working-copies/c1': () => json(child([draft('c1', 'Child', 1)])),
+      'GET /api/artifacts/working-copies/root1': () => json(copy({ id: 'root1', revision: 9 })),
+      'POST /api/artifacts/working-copies/root1/publish': () => json(published),
+    })
+    open('c1')
+    const top = await screen.findByRole('button', { name: 'Publish' })
+    await waitFor(() => expect((top as HTMLButtonElement).disabled).toBe(false))
+    await userEvent.click(top)
+    const buttons = await screen.findAllByRole('button', { name: 'Publish' })
+    await userEvent.click(buttons[buttons.length - 1]!)
+    await waitFor(() => expect(readPanel('art1')).toEqual({ open: true, tab: 'pages' }))
+    expect(calls.bodies['POST /api/artifacts/working-copies/root1/publish']).toEqual({
+      revision: 9,
+      initiating_page: { working_copy_id: 'c1', revision: 3 },
+    })
+  })
+
+  it('refetches its draft pages when the window gets focus, and the publish dialog counts them', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        json(
+          child(
+            n === 1
+              ? [draft('c1', 'Child', 1)]
+              : [draft('c1', 'Child', 1), draft('c2', 'Second', 2)],
+          ),
+        ),
+    })
+    open('c1')
+    const top = await screen.findByRole('button', { name: 'Publish' })
+    await waitFor(() => expect((top as HTMLButtonElement).disabled).toBe(false))
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await userEvent.click(top)
+    await screen.findByText('Publishes the document and its 2 pages.')
+  })
+})
+
+describe('a published document whose pages are switched off', () => {
+  it('still lists its pending draft pages', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/root1': () =>
+        json(
+          copy({
+            id: 'root1',
+            title: 'Doc',
+            artifact_id: 'art1',
+            base_version: 1,
+            published_revision: 3,
+            draft_pages: [draft('d1', 'Pending page', 1)],
+          }),
+        ),
+      'GET /api/artifacts/art1/pages': () =>
+        json({ detail: { error: 'artifact_knowledge_spaces_disabled', message: 'off' } }, 404),
+    })
+    writePanel('art1', { open: true, tab: 'pages' })
+    open('root1')
+    await screen.findByText('Pending page')
+    expect(screen.getByText(/Pages are turned off/)).toBeTruthy()
+  })
+})

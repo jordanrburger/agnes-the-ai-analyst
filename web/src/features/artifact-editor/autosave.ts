@@ -46,6 +46,7 @@ export class Autosaver {
   private stopped = false
   private blocked = false
   private lastResult: FlushResult = 'saved'
+  private contention = 0
 
   constructor(private readonly options: AutosaverOptions) {
     this.revisionNow = options.revision
@@ -158,6 +159,7 @@ export class Autosaver {
         const saved = await this.options.save(draft, this.revisionNow)
         this.revisionNow = saved.revision
         this.ackKey = key
+        this.contention = 0
         this.options.onAcknowledged(draft, saved.revision, key)
       } catch (error) {
         return this.failed(error)
@@ -177,8 +179,10 @@ export class Autosaver {
     }
     if (errorCode(error) === 'document_publishing') {
       this.lastResult = 'offline'
-      this.options.onStatus({ state: 'unsaved' })
-      this.retry = setTimeout(() => void this.run(), this.options.retryMs ?? 5000)
+      this.options.onStatus({ state: 'unsaved', message: 'Waiting for the publish to finish' })
+      const delay = Math.min((this.options.retryMs ?? 5000) * 2 ** this.contention, (this.options.retryMs ?? 5000) * 6)
+      this.contention += 1
+      this.retry = setTimeout(() => void this.run(), delay)
       return 'offline'
     }
     if (isNetworkError(error)) {

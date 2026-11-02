@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
 import type { EditorApi } from './api'
 import { PublishDialog, type PublishMemo, type PublishTarget } from './PublishDialog'
 
@@ -111,5 +112,129 @@ describe('the publish dialog of a document with draft pages', () => {
   it('says so when the home is published and nothing is pending', () => {
     mount(null, null, { revision: 5, publishedRevision: 5, pendingPages: 0 })
     expect(screen.getByText(/Already published/)).toBeTruthy()
+  })
+})
+
+describe('the publish dialog after a partial publish', () => {
+  const partial = {
+    artifact_id: 'a1',
+    version: 4,
+    pinned: false,
+    status: 'partial',
+    pages: [
+      {
+        working_copy_id: 'p1',
+        outcome: 'failed',
+        unpublished_changes: true,
+        error: { code: 'invalid_content', message: 'invalid_content' },
+      },
+      { working_copy_id: 'p2', outcome: 'published', unpublished_changes: true },
+    ],
+  }
+
+  function partialMount(retry: unknown) {
+    const onOpenPage = vi.fn()
+    const api = {
+      get: vi.fn().mockResolvedValue({ revision: 9 }),
+      publish: vi.fn().mockResolvedValueOnce(partial).mockRejectedValueOnce(retry),
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PublishDialog
+          api={api as unknown as EditorApi}
+          memo={{
+            current: { summary: '', keywords: '', summaryTouched: false, keywordsTouched: false },
+          }}
+          target={{
+            id: 'root1',
+            artifactId: null,
+            pageId: null,
+            baseVersion: null,
+            revision: 2,
+            publishedRevision: null,
+            pendingPages: 2,
+          }}
+          pageTitles={{ p1: 'First', p2: 'Second' }}
+          onOpenPage={onOpenPage}
+          onPublished={vi.fn()}
+          onKeepEditing={vi.fn()}
+          onBehind={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    return { api, onOpenPage }
+  }
+
+  it('lists readable reasons and the page with newer edits, each with a way to open it', async () => {
+    const { onOpenPage } = partialMount(new Error('x'))
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByText('Document published; 1 page still unpublished')
+    expect(screen.getByText('Its text cannot be published as a page yet.')).toBeTruthy()
+    expect(screen.getByText('Published, newer edits are not published yet.')).toBeTruthy()
+    const opens = screen.getAllByRole('button', { name: 'Open page' })
+    await userEvent.click(opens[0]!)
+    expect(onOpenPage).toHaveBeenCalledWith('p1')
+  })
+
+  it('shows the pages_invalid list when the retry is refused', async () => {
+    partialMount(
+      new ApiError('invalid', 422, [], {
+        error: 'pages_invalid',
+        pages: [{ working_copy_id: 'p1', title: 'First', code: 'invalid_content', message: 'x' }],
+      }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try the pages again' }))
+    await screen.findByText('Some pages cannot be published yet')
+  })
+
+  it('shows document_publishing when the retry meets contention', async () => {
+    partialMount(new ApiError('busy', 409, [], { error: 'document_publishing', message: 'The document is being published.' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try the pages again' }))
+    await screen.findByText('The document is being published.')
+  })
+})
+
+describe('the publish dialog of a draft page when the homepage moved on', () => {
+  it('offers to open the homepage instead of the rebase', async () => {
+    const onBehind = vi.fn()
+    const onOpenPage = vi.fn()
+    const api = {
+      get: vi.fn().mockResolvedValue({ revision: 9 }),
+      publish: vi
+        .fn()
+        .mockRejectedValue(new ApiError('behind', 409, [], { error: 'base_not_head' })),
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PublishDialog
+          api={api as unknown as EditorApi}
+          memo={{
+            current: { summary: '', keywords: '', summaryTouched: false, keywordsTouched: false },
+          }}
+          target={{
+            id: 'c1',
+            artifactId: null,
+            pageId: null,
+            baseVersion: null,
+            revision: 2,
+            publishedRevision: null,
+            parentId: 'root1',
+            pendingPages: 1,
+          }}
+          onOpenPage={onOpenPage}
+          onPublished={vi.fn()}
+          onKeepEditing={vi.fn()}
+          onBehind={onBehind}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open the homepage' }))
+    expect(onOpenPage).toHaveBeenCalledWith('root1')
+    expect(onBehind).not.toHaveBeenCalled()
   })
 })

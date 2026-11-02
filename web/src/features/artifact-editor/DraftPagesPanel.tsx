@@ -41,7 +41,6 @@ export function DraftPageRows({
         <ListRow
           key={row.id}
           title={row.title}
-          sub="Draft"
           selected={row.id === currentId}
           disabled={busy}
           onClick={() => row.id !== currentId && onOpen(row.id)}
@@ -57,6 +56,8 @@ export function DraftPagesPanel({
   currentId,
   rows,
   busy,
+  beforeCreate,
+  onCreated,
   onOpen,
 }: {
   api: EditorApi
@@ -64,6 +65,8 @@ export function DraftPagesPanel({
   currentId: string
   rows: readonly DraftRow[]
   busy: boolean
+  beforeCreate: () => Promise<boolean>
+  onCreated: (made: { id: string; title: string }) => Promise<boolean>
   onOpen: (id: string) => void
 }) {
   const titleId = useId()
@@ -71,6 +74,7 @@ export function DraftPagesPanel({
   const [title, setTitle] = useState('')
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [unopened, setUnopened] = useState<{ id: string; title: string } | null>(null)
 
   const create = async () => {
     const name = title.trim()
@@ -78,10 +82,15 @@ export function DraftPagesPanel({
     setPending(true)
     setProblem(null)
     try {
+      if (!(await beforeCreate())) {
+        setProblem('Your latest changes are not saved yet. Try again in a moment.')
+        return
+      }
       const made = await api.create({ parent_working_copy_id: rootId, title: name })
       setCreating(false)
       setTitle('')
-      onOpen(made.id)
+      const opened = await onCreated({ id: made.id, title: made.title })
+      setUnopened(opened ? null : { id: made.id, title: made.title })
     } catch (error) {
       setProblem(readableError(error, 'Could not create the page'))
     } finally {
@@ -91,18 +100,31 @@ export function DraftPagesPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <GroupHeading label="Pages" count={rows.length + 1} />
       <ListRow
         title="Homepage"
-        sub="Draft"
         selected={currentId === rootId}
         disabled={busy}
         onClick={() => currentId !== rootId && onOpen(rootId)}
       />
+      <GroupHeading label="Draft pages" count={rows.length} />
       <DraftPageRows rows={rows} currentId={currentId} busy={busy} onOpen={onOpen} />
       {rows.length === 0 && (
         <Note tone="neutral">
           This document has only its homepage. Choose New page to add another page.
+        </Note>
+      )}
+      {unopened && (
+        <Note
+          tone="warn"
+          action={{
+            label: 'Open it',
+            onClick: () => {
+              onOpen(unopened.id)
+              setUnopened(null)
+            },
+          }}
+        >
+          “{unopened.title}” was created but did not open.
         </Note>
       )}
       <div>

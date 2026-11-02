@@ -23,9 +23,9 @@ const STATUS_WORDS: Record<SaveStatus['state'], string> = {
 }
 
 export function statusWord(status: SaveStatus): string {
-  return status.state === 'failed' && status.message
-    ? `Save failed: ${status.message}`
-    : STATUS_WORDS[status.state]
+  if (status.state === 'failed' && status.message) return `Save failed: ${status.message}`
+  if (status.state === 'unsaved' && status.message) return status.message
+  return STATUS_WORDS[status.state]
 }
 
 export function TopBar({
@@ -123,6 +123,11 @@ export function TopBar({
           type="button"
           variant={pages.open ? 'secondary' : 'invisible'}
           aria-pressed={pages.open}
+          aria-label={
+            pages.count > 0
+              ? `Pages, ${pages.count} draft ${pages.count === 1 ? 'page' : 'pages'}`
+              : 'Pages'
+          }
           onClick={pages.onToggle}
         >
           Pages{pages.count > 0 ? ` (${pages.count})` : ''}

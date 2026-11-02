@@ -7,6 +7,7 @@ import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
+import { discardBody, pagesNoun } from './documentPages'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
 const VISIBLE = 5
@@ -50,11 +51,14 @@ export function copyStatus(copy: WorkingCopySummary): string {
 
 export function copyDetail(copy: WorkingCopySummary): string {
   const pending = copy.pending_pages
-  const newest = [copy.updated_at, copy.pending_pages_updated_at ?? copy.updated_at].sort().at(-1)
+  const saved = Math.max(
+    Date.parse(copy.updated_at),
+    copy.pending_pages_updated_at ? Date.parse(copy.pending_pages_updated_at) : 0,
+  )
   return [
+    `Last saved ${relativeAgo(new Date(saved).toISOString())}`,
     copyStatus(copy),
-    pending > 0 ? `${pending} draft ${pending === 1 ? 'page' : 'pages'}` : null,
-    `Last saved ${relativeAgo(newest ?? copy.updated_at)}`,
+    pending > 0 ? `${pending} draft ${pagesNoun(pending)}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -195,11 +199,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       <ConfirmAction
         open={asking !== null}
         title="Discard this working copy?"
-        body={
-          asking && asking.pending_pages > 0
-            ? `Your unpublished text is deleted, and so ${asking.pending_pages === 1 ? 'is its 1 draft page' : `are its ${asking.pending_pages} draft pages`}. Published versions are not affected.`
-            : 'Your unpublished text is deleted. Published versions are not affected.'
-        }
+        body={discardBody(asking?.pending_pages ?? 0)}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={remove.isPending}
