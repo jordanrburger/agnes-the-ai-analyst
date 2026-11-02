@@ -582,9 +582,7 @@ export function PagesSection({
                     ...(!row.trashed_at
                       ? [
                           { label: 'Manage Page', onSelect: () => onSelectPage(row.id) },
-                          ...(!(webEditor && row.source_type === 'markdown')
-                            ? [{ label: 'Edit as text', onSelect: () => onSelectPage(row.id) }]
-                            : []),
+                          { label: 'Edit as text', onSelect: () => onSelectPage(row.id) },
                         ]
                       : []),
                     {

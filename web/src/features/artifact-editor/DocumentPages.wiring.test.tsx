@@ -41,7 +41,7 @@ interface Calls {
   bodies: Record<string, unknown>
 }
 
-function serve(handlers: Record<string, (n: number) => Response>): Calls {
+function serve(handlers: Record<string, (n: number) => Response | Promise<Response>>): Calls {
   const calls: Calls = { list: [], bodies: {} }
   const counts: Record<string, number> = {}
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -52,7 +52,7 @@ function serve(handlers: Record<string, (n: number) => Response>): Calls {
     counts[key] = (counts[key] ?? 0) + 1
     const handler = handlers[key]
     if (!handler) return json({ detail: { error: 'not_found' } }, 404)
-    return handler(counts[key] ?? 1)
+    return await handler(counts[key] ?? 1)
   })
   return calls
 }
@@ -132,6 +132,94 @@ describe('a draft page of a new document in the editor', () => {
     })
     await userEvent.click(top)
     await screen.findByText('Publishes the document and its 2 pages.')
+  })
+})
+
+describe('a draft page whose context changes elsewhere', () => {
+  const child = (drafts: unknown[]) =>
+    copy({ parent_working_copy_id: 'root1', parent_title: 'Doc', draft_pages: drafts })
+  const attached = copy({
+    artifact_id: 'art1',
+    page_id: 'ap_c1',
+    base_version: 1,
+    published_revision: 3,
+    parent_working_copy_id: null,
+    draft_pages: [],
+  })
+
+  async function pressPublish() {
+    const top = await screen.findByRole('button', { name: 'Publish' })
+    await waitFor(() => expect((top as HTMLButtonElement).disabled).toBe(false))
+    await userEvent.click(top)
+  }
+
+  it('does not open the dialog when the check of the document fails, and offers to try again', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        n === 1 ? json(child([draft('c1', 'Child', 1)])) : json({ detail: 'down' }, 500),
+    })
+    open('c1')
+    await pressPublish()
+    await screen.findByText('Could not check the document')
+    expect(screen.queryByText(/Publishes the document/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
+
+  it('reloads a draft page that was published with its document instead of publishing through the old parent', async () => {
+    const calls = serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        n === 1 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
+      'POST /api/artifacts/working-copies/root1/publish': () => json(published),
+    })
+    open('c1')
+    await pressPublish()
+    await waitFor(() =>
+      expect(calls.list.filter((c) => c === 'GET /api/artifacts/working-copies/c1').length).toBe(3),
+    )
+    expect(calls.list).not.toContain('POST /api/artifacts/working-copies/root1/publish')
+    expect(screen.queryByText(/Publishes the document/)).toBeNull()
+  })
+
+  it('reloads the copy after Keep editing once everything is saved', async () => {
+    const calls = serve({
+      'GET /api/artifacts/working-copies/c1': () => json(child([draft('c1', 'Child', 1)])),
+      'GET /api/artifacts/working-copies/root1': () => json(copy({ id: 'root1', revision: 9 })),
+      'POST /api/artifacts/working-copies/root1/publish': () => json(published),
+    })
+    open('c1')
+    await pressPublish()
+    const buttons = await screen.findAllByRole('button', { name: 'Publish' })
+    await userEvent.click(buttons[buttons.length - 1]!)
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    await waitFor(() =>
+      expect(calls.list.filter((c) => c === 'GET /api/artifacts/working-copies/c1').length).toBe(3),
+    )
+  })
+
+  it('keeps the newest check when an older focus check answers late', async () => {
+    let release: (response: Response) => void = () => undefined
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) => {
+        if (n === 1) return json(child([draft('c1', 'Child', 1)]))
+        if (n === 2)
+          return new Promise<Response>((resolve) => {
+            release = resolve
+          })
+        return json(child([draft('c1', 'Child', 1), draft('c2', 'B', 2), draft('c3', 'C', 3)]))
+      },
+    })
+    open('c1')
+    const top = await screen.findByRole('button', { name: 'Publish' })
+    await waitFor(() => expect((top as HTMLButtonElement).disabled).toBe(false))
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await userEvent.click(top)
+    await screen.findByText('Publishes the document and its 3 pages.')
+    await act(async () => {
+      release(json(child([draft('c1', 'Child', 1)])))
+    })
+    expect(screen.getByText('Publishes the document and its 3 pages.')).toBeTruthy()
   })
 })
 

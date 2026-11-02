@@ -41,10 +41,12 @@ import {
 import { DraftPagesPanel, DraftPageRows, draftRows } from './DraftPagesPanel'
 import {
   carryPanel,
+  becameAttached,
   documentKey,
   effectivePanel,
   discardBody,
   receiptForOpenCopy,
+  reloadAfterSave,
   usePanelPreference,
   writePanel,
 } from './documentPages'
@@ -110,7 +112,7 @@ export function LiveEditor({
   copy: WorkingCopy
   prepared: Prepared
   userId: string
-  onReload: () => void
+  onReload: () => Promise<boolean>
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -135,6 +137,11 @@ export function LiveEditor({
   const panelKey = documentKey(copy, artifactId)
   const preference = usePanelPreference(panelKey)
   const reloadAfterRef = useRef(false)
+  const refreshSeq = useRef(0)
+  const appliedSeq = useRef(0)
+  const [reloading, setReloading] = useState(false)
+  const [staleIdentity, setStaleIdentity] = useState(false)
+  const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
@@ -531,7 +538,7 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const frozen = locked || switchBusy
+  const frozen = locked || switchBusy || reloading
   lockedRef.current = locked
   frozenRef.current = frozen
 
@@ -648,14 +655,39 @@ export function LiveEditor({
     }
   }
 
-  const refreshDrafts = useCallback(async (): Promise<void> => {
+  const refreshDrafts = useCallback(async (): Promise<WorkingCopy | null> => {
+    refreshSeq.current += 1
+    const seq = refreshSeq.current
     try {
       const fresh = await api.get(copy.id)
-      setDraftList(fresh.draft_pages ?? [])
+      if (seq > appliedSeq.current) {
+        appliedSeq.current = seq
+        setDraftList(fresh.draft_pages ?? [])
+        if (becameAttached(copy, fresh)) setStaleIdentity(true)
+      }
+      return fresh
     } catch {
-      return
+      return null
     }
-  }, [api, copy.id])
+  }, [api, copy])
+
+  const reloadNow = async (): Promise<boolean> => {
+    editor?.setEditable(false)
+    setReloading(true)
+    const outcome = await reloadAfterSave(
+      async () => (await saverRef.current?.flush()) ?? undefined,
+      onReload,
+    )
+    if (outcome === 'reloaded') return true
+    setStaleIdentity(true)
+    setReloading(false)
+    toast.error(
+      outcome === 'unsaved'
+        ? 'Your latest changes are not saved yet. Try again in a moment.'
+        : 'The document did not reload. Try again in a moment.',
+    )
+    return false
+  }
 
   useEffect(() => {
     const onFocus = () => void refreshDrafts()
@@ -681,7 +713,17 @@ export function LiveEditor({
     )
 
   const openDialogFresh = async (next: DialogName) => {
-    await refreshDrafts()
+    setFreshProblem(null)
+    const fresh = await refreshDrafts()
+    if (fresh === null) {
+      setFreshProblem(next)
+      return
+    }
+    if (next === 'publish' && (staleIdentity || becameAttached(copy, fresh))) {
+      toast.info('This page was published with its document. Reloading it as a page.')
+      await reloadNow()
+      return
+    }
     if (next === 'discard') setDialog('discard')
     else await withSettled(next)
   }
@@ -849,7 +891,7 @@ export function LiveEditor({
       leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
-      if (copy.parent_working_copy_id) {
+      if (copy.parent_working_copy_id && !staleIdentity) {
         await navigate({
           to: '/artifacts/edit/$working_copy_id',
           params: { working_copy_id: copy.parent_working_copy_id },
@@ -1171,7 +1213,20 @@ export function LiveEditor({
           />
         </div>
       )}
-      {copy.parent_working_copy_id && (
+      {freshProblem && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="warn"
+            heading="Could not check the document"
+            action={{ label: 'Try again', onClick: () => void openDialogFresh(freshProblem) }}
+            onDismiss={() => setFreshProblem(null)}
+          >
+            Its pages could not be refreshed, so nothing was opened. Check the connection and try
+            again.
+          </Note>
+        </div>
+      )}
+      {copy.parent_working_copy_id && !staleIdentity && (
         <div style={{ padding: '8px 16px' }}>
           <Note tone="neutral">
             Draft page of “{copy.parent_title || 'Untitled document'}”. It is published together
@@ -1366,8 +1421,8 @@ export function LiveEditor({
             const reload = reloadAfterRef.current
             reloadAfterRef.current = false
             void (async () => {
-              await saverRef.current?.flush()
-              if (reload) onReload()
+              if (reload) await reloadNow()
+              else await saverRef.current?.flush()
             })()
           }}
           onBehind={(deleted) => void openRebase('publish', deleted)}

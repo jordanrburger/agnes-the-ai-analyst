@@ -1,7 +1,8 @@
 import { act, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Published } from './api'
 import {
+  becameAttached,
   carryPanel,
   documentKey,
   effectivePanel,
@@ -9,6 +10,7 @@ import {
   isAlreadyPublished,
   readableReason,
   receiptForOpenCopy,
+  reloadAfterSave,
   resetPanels,
   usePanelPreference,
   writePanel,
@@ -111,5 +113,26 @@ describe('wording', () => {
     expect(discardBody(0)).toBe(
       'Your unpublished text is deleted. Published versions are not affected.',
     )
+  })
+})
+
+describe('reloading after a publish', () => {
+  it('reloads only when the flush saved', async () => {
+    const reload = vi.fn().mockResolvedValue(true)
+    expect(await reloadAfterSave(async () => 'offline', reload)).toBe('unsaved')
+    expect(await reloadAfterSave(async () => 'conflict', reload)).toBe('unsaved')
+    expect(await reloadAfterSave(async () => 'failed', reload)).toBe('unsaved')
+    expect(reload).not.toHaveBeenCalled()
+    expect(await reloadAfterSave(async () => 'saved', reload)).toBe('reloaded')
+    expect(await reloadAfterSave(async () => 'saved', async () => false)).toBe('failed')
+  })
+
+  it('notices a draft page that became a page of the published document', () => {
+    const open = { parent_working_copy_id: 'root1' }
+    expect(becameAttached(open, { parent_working_copy_id: null, artifact_id: 'art1' })).toBe(true)
+    expect(becameAttached(open, { parent_working_copy_id: 'root1', artifact_id: null })).toBe(false)
+    expect(
+      becameAttached({ parent_working_copy_id: null }, { parent_working_copy_id: null, artifact_id: 'a' }),
+    ).toBe(false)
   })
 })

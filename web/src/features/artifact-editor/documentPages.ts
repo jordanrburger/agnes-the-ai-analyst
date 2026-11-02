@@ -172,3 +172,18 @@ export function discardBody(draftPages: number): string {
     ? `This deletes your unpublished text and its ${draftPages} draft ${pagesNoun(draftPages)}. Published versions are not affected.`
     : 'Your unpublished text is deleted. Published versions are not affected.'
 }
+
+export function becameAttached(
+  open: Pick<WorkingCopy, 'parent_working_copy_id'>,
+  fresh: Pick<WorkingCopy, 'parent_working_copy_id' | 'artifact_id'>,
+): boolean {
+  return Boolean(open.parent_working_copy_id) && !fresh.parent_working_copy_id && !!fresh.artifact_id
+}
+
+export async function reloadAfterSave(
+  flush: () => Promise<string | undefined>,
+  reload: () => Promise<boolean>,
+): Promise<'reloaded' | 'unsaved' | 'failed'> {
+  if ((await flush()) !== 'saved') return 'unsaved'
+  return (await reload()) ? 'reloaded' : 'failed'
+}

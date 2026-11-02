@@ -33,7 +33,7 @@ export function EditorPage({
   })
 
   if (copy.isPending) return <StateView state="loading" message="Opening the editor" />
-  if (copy.isError) {
+  if (copy.isError && copy.data === undefined) {
     const missing = copy.error instanceof ApiError && copy.error.status === 404
     return (
       <StateView
@@ -85,7 +85,10 @@ function Opened({
       copy={copy}
       prepared={prepared}
       userId={userId}
-      onReload={() => void queryClient.invalidateQueries({ queryKey: KEYS.copy(copy.id) })}
+      onReload={async () => {
+        await queryClient.refetchQueries({ queryKey: KEYS.copy(copy.id) })
+        return queryClient.getQueryState(KEYS.copy(copy.id))?.status === 'success'
+      }}
     />
   )
 }
