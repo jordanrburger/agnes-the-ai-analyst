@@ -112,7 +112,7 @@ def edit_collection(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Edit a collection's name, description or slug (owner or admin).
+    """Edit a collection's name, description or slug (owner, or an admin on a full-surface credential).
 
     Only the options you pass are changed — anything omitted is left alone.
     Renaming does NOT move the slug, so links already handed out keep working;
@@ -688,7 +688,7 @@ def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection (owner or admin)."""
+    """Soft-delete a collection (owner, or an admin on a full-surface credential)."""
     if not yes:
         confirmed = typer.confirm(f"Delete collection {collection_id}?")
         if not confirmed:
