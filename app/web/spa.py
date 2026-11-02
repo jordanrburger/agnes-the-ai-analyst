@@ -32,6 +32,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -81,6 +82,7 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.library_page import data_apps_nav_enabled
+from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
 from app.web.admin_nav import resolve_section_tabs
 from app.web.csrf import get_or_mint_web_csrf, set_web_csrf_cookie
 from app.web.feature_off import FEATURES, PATH_NAMES, feature_off, off_payload
@@ -651,6 +653,11 @@ _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
+}
+_DOCUMENT_TEMPLATES: Final = {
+    "admin": "spa_shell_admin.html",
+    "app": "spa_document.html",
+    "bare": "spa_document_bare.html",
 }
 _SHELL_EXCLUDED_PREFIXES: Final = (
     *API_PATH_PREFIXES,
@@ -2181,7 +2188,8 @@ def render_shell(
         dev_server = dev_server_from_env()
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-        react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
+        client_navigation = client_navigation_enabled()
+        react_chrome = user is not None and route.chrome != "bare" and client_navigation
         chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
         ctx.update(
@@ -2215,7 +2223,12 @@ def render_shell(
             spa_page_error=error_page["code"] if error_page else None,
         )
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
-        response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
+        response = templates.TemplateResponse(
+            request,
+            (_DOCUMENT_TEMPLATES if client_navigation else _SHELL_TEMPLATES)[chrome],
+            ctx,
+            status_code=status_code,
+        )
         set_web_csrf_cookie(response, request, token)
         if route.private:
             response.headers["Referrer-Policy"] = "no-referrer"
@@ -2282,10 +2295,16 @@ def _requires_refusal(route: SpaRoute, user: dict[str, Any]) -> HTTPException | 
     return None
 
 
-def _matching_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
+@cache
+def _compiled_path(path: str) -> tuple[re.Pattern[str], dict[str, Any]]:
+    regex, _, convertors = compile_path(server_path(path))
+    return regex, convertors
+
+
+def match_spa_route(path: str) -> tuple[SpaRoute, dict[str, str]] | None:
     candidates = sorted((r for r in SPA_ROUTES if r.spa), key=lambda r: "{" in r.path or is_splat(r.path))
     for route in candidates:
-        regex, _, convertors = compile_path(server_path(route.path))
+        regex, convertors = _compiled_path(route.path)
         match = regex.match(path)
         if match:
             return route, {k: convertors[k].convert(v) for k, v in match.groupdict().items()}
@@ -2303,7 +2322,7 @@ def _answered_before_refusal(route: SpaRoute, request: Request, user: dict[str, 
 
 
 def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None:
-    matched = _matching_route(request.url.path)
+    matched = match_spa_route(request.url.path)
     if matched is None:
         return None
     route, path_params = matched
@@ -2460,6 +2479,9 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
         or not client_navigation_enabled()
     ):
         raise HTTPException(status_code=404, detail="Page not found")
+    matched = match_spa_route(path)
+    if matched is not None:
+        request.scope[PAGE_TEMPLATE_SCOPE_KEY] = matched[0].path
     if user is None:
         target = path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)

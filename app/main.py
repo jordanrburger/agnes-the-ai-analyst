@@ -3548,7 +3548,7 @@ def create_app() -> FastAPI:
     # ran). See app/observability/metrics.py.
     import time as _time
 
-    from app.observability.metrics import METRICS_PATH, UNMATCHED_PATH, observe_http
+    from app.observability.metrics import METRICS_PATH, observe_http, path_template_of
 
     @app.middleware("http")
     async def _observe_http_metrics(request, call_next):
@@ -3558,15 +3558,11 @@ def create_app() -> FastAPI:
         try:
             response = await call_next(request)
             duration = _time.monotonic() - start
-            route = request.scope.get("route")
-            path_template = route.path if route is not None else UNMATCHED_PATH
-            observe_http(request.method, path_template, response.status_code, duration)
+            observe_http(request.method, path_template_of(request.scope), response.status_code, duration)
             return response
         except Exception:
             duration = _time.monotonic() - start
-            route = request.scope.get("route")
-            path_template = route.path if route is not None else UNMATCHED_PATH
-            observe_http(request.method, path_template, 500, duration)
+            observe_http(request.method, path_template_of(request.scope), 500, duration)
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)

@@ -37,7 +37,9 @@ Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
 a second, host-routed router answers `/p/{share_id}` and friends on
 `artifacts.host` under its own, stricter security posture (see
-[Security model](#security-model)).
+[Security model](#security-model)). The reader host's pages are self-contained
+documents built in `app/artifacts/pages.py`, not React or Jinja pages, and
+stay that way (decision D65 in `.claude/rules/frontend-decisions.md`).
 
 ## Enabling
 

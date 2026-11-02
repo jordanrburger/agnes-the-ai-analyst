@@ -14,6 +14,8 @@ This test file proves the wiring at three layers:
 3. Registry entries surface when the YAML doesn't list the field
 """
 
+import yaml
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
@@ -406,3 +408,49 @@ def test_the_approvals_switch_hint_says_off_denies():
     hint = _KNOWN_FIELDS["chat"]["approvals_enabled"]["hint"]
     assert "denies" in hint
     assert "auto-allow" not in hint
+
+
+def test_teag_902_numeric_settings_reject_atomically_and_preserve_boundaries(seeded_app, tmp_path, monkeypatch):
+    import app.instance_config as ic
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir(exist_ok=True)
+    ic._instance_config = None
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    path = tmp_path / "state" / "instance.yaml"
+    shares = ("rules_share_organisation", "rules_share_personal", "rules_share_agent", "rules_share_repository")
+
+    def save(sections):
+        return client.post("/api/admin/server-config", headers=headers, json={"sections": sections})
+
+    try:
+        initial = {"mcp": {"passthrough_max_chars": 1200}, "memory": {"rules_budget_tokens": 12345}}
+        initial["memory"].update(dict.fromkeys(shares, 0.25))
+        assert save(initial).status_code == 200
+        before = path.read_bytes()
+        cases = [("mcp", "passthrough_max_chars", value) for value in (999, 5, "abc", True, 1000.5)]
+        cases += [("memory", "rules_budget_tokens", value) for value in (-1, "abc", 1.5e12, True, 0.5)]
+        cases += [("memory", key, value) for key in shares for value in (5, -0.5, "abc", True)]
+        for section, key, value in cases:
+            patch = {"mcp": {"passthrough_max_chars": 1400}, "memory": {"rules_budget_tokens": 23456}}
+            patch[section][key] = value
+            response = save(patch)
+            assert response.status_code == 422, (section, key, value, response.text)
+            assert f"{section}.{key}" in response.json()["detail"]
+            assert path.read_bytes() == before
+        for budget, share in ((0, 0), (200000, 1), (15000, 0.375)):
+            patch = {"mcp": {"passthrough_max_chars": 1000}, "memory": {"rules_budget_tokens": budget}}
+            patch["memory"].update(dict.fromkeys(shares, share))
+            assert save(patch).status_code == 200
+            stored = yaml.safe_load(path.read_text())
+            assert stored["mcp"]["passthrough_max_chars"] == 1000
+            assert stored["memory"] == patch["memory"]
+        reset = {"mcp": {"passthrough_max_chars": None}, "memory": {"rules_budget_tokens": None}}
+        reset["memory"].update(dict.fromkeys(shares))
+        assert save(reset).status_code == 200
+        stored = yaml.safe_load(path.read_text()) or {}
+        assert "passthrough_max_chars" not in stored.get("mcp", {})
+        assert not set(reset["memory"]) & set(stored.get("memory", {}))
+    finally:
+        ic._instance_config = None
