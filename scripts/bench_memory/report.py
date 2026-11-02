@@ -298,6 +298,7 @@ def _cost_per_correct(settings: Settings, items: list[Item], result: dict[str, A
 
 PARTNER = "about the conversation partner"
 TIME = "temporal"
+CAPTURE_E2E_ARM = "b2e2e"
 
 
 def capture_bar(result: dict[str, Any]) -> dict[str, Any] | None:
@@ -313,6 +314,7 @@ def capture_bar(result: dict[str, Any]) -> dict[str, Any] | None:
         return round(100 * score / whole, 1) if score is not None and whole else None
 
     partner = (b2.get("by_subject") or {}).get(PARTNER, {}).get("j")
+    partner_e2e = ((arms.get(CAPTURE_E2E_ARM) or {}).get("by_subject") or {}).get(PARTNER, {}).get("j")
     time = (b2.get("by_kind") or {}).get(TIME, {}).get("j")
     checks = {
         "share": {
@@ -320,7 +322,7 @@ def capture_bar(result: dict[str, Any]) -> dict[str, Any] | None:
             "b1i": share(instructed),
             "met": None if share(captured) is None or share(instructed) is None else share(captured) >= share(instructed),
         },
-        "partner": {"b2": partner, "met": None if partner is None else partner > 0},
+        "partner": {"b2": partner, "b2e2e": partner_e2e, "met": None if partner_e2e is None else partner_e2e > 0},
         "time": {"b2": time, "met": None if time is None else time > 0},
     }
     verdicts = [check["met"] for check in checks.values()]
@@ -628,10 +630,14 @@ def _capture_lines(result: dict[str, Any]) -> list[str]:
                 f"| Share of the whole-history (A1) headline kept | {share['b2'] if share['b2'] is not None else '—'}% | "
                 f"at least B1i's {share['b1i'] if share['b1i'] is not None else '—'}% | {_verdict(share['met'])} |"
             ),
-            f"| {PARTNER.capitalize()} | {_or_dash(bar['partner']['b2'])} | above 0 | {_verdict(bar['partner']['met'])} |",
+            (
+                f"| {PARTNER.capitalize()}, notes plus Past Conversation Search (notes alone: "
+                f"{_or_dash(bar['partner']['b2'])}) | {_or_dash(bar['partner']['b2e2e'])} | above 0 | "
+                f"{_verdict(bar['partner']['met'])} |"
+            ),
             f"| Temporal questions | {_or_dash(bar['time']['b2'])} | above 0 | {_verdict(bar['time']['met'])} |",
             "",
-            f"**Bar {_verdict(bar['met'])}.** A share needs A1, B1i and B2 in the same run.",
+            f"**Bar {_verdict(bar['met'])}.** A share needs A1, B1i and B2 in the same run, and the partner check needs b2e2e.",
         ]
     return lines
 

@@ -689,7 +689,9 @@ from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
 from app.api.agent_delegation import router as agent_delegation_router
+from app.api.agent_exchanges import router as agent_exchanges_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
+from app.api.agent_handoffs import router as agent_handoffs_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.chief_of_staff import router as chief_of_staff_router
@@ -3880,6 +3882,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_triggers_public_router)
     app.include_router(agent_execution_profile_router)
     app.include_router(agent_credentials_router)
+    app.include_router(agent_exchanges_router)
+    app.include_router(agent_handoffs_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)

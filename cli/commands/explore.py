@@ -5,6 +5,7 @@ from pathlib import Path
 
 import typer
 
+from cli.api_paths import encode_segment
 from cli.lib.query_scope import no_local_data_note, table_miss_note
 from cli.lib.terminal_text import terminal_plain, terminal_text
 from cli.profile import WorkspaceProfileMismatch
@@ -216,7 +217,7 @@ def _explore_auto(table: str, as_json: bool):
 def _explore_remote(table: str, as_json: bool):
     from cli.client import api_get, error_detail
 
-    resp = api_get(f"/api/catalog/profile/{table}")
+    resp = api_get(f"/api/catalog/profile/{encode_segment(table)}")
     if resp.status_code != 200:
         typer.echo(f"Profile not found: {terminal_plain(error_detail(resp))}", err=True)
         raise typer.Exit(1)

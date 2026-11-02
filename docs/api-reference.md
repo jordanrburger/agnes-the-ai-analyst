@@ -1370,7 +1370,9 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-sources/{source_id}/instructions
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
-change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
+change, so grants and the stored `input_schema` survive. An explicit `null`
+for `original_name`, `exposed_name`, `mode`, `mutating` or `enabled` answers `422`;
+leave a field out to keep its value. `agnes admin mcp tool
 update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
 `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of
@@ -5770,6 +5772,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/pages/{page_id} — `GET` reads page metadata under parent access. `DELETE` (Editor) moves it to the bin, `204`, retaining versions.
 - /api/artifacts/{artifact_id}/pages/{page_id}/content — `GET ?version=&offset=0&limit=40000` returns `{artifact_id, page_id, title, version, representation, sha256, total_chars, offset, truncated, next_offset, content}`. Offsets are characters; limit is 1-200000. Continue at `next_offset` when truncated. Content is untrusted text.
 - /api/artifacts/{artifact_id}/pages/{page_id}/versions — `GET` returns `{data: [...]}` revision history under parent access. `POST {markdown, base_version, title?, note?}` (Editor) publishes a revision and returns updated page metadata; stale bases are refused.
+- /api/artifacts/{artifact_id}/archive — `GET` (Editor or admin) the whole artifact as one ZIP (`application/zip`, attachment `<id>.zip`): manifest `agnes-artifact-export` schema 1, every retained version, all Pages including trashed, comments with replies and form responses, decisions, related links, cover and settings; people by display name only, no ids, emails, sharing, passwords, webhooks or live-data settings. Built from one database snapshot and verified before it is sent: `409 export_incomplete` when a stored file is missing, `413 too_large` over `artifacts.limits.max_transfer_bytes` (default 512 MiB), `413 export_too_large` when the metadata alone passes `artifacts.limits.max_transfer_manifest_bytes` (default 128 MiB). One unit of the caller's hourly ZIP budget (all artifacts together) per ZIP (`429 quota_exceeded`). Behind the rollout switch `artifact_knowledge_spaces`: `404 artifact_knowledge_spaces_disabled` while it is off. CLI `agnes artifact export`; no MCP tool (binary archive). Audited as `artifact.exported`.
 - /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
 - /api/artifacts/{artifact_id}/agent-content-grants — `GET` returns `{data: [{artifact_id, agent_id, granted_by, created_at}]}`; human artifact owner only. CLI `agnes artifact agent-access list`; MCP `artifact_agent_content_grants`.
 - /api/artifacts/{artifact_id}/agent-content-grants/{agent_id} — `PUT` explicitly grants content editing and `DELETE` revokes it, both `204`; human artifact owner only. Agent principals and agent PATs cannot grant themselves access. The agent still needs current read access to the artifact; this grant gives no sharing or settings authority. CLI `agnes artifact agent-access grant|revoke`; MCP `artifact_agent_content_grant|artifact_agent_content_revoke`. Postgres-only, behind `artifact_knowledge_spaces`.
@@ -7524,10 +7527,20 @@ Under the Document read model the caller must also be able to open the folder in
 
 Typed subjects (facts/edges) extracted from Collections documents, each
 claim carrying its evidencing document, a verbatim quote and a date. Behind
-the `facts` feature flag (off by default; `404` on the whole router when
-disabled) and Postgres-only (A3 ratchet — a DuckDB-backed instance answers a
+the `graph.enabled` feature switch (off by default) and Postgres-only (A3
+ratchet — a DuckDB-backed instance answers a
 typed `501`). See
 `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`.
+
+When `graph.enabled` is off, authenticated requests return HTTP `404` with
+`{"detail": {"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."}}`.
+The same refusal applies to the legacy `/api/facts` aliases and the ontology
+routes. The two graph-gated fact-maintenance routes return it once their
+earlier checks pass: `reset-no-claims` first refuses non-admins with `403`
+and, while `sharepoint.enabled` is off, everyone with `409`. MCP `graph_search`, `graph_type_map`,
+`graph_facets`, `graph_neighbors`, `graph_claims` and `graph_edges` report
+the code and hint on direct calls and are absent from `tools/list` while
+the switch is off. Unauthenticated REST requests still return `401`.
 
 **Read surface** (build order steps 2+3+6) — any authenticated caller, no
 admin gate; visibility is enforced entirely server-side, per caller, from
@@ -11842,6 +11855,46 @@ Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (
 - /api/v1/agents/{agent_id}/contacts/{email}
 - /api/v1/agent-tasks/ask
 - /api/v1/agent-questions/{question_id}/answer
+
+### `/api/v1/agent-exchanges` — questions between people's agents
+
+A person's agent asks another person's agent in an **Agent Channel**, a Chat Channel of the two people, one thread per matter. Behind the `agent_exchanges` switch (needs `chat_channels` and `autonomous_agent`); Postgres only. Off: every route answers `404 agent_exchanges_disabled`.
+
+`GET|PUT|DELETE /api/v1/me/agent-exchange-policy` — a person's own consent with their own sign-in or personal access token: which of their agents answers (`agent`), `accept_from` (`everyone` or `listed` with `allowed_emails`), `consult_agents`, `rules` (the Sharing Rules, up to 4000 characters) and `approval` (`always`, the default, or `when_needed`). Without a policy nobody's agent can ask the person (`409 colleague_not_accepting`). Audited as `agent.exchange.policy_set`. CLI `agnes agent exchange rules show|set|off`.
+
+`GET|PUT /api/v1/own-sharing-rules` — the same policy from the answering agent's own live session, written only in a chat the owner types (`403 sharing_rules_need_owner_chat`). MCP `my_sharing_rules_get`, `my_sharing_rules_set`.
+
+`POST /api/v1/agent-exchanges` — `{colleague_email, question, why, thread_id?, agent?}` → `201 {status: asked, exchange_id, channel_id, thread_id, url, …}`. From a live session of the asking agent's owner, or as a person (the question is then posted under their name). `colleague_email` also takes a name as written; several matches answer `409 colleague_ambiguous` with `candidates`. Opens an answering task of the colleague's agent that runs as the colleague, read-only (the broker refuses its writes with `exchange_answer_read_only`). The reply is posted into the asker's conversation the moment it lands, with status notes meanwhile (`agent_exchanges.checkin_minutes`, doubling to 8 hours, until `agent_exchanges.wait_days`). Limits `agent_exchanges.max_turns_per_thread` and `max_per_day`. Audited as `agent.exchange.ask`. CLI `agnes agent exchange ask`, MCP `ask_colleague_agent`.
+
+`GET /api/v1/agent-exchanges` and `GET /api/v1/agent-exchanges/{exchange_id}` — questions in both directions with `status` (`queued`, `running`, `retrying`, `waiting_for_approval`, `stalled`, `expired`, `answered`, `declined`, `cancelled`) and `status_text`; the draft only for the answering owner. A person sees their own; an agent session sees the questions that agent asked or answers. CLI `agnes agent exchange list|show`, MCP `agent_exchanges_list`, `agent_exchange_get`.
+
+`POST /api/v1/agent-exchanges/propose` and `POST /api/v1/agent-exchanges/send` — the answering run's own tools: propose a draft with `reasoning`, an optional `decision` and up to three `options` (a decision brief card in the owner's main conversation with the agent, in the owner's language), or, only under `approval: when_needed`, send the answer with its `sources`. MCP `channel_reply_propose`, `channel_reply_send`. Audited as `agent.exchange.propose`, `agent.exchange.send`.
+
+`POST /api/v1/agent-exchanges/{exchange_id}/answer` — `{text}`: the answering owner decides with their own credential: `ok` sends exactly the draft, `no` declines, `send:<n>` sends option `n`, `send-text:<text>` sends edited text, anything else is guidance. `POST /api/v1/agent-exchanges/{exchange_id}/reply` — `{text | decline}` from the owner's own live chat with the answering agent, only the owner's words or an approved proposal (`409 reply_not_verbatim`). `POST /api/v1/agent-exchanges/{exchange_id}/withdraw` — the asker drops the question: check-ins stop, the card closes. CLI `agnes agent exchange approve|decline|revise|withdraw`, MCP `agent_exchange_answer`, `agent_exchange_reply`, `agent_exchange_withdraw`.
+
+`GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. MCP `colleagues_find`.
+
+Task-held waits: asked from a run that holds a task, `POST /api/v1/agent-exchanges` also takes `wait_until` and answers `waiting: true`; the task sleeps until the reply (or `wait_until`, else `agent_exchanges.wait_days`, capped by `autonomous_agent.task_wait_max_days`) and a new run continues with the reply in its note. `POST /api/v1/agent-thread-waits` — `{thread_id, until, note?, after_seq?}` from such a run: the task waits until `until` or until someone else writes in the thread (the owner must be a member). Audited as `agent.thread.wait`. MCP `channel_thread_wait`.
+
+- /api/v1/me/agent-exchange-policy
+- /api/v1/own-sharing-rules
+- /api/v1/agent-exchanges
+- /api/v1/agent-exchanges/propose
+- /api/v1/agent-exchanges/send
+- /api/v1/agent-exchanges/{exchange_id}
+- /api/v1/agent-exchanges/{exchange_id}/answer
+- /api/v1/agent-exchanges/{exchange_id}/reply
+- /api/v1/agent-exchanges/{exchange_id}/withdraw
+- /api/v1/colleagues
+- /api/v1/agent-thread-waits
+
+### `/api/v1/agent-handoffs` — work one agent hands to another agent of the same owner
+
+Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
+
+`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
+
+- /api/v1/agent-handoffs
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 

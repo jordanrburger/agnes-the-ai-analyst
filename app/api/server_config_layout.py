@@ -1103,6 +1103,22 @@ FIELDS: dict[str, _Field] = {
         "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
         "cap deletes one before starting another.",
     },
+    "artifacts.limits.max_transfer_bytes": {
+        "label": "Largest artifact ZIP",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact ZIP export or import may hold, 1 MiB to 4 GiB. An export over it "
+        "is refused.",
+    },
+    "artifacts.limits.max_transfer_manifest_bytes": {
+        "label": "Largest artifact ZIP metadata",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes the metadata part of one artifact ZIP (comments, replies, decisions, version "
+        "records) may hold, 1 MiB to 1 GiB. An export over it is refused.",
+    },
     "artifacts.limits.max_working_copy_bytes": {
         "label": "Largest working copy",
         "area": "server",
@@ -2364,6 +2380,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A report that reached the support tracker is handled there, so it no longer waits in the "
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
+        "control": "toggle",
+    },
+    "features.native_table_definition_push": {
+        "label": "Use the native Keboola table definition",
+        "area": "integrations",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "The metadata push writes the saved column descriptions into the Keboola table definition, and "
+        "the connector reads the column types of a typed table from it instead of the column metadata. "
+        "Off by default.",
         "control": "toggle",
     },
     "features.issue_triage": {
@@ -4751,6 +4777,76 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
     },
+    "features.agent_exchanges_enabled": {
+        "label": "Let people's agents ask each other",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "One person's agent asks another person's agent, which answers within its owner's sharing rules. Off by default.",
+    },
+    "features.agent_handoffs_enabled": {
+        "label": "Let an agent hand work to its owner's other agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
+    },
+    "agent_exchanges.checkin_minutes": {
+        "label": "Minutes before an asking agent first reports back",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Minutes after a question until the asking agent first tells its owner how it stands. Later notes wait twice as long, at most 8 hours.",
+    },
+    "agent_exchanges.max_consults_per_run": {
+        "label": "Agents an answering agent may consult",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Other agents of its owner an answering agent may consult in one run.",
+    },
+    "agent_exchanges.max_per_day": {
+        "label": "Questions one agent may ask per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask other people's agents in 24 hours.",
+    },
+    "agent_exchanges.max_turns_per_thread": {
+        "label": "Questions per thread",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask in one thread of an Agent Channel.",
+    },
+    "agent_exchanges.wait_days": {
+        "label": "Days an asking agent waits for a reply",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Days the asking agent keeps watching the thread and posting status notes before it stops waiting for a reply.",
+    },
+    "agent_handoffs.max_open": {
+        "label": "Open handoffs per agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may have open at once.",
+    },
+    "agent_handoffs.max_per_day": {
+        "label": "Handoffs per agent per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may start in 24 hours.",
+    },
+    "agent_handoffs.wait_hours": {
+        "label": "Hours a task waits for handed-off work",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Hours a task that handed work off waits for the result before it continues without it.",
+    },
     "chat_channels.max_members": {
         "label": "People per channel",
         "area": "server",
@@ -4840,7 +4936,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "The furthest an agent may put off its own task with task_wait; a later time is refused.",
+        "help": "The furthest an agent may put off its own task with task_wait, or wait for a reply from another person's agent or for work it handed off; a later time is refused.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",

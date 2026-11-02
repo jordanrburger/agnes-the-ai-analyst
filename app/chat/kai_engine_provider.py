@@ -271,6 +271,9 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
         "agent_schedule_list",
     )
 )

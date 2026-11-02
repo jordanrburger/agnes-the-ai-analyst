@@ -174,6 +174,8 @@ export interface PreviewTable {
   columns: string[]
   rows: ResultCell[][]
   changed: Set<string>
+  removedRows: Set<number>
+  hiddenColumns: Set<number>
   dropped: number
   comparable: boolean
 }
@@ -183,27 +185,34 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
   const policied = preview.sample_rows.slice(0, 20)
   const rows = policied.slice(0, 10).map((row) => visible.map((name) => row[name] as ResultCell))
   if (!preview.base_sample_comparable) {
-    return { columns: visible, rows, changed: new Set(), dropped: 0, comparable: false }
+    return {
+      columns: visible,
+      rows,
+      changed: new Set(),
+      removedRows: new Set(),
+      hiddenColumns: new Set(),
+      dropped: 0,
+      comparable: false,
+    }
   }
-  const base = preview.base_sample_rows
+  const base = preview.base_sample_rows.slice(0, 20)
   const pairs = new Map<number, number>()
   const claimed = new Set<number>()
-  base.forEach((row, baseIndex) => {
-    let best = -1
-    let bestScore = 0
-    policied.forEach((candidate, index) => {
-      if (claimed.has(index)) return
-      const score = visible.filter((name) => same(candidate[name], row[name])).length
-      if (score > bestScore) {
-        best = index
-        bestScore = score
-      }
-    })
-    if (best >= 0) {
-      pairs.set(baseIndex, best)
-      claimed.add(best)
-    }
-  })
+  const candidates = base
+    .flatMap((row, baseIndex) =>
+      policied.map((candidate, index) => ({
+        baseIndex,
+        index,
+        score: visible.filter((name) => same(candidate[name], row[name])).length,
+      })),
+    )
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+  for (const { baseIndex, index } of candidates) {
+    if (pairs.has(baseIndex) || claimed.has(index)) continue
+    pairs.set(baseIndex, index)
+    claimed.add(index)
+  }
   const dropped = Math.max(0, base.length - policied.length)
   const unclaimed = policied.map((_, index) => index).filter((index) => !claimed.has(index))
   const unmatched = base.map((_, index) => index).filter((index) => !pairs.has(index))
@@ -211,14 +220,29 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
     const index = unclaimed[n]
     if (index !== undefined) pairs.set(baseIndex, index)
   })
+  const columns = preview.columns.map((c) => c.name)
+  const hiddenColumns = new Set(preview.columns.flatMap((c, column) => (c.hidden ? [column] : [])))
   const changed = new Set<string>()
-  for (const [baseIndex, index] of pairs) {
-    if (index >= 10) continue
-    visible.forEach((name, column) => {
-      if (!same(policied[index]![name], base[baseIndex]![name])) changed.add(`${index}:${column}`)
+  const removedRows = new Set<number>()
+  const shown = base.map((raw, baseIndex) => {
+    const index = pairs.get(baseIndex)
+    const row = index === undefined ? undefined : policied[index]
+    if (!row) removedRows.add(baseIndex)
+    return preview.columns.map((c, column) => {
+      if (c.hidden) return '—'
+      if (row && !same(row[c.name], raw[c.name])) changed.add(`${baseIndex}:${column}`)
+      return (row ?? raw)[c.name] as ResultCell
     })
+  })
+  return {
+    columns,
+    rows: shown,
+    changed,
+    removedRows,
+    hiddenColumns,
+    dropped,
+    comparable: true,
   }
-  return { columns: visible, rows, changed, dropped, comparable: true }
 }
 
 export function revisionSummary(revision: PolicyRevision): string {

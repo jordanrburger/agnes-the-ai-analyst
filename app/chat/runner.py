@@ -292,6 +292,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
         "agent_builder_propose",
+        "agent_exchange_get",
+        "agent_exchanges_list",
+        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -306,6 +309,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_session_files",
         "agent_tools",
         "agent_usage",
+        "colleagues_find",
+        "my_sharing_rules_get",
         "agnes_data_app_close",
         "agnes_data_app_credentials",
         "agnes_data_app_refresh",
@@ -610,6 +615,9 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
         "agent_schedule_list",
     )
 )

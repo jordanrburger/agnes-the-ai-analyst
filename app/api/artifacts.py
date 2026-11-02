@@ -44,7 +44,6 @@ from pydantic import BaseModel, Field, SkipValidation
 from app.api._people_search import find_people
 from app.api.artifacts_models import (
     ArtifactAskContext,
-    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -61,6 +60,7 @@ from app.api.artifacts_models import (
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
+    ArtifactPageContext,
     ArtifactPeopleSearchResponse,
     ArtifactQueryResult,
     ArtifactReadsResponse,
@@ -79,6 +79,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
+from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
@@ -1231,6 +1232,50 @@ def get_knowledge(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+@router.get(
+    "/{artifact_id}/archive",
+    response_class=TempFileResponse,
+    status_code=200,
+    responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+def export_artifact(
+    request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> TempFileResponse:
+    """Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
+    all comments, replies and form responses, decisions, related links, the cover and the settings.
+
+    Editor (``manage``) access or admin, because the archive carries every comment and form response.
+    People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
+    bindings and every user, group or agent id or email are never included. One unit of the hourly
+    export counter per ZIP. The archive is built from one database snapshot, checked end to end and
+    only then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial
+    file. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.auth.public_url import public_base_url
+    from app.version import APP_VERSION
+
+    user, pub, _level = ctx
+    try:
+        result = svc.export_archive(
+            pub["id"],
+            client_key=human_id(user),
+            base_url=public_base_url(request=request),
+            agnes_version=APP_VERSION,
+            readable=lambda other: links_view.readable(user, other),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.exported",
+        resource=pub["id"],
+        params={"export_id": result.manifest.export_id, "bytes": result.size, **result.manifest.counts()},
+    )
+    return TempFileResponse(result.path, filename=result.filename, size=result.size, lock=result.lock)
 
 
 @router.post(

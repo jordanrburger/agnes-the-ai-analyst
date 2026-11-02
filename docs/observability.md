@@ -1224,7 +1224,7 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Only its 5xx series are shipped to Datadog, as `agnes.http.requests.count`, without `replica`. |
 | `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as `agnes.http.request.duration.sum` and `.count`, without buckets. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
@@ -1283,7 +1283,9 @@ two groups of series, each its own check instance in the label:
   at about the bucket's lower bound;
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
-  `process_role`) and `agnes.http.requests.count` (the same plus `status`).
+  `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx
+  only: `exclude_metrics_by_labels` in the label drops every status not
+  starting with 5, so a count by route comes from `.duration.count`).
   `path_template` is the matched route template, so a dashboard reads latency
   and errors per endpoint. A page's first document load is labelled with the
   page's route from `web/pages/` (`/admin/users`, `/catalog/{table_id}`) even
@@ -1297,7 +1299,7 @@ two groups of series, each its own check instance in the label:
   shipped: as a distribution they would cost five custom metrics per
   route-and-method combination and could not place anything above 10 s, while
   `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
-  combinations and 230 with status, so about 650 custom metrics. No
+  combinations, so about 400 custom metrics plus the few 5xx series. No
   percentiles or maximum per endpoint. The `replica` label is dropped; every
   module VM runs one app process.
 

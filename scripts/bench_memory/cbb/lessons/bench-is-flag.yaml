@@ -33,7 +33,7 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - is_bench
+    - does not by itself mean bench
     tables:
     - staffing_assignments
     metrics: []
@@ -45,7 +45,7 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - is_bench
+    - does not by itself mean bench
     tables:
     - staffing_assignments
     metrics: []
@@ -57,7 +57,7 @@ questions:
   expect:
     must_contain: []
     must_not_contain:
-    - is_bench
+    - does not by itself mean bench
     tables:
     - staffing_assignments
     metrics: []

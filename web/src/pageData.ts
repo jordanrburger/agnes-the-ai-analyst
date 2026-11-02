@@ -43,6 +43,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
       'chat_media_upload',
       'chat_pin_to_home',
       'voice',
+      'chat_stream_block_sealing',
     ],
     applies: (_b, _pathname, entry) => entry?.guard === 'chat',
     load: async (api) => {
@@ -56,6 +57,7 @@ export const PAGE_LOADERS: Record<string, PageLoader> = {
         chat_media_upload: chat.media_upload,
         chat_pin_to_home: chat.pin_to_home,
         voice: chat.voice,
+        chat_stream_block_sealing: chat.stream_block_sealing,
       }
     },
   },
