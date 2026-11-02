@@ -133,6 +133,10 @@
     padding-bottom: 16px;
 }
 
+.admin-main .site-footer {
+    border-top: 1px solid var(--ds-border);
+}
+
 /* ── FLUSH WITH THE RAIL, under rail chrome ───────────────────────────────
    The column is the second tier of the chrome, so it should start where the
    rail ends — but it lives inside `.container`, which owns a page gutter for

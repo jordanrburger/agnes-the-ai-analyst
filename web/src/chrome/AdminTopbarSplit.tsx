@@ -15,16 +15,23 @@ export function AdminTopbarSplit({
 }) {
   const footerSlot = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    const footer = document.querySelector('footer.site-footer:not(.rail-help-foot)')
     const slot = footerSlot.current
-    if (!footer || !slot || slot.parentElement?.contains(footer)) return
-    const home = footer.parentNode
-    const next = footer.nextSibling
-    slot.appendChild(footer)
-    return () => {
-      if (home?.isConnected) home.insertBefore(footer, next?.parentNode === home ? next : null)
+    const home = slot?.closest('.container')
+    if (!slot || !home) return
+    const claim = () => {
+      const footer = home.querySelector(':scope > footer.site-footer')
+      if (footer) slot.appendChild(footer)
     }
-  }, [pathname])
+    claim()
+    const watch = new MutationObserver(claim)
+    watch.observe(home, { childList: true })
+    return () => {
+      watch.disconnect()
+      const footer = slot.querySelector(':scope > footer.site-footer')
+      const main = home.querySelector(':scope > main')
+      if (footer && main) main.after(footer)
+    }
+  }, [])
   return (
     <div className="admin-split">
       <AdminTopbarNav admin={admin} instance={instance} path={pathname} />
