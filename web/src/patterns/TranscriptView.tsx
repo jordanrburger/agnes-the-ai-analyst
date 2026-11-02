@@ -287,11 +287,14 @@ export function TranscriptView({
 
   useEffect(() => {
     if (!target) return
-    const frame = requestAnimationFrame(() => {
+    let frame = 0
+    const land = (tries: number) => {
       const node = document.getElementById(anchorId(target.at.cardKey))
-      node?.scrollIntoView({ block: 'center' })
       node?.focus({ preventScroll: true })
-    })
+      if (node && document.activeElement === node) node.scrollIntoView({ block: 'center' })
+      else if (tries > 0) frame = requestAnimationFrame(() => land(tries - 1))
+    }
+    frame = requestAnimationFrame(() => land(30))
     return () => cancelAnimationFrame(frame)
   }, [target])
 
