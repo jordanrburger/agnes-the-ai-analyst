@@ -24,6 +24,56 @@ export const KEPT: Kept[] = [
     output: '| a   | b      | c   |\n| :--- | :------: | ---: |\n| 1   | x \\| y | 3   |\n',
   },
   {
+    name: 'a soft break inside a numbered item is not indented further',
+    input: '1. item\n   more\n',
+    output: '1. item\nmore\n',
+  },
+  {
+    name: 'a soft break inside a two-digit numbered item is not indented further',
+    input: '10. item\n    more\n',
+    output: '10. item\nmore\n',
+  },
+  {
+    name: 'a soft break inside a parenthesis-numbered item is not indented further',
+    input: '1) item\n   more\n',
+    output: '1. item\nmore\n',
+  },
+  {
+    name: 'a soft break inside a later numbered item is not indented further',
+    input: '1. a\n2. b\n   more\n',
+    output: '1. a\n2. b\nmore\n',
+  },
+  {
+    name: 'a second paragraph in a two-digit numbered item stays put',
+    input: '10. item\n\n    para two\n',
+    output: '10. item\n\n    para two\n',
+  },
+  {
+    name: 'a code block in a numbered item keeps its first column',
+    input: '1. a\n   ```\n   code\n   ```\n',
+    output: '1. a\n   ```\n   code\n   ```\n',
+  },
+  {
+    name: 'a block quote in a numbered item stays put',
+    input: '1. a\n   > q\n   > r\n',
+    output: '1. a\n   > q\n   > r\n',
+  },
+  {
+    name: 'a soft break in a bullet nested in a numbered item is not indented further',
+    input: '1. a\n   - b\n     c\n',
+    output: '1. a\n   - b\n   c\n',
+  },
+  {
+    name: 'a soft break in a numbered item nested in a numbered item is not indented further',
+    input: '1. a\n   1. b\n      c\n',
+    output: '1. a\n   1. b\n   c\n',
+  },
+  {
+    name: 'a soft break in a numbered item nested in a bullet is not indented further',
+    input: '- a\n  1. b\n     c\n',
+    output: '- a\n  1. b\n  c\n',
+  },
+  {
     name: 'task lists keep their state',
     input: '- [ ] one\n- [x] two\n',
     output: '- [ ] one\n- [x] two\n',
