@@ -150,9 +150,9 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 
 ### Conversations
 
-| Need                                                                          | Use                                                                                               |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| A recorded conversation: prompt turns, messages, tool calls and their results | `TranscriptView` (events from a session transcript; chat and agent runs map onto the same events) |
+| Need                                                                          | Use                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A recorded conversation: prompt turns, messages, tool calls and their results | `TranscriptView` (events from a session transcript; chat and agent runs map onto the same events). Next error (N) cycles through failed calls, opening their turn and tool run; every event is addressable as `#ev-N` (followed on load and `hashchange`) and offers Copy link; tool payloads switch Pretty/Raw and copy; each call folds out its Attributes (ids, duration, model, tokens) |
 
 ### Numbers and charts
 
