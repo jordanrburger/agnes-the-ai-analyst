@@ -137,7 +137,12 @@ export function CollaboratorsEditor({ api, slug }: { api: ApiClient; slug: strin
           onValueChange={setEmail}
           placeholder="Add a person by email"
         />
-        <Button type="submit" variant="secondary" disabled={busy || !email.trim()}>
+        <Button
+          type="submit"
+          variant="secondary"
+          disabled={busy}
+          disabledReason={email.trim() ? undefined : 'Enter an email.'}
+        >
           Add person
         </Button>
       </form>
@@ -152,7 +157,8 @@ export function CollaboratorsEditor({ api, slug }: { api: ApiClient; slug: strin
         <Button
           type="button"
           variant="secondary"
-          disabled={busy || !groupId}
+          disabled={busy}
+          disabledReason={groupId ? undefined : 'Pick a group.'}
           onClick={() =>
             groupId &&
             save.mutate({ next: [...current, { type: 'group', id: groupId }], confirm: false })

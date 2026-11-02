@@ -158,6 +158,7 @@ html[data-look="next"] .rail-help-foot-sep {
 html[data-look="next"] .site-footer.rail-help-foot {
     display: block;
     margin: 0;
+    border-top: 0;
     padding: 6px 10px 4px;
     font-size: var(--fs-12, 12px);
     line-height: 1.5;
@@ -169,6 +170,10 @@ html[data-look="next"] .site-footer.rail-help-foot {
 html[data-look="next"] .rail-help-foot .site-footer__build {
     display: inline-block;
     white-space: nowrap;
+}
+
+html[data-look="next"] .rail-help-foot .site-footer__build::before {
+    content: none;
 }
 
 html[data-look="next"] .rail-help-foot a {

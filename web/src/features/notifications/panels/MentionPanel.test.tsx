@@ -126,9 +126,9 @@ describe('MentionPanel', () => {
     renderPanel()
     const box = await screen.findByRole('textbox', { name: 'Reply' })
     const send = screen.getByRole('button', { name: 'Reply' })
-    expect(send).toBeDisabled()
+    expect(send).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(box, 'Friday works for me')
-    await userEvent.click(send)
+    await userEvent.click(screen.getByRole('button', { name: 'Reply' }))
     expect(await screen.findByText('Friday works for me', { selector: 'p' })).toBeInTheDocument()
     expect(box).toHaveValue('')
     expect(calls.find((call) => call.method === 'POST')?.body).toEqual({

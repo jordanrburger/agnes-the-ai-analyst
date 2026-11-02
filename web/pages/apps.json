@@ -9,12 +9,9 @@
     "chrome": "app",
     "guard": "data_apps",
     "admin": false,
-    "redirect": "apps_into_artifacts",
-    "legacy": false
+    "redirect": "apps_into_artifacts"
   },
   "gate": {
-    "skip": "The apps list is not compared yet: /apps now renders its own list, and the gate seed has not been re-run against it.",
-    "maxDiffRatio": 0.001,
-    "masks": []
+    "skip": "The apps list is not compared yet: /apps now renders its own list, and the gate seed has not been re-run against it."
   }
 }

@@ -59,7 +59,8 @@ export const NewTopicForm = ({
           type="submit"
           variant="secondary"
           size="small"
-          disabled={create.isPending || !title.trim()}
+          disabled={create.isPending}
+          disabledReason={title.trim() ? undefined : 'Enter a topic title.'}
         >
           Start
         </Button>

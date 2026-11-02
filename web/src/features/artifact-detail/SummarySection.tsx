@@ -68,12 +68,13 @@ export function SummarySection({
   const tagsValue = parseKeywords(tagsDraft)
   const tagsProblem = keywordsProblem(tagsValue)
   const generate = (
-    <Tooltip tooltip={context.summary_ai_available ? AI_ON : AI_OFF}>
+    <Tooltip tooltip={context.summary_ai_available ? AI_ON : undefined}>
       <span>
         <Button
           variant="secondary"
           size="small"
-          disabled={!context.summary_ai_available || suggest.isPending}
+          disabled={suggest.isPending}
+          disabledReason={context.summary_ai_available ? undefined : AI_OFF}
           onClick={() => suggest.mutate()}
         >
           {suggest.isPending ? 'Generating…' : 'Generate with AI'}
@@ -152,7 +153,8 @@ export function SummarySection({
               <div className="tw:flex tw:gap-2">
                 <Button
                   size="small"
-                  disabled={save.isPending || Boolean(tagsProblem)}
+                  disabled={save.isPending}
+                  disabledReason={tagsProblem || undefined}
                   onClick={() => save.mutate({ keywords: tagsValue })}
                 >
                   Save tags
@@ -177,7 +179,8 @@ export function SummarySection({
               <div className="tw:flex tw:flex-wrap tw:gap-2">
                 <Button
                   size="small"
-                  disabled={save.isPending || (editingTags && Boolean(tagsProblem))}
+                  disabled={save.isPending}
+                  disabledReason={editingTags && tagsProblem ? tagsProblem : undefined}
                   onClick={() =>
                     save.mutate({
                       summary: draft.trim() || null,

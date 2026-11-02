@@ -141,7 +141,8 @@ export function PageNavigator({
           type="button"
           variant="secondary"
           size="small"
-          disabled={locked || busy}
+          disabled={busy}
+          disabledReason={locked ? 'This page is read-only.' : undefined}
           onClick={() => {
             setProblem(null)
             setCreating(true)
@@ -171,7 +172,8 @@ export function PageNavigator({
               <Button
                 type="button"
                 variant="primary"
-                disabled={pending || !title.trim()}
+                disabled={pending}
+                disabledReason={title.trim() ? undefined : 'Write a title first.'}
                 onClick={() => void create()}
               >
                 {pending ? 'Creating…' : 'Create and publish page'}

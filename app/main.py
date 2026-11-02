@@ -692,6 +692,7 @@ from app.api.agent_delegation import router as agent_delegation_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
+from app.api.chief_of_staff import router as chief_of_staff_router
 from app.api.agent_memory import router as agent_memory_router
 from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
@@ -700,7 +701,9 @@ from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
+from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
+from app.api.agent_self_settings import router as own_settings_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
 from app.api.agent_templates import router as agent_templates_router
@@ -950,7 +953,7 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import router as web_router
+from app.web.server_routes import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, install_shell_catch_all, spa_router
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
@@ -3548,7 +3551,7 @@ def create_app() -> FastAPI:
     # ran). See app/observability/metrics.py.
     import time as _time
 
-    from app.observability.metrics import METRICS_PATH, UNMATCHED_PATH, observe_http
+    from app.observability.metrics import METRICS_PATH, observe_http, path_template_of
 
     @app.middleware("http")
     async def _observe_http_metrics(request, call_next):
@@ -3558,15 +3561,11 @@ def create_app() -> FastAPI:
         try:
             response = await call_next(request)
             duration = _time.monotonic() - start
-            route = request.scope.get("route")
-            path_template = route.path if route is not None else UNMATCHED_PATH
-            observe_http(request.method, path_template, response.status_code, duration)
+            observe_http(request.method, path_template_of(request.scope), response.status_code, duration)
             return response
         except Exception:
             duration = _time.monotonic() - start
-            route = request.scope.get("route")
-            path_template = route.path if route is not None else UNMATCHED_PATH
-            observe_http(request.method, path_template, 500, duration)
+            observe_http(request.method, path_template_of(request.scope), 500, duration)
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)
@@ -3846,6 +3845,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
+    app.include_router(chief_of_staff_router)
     app.include_router(agent_instruction_revisions_router)
     app.include_router(agent_voice_router)
     app.include_router(voice_browser_router)
@@ -3872,6 +3872,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_schedules_router)
     app.include_router(agent_schedules_admin_router)
     app.include_router(agent_schedule_proposals_router)
+    app.include_router(own_schedules_router)
+    app.include_router(own_settings_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)

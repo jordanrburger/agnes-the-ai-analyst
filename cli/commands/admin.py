@@ -390,17 +390,18 @@ def add_user(
         False,
         "--invite",
         help=(
-            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
-            "sends it only by email."
+            "Also issue an invitation link, to sign-in or to set a password, and email it (needs SMTP_HOST). "
+            "The link is printed too, unless the server sends it only by email."
         ),
     ),
 ):
     """Add a new user, optionally inviting them.
 
-    Without --invite the account exists but carries no way in yet — issue the
-    setup link later with `agnes admin reset-password <email>`. New users also
-    start with no group memberships — to make them admin, add them to the Admin
-    group separately:
+    Without --invite nothing is sent. The person can still sign in with Google,
+    Microsoft or SSO if their email domain is allowed there; for password
+    sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    New users join the Everyone group — to make them admin, add them to the
+    Admin group separately:
 
         agnes admin group add-member <admin-group-id> <email>
     """
@@ -444,7 +445,7 @@ def add_user(
             "  Warning: email transport not configured — send this link to the user yourself.",
             err=True,
         )
-    typer.echo(f"  Setup link: {setup_url}")
+    typer.echo(f"  Invitation link: {setup_url}")
 
 
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)

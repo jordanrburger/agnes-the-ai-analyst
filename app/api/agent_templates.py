@@ -100,6 +100,13 @@ class AgentTemplateDetail(AgentTemplateItem):
     suggested_data: list[SuggestedData] = Field(default_factory=list)
     suggested_data_names: list[str] = Field(default_factory=list)
     source_agent_state: Literal["linked", "never_linked", "gone"] | None = None
+    presets: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Built-in templates only: the connections (by catalogue slug), connection mode and "
+            "schedules (clock times in the owner's time zone) that creating an agent from it applies in one step."
+        ),
+    )
 
 
 def _plugin_doc(entity_id: str) -> str | None:
@@ -468,7 +475,12 @@ def get_agent_template(
         builtin = load_builtin(template_id[len(BUILTIN_PREFIX) :])
         if builtin is None:
             raise _template_err(404, "template_not_found", "Template not found")
-        return {**builtin_item(builtin), "section": "builtin", **_content_fields(builtin, uid)}
+        return {
+            **builtin_item(builtin),
+            "section": "builtin",
+            **_content_fields(builtin, uid),
+            "presets": builtin.get("presets") or None,
+        }
     entity = _readable_template(template_id, user)
     mine = entity["owner_user_id"] == uid
     shares = ShareView([entity["id"]], uid if mine else None)

@@ -9,12 +9,9 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "login_page",
-    "legacy": false
+    "redirect": "login_page"
   },
   "gate": {
-    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/spa.py::_local_dev_login_redirect).",
-    "maxDiffRatio": 0.001,
-    "masks": []
+    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/spa.py::_local_dev_login_redirect)."
   }
 }

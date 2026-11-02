@@ -8,11 +8,7 @@
     "title": "Issue triage",
     "chrome": "admin",
     "admin": true,
-    "legacy": false,
     "guard": "issue_triage"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

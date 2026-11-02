@@ -105,6 +105,8 @@ The **Memory** page in Settings lists every note in one place. Open it from **Se
 - **Active** holds the notes in use. Press **Edit** to change the wording of a note or **Remove** to take it out of use.
 - **Removed** holds notes you took out of use. Press **Restore** to bring one back. When an admin screens notes saved automatically for sensitive topics, the ones that look sensitive land here too, and you get one notice saying so; restore any you want to keep.
 
+Each group has its own search box: type a few words to show only the notes that contain all of them, ignoring case and accents.
+
 When suggesting your own notes is turned on, a note can also go to your organization:
 
 - **Suggest for everyone** on a note waiting for you opens the same dialog as the line in the chat. The note leaves your notes once you send it.

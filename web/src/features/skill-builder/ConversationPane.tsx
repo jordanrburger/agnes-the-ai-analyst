@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Segmented } from '../../patterns/Segmented'
 import { CreateTab } from './CreateTab'
+import { PaneDropTarget } from './PaneDropTarget'
 import { PreviewTab } from './PreviewTab'
+import { takeChatFiles } from './takeChatFiles'
 import { usePreviewSession } from './usePreviewSession'
 import type { Conversation } from './useConversation'
 import type { SkillBuilder } from './useSkillBuilder'
@@ -20,7 +22,11 @@ export function ConversationPane({
   const [tab, setTab] = useState<Tab>('create')
   const preview = usePreviewSession(builder, tab === 'preview')
   return (
-    <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:gap-3 tw:p-4">
+    <PaneDropTarget
+      enabled={tab === 'create'}
+      onFiles={(files) => takeChatFiles(conversation, files)}
+      className="tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:gap-3 tw:p-4"
+    >
       <Segmented
         type="single"
         size="small"
@@ -43,6 +49,6 @@ export function ConversationPane({
           onRestart={preview.restart}
         />
       )}
-    </div>
+    </PaneDropTarget>
   )
 }

@@ -10,6 +10,7 @@ export interface ToolbarButtonProps extends Omit<
   count?: number
   active?: boolean
   iconOnly?: boolean
+  disabledReason?: ReactNode
 }
 
 export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(

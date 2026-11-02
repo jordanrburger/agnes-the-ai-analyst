@@ -46,7 +46,8 @@ export function OwnerAdmin({ api, client, row, onChanged, toast }: OwnerAdminPro
         <Button
           type="button"
           size="small"
-          disabled={busy || owner === null}
+          disabled={busy}
+          disabledReason={owner === null ? 'Pick an owner.' : undefined}
           onClick={() =>
             owner && void run(() => client.assignOwner(row.id, owner.id), 'Owner assigned.')
           }

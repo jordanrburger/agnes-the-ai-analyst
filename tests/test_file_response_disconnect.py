@@ -131,7 +131,7 @@ _FROZEN_BARE_FILE_RESPONSE_SITES = {
     "app/api/marketplace.py": 6,
     "app/api/store.py": 3,
     "app/web/cover_files.py": 1,
-    "app/web/router.py": 1,
+    "app/web/server_routes.py": 1,
 }
 
 

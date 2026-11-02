@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Studio suggestions",
     "chrome": "admin",
     "guard": "studio",
@@ -14,8 +13,5 @@
       "css/icon_btn.css"
     ]
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

@@ -566,6 +566,8 @@ _PAGE_SCAFFOLD_BASES = {
     "base_ds.html",
     "base_page.html",
     "base_login.html",
+    "spa_document.html",
+    "spa_document_bare.html",
 }
 
 # Leaf pages still on a standalone scaffold, pending migration onto the

@@ -11,7 +11,7 @@ import {
 import { ActivateReason } from '../../features/workflows/ActivateReason'
 import { positiveInteger, readinessHref } from '../../features/workflows/readiness'
 import { useDesignerShell } from '../../features/workflows/useDesignerShell'
-import { DEPUTIES_KEY, SHOW_KEY } from '../../features/workflows/keys'
+import { SHOW_KEY } from '../../features/workflows/keys'
 import { scheduleNote } from '../../features/workflows/runs'
 import { useRuns } from '../../features/workflows/useRuns'
 import { useRunNow } from '../../features/workflows/useRunNow'
@@ -106,16 +106,10 @@ function WorkflowRoute() {
     const { pathname, searchStr: current } = router.state.location
     void router.navigate({ href: withDesigner(pathname, current, false) })
   }, [router])
-  const deputies = useQuery({
-    queryKey: DEPUTIES_KEY(id),
-    queryFn: () => client.deputies(id),
-    enabled: show !== undefined && show.deputy_view !== true,
-    retry: false,
-  })
   const role: Role =
     show?.owner_user_id && show.owner_user_id === viewer.id
       ? 'owner'
-      : show?.deputy_view || deputies.data?.deputies.some((row) => row.deputy_user_id === viewer.id)
+      : show?.deputy_view || show?.viewer_is_deputy
         ? 'deputy'
         : 'none'
   const runsPage = useRuns(client, id, show?.can_manage === true && !query.isError)
@@ -174,7 +168,7 @@ function WorkflowRoute() {
     enabled: designerOpen,
     status: { label: state.label, tone: state.tone },
     role,
-    roleKnown: role !== 'none' || !deputies.isLoading,
+    roleKnown: show !== undefined,
     paused: state.kind === 'paused',
     onDone: closeDesigner,
   })
@@ -273,7 +267,8 @@ function WorkflowRoute() {
             <IconButton
               variant="primary"
               label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-              disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+              disabled={controls.activateChecking}
+              disabledReason={controls.activateBlockedReason}
               onClick={() => controls.activate()}
             >
               {controls.activateLabel}

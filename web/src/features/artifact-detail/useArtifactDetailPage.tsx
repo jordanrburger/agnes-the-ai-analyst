@@ -16,6 +16,7 @@ import {
   Note,
   Timestamp,
   type DetailSection,
+  TagChip,
   type DetailPageProps,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -54,7 +55,9 @@ import {
   listHref,
   metaLine,
   plural,
+  retainedSectionOpen,
   shareLinks,
+  topicHref,
 } from './model'
 import { ReachCard } from './ReachCard'
 import { SharingEditor } from './SharingEditor'
@@ -62,6 +65,7 @@ import { SharingSummary } from './SharingSummary'
 import { useArtifactSharing } from './useArtifactSharing'
 import { ShareLinks } from './ShareLinks'
 import { validUntilDate } from './settings'
+import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
@@ -97,6 +101,25 @@ const copy = (text: string) =>
     () => toast.success('Link copied'),
     () => toast('Could not copy — select and copy manually', 'error'),
   )
+
+const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
+  'pd-reach': 'artifact-reach',
+  'pd-access': 'artifact-access',
+  'pd-tags': 'artifact-tags',
+  'pd-summary': 'artifact-summary',
+  'pd-versions': 'artifact-versions',
+  'pd-decisions': 'artifact-decisions',
+  'pd-comments-section': 'artifact-comments',
+  'pd-connections-section': 'artifact-connections',
+  'pd-links': 'artifact-links',
+  lifecycle: 'artifact-settings',
+  'pd-readers': 'artifact-readers',
+  'pd-chat': 'artifact-chat',
+  'pd-data': 'artifact-data',
+  'pd-analytics': 'artifact-analytics',
+  'pd-notifications': 'artifact-notifications',
+  'pd-transfer': 'artifact-transfer',
+}
 
 const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   const mode = panel.settings?.data_mode
@@ -189,6 +212,20 @@ export function useArtifactDetailPage(
       return { artifact, context }
     },
   })
+  const panelMode = page.data?.context.data_panel
+    ? dataModeOf(page.data.context.data_panel)
+    : 'none'
+  const dataManifest = useQuery({
+    queryKey: KEYS.data(artifactId),
+    queryFn: () => client.data(artifactId),
+    enabled: panelMode === 'shared',
+  })
+  const dataReview = useQuery({
+    queryKey: KEYS.codeReview(artifactId),
+    queryFn: () => client.codeReview(artifactId),
+    enabled: panelMode === 'viewer',
+  })
+  useFocusOnHash()
   const navigationEnabled = Boolean(
     page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
   )
@@ -519,6 +556,8 @@ export function useArtifactDetailPage(
         </>
       )
     },
+    rememberSections: true,
+    sectionMemoryKey: (sectionId) => JINJA_SECTION_KEYS[sectionId] ?? sectionId,
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const entry = context.edit
@@ -547,7 +586,10 @@ export function useArtifactDetailPage(
             </Button>
           )
         ) : entry?.state === 'final' && can.manage && !context.settings_redesign_enabled ? (
-          <Button variant="secondary" disabled>
+          <Button
+            variant="secondary"
+            disabledReason="This page is final. Reopen it as a draft to edit it."
+          >
             Reopen as draft to edit
           </Button>
         ) : undefined
@@ -605,6 +647,23 @@ export function useArtifactDetailPage(
           label: parent.title,
           href: collectionManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
         })),
+        tags: (artifact.head_keywords ?? []).length ? (
+          <>
+            {(artifact.head_keywords ?? []).map((keyword) => (
+              <TagChip
+                key={keyword}
+                onSelect={
+                  context.tags_link_to_list
+                    ? () => void navigate({ href: topicHref(keyword) })
+                    : undefined
+                }
+                selectLabel={`Show artifacts tagged ${keyword}`}
+              >
+                {keyword}
+              </TagChip>
+            ))}
+          </>
+        ) : undefined,
         subtitle: context.settings_redesign_enabled ? (
           artifact.head_summary
         ) : (
@@ -1143,7 +1202,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-data',
                 title: 'Data',
-                meta: dataMeta(dataModeOf(context.data_panel), undefined),
+                meta: dataMeta(dataModeOf(context.data_panel), dataReview.data, dataManifest.data),
                 collapsible:
                   dataModeOf(context.data_panel) === 'none'
                     ? ('closed' as const)
@@ -1352,7 +1411,7 @@ export function useArtifactDetailPage(
           ...section,
           hidden: view !== activeView,
           collapsible: 'closed' as const,
-          open: sectionOpen[section.id] ?? section.id === window.location.hash.slice(1),
+          open: retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
           onOpenChange: (open: boolean) =>
             setSectionOpen((current) => ({ ...current, [section.id]: open })),
         })),

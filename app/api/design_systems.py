@@ -27,9 +27,9 @@ import json
 import logging
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import exc as sa_exc
 
@@ -219,6 +219,23 @@ class ForkRequest(BaseModel):
     _name_visible = field_validator("name")(_visible_name)
 
 
+@functools.cache
+def _fixed_route_segments() -> frozenset[str]:
+    first_segments = (route.path.removeprefix(router.prefix).strip("/").split("/")[0] for route in router.routes)
+    return frozenset(segment for segment in first_segments if segment and "{" not in segment)
+
+
+def _refuse_reserved_slug(slug: str) -> None:
+    if slug in _fixed_route_segments():
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "slug_reserved",
+                "message": f"slug '{slug}' is reserved because /api/design-systems/{slug} is a fixed route",
+            },
+        )
+
+
 def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
     """Queue bundle keys on the SAME durable outbox artifacts use.
 
@@ -271,16 +288,26 @@ def search_rows(rows: list[dict], q: str) -> list[dict]:
 def list_design_systems(
     owner: str | None = None,
     q: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+    order: Literal["updated", "id"] = "updated",
+    after: str | None = Query(None, max_length=200),
     user: Any = Depends(get_current_user),
     repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
+    if after is not None and order != "id":
+        raise HTTPException(status_code=422, detail={"error": "invalid_request", "message": "after needs order=id"})
     owner_id = human_id(user) if owner == "me" else None
     if _fold(q or "").split():
-        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[:200]
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")
+        if order == "id":
+            found = sorted((row for row in found if row["id"] > (after or "")), key=lambda row: row["id"])
+        found = found[:limit]
+    elif order == "id":
+        found = repo.list_by_id(owner_user_id=owner_id, after=after, limit=limit)
     else:
-        found = repo.list(owner_user_id=owner_id)
+        found = repo.list(owner_user_id=owner_id, limit=limit)
     return {
         "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
@@ -324,6 +351,7 @@ def create_design_system(
     body: DesignSystemCreate, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     limits = _limits()
     if repo.count_for_owner(uid) >= limits.max_per_owner:
         raise HTTPException(
@@ -342,7 +370,7 @@ def create_design_system(
 
 @router.get("/{ref}", response_model=DesignSystemDetail, response_model_exclude_unset=True)
 def get_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
-    ds = _get_or_404(repo, ref)
+    ds = _enrich_rows([_get_or_404(repo, ref)], repo)[0]
     return {
         **ds,
         "versions": [
@@ -411,6 +439,7 @@ def fork_design_system(
     ref: str, body: ForkRequest, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
 ) -> dict:
     uid = require_person(user)
+    _refuse_reserved_slug(body.slug)
     source = _get_or_404(repo, ref)
     if source.get("head_version") is None:
         raise HTTPException(

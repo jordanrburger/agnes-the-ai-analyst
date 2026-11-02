@@ -5,15 +5,12 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Home",
     "chrome": "app",
     "admin": false,
     "redirect": "home_dashboard"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "The Home page is behind features.home_dashboard_enabled (off by default), so on the gate server /dashboard redirects to Chat or the Library like before. Covered by web/src/features/dashboard/model.test.ts and tests/test_home_dashboard.py."
   }
 }

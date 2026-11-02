@@ -101,7 +101,7 @@ describe('AdminDatabaseRoute', () => {
     await screen.findByText('Side-car Postgres (container)')
     expect(
       screen.getByRole('button', { name: 'Migrate back to DuckDB (not yet supported)' }),
-    ).toBeDisabled()
+    ).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('opens a confirmation dialog and starts a migration', async () => {

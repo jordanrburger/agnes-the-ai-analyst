@@ -205,7 +205,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         failed={servers.isError}
         onRetry={() => void servers.refetch()}
         chosenId={serverId}
-        disabled={publishing}
+        pending={publishing}
         onChoose={choose}
       />
       <AppsSection
@@ -223,7 +223,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         mapSaving={mapSaving}
         mapError={mapError}
         onSaveMap={() => void saveMap()}
-        disabled={publishing}
+        pending={publishing}
         appsPage={appsPage}
       />
       <BuilderSection
@@ -271,7 +271,8 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       {reason && <span className="tw:text-xs tw:text-muted-foreground">{reason}</span>}
       <Button
         variant="primary"
-        disabled={reason !== null || publishing}
+        disabled={publishing}
+        disabledReason={reason ?? undefined}
         onClick={() => void publish()}
       >
         {publishing ? 'Publishing…' : appsPage ? 'Publish to Apps' : 'Publish to the Library'}

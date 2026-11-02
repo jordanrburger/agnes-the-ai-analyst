@@ -15,9 +15,11 @@ import io
 import json
 import logging
 import os
+import tempfile
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
@@ -26,6 +28,8 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
+from app.instance_config import get_usage_export_statement_timeout_ms
+from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -42,13 +46,17 @@ from connectors.llm.factory import (
 )
 from connectors.llm.routing import (
     CLAUDE_ONLY_WORKLOADS,
+    DERIVED_CALL_SITES,
+    RESOLVER_PURPOSES,
     TIERS,
     call_site_defaults,
     context_window,
+    derived_route,
     follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
+    resolver_purpose,
     route_model,
     routing_enabled,
     tier_of,
@@ -78,6 +86,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry"])
 
 _FORMATS = ("csv", "json", "parquet")
+_EXPORT_CHUNK_BYTES = 64 * 1024
 
 
 @router.get("/export")
@@ -96,53 +105,52 @@ def export_usage(
     always-DuckDB request connection (#513/#518 bug class).
 
     CSV: standard library `csv.writer`, one row per event with all columns.
-    JSON: streaming NDJSON (one JSON object per line) — easier to pipe + tail.
+    JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
+    Both are written to an anonymous temporary file before the response starts,
+    so a failed read answers an error and never a short body. The Postgres
+    backend feeds that file from a server-side cursor.
     Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
     """
-    filters: dict = {"username": user_id, "source": source}
-    if since:
-        try:
-            filters["since"] = datetime.fromisoformat(since.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid since: {since}")
-    if until:
-        try:
-            filters["until"] = datetime.fromisoformat(until.replace("Z", "+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"invalid until: {until}")
-
-    repo = usage_repo()
-    # Row count for audit (one extra query — acceptable for audit fidelity)
-    row_count = repo.count_events_export(filters)
-
     audit_params = {
         "format": format,
         "since": since,
         "until": until,
         "user_id": user_id,
         "source": source,
-        "row_count": row_count,
     }
-    try:
-        audit_repo().log(
-            user_id=user.get("id"),
-            action="usage.export",
-            params=audit_params,
-            result="success",
-            client_kind="web",
-        )
-    except Exception:
-        logger.exception("audit_log write failed for usage.export; continuing")
+    log_export = partial(log_safe, user_id=user.get("id"), action="usage.export", client_kind="web")
+    filters: dict = {"username": user_id, "source": source}
+    for name, value in (("since", since), ("until", until)):
+        if value:
+            try:
+                filters[name] = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                log_export(params={**audit_params, "row_count": 0}, result="error")
+                raise HTTPException(status_code=400, detail=f"invalid {name}: {value}") from None
 
-    cols, rows = repo.export_events(filters)
-    if not reads_transcript_derived(user):
-        rows = list(_without_transcript_columns(cols, rows, user.get("id")))
-    if format == "csv":
-        return _stream_csv(cols, rows)
-    elif format == "json":
-        return _stream_ndjson(cols, rows)
-    else:
-        return _stream_parquet(cols, rows)
+    try:
+        response, row_count = _export_response(format, filters, user)
+    except TimeoutError:
+        log_export(params={**audit_params, "row_count": 0}, result="error.timeout")
+        raise HTTPException(status_code=504, detail="export timed out; narrow the since/until window") from None
+    except Exception:
+        log_export(params={**audit_params, "row_count": 0}, result="error")
+        raise
+    log_export(params={**audit_params, "row_count": row_count}, result="success")
+    return response
+
+
+def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+    masked = not reads_transcript_derived(user)
+    cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
+    try:
+        rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
+        if format == "parquet":
+            materialized = list(rows)
+            return _stream_parquet(cols, materialized), len(materialized)
+        return _spooled_response(format, cols, rows)
+    finally:
+        source_rows.close()
 
 
 def _without_transcript_columns(cols, rows, own_id):
@@ -155,43 +163,73 @@ def _without_transcript_columns(cols, rows, own_id):
             yield tuple(None if index in masked else value for index, value in enumerate(row))
 
 
-def _stream_csv(cols, rows):
-    def gen():
-        buf = io.StringIO()
-        w = csv.writer(buf)
-        w.writerow(cols)
-        yield buf.getvalue()
-        buf.seek(0)
-        buf.truncate(0)
-        for row in rows:
-            w.writerow(row)
-            yield buf.getvalue()
-            buf.seek(0)
-            buf.truncate(0)
+def _spool_csv(cols, rows, sink) -> int:
+    writer = csv.writer(sink)
+    writer.writerow(cols)
+    row_count = 0
+    for row in rows:
+        writer.writerow(row)
+        row_count += 1
+    return row_count
 
-    return StreamingResponse(
-        gen(),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=usage_events.csv"},
+
+def _spool_ndjson(cols, rows, sink) -> int:
+    row_count = 0
+    for row in rows:
+        d = {}
+        for k, v in zip(cols, row):
+            if isinstance(v, datetime):
+                d[k] = v.isoformat()
+            else:
+                d[k] = v
+        sink.write(json.dumps(d) + "\n")
+        row_count += 1
+    return row_count
+
+
+_SPOOLED_FORMATS = {
+    "csv": (_spool_csv, "text/csv", "usage_events.csv"),
+    "json": (_spool_ndjson, "application/x-ndjson", "usage_events.ndjson"),
+}
+
+
+class _SpooledResponse(StreamingResponse):
+    def __init__(self, spool, **kwargs) -> None:
+        self._spool = spool
+
+        def chunks():
+            while chunk := spool.read(_EXPORT_CHUNK_BYTES):
+                yield chunk
+
+        super().__init__(chunks(), **kwargs)
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._spool.close()
+
+
+def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
+    spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
+    spool = tempfile.TemporaryFile(dir=get_temp_root(strict=True))
+    try:
+        sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
+        row_count = spool_rows(cols, rows, sink)
+        sink.flush()
+        sink.detach()
+        size = spool.tell()
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
+
+    response = _SpooledResponse(
+        spool,
+        media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename={filename}", "Content-Length": str(size)},
     )
-
-
-def _stream_ndjson(cols, rows):
-    def gen():
-        for row in rows:
-            d = {}
-            for k, v in zip(cols, row):
-                if isinstance(v, datetime):
-                    d[k] = v.isoformat()
-                else:
-                    d[k] = v
-            yield json.dumps(d) + "\n"
-
-    return StreamingResponse(
-        gen(),
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": "attachment; filename=usage_events.ndjson"},
-    )
+    return response, row_count
 
 
 def _stream_parquet(cols, rows):
@@ -923,7 +961,7 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
-        if not follows_routes(*_split_route_key(key)):
+        if not follows_routes(*_split_route_key(key)) or key in RESOLVER_PURPOSES or key in DERIVED_CALL_SITES:
             codes.append("route_not_followed")
         elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
             codes.append("cascade_not_followed")
@@ -960,10 +998,11 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
 
     rows: list[dict[str, Any]] = []
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        legacy_model, default_tier = call_site_defaults(workload, purpose)
-        decision = resolve_route(
+        resolved_purpose = resolver_purpose(workload, purpose)
+        legacy_model, default_tier = call_site_defaults(workload, resolved_purpose)
+        decision = derived_route(workload, purpose, ai_config=ai, enabled=enabled) or resolve_route(
             workload,
-            purpose,
+            resolved_purpose,
             ai_config=ai,
             enabled=enabled and follows_routes(workload, purpose),
             legacy_model=legacy_model,

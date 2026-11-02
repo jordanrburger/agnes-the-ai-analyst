@@ -172,7 +172,10 @@ describe('artifact sharing panels', () => {
     expect(
       screen.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
     ).toBeChecked()
-    expect(screen.getByRole('button', { name: /^Save( groups)?$/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Save( groups)?$/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(calls[0]?.body).toEqual({
       group_ids: ['g_fin'],
       confirm_broad_share: false,
@@ -441,7 +444,7 @@ describe('ShareDialog on an artifact that edits its own people', () => {
   it('counts added people and role changes as changes and saves them in one request', async () => {
     const { onSaved } = mountArtifact()
     await screen.findByText('Ana as contribute')
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'Add Bo' }))
     await userEvent.click(screen.getByRole('button', { name: 'Make Bo a commenter' }))
     expect(screen.getByText('Saving adds 1 person.')).toBeInTheDocument()

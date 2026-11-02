@@ -41,11 +41,12 @@ from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.api._people_search import find_people
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
@@ -548,6 +549,16 @@ class IssueParticipantAdd(BaseModel):
 class IssueParticipantAdded(BaseModel):
     added: bool = Field(description="False when the user already took part in the report.")
     participant: IssueParticipantView
+
+
+class IssuePersonMatch(BaseModel):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class IssuePeopleSearchResponse(BaseModel):
+    data: list[IssuePersonMatch]
 
 
 class IssueQueueTruncated(BaseModel):
@@ -2118,6 +2129,15 @@ def _manages_participants(row: dict, user: Any) -> bool:
     return row["created_by"] == _reporter(user)[0] or _staffs(row, user)
 
 
+def _require_manages_participants(row: dict, user: Any) -> None:
+    if not _manages_participants(row, user):
+        raise _err(
+            403,
+            "cannot_add_participants",
+            "Only the reporter, the report's responders and admins add people to a report.",
+        )
+
+
 def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict | None, list[dict] | None]:
     if not participants_on():
         return None, None
@@ -2149,12 +2169,7 @@ def add_participant(
     if not participants_on():
         raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
-    if not _manages_participants(row, user):
-        raise _err(
-            403,
-            "cannot_add_participants",
-            "Only the reporter, the report's responders and admins add people to a report.",
-        )
+    _require_manages_participants(row, user)
     from src.repositories import users_repo
 
     email = body.email.strip()
@@ -2251,6 +2266,38 @@ def remove_participant(
     from app.services.support_sender import send_pending_participants
 
     background.add_task(send_pending_participants, issue_id=row["id"])
+
+
+@router.get("/api/issues/{issue_id}/participant-search", response_model=IssuePeopleSearchResponse)
+def search_participant_candidates(
+    issue_id: str,
+    q: str = Query(...),
+    limit: int = Query(default=10, ge=1, le=10),
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email
+    contains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot
+    see the report.
+
+    Only for who may add people to the report (the reporter, a responder of the report or an admin;
+    `403 cannot_add_participants` for anyone else who can see it), with their own credential
+    (`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming
+    (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
+    (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
+    """
+    if not participants_on():
+        raise _participants_off()
+    if not isinstance(user, dict):
+        raise _err(
+            403,
+            "principal_not_supported",
+            "Searching people needs a person's own credential, not an agent or shared-session one.",
+        )
+    row = _owned_or_admin(repo, issue_id, user)
+    _require_manages_participants(row, user)
+    found = find_people("issue-participant-search", _reporter(user)[0], q, limit)
+    return {"data": [p for p in found if p["user_id"] != row["created_by"] and may_see(row, p["user_id"])]}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)

@@ -82,7 +82,6 @@
     "templates", "url_for"
   ],
   "jinja_tree": "app/web",
-  "legacy_prefix": "/_legacy",
   "api_users": {
     "app/user_docs/**": ["/api/documentation"]
   },
@@ -92,14 +91,13 @@
     "chat-flow.spec.ts": ["/chat"],
     "shared-globals.spec.ts": ["/admin/users", "/admin/adoption"],
     "data-packages-filters.spec.ts": ["/admin/data-packages"],
-    "spa-portal-tokens.spec.ts": ["/admin/data-packages"]
+    "spa-portal-tokens.spec.ts": ["/admin/data-packages"],
+    "marketplace-trust.spec.ts": ["/marketplace"]
   },
   "selected_always": [
     "instance\\.setup\\.ts",
     "guards\\.spec\\.ts",
     "layout: detection",
-    "structure: extraction",
-    "parity: compare pipeline",
     "a11y: allowlist only names pages this gate audits"
   ],
   "max_selected_share": 0.4,

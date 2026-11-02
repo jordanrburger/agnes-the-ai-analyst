@@ -9,12 +9,9 @@
     "chrome": "app",
     "admin": false,
     "entity": "collection_file",
-    "detail_back": "files",
-    "legacy": false
+    "detail_back": "files"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "library-file"
   }
 }

@@ -123,7 +123,9 @@ whether you want a document type or a writing style and who reads the result, an
 panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
-prefer to start from scratch.
+prefer to start from scratch. A design system's short name for links uses
+lower-case letters, digits and hyphens; `resolve` is reserved and refused,
+whether you create a design system or fork one.
 
 ## Writing and editing in the browser
 
@@ -1397,8 +1399,10 @@ copies any of the four. In the command line the Knowledge map is
   settings also show when it paused itself because this month's allowance for
   it was used up. See what it did with `agnes personal-agent runs`.
   Once a day it also sends a digest of what it parked and how many changes it
-  left alone; read it, and report a change it should have told you about, at
-  [Your artifact agent](/me/personal-agent).
+  left alone; read it in your conversation with the agent or at
+  [Your artifact agent](/me/personal-agent), where you can also report a
+  change it should have told you about. A digest posted in the conversation is
+  checked for access when it is posted and stays there afterwards.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at

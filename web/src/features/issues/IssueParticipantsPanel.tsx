@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Label } from '@keboola/design'
 import {
@@ -22,6 +22,7 @@ import type {
 } from './types'
 
 export interface IssueParticipantsPanelProps {
+  reportId: string
   participants: IssueParticipants
   history?: IssueParticipantEvent[] | null
   search: (term: string) => Promise<PersonOption[]>
@@ -72,6 +73,7 @@ function historyLine(event: IssueParticipantEvent): string {
 }
 
 export function IssueParticipantsPanel({
+  reportId,
   participants,
   history,
   search,
@@ -155,7 +157,7 @@ export function IssueParticipantsPanel({
           <Label htmlFor={pickerId}>Add a participant</Label>
           <PersonPicker
             id={pickerId}
-            source="issue-participants"
+            source={'issue-participants:' + reportId}
             search={search}
             disabled={full || adding}
             taken={(person) => (onReport.has(person.id) ? 'Already on this report' : null)}
@@ -219,10 +221,6 @@ export function useIssueParticipantsPanel(
   refresh: () => Promise<unknown>,
   onLeft: () => void,
 ): ReactNode {
-  const search = useCallback(
-    (term: string): Promise<PersonOption[]> => client.people(term).catch(() => []),
-    [client],
-  )
   const add = useMutation({
     mutationFn: (email: string) => client.addParticipant(detail!.id, email),
     onSuccess: (done, email) => {
@@ -254,9 +252,10 @@ export function useIssueParticipantsPanel(
   if (!detail?.participants) return null
   return (
     <IssueParticipantsPanel
+      reportId={detail.id}
       participants={detail.participants}
       history={detail.participant_history}
-      search={search}
+      search={(term) => client.people(detail.id, term)}
       onAdd={(email) => add.mutateAsync(email)}
       adding={add.isPending}
       onRemove={(person) => remove.mutateAsync(person)}

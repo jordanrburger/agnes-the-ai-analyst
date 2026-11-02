@@ -4,7 +4,7 @@
   --ac-depth: color-mix(in srgb, var(--ac-tone) 26%, transparent);
   --ac-pane: color-mix(in srgb, var(--ds-surface) 46%, transparent);
   --ac-pane-line: color-mix(in srgb, var(--ac-tone) 22%, transparent);
-  --ac-ink: color-mix(in srgb, var(--ac-mark) 72%, var(--ds-text-primary));
+  --ac-ink: color-mix(in srgb, var(--ac-tone) 72%, var(--ds-text-primary));
   position: relative;
   overflow: hidden;
   width: 100%;
@@ -40,7 +40,15 @@
   --ac-depth: color-mix(in srgb, var(--ac-tone) 40%, transparent);
   --ac-pane: color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
   --ac-pane-line: color-mix(in srgb, var(--ac-tone) 30%, transparent);
-  --ac-ink: color-mix(in srgb, var(--ac-mark) 80%, var(--ds-text-primary));
+}
+
+.artifact-cover::before {
+  position: absolute;
+  inset: auto 0 0;
+  height: 55%;
+  background: linear-gradient(to top, var(--ac-soft) 30%, transparent);
+  content: '';
+  pointer-events: none;
 }
 
 .artifact-cover__art {

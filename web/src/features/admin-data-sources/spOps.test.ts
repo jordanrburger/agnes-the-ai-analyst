@@ -6,6 +6,7 @@ import {
   notIndexedRows,
   rejectionGroups,
   runDiagnostics,
+  runClock,
   runNowBody,
   shardRows,
   spStatusFrom,
@@ -99,5 +100,39 @@ describe('runDiagnostics and shardRows', () => {
     } as never
     expect(runDiagnostics(run).warnings).toHaveLength(1)
     expect(shardRows(run)[0]?.warn).toBe(true)
+  })
+})
+
+describe('runClock', () => {
+  it('reads when a running crawl started, how long it has run and its last checkpoint', () => {
+    const status = spStatusFrom({
+      running: {
+        started_at: '2026-08-31T14:02:10+00:00',
+        checkpoint_at: '2026-08-31T14:08:41+00:00',
+        elapsed_s: 391,
+        enumeration_done: false,
+      },
+    })
+    expect(runClock(status)).toEqual({
+      startedAt: '2026-08-31T14:02:10+00:00',
+      elapsed: '6\u00a0min',
+      asOf: '2026-08-31T14:08:41+00:00',
+    })
+  })
+
+  it("reads a sharded crawl's elapsed time from when the status was read", () => {
+    const status = spStatusFrom({
+      running: {
+        started_at: '2026-08-31T14:00:00+00:00',
+        checkpoint_at: '2026-08-31T14:29:00+00:00',
+        enumeration_done: true,
+      },
+      as_of: '2026-08-31T14:30:00+00:00',
+    })
+    expect(runClock(status)?.elapsed).toBe('30\u00a0min')
+  })
+
+  it('says nothing when no crawl is running', () => {
+    expect(runClock(spStatusFrom({ running: null }))).toBeNull()
   })
 })
