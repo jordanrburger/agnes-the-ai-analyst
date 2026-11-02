@@ -5671,6 +5671,8 @@ agnes artifact update <id> --html report.html --base-version 2 --no-require-head
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
 agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
+agnes artifact export <id> [-o FILE] [--scope history|current]   # whole artifact as one ZIP (Editor; switch artifact_knowledge_spaces)
+agnes artifact import FILE [--as-copy]     # a ZIP from export becomes a new artifact you own (switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
@@ -6228,6 +6230,242 @@ the status view shows, never the full URL. There is no admin-alert channel:
 a paused delivery is visible only on `/admin/server-config` and in
 `agnes admin artifacts telemetry-status`.
 
+## Whole-artifact export
+
+`GET /api/artifacts/{id}/archive` returns one ZIP (`application/zip`, attachment
+`<id>.zip`) holding an artifact and its history. It is read-only, needs Editor
+(`manage`) access or admin because it carries every comment and form response,
+and sits behind the `artifact_knowledge_spaces` switch (`404
+artifact_knowledge_spaces_disabled` while it is off). CLI: `agnes artifact
+export <id> [-o FILE] [--force] [--scope history|current] [--json]`. There is no MCP tool: the response is a
+binary archive.
+
+- **Format** `agnes-artifact-export`, `schema: 2`, defined in
+  `src/artifacts/transfer.py`. One archive is both a vault you can read in
+  Obsidian and a byte-exact transfer of the whole artifact. At the root: a
+  generated `README.md` (what this is, scope, how to open and import it),
+  `Home.md` (the home page's DISPLAYED revision, pins respected) and one
+  `<Page title>.md` per live Page (its displayed revision); a revision with no
+  Markdown (HTML-authored, no companion) is written as `<name>.html` instead
+  and labelled in the README. These reading files are generated projections,
+  never authoritative. File names come from the page title: NFC, characters
+  `/\:*?"<>|` and control or format characters replaced or removed, no leading
+  dot or trailing dot or space, at most 120 bytes, device names such as `CON`
+  prefixed, unique case-insensitively with a numeric suffix, and `Home` and
+  `README` reserved for the generated files. `assets/` is reserved and empty
+  (inline `data:` images stay valid). `.agnes/manifest.json` is the machine part
+  (strict pydantic models, unknown keys refused) and
+  `.agnes/history/<page-id>/v<NNNNNN>/index.html|source.md|queries.json|cover.<ext>`
+  holds every exported revision, where `<page-id>` is `home` for the main
+  document (stable on every export) and the Page's `ap_...` id otherwise.
+  Trashed Pages, in the `history` scope, are projected to `.agnes/trash/<name>.md`.
+  Links inside the reading files are not rewritten (`link_rewrite: none` in the
+  manifest and the README). The storage stays as it is (main-document versions
+  separate from Pages); the archive describes the target model of pages and
+  revisions through an adapter, so a later home migration is not an archive
+  migration.
+- **Manifest.** Envelope: `format`, `schema`, `scope`, `export_id`, `exported_at`,
+  `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
+  refuses any it does not know; none today), `link_rewrite`, `complete` and
+  `omissions`. `artifact` holds the settings, system references and cover (access
+  settings are informational and never restored). `pages[]` holds the archive page
+  id, title, position, `trashed`, `displayed_revision`, `latest_revision`, the
+  projection file and, for `home`, `head_mode`. `revisions[]` holds the page id, original
+  number (gaps preserved), `base_revision`, source type, title, note, summary,
+  keywords, `properties` (empty today), system references and digests, author and
+  date claims with their provenance, and the file paths with sha256 and size.
+  `assets[]` is empty today. `comments[]` carry `target` (`page_id`, `revision`,
+  `selector`), replies, status and the revision they were addressed in;
+  `decisions[]` carry an evidence `target`; `links[]` are informational related
+  artifacts (never recreated as edges); `projections[]` lists every generated
+  reading file with its sha256; `excluded` is the fixed list of everything
+  deliberately not carried (sharing, links, passwords, webhooks, live-data
+  settings, actions and expiry). `links[]` also names the collections this
+  artifact belongs to (`collection_member_of`) and, for a collection, its members
+  (`collection_member`), as informational external references that an import
+  never recreates and lists in its report.
+- **Two scopes, one format.** `scope=history` (the default) carries every retained
+  revision of every Page including trashed ones, and every comment, reply and
+  decision. `scope=current` carries only each Page's displayed revision (no trash)
+  with every comment and decision; a comment or decision that points at a revision
+  that is not there keeps its original revision number and is listed in `omissions`
+  (`unavailable_reference:comment_version|comment_addressed_in|decision_version:<id>:<n>`);
+  the reader accepts a target the archive does not hold only when it is listed there.
+  A `current` archive imports too, and is never `complete`.
+- **Gaps are declared.** A reference to something the archive does not hold (a
+  base revision or comment revision that was deleted, a head that is gone, an
+  unfinished version) is exported as `null` and listed in `omissions`
+  (`unavailable_reference:<kind>:<owner>:<value>`, `version_not_finished:v<n>`);
+  `complete` is `true` only for the `history` scope while `omissions` is empty.
+  The reader refuses a manifest whose references do not resolve inside it, whose
+  page ids, revision numbers within a page or comment, reply and decision ids
+  repeat, that lacks a live `home` page, or whose decisions supersede each other
+  in a cycle.
+- **People are display names only.** No user, group or agent id or email, no
+  sharing grants, share id or link, password, webhooks, reads, follows, watches,
+  mentions, data snapshots, working copies, access requests, agent bindings,
+  code-review state, data identity or refresh configuration. A version or Page
+  version published by an agent carries the agent's name. Every name field has
+  email addresses removed wherever they appear (`Alice <alice@x.com>` becomes
+  `Alice`, a bare address becomes null); comment, reply and decision text and
+  the stored documents stay verbatim.
+- **Consistent and complete.** Relational rows, related links (kept to those
+  the exporter can read) and display names are read in one `REPEATABLE READ`
+  transaction, the blob inventory comes from those rows, and blobs are streamed
+  into a temp file bounded by `artifacts.limits.max_transfer_bytes` (default
+  512 MiB, editable in `/admin/server-config`, read per call). The metadata
+  part is bounded by `artifacts.limits.max_transfer_manifest_bytes` (default
+  128 MiB): the running size is counted as rows stream in, and an artifact over
+  it answers `413 export_too_large` before everything is loaded. The finished file
+  is re-read by the same validator an importer uses (sha256 per file, exactly
+  the declared files) before it is sent. A blob missing from the store answers
+  `409 export_incomplete`, as does an HTML or cover blob whose sha256 differs
+  from the digest stored with its version; source and queries blobs have no
+  stored digest to compare. An over-size export answers `413 too_large`. Nothing
+  partial is ever returned. Access is checked once, before the snapshot: a
+  person whose access is revoked while the export is running still receives
+  that archive.
+- **Cost, cleanup and audit.** One unit of the person's hourly ZIP budget
+  (`max_exports_per_hour`, counted across all artifacts together) per ZIP,
+  charged before any blob is read. The temp file is streamed by a response that
+  removes it in a `finally` around the whole send, so a disconnect, a failed
+  send or a cancelled request cannot leave it behind (Range requests get the
+  whole file), and every export first removes `agnes-export-*` temp files older
+  than an hour whose advisory lock is free, left by a killed process (an export still being built or sent holds its lock). Audit action `artifact.exported`
+  records the export id, bytes and counts, never content.
+- **Reader safety.** `validate_archive` is the only way an archive is read. It
+  refuses a ZIP whose real central-directory record count (walked with
+  bounded reads, not taken from the end record) or size is over the limit, or
+  disagrees with the end record, before `ZipFile` allocates the directory, then decompresses each entry with its
+  own bounded loop that must end exactly at the declared compressed and
+  uncompressed size and CRC (a forged header cannot hide extra bytes), counts
+  expanded bytes against `max_transfer_bytes` and each file against
+  `max_html_bytes`, and accepts only stored or deflate entries. It refuses
+  encryption, absolute or `..` paths, backslashes, symlinks and special modes,
+  duplicate or case- or normalization-colliding names, undeclared or missing
+  files in `.agnes/` or `assets/`, files not at their canonical path, bad
+  checksums of the history, and invalid UTF-8 in the HTML, source and queries
+  files by role. Every file outside `.agnes/` and `assets/` must be listed in
+  `projections[]` with a matching sha256: a changed, missing or added reading
+  file is refused as `422 edited_projection` listing the paths (the import
+  restores from the history, so an edit would be lost; re-export or remove the
+  edits), which stays distinct from `archive_invalid` for corrupted history. A
+  vault zipped again by hand still imports while nothing was edited: the
+  reader ignores directory entries and OS junk (`__MACOSX/`, `.DS_Store`,
+  `Thumbs.db`, `desktop.ini`), strips one wrapper folder, compares names in NFC
+  and reads a name without the UTF-8 flag as UTF-8 when it is valid UTF-8; entry
+  names come from the raw ZIP name, so a NUL byte cannot hide a different file.
+  A ZIP name without the UTF-8 flag is read as UTF-8 when its bytes are valid UTF-8,
+  so a member whose bytes spell a declared name is that name (its content is still
+  checksum-verified); a name that only exists in its cp437 spelling is not something
+  the exporter writes. Two declared paths that collide after NFC or case folding are
+  refused. A schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
+  source instance"); schema 1 files stay valid downloads but are not imported. The manifest must be strict JSON
+  (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
+  levels deep, `schema` an integer). NUL bytes inside stored documents are
+  allowed because the server itself stores them. Checksums prove integrity, not
+  authenticity, and no URL in a manifest is ever fetched.
+
+## Whole-artifact import
+
+`POST /api/artifacts/imports` takes the ZIP made by the export (the request body
+is the archive itself, `application/zip`, streamed to a temp file and capped by
+`artifacts.limits.max_transfer_bytes`) and creates a NEW artifact owned by the
+caller with the whole history. It sits behind the `artifact_knowledge_spaces`
+switch (checked when the request is accepted and again when the worker starts).
+CLI: `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` and `agnes
+artifact import-status <id>`; there is no MCP tool (binary body). The import runs
+in the `artifacts-import` background job; `GET /api/artifacts/imports/{id}`
+returns `{import_state, phase, progress, error, report}` for the person who started it
+only.
+
+- **Replayed from the history.** The importer reads only `.agnes/` (the reading
+  files are checked for edits, then ignored): `home` revisions become the main
+  versions and `ap_...` pages become Pages. Content this version cannot hold yet
+  (comments or decisions on a Page other than `home`, Page revisions with queries,
+  a cover, system references or no Markdown) is refused before anything is written
+  as `422 unsupported_content` naming the items; the exporter never produces it. A
+  comment or decision whose target revision the archive lists as unavailable is
+  stored without that revision (version 0 for a comment) and listed in the report
+  (`unavailable_targets`, with the original revision number). Imported history is
+  bounded by the archive limits and a fixed ceiling of 9999 revisions, not by the
+  destination's `max_live_versions`, which only limits new publishes.
+- **Checked before anything is stored.** `validate_archive` plus an import-specific
+  pass (NUL characters, unpaired surrogates, titles, notes, summaries, comment,
+  reply and decision text and limits, selectors, statuses, version counts against
+  `max_live_versions`, HTML Pages only while the Collection reader is on) run on the
+  spooled upload; a failure answers `422 archive_invalid` naming the file or field
+  and creates no row. The worker validates the stored copy again.
+- **Retry safety.** The sha256 of the uploaded bytes is the import digest: the same
+  person uploading the same file again gets the existing operation back (`200` when it
+  completed, `202` while it runs), whatever happened to the first response. A different
+  file carrying an export id this person already imported answers `409 import_conflict`
+  unless `?as_copy=true`, which needs an `Idempotency-Key` header and dedupes retries by
+  that key instead of by digest; reusing a key for a different file answers
+  `409 idempotency_key_reused`. The upload is validated (schema, archive, content) before
+  any lookup or cleanup, so a refused file never touches an earlier operation. One import per person at a time, and at most
+  `artifacts.limits.max_concurrent_imports` (default 4) on the instance (`429`).
+- **Invisible until complete.** The new row carries `import_state = importing` and the
+  visibility barrier hides it everywhere. The upload is spooled to the object store at
+  `artifacts/{id}/import/upload.zip`. The worker holds a lease (a token in
+  `import_progress` plus `import_lease_until`), renews it in the first statement of every
+  write transaction (and every 32 MiB while downloading the stored ZIP) and locks the artifact row with it, so a worker that lost its lease or
+  whose owner was deactivated fails its next write; progress (old to new numbers and
+  ids) is recorded in the same transaction as the write it describes, so a resumed
+  worker continues where the last committed write stopped (unfinished reservations are
+  removed but their numbers and blob keys are never reused, so a resumed import can leave gaps and
+  a cleanup can never delete an object a live row points at; the deletion outbox also skips any
+  object a live row references; cleanup after a failed upload runs under the same fence, so a worker
+  that lost its lease deletes nothing).
+- **Exact bytes.** Each version is built from the saved HTML, its original `source_type`
+  and its source bytes, never re-rendered, and goes through `ArtifactsService._write_version`
+  with a private `ImportContext` that only the worker creates (it is not a field of any
+  request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
+  Versions are renumbered `1..N` in original order; `base_version`, comment and decision
+  version numbers and the head are remapped. A reference to a version the source had
+  deleted is listed in the report (`dropped_references`); a comment that pointed at one is
+  stored against version 0. Replay ignores `require_head` and the daily version counter
+  (the import budget is `max_live_versions`), and emits no follows, notifications,
+  mentions, events, summary jobs, review requests, certified checks or telemetry; retention,
+  file limits and shape validation still apply.
+- **Provenance.** Original author names, dates and ids are stored in the `imported_*`
+  columns as claims; the local author, recorder and timestamps are the importer and now. A
+  second hop keeps the ORIGINAL claims (the exporter re-exports them), so the archive of an
+  imported artifact still says who wrote it first. `artifacts.imported_from` keeps the
+  first-hop source.
+- **Live data stays off.** `data_mode` is `none`. The original `queries.json` is kept as
+  inert evidence (`imported_queries_key`) and never becomes an executable manifest,
+  whether or not it would validate here; the report lists every version's queries as kept but
+  inactive (all of them, however many versions have queries, up to 2000). Every report
+  list carries `<name>_total` and `<name>_more`, lists are cut to at most 100 entries, and the
+  whole report has a 256 KiB budget. The owner runs them by publishing a new version that carries them, which goes through
+  the normal publish checks and approvals. No snapshots, data identity or actions are created.
+- **Design, content and writing-style systems** are attached only when the importer can
+  resolve the same reference here and, when the archive names one, the digest matches;
+  otherwise the version is detached and the report says so.
+- **Content is kept verbatim.** HTML, Markdown, comments and decisions are not rewritten.
+  Reference indexing of an imported artifact accepts only absolute links whose host is this
+  instance's own API or reader host; relative links and links to any other host (the source,
+  an intermediate instance, a reader host) never become edges, so an id or share id that happens to exist
+  here is not linked by accident. The report lists every such link and every `/_static/` asset the
+  content uses that this instance does not serve.
+- **Completion** is one short transaction: settings, head (`head_mode`/`head_version`
+  mapped), Page position, head and trash state, the cover and the collection settings
+  are applied, `import_state` is cleared and `import_progress` is replaced by the report.
+  The one `artifact.imported` audit row (export id, size, counts) and an
+  `artifacts-import-finalize` job are written in that same transaction; the finalizer queues the search and
+  reference indexing and the head's code review and removes the spooled upload, and can run any number of
+  times. No version is ever marked reviewed or approved.
+- **Failure and recovery.** A failed import is marked `failed` (the owner can read the
+  error) and stays invisible. The `artifacts-reserved-expire` job (daily, also
+  `POST /api/admin/artifacts/gc`) runs the recovery sweep: under a lock on the artifact
+  row it removes `failed` operations older than an hour and `importing` ones whose
+  lease expired, together with every blob under `artifacts/{id}/` through the deletion
+  outbox; a worker that renewed its lease is never purged. A trigger on `artifacts`
+  (migration `0466`) refuses any update that sets `import_state` on an existing visible
+  artifact or releases a `failed` one, so the lifecycle only goes
+  `importing` to `failed` or to complete.
+
 ## Limits and usage
 
 All limits live under `artifacts.limits.*` (and
@@ -6265,6 +6503,9 @@ the table below except the form response cap, are set in
 | versions per artifact (`max_live_versions`) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
+| size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
+| metadata part of one ZIP export (`max_transfer_manifest_bytes`, 1 MiB to 1 GiB, editable live) | 128 MiB |
+| artifact ZIP imports running at once (`max_concurrent_imports`, 1 to 100, editable live) | 4 |
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |

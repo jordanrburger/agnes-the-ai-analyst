@@ -3486,6 +3486,9 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "diff_max_bytes": 2097152,
     "max_working_copies_per_user": 100,
     "max_working_copy_bytes": 31457280,
+    "max_transfer_bytes": 536870912,
+    "max_transfer_manifest_bytes": 134217728,
+    "max_concurrent_imports": 4,
     "max_pages_per_new_document": 30,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no

@@ -1056,6 +1056,20 @@ class ArtifactRelatedCreated(_Out):
     created: bool
 
 
+class ArtifactImportAccepted(_Out):
+    artifact_id: str
+    import_state: Literal["importing", "failed", "complete"]
+
+
+class ArtifactImportStatus(_Out):
+    artifact_id: str
+    import_state: Literal["importing", "failed", "complete"]
+    phase: str | None = None
+    progress: dict[str, int] = Field(default_factory=dict)
+    error: str | None = None
+    report: dict[str, Any] | None = None
+
+
 class ArtifactContextNode(_Out):
     id: str
     type: str = Field(description="Node type: artifact or decision.")

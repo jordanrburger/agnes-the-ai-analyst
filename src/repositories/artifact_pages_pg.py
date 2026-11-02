@@ -281,6 +281,24 @@ class ArtifactPagesPgRepository:
         )
         return True
 
+    def set_import_meta(
+        self,
+        conn: Connection,
+        page_id: str,
+        number: int,
+        *,
+        author_name: str | None,
+        created_at: Any,
+        original_id: str,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_page_versions SET imported_author_name = :author, imported_created_at = :created, "
+                "imported_original_id = :original WHERE page_id = :page AND number = :number"
+            ),
+            {"page": page_id, "number": number, "author": author_name, "created": created_at, "original": original_id},
+        )
+
     def abort(self, conn: Connection, page_id: str, number: int) -> None:
         conn.execute(
             sa.text(

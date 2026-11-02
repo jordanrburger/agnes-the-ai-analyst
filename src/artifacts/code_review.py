@@ -160,7 +160,9 @@ def _repo() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def request_review(artifact_id: str, number: int, *, force: bool = False, repo: Any = None) -> bool:
+def request_review(
+    artifact_id: str, number: int, *, force: bool = False, repo: Any = None, strict: bool = False
+) -> bool:
     """Mark ``(artifact, version)`` pending and enqueue the job.
 
     Not forced, a version that already has a state is left alone — safe to
@@ -172,7 +174,12 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
     repo = repo or _repo()
     run = uuid4().hex
     if not repo.request_code_review(artifact_id, number, run=run, force=force):
-        return False
+        if not strict:
+            return False
+        version = repo.get_version(artifact_id, number) or {}
+        if version.get("code_review_state") != "pending" or not version.get("code_review_run"):
+            return False
+        run = str(version["code_review_run"])
     try:
         from src.repositories import jobs_repo
 
@@ -182,11 +189,13 @@ def request_review(artifact_id: str, number: int, *, force: bool = False, repo: 
             idempotency_key=f"{JOB_KIND}:{artifact_id}:{number}:{run}",
         )
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue a code review for %s/v%s", artifact_id, number)
     return True
 
 
-def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
+def ensure_head_reviewed(artifact: dict, repo: Any = None, *, strict: bool = False) -> None:
     """For a ``viewer`` artifact, make sure its head version is (being)
     reviewed. Called after a publish, a head change and a switch to viewer
     mode, so the check has usually finished before the first reader arrives."""
@@ -204,8 +213,10 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
             # No model spend on code whose data could not be served anyway;
             # the data routes request it lazily once the author is approved.
             return
-        request_review(str(artifact["id"]), int(head), repo=repo)
+        request_review(str(artifact["id"]), int(head), repo=repo, strict=strict)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not request a code review for %s", artifact.get("id"))
 
 

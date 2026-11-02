@@ -137,7 +137,12 @@ def drain_blob_deletions(*, repo: Any, store: ObjectStore, limit: int = 100) -> 
     """
     deleted = 0
     failed = 0
-    for row in repo.pending_blob_deletions(limit=limit):
+    pending = repo.pending_blob_deletions(limit=limit)
+    live = repo.referenced_among([r["object_key"] for r in pending]) if hasattr(repo, "referenced_among") else set()
+    for row in pending:
+        if row["object_key"] in live:
+            repo.mark_blob_deletion(row["id"], done=True, error="kept: a live row references this object")
+            continue
         try:
             store.delete_object(row["object_key"])
         except Exception as exc:  # noqa: BLE001 - any backend failure keeps the row for retry

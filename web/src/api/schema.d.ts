@@ -13793,6 +13793,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Artifact
+         * @description Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.
+         *
+         *     The request body is the ZIP itself (`application/zip`), streamed and capped by
+         *     `artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the
+         *     import then runs in the background and the new artifact stays invisible until it completes. Answers `202`
+         *     with the new artifact id, or `200` when this person already imported the identical file. A different file
+         *     carrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which
+         *     needs an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a
+         *     time (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers
+         *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+         */
+        post: operations["import_artifact_api_artifacts_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/imports/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Import Status
+         * @description State, progress and report of an import the caller started.
+         *
+         *     `import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was
+         *     not carried over (unresolved queries, detached design or content systems, dropped references, links to the
+         *     source instance). Only the person who started the import can read it; for anyone else this is `404`.
+         */
+        get: operations["get_import_status_api_artifacts_imports__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/people": {
         parameters: {
             query?: never;
@@ -14299,6 +14352,38 @@ export interface paths {
         post?: never;
         /** Revoke Content Access */
         delete: operations["revoke_content_access_api_artifacts__artifact_id__agent_content_grants__agent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Artifact
+         * @description Export the whole artifact as one ZIP (schema 2): a vault to read in Obsidian (a `README.md`, `Home.md`
+         *     and one Markdown file per page) plus the byte-exact history under `.agnes/` that another instance imports.
+         *     Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
+         *     replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
+         *     revision each page displays, with all comments and decisions.
+         *
+         *     Editor (``manage``) access or admin, because the archive carries every comment and form response.
+         *     People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
+         *     bindings and every user, group or agent id or email are never included. One unit of the hourly
+         *     export counter per ZIP. The archive is built from one database snapshot, checked end to end and
+         *     only then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial
+         *     file. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+         *     switch is off.
+         */
+        get: operations["export_artifact_api_artifacts__artifact_id__archive_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -40112,6 +40197,38 @@ export interface components {
             href?: string | null;
             /** Label */
             label: string;
+        };
+        /** ArtifactImportAccepted */
+        ArtifactImportAccepted: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Import State
+             * @enum {string}
+             */
+            import_state: "importing" | "failed" | "complete";
+        };
+        /** ArtifactImportStatus */
+        ArtifactImportStatus: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Error */
+            error?: string | null;
+            /**
+             * Import State
+             * @enum {string}
+             */
+            import_state: "importing" | "failed" | "complete";
+            /** Phase */
+            phase?: string | null;
+            /** Progress */
+            progress?: {
+                [key: string]: number;
+            };
+            /** Report */
+            report?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ArtifactKnowledgeArtifact */
         ArtifactKnowledgeArtifact: {
@@ -105284,6 +105401,110 @@ export interface operations {
             };
         };
     };
+    import_artifact_api_artifacts_imports_post: {
+        parameters: {
+            query?: {
+                /** @description Import again even if this export was imported before. */
+                as_copy?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The same archive was already imported by this person. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactImportAccepted"];
+                };
+            };
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactImportAccepted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_import_status_api_artifacts_imports__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactImportStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     search_people_api_artifacts_people_get: {
         parameters: {
             query: {
@@ -106720,6 +106941,56 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_artifact_api_artifacts__artifact_id__archive_get: {
+        parameters: {
+            query?: {
+                /** @description `history` carries every retained revision and the trashed pages; `current` only each page's displayed revision. */
+                scope?: "history" | "current";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole artifact as a ZIP archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
             };
             /** @description Not authenticated */
             401: {

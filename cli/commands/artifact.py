@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
@@ -134,6 +134,10 @@ def _fail(resp, *, ref: str | None = None) -> None:
         hint = detail.get("hint")
         if hint:
             typer.echo(f"  hint: {hint}", err=True)
+        paths = detail.get("paths")
+        if isinstance(paths, list):
+            for item in paths[:20]:
+                typer.echo(f"  edited: {_safe(item)}", err=True)
     elif isinstance(detail, str) and detail:
         typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
     elif isinstance(body, dict) and body.get("error"):
@@ -2186,6 +2190,258 @@ def knowledge(
         for o in body["omitted"]:
             typer.echo(f"  {o.get('section')}: {o.get('count')} ({o.get('reason')}) — {o.get('cli')}")
     typer.echo("\nsource: server")
+
+
+_EXPORT_TIMEOUT_S = 600.0
+
+
+def _publish(partial: Path, target: Path, force: bool) -> None:
+    import os
+
+    if force:
+        partial.replace(target)
+        return
+    try:
+        try:
+            os.link(partial, target)
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            pass
+        import shutil
+
+        out = target.open("xb")
+        try:
+            with out, partial.open("rb") as source:
+                shutil.copyfileobj(source, out)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+    except FileExistsError:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1) from None
+
+
+_EXPORT_READ_LIMIT = 4 * 1024**3
+
+
+@artifact_app.command("export", rich_help_panel=_SECTION_FIND)
+def export_cmd(
+    artifact_id: str = _ARTIFACT_REF,
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="File to write (default: <artifact id>.zip in the current directory)"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
+    scope: str = typer.Option(
+        "history",
+        "--scope",
+        help="history: every retained revision and the trashed Pages; current: only each Page's displayed revision",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download a whole artifact as one ZIP file that reads like an Obsidian vault.
+
+    The archive holds a README, Home.md and one Markdown file per Page, plus the
+    byte-exact history under .agnes/ that `agnes artifact import` restores. Comments,
+    decisions and settings are included. Needs Editor access (or admin). People appear
+    by display name only; sharing, links, passwords, webhooks and live-data settings
+    are never included. The archive is checked before it is written, and the command
+    prints its path, size and counts.
+
+    Server-only: the archive is built on the server and never assembled locally.
+    """
+    import os
+    import tempfile
+
+    from src.artifacts import transfer
+
+    if scope not in ("history", "current"):
+        typer.echo("Error: --scope must be history or current", err=True)
+        raise typer.Exit(2)
+    target = output or Path(f"{artifact_id}.zip")
+    if target.exists() and not force:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1)
+    fd, partial_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=target.parent)
+    partial = Path(partial_name)
+    try:
+        with (
+            os.fdopen(fd, "wb") as handle,
+            api_get_stream(
+                f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S, params={"scope": scope}
+            ) as resp,
+        ):
+            if resp.status_code != 200:
+                resp.read()
+                _fail(resp, ref=artifact_id)
+            received = 0
+            for chunk in resp.iter_bytes(1 << 20):
+                received += len(chunk)
+                if received > _EXPORT_READ_LIMIT:
+                    typer.echo("Error: the archive is larger than the 4 GiB limit; aborting the download", err=True)
+                    raise typer.Exit(1)
+                handle.write(chunk)
+        try:
+            manifest = transfer.validate_archive(
+                partial,
+                transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT),
+            )
+        except transfer.ArchiveInvalid as exc:
+            typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
+            raise typer.Exit(1) from exc
+        _publish(partial, target, force)
+    finally:
+        partial.unlink(missing_ok=True)
+    summary = {
+        "path": str(target),
+        "bytes": target.stat().st_size,
+        "export_id": manifest.export_id,
+        "scope": manifest.scope,
+        **manifest.counts(),
+    }
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2))
+        return
+    typer.echo(f"Wrote {summary['path']} ({summary['bytes']} bytes)")
+    typer.echo(
+        f"{summary['versions']} versions, {summary['pages']} pages, {summary['comments']} comments "
+        f"({summary['replies']} replies), {summary['decisions']} decisions"
+    )
+    typer.echo("source: server")
+
+
+_IMPORT_UPLOAD_TIMEOUT_S = 1800.0
+_IMPORT_POLL_S = 2.0
+_IMPORT_WAIT_S = 6 * 3600.0
+_IMPORT_CHUNK = 1 << 20
+
+
+class _FileChunks:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __iter__(self):
+        with self.path.open("rb") as handle:
+            while chunk := handle.read(_IMPORT_CHUNK):
+                yield chunk
+
+
+def _safe(value: Any) -> str:
+    return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or 127 <= ord(ch) < 160 else ch for ch in str(value))
+
+
+def _print_import_report(status: dict) -> None:
+    report = status.get("report") or {}
+    counts = report.get("counts") or {}
+    typer.echo(
+        f"Imported {counts.get('versions', 0)} versions, {counts.get('pages', 0)} pages, "
+        f"{counts.get('comments', 0)} comments ({counts.get('replies', 0)} replies), "
+        f"{counts.get('decisions', 0)} decisions"
+    )
+    for item in report.get("unresolved_queries") or []:
+        names = ", ".join(item.get("queries") or []) or "queries"
+        typer.echo(_safe(f"  queries kept inactive: v{item.get('version')} (was v{item.get('original')}) {names}"))
+    for item in report.get("detached_systems") or []:
+        typer.echo(
+            _safe(f"  detached {item.get('kind')}: {item.get('ref')} on {len(item.get('versions') or [])} version(s)")
+        )
+    for item in report.get("dropped_references") or []:
+        typer.echo(_safe(f"  dropped reference: {item}"))
+    for item in report.get("omissions") or []:
+        typer.echo(_safe(f"  omitted by the source: {item}"))
+    links = report.get("source_instance_links") or []
+    if links:
+        typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
+    for name in report.get("missing_static_assets") or []:
+        typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
+    for note in report.get("notes") or []:
+        typer.echo(_safe(f"  note: {note}"))
+    if report.get("provenance"):
+        typer.echo(_safe(report["provenance"]))
+
+
+def _wait_for_import(artifact_id: str) -> dict:
+    deadline = time.monotonic() + _IMPORT_WAIT_S
+    while True:
+        resp = api_get(f"{_BASE}/imports/{artifact_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        status = resp.json()
+        if status.get("import_state") != "importing":
+            return status
+        if time.monotonic() > deadline:
+            typer.echo(f"Error: the import is still running; check it with the artifact id {artifact_id}", err=True)
+            raise typer.Exit(1)
+        time.sleep(_IMPORT_POLL_S)
+
+
+@artifact_app.command("import", rich_help_panel=_SECTION_PUBLISH)
+def import_cmd(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="ZIP made by `agnes artifact export`"),
+    as_copy: bool = typer.Option(False, "--as-copy", help="Import again even if this export was imported before"),
+    no_wait: bool = typer.Option(False, "--no-wait", help="Return as soon as the import is accepted"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Import an artifact ZIP as a new artifact you own, with its whole history.
+
+    The file is checked on the server before anything is stored, then imported in
+    the background; the new artifact stays hidden until it is complete. Importing the
+    same file twice returns the artifact the first import made. Sharing, links and
+    live-data settings are not imported, and queries are listed in the report as not
+    runnable until you set them up again. Prints a report of what was not carried over.
+
+    Server-only: the import runs on the server.
+    """
+    import uuid
+
+    headers = {"Content-Type": "application/zip", "Content-Length": str(file.stat().st_size)}
+    params = {}
+    if as_copy:
+        headers["Idempotency-Key"] = uuid.uuid4().hex
+        params["as_copy"] = "true"
+    resp = api_post(
+        f"{_BASE}/imports", params=params, content=_FileChunks(file), headers=headers, timeout=_IMPORT_UPLOAD_TIMEOUT_S
+    )
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    accepted = resp.json()
+    artifact_id = accepted["artifact_id"]
+    if no_wait:
+        if as_json:
+            typer.echo(json.dumps(accepted, indent=2))
+        else:
+            typer.echo(f"Import {accepted['import_state']}: {artifact_id}")
+            typer.echo(f"Follow it with: agnes artifact import-status {artifact_id}")
+        return
+    status = _wait_for_import(artifact_id)
+    if status.get("import_state") == "failed":
+        typer.echo(f"Error: the import failed: {_safe(status.get('error') or 'unknown error')}", err=True)
+        raise typer.Exit(1)
+    if as_json:
+        typer.echo(json.dumps(status, indent=2))
+        return
+    typer.echo(f"Artifact {artifact_id}")
+    _print_import_report(status)
+    typer.echo("source: server")
+
+
+@artifact_app.command("import-status", rich_help_panel=_SECTION_PUBLISH)
+def import_status_cmd(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Show the state, progress and report of an import you started."""
+    resp = api_get(f"{_BASE}/imports/{artifact_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    status = resp.json()
+    if as_json:
+        typer.echo(json.dumps(status, indent=2))
+        return
+    typer.echo(f"{artifact_id}: {status['import_state']} ({status.get('phase') or 'done'})")
+    if status.get("error"):
+        typer.echo(f"  error: {_safe(status['error'])}")
+    if status["import_state"] == "complete":
+        _print_import_report(status)
+    typer.echo("source: server")
 
 
 link_app = typer.Typer(help="Link artifacts to each other as related.", no_args_is_help=True)

@@ -3,7 +3,9 @@ from __future__ import annotations
 import html as html_lib
 import logging
 import re
+from collections.abc import Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 from src.artifacts.errors import NotFound
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
@@ -24,7 +26,7 @@ SWEEP_BATCHES_PER_RUN = 10
 SNIPPET_START = ""
 SNIPPET_STOP = ""
 
-_CANDIDATE = re.compile(r"https?://[^\s\"'<>)\]]+|(?<![\w/:.])/artifacts/[A-Za-z0-9_-]+")
+_CANDIDATE = re.compile(r"https?://[^\s\"'<>)\]]+|(?<![\w/:.])/artifacts/[A-Za-z0-9_-]+", re.IGNORECASE)
 _TRAILING = ".,;:!?"
 
 
@@ -55,20 +57,76 @@ def highlight_terms(text: str | None, query: str | None) -> str | None:
     return "".join(parts)
 
 
-def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
+def origin_of(url: str) -> tuple[str, str, int] | None:
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+        scheme = parts.scheme.lower()
+        port = parts.port if parts.port is not None else {"http": 80, "https": 443}.get(scheme)
+        if port == 0:
+            return None
+    except (ValueError, UnicodeError):
+        return None
+    if not host or scheme not in ("http", "https") or port is None:
+        return None
+    return scheme, host, port
+
+
+def local_origins() -> frozenset[tuple[str, str, int]]:
+    from app.auth.public_url import public_base_url
+    from app.instance_config import artifacts_config, artifacts_origin
+
+    urls = [public_base_url()]
+    reader = (artifacts_config().get("host") or "").strip()
+    if reader:
+        urls.append(artifacts_origin(reader))
+    return frozenset(o for o in (origin_of(u) for u in urls) if o is not None)
+
+
+def is_local_origin(url: str) -> bool:
+    origin = origin_of(url)
+    return origin is not None and origin in local_origins()
+
+
+def iter_candidates(text: str | None, *, ceiling: int | None = None) -> Iterator[str]:
+    found: set[str] = set()
+    for examined, match in enumerate(_CANDIDATE.finditer(text or ""), start=1):
+        if ceiling is not None and examined > ceiling:
+            return
+        raw = match.group(0).rstrip(_TRAILING)
+        if raw in found:
+            continue
+        found.add(raw)
+        probe = "https://local" + raw if raw.startswith("/") else raw
+        try:
+            kind, _token = parse_artifact_ref(probe)
+        except ArtifactRefError:
+            continue
+        except ValueError:
+            kind = "unparseable"
+        if kind != "bare":
+            yield raw
+
+
+def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = False) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     checked = 0
+    local = local_origins() if imported else frozenset()
     for text in texts:
         for match in _CANDIDATE.finditer(text or ""):
             if checked >= MAX_CANDIDATES or len(found) >= MAX_REFERENCES:
                 return found
             raw = match.group(0).rstrip(_TRAILING)
             if raw.startswith("/"):
+                if imported:
+                    continue
                 raw = "https://local" + raw
+            elif imported and origin_of(raw) not in local:
+                continue
             try:
                 kind, token = parse_artifact_ref(raw)
-            except ArtifactRefError:
+            except (ArtifactRefError, ValueError):
                 continue
             if kind == "bare" or token in seen:
                 continue
@@ -111,7 +169,11 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         meta=meta,
         body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
-    targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
+    targets = [
+        t
+        for t in referenced_artifact_ids(repo, *authored, imported=bool(artifact.get("imported_from")))
+        if t != artifact_id
+    ]
     repo.replace_reference_links(artifact_id, number, targets)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp:
         return index_artifact(svc, artifact_id, _attempt + 1) if _attempt < MAX_INDEX_ATTEMPTS else "indexed"
@@ -145,7 +207,7 @@ def run_index_job(payload: dict) -> dict:
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
 
 
-def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False) -> None:
+def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False) -> None:
     try:
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
@@ -159,4 +221,6 @@ def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False)
         payload = {"artifact_id": artifact_id} if artifact_id else {}
         jobs_repo().enqueue("artifacts-index", payload, idempotency_key=key)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue indexing for %s", artifact_id or "a sweep")

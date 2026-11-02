@@ -39,12 +39,13 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SkipValidation
+from starlette.concurrency import run_in_threadpool
 
 from app.api._people_search import find_people
 from app.api.artifacts_models import (
     ArtifactAskContext,
-    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -57,10 +58,13 @@ from app.api.artifacts_models import (
     ArtifactFacetsResponse,
     ArtifactFilteredRun,
     ArtifactFilteredRunRequest,
+    ArtifactImportAccepted,
+    ArtifactImportStatus,
     ArtifactKnowledgeResponse,
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
+    ArtifactPageContext,
     ArtifactPeopleSearchResponse,
     ArtifactQueryResult,
     ArtifactReadsResponse,
@@ -79,6 +83,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
+from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
@@ -1231,6 +1236,142 @@ def get_knowledge(
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+@router.get(
+    "/{artifact_id}/archive",
+    response_class=TempFileResponse,
+    status_code=200,
+    responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+def export_artifact(
+    request: Request,
+    scope: Literal["history", "current"] = Query(
+        default="history",
+        description=(
+            "`history` carries every retained revision and the trashed pages; "
+            "`current` only each page's displayed revision."
+        ),
+    ),
+    ctx: Any = Depends(_require_manage),
+    svc: Any = Depends(_service),
+) -> TempFileResponse:
+    """Export the whole artifact as one ZIP (schema 2): a vault to read in Obsidian (a `README.md`, `Home.md`
+    and one Markdown file per page) plus the byte-exact history under `.agnes/` that another instance imports.
+    Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
+    replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
+    revision each page displays, with all comments and decisions.
+
+    Editor (``manage``) access or admin, because the archive carries every comment and form response.
+    People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
+    bindings and every user, group or agent id or email are never included. One unit of the hourly
+    export counter per ZIP. The archive is built from one database snapshot, checked end to end and
+    only then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial
+    file. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.auth.public_url import public_base_url
+    from app.version import APP_VERSION
+
+    user, pub, _level = ctx
+    try:
+        result = svc.export_archive(
+            pub["id"],
+            client_key=human_id(user),
+            base_url=public_base_url(request=request),
+            agnes_version=APP_VERSION,
+            readable=lambda other: links_view.readable(user, other),
+            scope=scope,
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.exported",
+        resource=pub["id"],
+        params={
+            "export_id": result.manifest.export_id,
+            "scope": scope,
+            "bytes": result.size,
+            **result.manifest.counts(),
+        },
+    )
+    return TempFileResponse(result.path, filename=result.filename, size=result.size, lock=result.lock)
+
+
+@router.post(
+    "/imports",
+    status_code=202,
+    response_model=ArtifactImportAccepted,
+    responses={
+        200: {"model": ArtifactImportAccepted, "description": "The same archive was already imported by this person."}
+    },
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+async def import_artifact(
+    request: Request,
+    as_copy: bool = Query(default=False, description="Import again even if this export was imported before."),
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> JSONResponse:
+    """Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.
+
+    The request body is the ZIP itself (`application/zip`), streamed and capped by
+    `artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the
+    import then runs in the background and the new artifact stays invisible until it completes. Answers `202`
+    with the new artifact id, or `200` when this person already imported the identical file. A different file
+    carrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which
+    needs an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a
+    time (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers
+    `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
+    """
+    from src.artifacts import transfer_import as importer
+    from src.artifacts.transfer import TransferLimits
+
+    owner = pub_access.require_person(user)
+    spool = importer.UploadSpool(TransferLimits.from_config().max_transfer_bytes)
+    try:
+        async for chunk in request.stream():
+            spool.write(chunk)
+        accepted = await run_in_threadpool(
+            importer.accept,
+            svc=svc,
+            owner_user_id=owner,
+            spool=spool,
+            as_copy=as_copy,
+            idempotency_key=request.headers.get("Idempotency-Key"),
+        )
+        await run_in_threadpool(importer.finish_accept, svc, accepted, spool)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    finally:
+        spool.discard()
+    state = importer.public_state(accepted.row)
+    return JSONResponse(
+        {"artifact_id": accepted.row["id"], "import_state": state}, status_code=200 if state == "complete" else 202
+    )
+
+
+@router.get(
+    "/imports/{artifact_id}",
+    response_model=ArtifactImportStatus,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+def get_import_status(artifact_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
+    """State, progress and report of an import the caller started.
+
+    `import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was
+    not carried over (unresolved queries, detached design or content systems, dropped references, links to the
+    source instance). Only the person who started the import can read it; for anyone else this is `404`.
+    """
+    from src.artifacts import transfer_import as importer
+
+    row = svc.repo.get_import_operation(artifact_id, pub_access.require_person(user))
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such import"})
+    return importer.public_status(row)
 
 
 @router.post(

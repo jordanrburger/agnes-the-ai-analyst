@@ -1522,6 +1522,9 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "action_call_max_bytes",
         "max_working_copies_per_user",
         "max_working_copy_bytes",
+        "max_transfer_bytes",
+        "max_transfer_manifest_bytes",
+        "max_concurrent_imports",
         "max_pages_per_new_document",
     }
 )
@@ -1534,6 +1537,9 @@ _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copies_per_user": (1, 10000),
     "max_working_copy_bytes": (1024, 104857600),
+    "max_transfer_bytes": (1048576, 4294967296),
+    "max_transfer_manifest_bytes": (1048576, 1073741824),
+    "max_concurrent_imports": (1, 100),
     "max_pages_per_new_document": (1, 200),
 }
 
@@ -3513,8 +3519,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
-        "and artifacts.limits.max_pages_per_new_document "
-        "(web editor working-copy caps) and "
+        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
+        "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3578,6 +3584,9 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("limits", "max_transfer_bytes"),
+        ("limits", "max_transfer_manifest_bytes"),
+        ("limits", "max_concurrent_imports"),
         ("limits", "max_pages_per_new_document"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
@@ -5838,6 +5847,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
                         "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_transfer_bytes": {
+                    "kind": "int",
+                    "default": 536870912,
+                    "hint": (
+                        "Largest artifact ZIP export or import, in bytes (1048576 to 4294967296). An export that "
+                        "would exceed it is refused. Read per call."
+                    ),
+                },
+                "max_concurrent_imports": {
+                    "kind": "int",
+                    "default": 4,
+                    "hint": (
+                        "How many artifact ZIP imports may run at once on this instance, 1 to 100. A person can "
+                        "always run one at a time. Read per call."
+                    ),
+                },
+                "max_transfer_manifest_bytes": {
+                    "kind": "int",
+                    "default": 134217728,
+                    "hint": (
+                        "Largest metadata part (comments, replies, decisions, version records) of an artifact "
+                        "ZIP, in bytes (1048576 to 1073741824). An export over it is refused as export_too_large. "
+                        "Read per call."
                     ),
                 },
                 "max_working_copy_bytes": {

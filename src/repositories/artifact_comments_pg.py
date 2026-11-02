@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -129,6 +130,79 @@ class ArtifactCommentsPgRepository:
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
+
+    def import_thread(
+        self,
+        conn: Connection,
+        ctx: Any,
+        *,
+        artifact_id: str,
+        version_number: int,
+        selector: dict[str, Any] | None,
+        title: str | None,
+        body: str,
+        origin: str,
+        status: str,
+        addressed_in_version: int | None,
+        status_note: str | None,
+        status_at: datetime | None,
+        imported_author_name: str | None,
+        imported_created_at: datetime | None,
+        imported_original_id: str,
+        imported_status_by_name: str | None,
+        replies: list[dict[str, Any]],
+    ) -> str:
+        if ctx.artifact_id != artifact_id:
+            raise ValueError("the import context belongs to another artifact")
+        ctx.fence(conn)
+        thread_id = f"pct_{uuid4().hex[:16]}"
+        settled = status != "open"
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, selector, title, body, "
+                "origin, author_user_id, status, addressed_in_version, status_note, status_by, status_at, "
+                "imported_author_name, imported_created_at, imported_original_id, imported_status_by_name) "
+                "VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :origin, :uid, :status, :addressed, "
+                ":note, :by, :status_at, :iauthor, :icreated, :ioriginal, :istatus_by)"
+            ),
+            {
+                "id": thread_id,
+                "pid": artifact_id,
+                "n": version_number,
+                "sel": json.dumps(selector) if selector else None,
+                "title": title,
+                "body": body,
+                "origin": origin,
+                "uid": ctx.owner_user_id,
+                "status": status,
+                "addressed": addressed_in_version if status == "addressed" else None,
+                "note": status_note if settled else None,
+                "by": ctx.owner_user_id if settled else None,
+                "status_at": (status_at or datetime.now(UTC)) if settled else None,
+                "iauthor": imported_author_name,
+                "icreated": imported_created_at,
+                "ioriginal": imported_original_id,
+                "istatus_by": imported_status_by_name if settled else None,
+            },
+        )
+        for reply in replies:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_comment_replies (id, thread_id, body, author_user_id, "
+                    "imported_author_name, imported_created_at, imported_original_id) "
+                    "VALUES (:id, :tid, :body, :uid, :iauthor, :icreated, :ioriginal)"
+                ),
+                {
+                    "id": f"pcr_{uuid4().hex[:16]}",
+                    "tid": thread_id,
+                    "body": reply["body"],
+                    "uid": ctx.owner_user_id,
+                    "iauthor": reply["author_name"],
+                    "icreated": reply["created_at"],
+                    "ioriginal": reply["original_id"],
+                },
+            )
+        return thread_id
 
     def get_thread(self, thread_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

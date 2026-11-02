@@ -101,6 +101,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
+from src.artifacts.import_context import ImportAborted, ImportContext, ImportedVersion, ImportMismatch
 from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
@@ -865,6 +866,8 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         page_id: str | None = None,
         create_page: bool = False,
+        import_ctx: ImportContext | None = None,
+        imported: Any = None,
         editor_gate: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
@@ -900,6 +903,25 @@ class ArtifactsService:
                 publish_token=publish_token,
                 create_page=create_page,
                 editor_gate=editor_gate,
+                import_ctx=import_ctx,
+                imported=imported,
+            )
+        if import_ctx is not None:
+            return self._replay_version(
+                ctx=import_ctx,
+                imported=imported,
+                artifact_id=artifact_id,
+                built=built,
+                note=note,
+                base_version=base_version,
+                design_system_ref=design_system_ref,
+                design_system_ref_state=design_system_ref_state,
+                content_system=content_system,
+                writing_style=writing_style,
+                queries=queries,
+                summary=summary,
+                keywords=keywords,
+                state=state,
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
@@ -1038,6 +1060,136 @@ class ArtifactsService:
                 self._enqueue_first_certified_checks(queries)
             self._shared_data_became_stale(artifact_id, actor)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    def _replay_version(
+        self,
+        *,
+        ctx: ImportContext,
+        imported: ImportedVersion,
+        artifact_id: str,
+        built: tuple[BuiltDocument, bytes | None, str | None],
+        note: str | None,
+        base_version: int | None,
+        design_system_ref: str | None,
+        design_system_ref_state: str | None,
+        content_system: tuple[str | None, str | None],
+        writing_style: tuple[str | None, str | None],
+        queries: Manifest | None,
+        summary: str | None,
+        keywords: list[str] | None,
+        state: str,
+    ) -> dict:
+        document, source_bytes, source_name = built
+        html_bytes = self.check_built_sizes(document, source_bytes)
+        if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
+            raise ImportMismatch(f"v{imported.original_number} no longer matches the checksum in the archive")
+        ctx.take_version()
+        with self.repo.engine.begin() as conn:
+            ctx.fence(conn)
+            number = self.repo.allocate_version_number(conn, artifact_id)
+            prefix = f"artifacts/{artifact_id}/v{number}"
+            html_key = f"{prefix}/index.html"
+            source_key = f"{prefix}/{source_name}" if source_name else None
+            queries_key = f"{prefix}/queries.json" if queries else None
+            evidence_key = f"{prefix}/imported-queries.json" if imported.queries_evidence is not None else None
+            cover_key = f"{prefix}/cover.{imported.cover.ext}" if imported.cover is not None else None
+            self.repo.reserve_version(
+                conn,
+                artifact_id,
+                number,
+                author_user_id=ctx.owner_user_id,
+                author_agent_id=None,
+                title=document.title,
+                note=note,
+                base_version=base_version,
+                source_type=document.source_type,
+                html_key=html_key,
+                source_key=source_key,
+                design_system_ref=design_system_ref,
+                design_system_ref_state=design_system_ref_state,
+                content_system_ref=content_system[0],
+                content_system_digest=content_system[1],
+                writing_style_ref=writing_style[0],
+                writing_style_digest=writing_style[1],
+                summary=summary,
+                keywords=keywords,
+            )
+            self.repo.set_version_import_meta(
+                conn,
+                artifact_id,
+                number,
+                author_name=imported.author_name,
+                created_at=imported.created_at,
+                original_id=imported.original_id,
+                queries_key=evidence_key,
+                summary_source=imported.summary_source,
+            )
+        try:
+            self._upload_version_blobs(
+                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+            )
+            if queries_key and queries is not None:
+                queries_bytes = queries.to_json()
+                self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
+            if evidence_key and imported.queries_evidence is not None:
+                self.store.put_bytes(evidence_key, imported.queries_evidence, _md5(imported.queries_evidence))
+            if cover_key and imported.cover is not None:
+                self.store.put_bytes(cover_key, imported.cover.data, _md5(imported.cover.data))
+        except Exception as exc:
+            self._release_replayed(
+                ctx, artifact_id, number, [html_key, source_key, queries_key, evidence_key, cover_key]
+            )
+            raise StorageFailed(
+                "could not store the imported document; nothing was published",
+                hint="the object store rejected the upload — retry the import, and check artifacts.object_store",
+            ) from exc
+        if imported.cover is not None:
+            cover_sha256 = imported.cover.sha256
+        else:
+            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
+        try:
+            with self.repo.engine.begin() as conn:
+                ctx.fence(conn)
+                self.repo.finalize_version(
+                    conn,
+                    artifact_id,
+                    number,
+                    state=state,
+                    html_bytes=len(html_bytes),
+                    source_bytes=len(source_bytes or b""),
+                    html_sha256=imported.html_sha256,
+                    **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
+                )
+                if queries is not None:
+                    self.repo.set_version_queries(
+                        conn,
+                        artifact_id,
+                        number,
+                        queries_key=queries_key,
+                        queries_hash=queries.hash,
+                        metrics=[*queries.metric_usage(), *queries.certified_usage()],
+                    )
+                ctx.record(conn, ["versions", str(imported.original_number)], number)
+        except ReservationLost as exc:
+            raise StorageFailed(
+                "the imported version's reservation was lost; nothing was published",
+                hint="retry the import",
+            ) from exc
+        stored = self.repo.get_version(artifact_id, number)
+        if stored is None or stored.get("html_sha256") != imported.html_sha256:
+            raise ImportMismatch(f"v{imported.original_number} was stored with a different checksum than the archive")
+        return stored
+
+    def _release_replayed(self, ctx: ImportContext, artifact_id: str, number: int, keys: list[str | None]) -> None:
+        try:
+            with self.repo.engine.begin() as conn:
+                ctx.fence(conn)
+                self.repo.delete_reserved_version(conn, artifact_id, number)
+                self.repo.enqueue_blob_deletions(conn, artifact_id, [k for k in keys if k])
+        except ImportAborted:
+            return
+        except Exception:
+            log.exception("artifacts: could not release the reserved v%s of %s", number, artifact_id)
 
     @staticmethod
     def _record_head_event(
@@ -1215,7 +1367,7 @@ class ArtifactsService:
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
 
-    def _request_code_review(self, artifact_id: str) -> None:
+    def _request_code_review(self, artifact_id: str, *, strict: bool = False) -> None:
         """A ``viewer`` artifact's head gets the security review its viewer
         data waits for (``src/artifacts/code_review.py``). Best-effort after
         the commit, like the summary enqueue: the data routes request a
@@ -1224,7 +1376,7 @@ class ArtifactsService:
 
         artifact = self.repo.get(artifact_id)
         if artifact is not None:
-            ensure_head_reviewed(artifact, repo=self.repo)
+            ensure_head_reviewed(artifact, repo=self.repo, strict=strict)
 
     def _abort_reserved(
         self,
@@ -3221,6 +3373,40 @@ class ArtifactsService:
             html=self.read_html_text(artifact_id, version["number"]),
             markdown_source=self._source_markdown(version),
         )
+
+    def export_archive(
+        self,
+        artifact_id: str,
+        *,
+        client_key: str,
+        base_url: str,
+        agnes_version: str,
+        readable: Any,
+        scope: Literal["history", "current"] = "history",
+    ) -> Any:
+        """The whole-artifact ZIP (``src.artifacts.transfer_export``) as a verified
+        temp file the caller removes after sending. One unit of the caller's
+        hourly ZIP budget (all artifacts together), charged before any blob is read."""
+        from src.artifacts import transfer_export
+
+        self._require(artifact_id)
+        self.charge_transfer(client_key)
+        return transfer_export.build_export(
+            repo=self.repo,
+            store=self.store,
+            artifact_id=artifact_id,
+            base_url=base_url,
+            agnes_version=agnes_version,
+            readable=readable,
+            scope=scope,
+        )
+
+    def charge_transfer(self, client_key: str) -> None:
+        """One unit of the person's hourly whole-artifact ZIP budget, ``QuotaExceeded`` once spent."""
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "transfer", client_key, _utc_hour())
+            if used > self.limits["max_exports_per_hour"]:
+                raise QuotaExceeded(f"hourly ZIP export limit ({self.limits['max_exports_per_hour']}) reached")
 
     def reader_urls(self, artifact: dict) -> dict:
         """The five reader-host URLs for one artifact — see
