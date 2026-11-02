@@ -1239,7 +1239,6 @@ export function LiveEditor({
   const tabs = [commentsTab, pagesTab, collectionTab, assistantTab].filter(
     (tab): tab is PanelTab => tab !== null,
   )
-  const panelNoun = tabs.length === 1 && tabs[0]?.value === 'comments' ? 'comments' : 'side panel'
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -1267,11 +1266,14 @@ export function LiveEditor({
         busy={busy || switchBusy || !ready || frozen}
         locked={frozen}
         panel={
-          tabs.length > 0
+          commentsTab
             ? {
-                label: panelNoun,
-                open: panelOpen,
-                onToggle: () => setPanel(!panelOpen, activeTab),
+                label: 'comments',
+                open: panelOpen && activeTab === 'comments',
+                onToggle: () =>
+                  panelOpen && activeTab === 'comments'
+                    ? setPanel(false, 'comments')
+                    : setPanel(true, 'comments'),
               }
             : null
         }

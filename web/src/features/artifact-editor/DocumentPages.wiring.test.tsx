@@ -342,3 +342,51 @@ describe('a published document whose pages are switched off', () => {
     await screen.findByText('Pending page')
   })
 })
+
+describe('the side panel buttons of the top bar', () => {
+  it('opens the tab of the button, closes only from its own tab, and presses only the open tab', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/root1': () =>
+        json(
+          copy({
+            id: 'root1',
+            title: 'Doc',
+            artifact_id: 'art1',
+            base_version: 1,
+            published_revision: 3,
+            draft_pages: [draft('d1', 'Pending page', 1)],
+          }),
+        ),
+      'GET /api/artifacts/art1/pages': () =>
+        json({ detail: { error: 'artifact_knowledge_spaces_disabled', message: 'off' } }, 404),
+      'GET /api/artifacts/art1/comments': () => json({ comments: [] }),
+    })
+    writePanel('art1', { open: false, tab: 'comments' })
+    open('root1')
+    const pages = await screen.findByRole('button', { name: /^Pages/ })
+    const comments = await screen.findByRole('button', { name: 'Show comments' })
+    expect(pages).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(comments)
+    expect(readPanel('art1')).toEqual({ open: true, tab: 'comments' })
+    expect(screen.getByRole('button', { name: 'Hide comments' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: /^Pages/ })).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Pages/ }))
+    expect(readPanel('art1')).toEqual({ open: true, tab: 'pages' })
+    expect(screen.getByRole('button', { name: /^Pages/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Show comments' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show comments' }))
+    expect(readPanel('art1')).toEqual({ open: true, tab: 'comments' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide comments' }))
+    expect(readPanel('art1')).toEqual({ open: false, tab: 'comments' })
+  })
+})
