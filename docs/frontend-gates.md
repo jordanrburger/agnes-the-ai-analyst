@@ -1,18 +1,8 @@
 # Frontend gates
 
-The web UI is being rewritten page by page (see
-[`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md)).
-The promise to current users is that they lose nothing: every feature,
-action, record, permission and keyboard path survives the move to React.
-It is not a promise that pages look identical — pages of one kind converge
-on a shared layout (ADR-FE-6), so a migrated page will be held to
-*structural* parity with its legacy twin, and the pixel comparison against
-`/_legacy` will become a review aid in the flip PR. That switch is planned,
-not built: until the structural gate lands (with the `IndexPage`
-extraction), the `legacy` pixel comparison described below still blocks a
-flip. These gates are how the promise is checked on every pull request,
-against a plain
-`uvicorn` in `LOCAL_DEV_MODE=1` — no Docker, no credentials.
+Every web page is React ([`frontend-spa.md`](frontend-spa.md)). These gates
+check every page on every pull request, against a plain `uvicorn` in
+`LOCAL_DEV_MODE=1` — no Docker, no credentials.
 
 Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 
@@ -21,10 +11,10 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Gate | File | What it proves |
 |---|---|---|
 | Page manifest | `scripts/list_web_routes.py`, `tests/test_web_pages_manifest.py` | The `gate` records in `web/pages/` cover every parameter-free GET HTML route under `app/web`. A new page is gated the day it lands or the test fails. |
-| Parity — selftest | `web/gates/parity.spec.ts` | Every page renders identically twice under the fixed clock/viewport — `'exact'` compare mode, zero unmasked pixels, `maxDiffRatio` is not consulted. Catches non-deterministic pages *before* they make the legacy comparison flaky. |
-| Parity — legacy | `web/gates/parity.spec.ts` | For every route marked `spa: true` in its `web/pages/` route record, the React page and its Jinja twin at `/_legacy<path>` differ by at most `maxDiffRatio`. Skipped until the first route flips. |
 | Accessibility | `web/gates/a11y.spec.ts` | axe-core, tags `wcag2a wcag2aa wcag21a wcag21aa`, on every page. Findings not in `web/gates/a11y-allowlist.json` fail; allowlist entries that no longer fire fail too. |
-| Accessibility — legacy | `web/gates/a11y.spec.ts` | For every `spa: true` route, the React page is audited against its Jinja twin and may not raise the count of any WCAG rule. Skipped until the first route flips. |
+| Layout | `web/gates/layout.spec.ts` | Every `spa: true` page is free of default-coloured links, nested frames and stacked padding (see [`frontend-spa.md`](frontend-spa.md) → *Spacing and frames*). |
+| Guards | `web/gates/guards.spec.ts` | The gates measure what they claim to: landing checks, seeds and allowlist bookkeeping, on pages served by `page.route`. |
+| Client navigation | `web/gates/client-navigation.nav.ts` (`pnpm --dir web gates:nav`) | Moving between pages inside the SPA works without a document reload. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
 ## Which gates CI runs
@@ -56,8 +46,8 @@ check names are the same on either runner.
   pages it serves and the pages that call the routes it declares. When a
   backend change reaches pages through an API path, an operation or route that
   no page calls by its literal path, a caller that only an ungated route or
-  only tests load, selects nothing. The selected pages run every gate
-  (selftest, a11y, structure, layout, phone) plus the specs that visit them
+  only tests load, selects nothing. The selected pages run every per-page
+  gate (a11y, layout) plus the specs that visit them
   (`spec_pages`) and the synthetic guard tests, on one shard.
 - **Everything, whenever the answer is not certain.** A path in `everything`
   (the gate harness, `web/src/patterns/`, the theme, the router shell, the
@@ -109,8 +99,8 @@ source .venv/bin/activate
 pnpm --dir web install
 pnpm --dir web exec playwright install chromium   # once
 web/gates/serve.sh start                            # dev-mode server on :8000
-pnpm --dir web gates                                # both gates
-pnpm --dir web gates:parity                         # or one of them
+pnpm --dir web gates                                # every gate
+pnpm --dir web gates:a11y                           # or one of them
 web/gates/serve.sh stop
 ```
 
@@ -145,7 +135,7 @@ with `AGNES_GATES_DATA_DIR`). All of it matters for the same reason the
 gates exist. Starting anyway would leave uvicorn dead on
 the bind while the readiness probe was answered by the **other** server —
 someone's own instance, with their data, their switches and their session —
-and the gates would screenshot and axe-audit that and report green about a
+and the gates would axe-audit that and report green about a
 server this script never configured. A shared pidfile is the mirror image:
 the second session reads the first one's live pid, is told "already
 running", and measures a port with nothing on it — and a shared data
@@ -188,7 +178,7 @@ later `start`, on a port that was free, until someone thought to run `stop`.
 
 `serve.sh` starts a server with `LOCAL_DEV_MODE=1`, which seeds the dev user
 as an admin so every admin page renders without minting a cookie — that is
-the whole point: a gate cannot screenshot a page it cannot reach. It is
+the whole point: a gate cannot audit a page it cannot reach. It is
 also the reason the server is a disposable test fixture and never anything
 else. It binds `127.0.0.1` only, runs with `TESTING=1`, mints an ephemeral
 `JWT_SECRET_KEY` per start, and writes to its own `output/data-<port>`
@@ -213,7 +203,7 @@ standing but hands it to a uvicorn it has `cd`ed to the repository root
 first, so a value left relative would have named the wiped directory and
 the written one separately.
 
-Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
+Failures write an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
 `frontend-gates-output-<shard>` artifacts (a full run has two shards, `1` and `2`; a selective pull-request run has one).
@@ -222,9 +212,9 @@ show-report gates/output/report`). CI uploads the same files as the
 
 Playwright follows redirects silently, so a gate that only navigates proves
 nothing: a page whose feature switch is off answers `302 /`, and the run
-would compare and audit the **home page** under the gated route's name.
+would audit the **home page** under the gated route's name.
 `assertLanded` (`web/gates/lib/render.ts`) therefore asserts that
-`location.pathname` is the path that was requested, on both gates, and
+`location.pathname` is the path that was requested, on every per-page gate, and
 names the two ways it can fail:
 
 - a bounce to `/login` means the dev-mode session did not take — check
@@ -251,82 +241,29 @@ thing this check exists to prevent.
 The check runs **twice**, and the second time is the one that counts. The
 first runs the instant the document loads; the page then settles — fonts,
 an optional `waitFor` selector, a fixed delay — and only after that does
-anything get screenshotted or audited. A client-side redirect fires inside
+anything get measured or audited. A client-side redirect fires inside
 that window: `/skills` bounces to `/library` unless it is entered as a deep
 link, and it is a manifest `skip` for exactly that reason. A path that was
 right only before the wait is evidence about nothing, so `gotoSettled` —
-the one entry point both gates navigate through — repeats the assertion
+the one entry point the per-page gates navigate through — repeats the assertion
 where the measurement actually happens. Its message says which of the two
 phases failed, because the remedies differ: a redirect *on load* is a
 switch or a `skip`, a redirect *after settling* is a script on the page.
 
 Landing on the path is necessary and not sufficient: an **error page keeps
 the pathname**. A route that starts answering a rendered 500 satisfies
-`assertLanded` and would be screenshotted as its own baseline and audited by
-axe as if it were the page — a green gate over a broken route. Both gates
-navigate through one helper, `gotoPage`, which requires a response, the
-requested path, and a status below 400 before anything is measured. Keeping
-it in one place is the point: the two gates cannot drift into checking
-different amounts.
+`assertLanded` and would be audited by axe as if it were the page — a green
+gate over a broken route. Every per-page gate navigates through one helper,
+`gotoPage`, which requires a response, the requested path, and a status
+below 400 before anything is measured. Keeping it in one place is the point:
+the gates cannot drift into checking different amounts.
 
 ## The rendering contract
 
 Viewport 1280×800, device scale 1, reduced motion, light colour scheme,
-`en-US`, UTC, page clock installed at `2026-01-01T12:00:00Z`, screenshots
-with animations disabled and the caret hidden. It is defined once, in
-`web/playwright.config.ts`. Changing it invalidates every tolerance in
-`gate` record, so do not.
-
-Chromium is launched with one flag, `--disable-partial-raster`. Partial
-raster lets the compositor reuse a tile it already rastered instead of
-re-rastering it, and the two paths disagree in the last bit: an
-anti-aliased curve — a rounded corner, an icon stroke — comes out one LSB
-apart depending on which produced it. Nothing on the page changed, so
-perceptual compare never saw it; the selftest's `'exact'` mode does, and
-without the flag the rail's search pill flipped between two rasterizations
-at random from one render to the next. The flag makes the capture
-deterministic instead of tolerant — the alternative would have been a diff
-allowance in the selftest, which is the one thing it must not have.
-
-**Tall pages are photographed inside the viewport.** For a page taller than
-the configured one, `fullPage` makes Chromium capture "beyond the viewport":
-the layout stays 800 px tall and the rest of the document is rastered when
-the screenshot asks for it, and that copy is not deterministic even with
-`--disable-partial-raster` — the artifact `/setup-advanced`'s old
-`skipParity` named (a `<pre>` block's bottom edge a row taller or shorter,
-the same 914 pixels every time). `capture()` (`web/gates/lib/render.ts`)
-grows the viewport to the document's height first, waits for the resize to
-settle, and takes an ordinary screenshot; a page no taller than the
-viewport is not resized and captures exactly as before, and one taller
-than 16,384 px (`/documentation/api`) keeps the old path. What is
-photographed changes with it, uniformly — a `position: fixed` rail is as
-tall as the viewport, so it spans the capture instead of its first 800 px
-— which a page-versus-itself comparison does not see.
-
-Settling after the resize is not `settle()`'s own `networkidle` wait
-(above): that answers for activity since the last *navigation*, and a
-resize is not one. A `loading="lazy"` image the resize just brought into
-view fires its request 0–50 ms later, on no schedule
-`requestAnimationFrame` shares, and calling `networkidle` beforehand sees
-nothing in flight yet and an already-idle page — it returns before the
-request even starts. `capture()` attaches its own request-tracking
-listeners *before* the resize instead, so a request starting on its own
-schedule cannot be missed the way a one-shot check can.
-
-**A fresh browser context's first fetch of a resource can differ from
-every later one.** Measured directly on `/home`'s lazy-loaded screenshot:
-render 1 (a network-fresh fetch) differed from render 2 (served out of
-the browser's own cache) at a rounded corner, in the same 84 pixels every
-time, while render 2 agreed with a render 3 exactly. Nothing about the
-page differs between the compared pair — only which fetch is the first
-one. `warmUp()` spends one throwaway render on a path before either of
-the renders a comparison will actually look at, the same idea as
-`installReturningReader` (above) one layer down: that fakes a JS flag
-before the first navigation because there is no way to fake a browser's
-HTTP cache in advance, so this spends a real render on it instead. Wired
-into both places `parity.spec.ts` renders one page twice for comparison —
-the selftest, and the legacy comparison (once per side, since the React
-and Jinja paths are different URLs).
+`en-US`, UTC, page clock installed at `2026-01-01T12:00:00Z`. It is defined
+once, in `web/playwright.config.ts`. Changing it invalidates every recorded
+a11y baseline, so do not.
 
 **One theme, deliberately.** The app ships `paper` (the default),
 `blue`, `navy`, `dark` and `auto`; the gates measure `paper` under
@@ -334,18 +271,17 @@ and Jinja paths are different URLs).
 not an oversight, and it is worth stating because a green accessibility
 gate does not mean "accessible in every theme": a contrast regression that
 only exists in `dark` passes here. The cost of the alternative is what
-keeps it out — a theme axis multiplies every screenshot baseline *and*
-every allowlist entry (which is pinned per element, per page) by the number
-of themes, for a set of findings that is identical between themes except in
+keeps it out — a theme axis multiplies every allowlist entry (which is
+pinned per element, per page) by the number of themes, for a set of findings that is identical between themes except in
 the contrast rules. When a theme regression is worth gating, the cheap
 shape is a second accessibility pass under one more theme restricted to the
-contrast rules, not a full parity matrix — a page's structure is the same
-in all five.
+contrast rules, not a full matrix — a page's structure is the same in all
+five.
 
 ## The gate manifest (`web/pages/` + `web/gates/config.json`)
 
 The manifest is assembled from the `gate` record of every `web/pages/<page>.json`
-plus the viewport and global masks in `web/gates/config.json`
+plus the viewport in `web/gates/config.json`
 (`app/web/page_registry.py::gate_document`, `web/gates/lib/pageRegistry.ts`).
 Generated by `scripts/list_web_routes.py --write`, which writes each page's
 `gate` record back into its own file; tuning fields survive regeneration, dead
@@ -393,9 +329,8 @@ server, never a URL. The template match uses its pathname only; the query
 rides along in the navigation, and both landing checks require the landed
 pathname to equal it and every query parameter the seed asked for to carry
 exactly the values it asked for, so a redirect that strips the query fails the gate rather than
-auditing the bare page. `runSeed` (`web/gates/lib/render.ts`) is the one place either spec
-asks for that path: it caches the answer per `Page` (a legacy comparison
-renders both twins on one page, so the seed itself still runs once), and
+auditing the bare page. `runSeed` (`web/gates/lib/render.ts`) is the one place a spec
+asks for that path: it caches the answer per `Page`, so the seed itself runs once, and
 throws when a seed's returned path does not match the entry's own
 template — the guard against a gate silently auditing some OTHER route
 under this one's name. A templated entry with no `seed` at all throws the
@@ -403,9 +338,8 @@ first time a spec asks for it: a template is not a URL, so with nothing to
 seed there is nothing to render.
 
 Add one by writing `web/gates/seed/<name>.ts`, adding the entry to
-its `gate` record by hand (`{ "path": "/x/{id}", "maxDiffRatio": ..., "masks":
-[], "seed": "<name>" }`), then running `scripts/list_web_routes.py --write`
-to fold in whatever else changed elsewhere — it preserves a seeded
+its `gate` record by hand (`{ "seed": "<name>" }`), then running
+`scripts/list_web_routes.py --write` to fold in whatever else changed elsewhere — it preserves a seeded
 templated entry but never invents one. Mind instance-wide state doing it:
 `serve.sh` keeps one `DATA_DIR` across runs, so whatever an entity a seed
 creates lasts, and a page that lists everything the instance holds (the
@@ -422,30 +356,21 @@ on the empty state's link whenever that page ran first.
 
 | Field | Meaning |
 |---|---|
-| `maxDiffRatio` | Fraction of differing pixels tolerated by the *legacy* comparison only (default `0.001`, perceptual compare: pixelmatch `threshold: 0.1`, anti-aliasing ignored). Raising it needs a `reason`. The selftest ignores it, compares in `'exact'` mode and tolerates zero unmasked pixels — two renders of one page are supposed to be identical. |
-| `masks` | CSS selectors hidden (`visibility:hidden`, layout kept) before the screenshot: a live clock, a relative timestamp, a random order. Needs a `reason`. Parity only — see the a11y section. |
 | `skip` | The page is not gated; the text says why and what would unblock it. |
+| `reason` | Why the record departs from the defaults. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
-| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. Required on a templated (`{...}`) path — see *Parameterized routes* below — where it returns the concrete path it made reachable; optional and return-nothing on a parameter-free page. |
-| `globalMasks` | Applied to every page: `#toast-stack`, `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page), `.version-badge` (the same build age, in the fixed corner badge the pre-auth chrome still carries) and `#railSetupChain .rail-i-count` (the admin rail's "Finish setup" count: a reading of instance state that the seeds of pages rendering in parallel workers change, and that the server re-reads in the background every 30 s, so it can tick between the two renders of any page). |
-
-A mask hides an element; it does not change layout. When the live thing
-changes the page's **height** — a table that grows while the run is in
-progress, say — no mask can stabilise it, and the honest answer is `skip`
-with the reason written out.
+| `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before it is measured. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation. Required on a templated (`{...}`) path — see *Parameterized routes* below — where it returns the concrete path it made reachable; optional and return-nothing on a parameter-free page. |
+| `redirectOnly` | Written by `--write`, never by hand: the handler only redirects, so the page is skipped. A stale value is reported as drift. |
 
 Most manifest entries carry the full gate. A templated entry such as
-`/admin/data-packages/{package_id}` is gated through its seed; like every
-page not yet flipped, it runs the pixel selftest and the axe audit, and the
-structure gate and the `/_legacy` comparison start when its `route` record
-flips. Every entry with a `skip` says why it is not gated — most render
-nothing to compare, while `/documentation/api` renders but is too tall for
+`/admin/data-packages/{package_id}` is gated through its seed. Every entry with a `skip` says why it is not
+gated — most render nothing to audit, while `/documentation/api` renders but is too tall for
 any per-page gate to finish or stabilise. The
 totals move as pages are added and skips are repaired, so this page does not
 state them; count them from the manifest:
 
 ```bash
-python3 -c "from app.web.page_registry import gate_document;p=gate_document()['pages'];print(len(p),'entries',sum(1 for x in p if not x.get('skip') and not x.get('skipParity')),'fully gated',sum(1 for x in p if x.get('skip')),'skipped')"
+python3 -c "from app.web.page_registry import gate_document;p=gate_document()['pages'];print(len(p),'entries',sum(1 for x in p if not x.get('skip')),'fully gated',sum(1 for x in p if x.get('skip')),'skipped')"
 ```
 
 The kinds of exception, each with an example:
@@ -463,13 +388,9 @@ The kinds of exception, each with an example:
   `_debug` routes (`DEBUG=1`) and `/admin/linked-apps` (`data_apps.enabled`).
 - **self-referential** — `/admin/activity` is the audit log of the
   instance's own activity, and every page view the gates make is audited,
-  so the table gains rows between the two renders and the capture changes
-  height. No mask stabilises that; only a frozen audit store would.
-- **not photographable** — `/documentation/api` renders correctly but
-  is ~120,000 px tall, and Chromium drops a raster tile from `fullPage` at
-  a different place on each run. That is a capture artifact rather than a
-  live element, so no mask reaches it. Only the pixel comparison is waived
-  here — the axe audit still runs on the page.
+  so the table gains rows while the gates measure it.
+- **too tall** — `/documentation/api` renders correctly but is ~120,000 px
+  tall, too tall for a per-page gate to finish.
 
 ## The accessibility allowlist only shrinks
 
@@ -496,7 +417,7 @@ lifted — has no baseline yet, so its first recording *is* its baseline. It
 is measured the way every other page's was and is bound by the three rules
 above from the next run on. `/admin/users` is the worked example: its skip
 named a product defect, and fixing that defect brought the page back into
-both gates; its one real finding (a nameless per-row toggle) was fixed at
+the gates; its one real finding (a nameless per-row toggle) was fixed at
 source and the paper theme's token findings became its baseline. What the
 case does not license is widening the baseline of a page already in it — a
 new finding there fails the gate and the fix is the template, as above.
@@ -514,12 +435,8 @@ placeholder reason; replace it with what the finding actually is before the
 entry is committed. A reason is not a formality — it is the difference
 between a baseline you can shrink deliberately and one nobody dares touch.
 
-The gate installs the fixed clock but never the parity masks:
-`visibility:hidden` removes a region from the accessibility tree, so
-masking before axe would silently drop the masked regions from the audit.
-
-It also runs axe in **legacy mode** (`setLegacyMode(true)`), which is
-load-bearing rather than a compatibility knob. The default path walks into
+The gate installs the fixed clock and runs axe in **legacy mode**
+(`setLegacyMode(true)`), which is load-bearing rather than a compatibility knob. The default path walks into
 every child frame; a frame sandboxed without `allow-scripts` — the
 `srcdoc` news preview on `/admin/news` — can never run the injected axe, so
 `analyze()` waits on a reply that never arrives and the gate hangs rather
@@ -553,78 +470,10 @@ is the baseline as it stood before that.
 
 ## Adding a page
 
-1. Add the route under `app/web` (Jinja or SPA shell).
+1. Add the route record (see [`frontend-spa.md`](frontend-spa.md) → *Adding a page*).
 2. `.venv/bin/python scripts/list_web_routes.py --write` and commit the manifest.
-3. Run the gates. A selftest failure means the page is non-deterministic: mask
-   the live element. A redirect failure means its switch is off — add it to
+3. Run the gates. A redirect failure means its switch is off — add it to
    `serve.sh` or `skip` the page with a reason. An accessibility failure
-   means fix the template — the allowlist does not grow for a page that
+   means fix the page — the allowlist does not grow for a page that
    already has a baseline. A page arriving for the first time has none;
    record one, as above.
-
-## Flipping a page to React (the SPA plan)
-
-Mark the route `spa: true` in its `web/pages/` route record and set its `status` to `flipped`. What blocks the flip is
-**structural parity** (`web/gates/structure.spec.ts`) plus the **accessibility
-twin audit** (`a11y.spec.ts`) — not a pixel comparison. `structure.spec.ts`
-extracts the page body's text records and its action inventory (every visible
-link, button and form control by accessible name, whether it is disabled, a
-form control's kind — the input `type`, `select` or `textarea` — and a link's
-target: path, query and fragment on the instance, the whole URL off it) from both the
-React page and its `/_legacy` twin, and fails on any surplus or missing
-record or action — order-insensitive, multiplicity-sensitive, so a
-re-ordered card and a genuinely dropped row are told apart. It runs against
-the shared `.admin-main` content root (`app/web/templates/base_admin.html`),
-so pixel-only cosmetics (spacing, colour) never enter the comparison, and
-never against a detached DOM clone — `innerText` on a node that is not
-connected to the document falls back to `textContent`, which does not
-respect `display:none` (a `<script>` tag's contents would show up as a
-"missing" record) or block-level newlines. `tests/test_spa_role_parity.py`
-covers the fourth part: every legacy role plus anonymous gets the identical
-status code — and, for a redirect, the identical `Location` — from the
-forced-`spa:true` route and its Jinja twin.
-
-The **pixel diff** (`gates:parity`'s "legacy" mode against `/_legacy<path>`)
-is a review aid attached to the PR, not a gate: it still renders both sides,
-saves the diff triplet, and annotates the test plus a line in
-`web/gates/output/pixel-report.md` when the ratio exceeds `maxDiffRatio` (the
-per-page value measured on the first run and committed with a `reason`
-naming what differs — sub-pixel table rounding, say), but never fails the
-build. CI uploads the report and the diff images as the
-`frontend-gates-pixel-report-<shard>` artifacts on every run (each shard reports the pages it ran), green ones included. A deliberate visual rewrite is *expected* to diff in pixels; it was
-never the right signal to block a flip on, only something worth a reviewer's
-look before it ships. The same page's **selftest** (two renders of the same
-page, compared exact) stays blocking — that catches nondeterminism, not a
-rewrite.
-
-The structural, a11y and pixel gates all read the same `spa: true` flip, so
-land it only with the `frontend-gates` workflow green on structure and a11y
-for the flipped entry (a red pixel-diff annotation is informational, not a
-blocker). The accessibility gate audits the same pair and fails if the React
-page raises the count of any WCAG rule over its Jinja twin — pixels and the
-accessibility tree are different promises, and a rewrite that matches the
-screenshot can still drop a landmark, a label or a heading level. It counts
-per rule rather than per element on purpose: the React page wraps its
-content in `#agnes-spa`, so every selector legitimately differs and a
-node-by-node comparison would report the wrapper as a regression on every
-rule.
-
-**The flip re-records that page's accessibility allowlist, once.** The
-per-page baseline is pinned per (rule, node) and a node is named by a CSS
-selector, so wrapping the page in `#agnes-spa` moves every recorded key at
-once: the page goes red with a list of "new" violations and an equally long
-list of "stale" ones, though nothing about its accessibility has changed.
-The gate recognizes that shape — a `spa: true` route whose per-rule counts
-are identical on both sides — and says so in the failure instead of sending
-you after a regression that is not there. Re-record just that page:
-
-```bash
-AGNES_A11Y_RECORD=1 pnpm --dir web exec playwright test a11y --grep "<path>"
-```
-
-Every other page keeps the entries it has (the recording pass reconciles
-against the manifest rather than re-measuring), so the diff you commit is
-one page's selectors moving. Nothing is waved through by this: the promise
-that the rewrite introduced no violation is kept by the `/_legacy` twin
-comparison above, which reads no allowlist at all and never runs while
-recording.
