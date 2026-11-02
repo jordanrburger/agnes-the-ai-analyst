@@ -1,7 +1,12 @@
 import { Node } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { bracketBlockStart, matchBlock } from './math'
-import { installMathLexing, nextPlaceholderIndex, placeholderAt } from './mathLexer'
+import {
+  declinesDisplayInList,
+  installMathLexing,
+  nextPlaceholderIndex,
+  placeholderAt,
+} from './mathLexer'
 import { renderMath } from './mathView'
 
 installMathLexing()
@@ -167,7 +172,7 @@ export const MathBlock = Node.create<MathOptions>({
     start: (src: string) => bracketBlockStart(src),
     tokenize: (src: string) => {
       const found = matchBlock(src)
-      if (!found) return undefined
+      if (!found || declinesDisplayInList(found.raw)) return undefined
       return { type: 'mathBlock', raw: found.consumed, text: found.raw }
     },
   },

@@ -215,7 +215,7 @@ export function codeSpans(text: string): [number, number][] {
 const LINK_DESTINATION =
   /\]\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
 const SCHEME_URL =
-  /\b(?:https?|ftp):\/\/(?:[^\s<>()[\]{}"']|\([^\s<>)]*\)|\[[^\s<>\]]*\]|\{[^\s<>}]*\})+/g
+  /(?<![A-Za-z0-9.+-])(?:https?|ftp):\/\/(?:[^\s<>()[\]{}"']|\([^\s<>)]*\)|\[[^\s<>\]]*\]|\{[^\s<>}]*\})+/gi
 const ANGLE_AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[^\s@<>]+@[^\s@<>]+)>/g
 const INLINE_HTML =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>/g
@@ -294,9 +294,17 @@ export function inlineMathSpans(unit: string): MathSpan[] {
   return mathSpans(unit, [...code, ...opaqueInline(unit)])
 }
 
-export function maskMath(unit: string, token: (raw: string) => string): string | null {
+export function plainKey(raw: string): string {
+  return raw.replace(/\s+/g, ' ')
+}
+
+export function maskMath(
+  unit: string,
+  token: (raw: string) => string,
+  isPlain: (raw: string) => boolean = () => false,
+): string | null {
   if (!unit.includes('$') && !unit.includes('\\')) return null
-  const spans = inlineMathSpans(unit)
+  const spans = inlineMathSpans(unit).filter((span) => !isPlain(unit.slice(span.from, span.to)))
   if (spans.length === 0) return null
   let text = ''
   let last = 0
@@ -305,6 +313,18 @@ export function maskMath(unit: string, token: (raw: string) => string): string |
     last = span.to
   }
   return text + unit.slice(last)
+}
+
+export function pickNonce(source: string, length = 12): string {
+  const random = () => {
+    let nonce = ''
+    while (nonce.length < length) nonce += Math.random().toString(36).slice(2)
+    return nonce.slice(0, length)
+  }
+  let nonce = random()
+  for (let attempt = 0; attempt < 8 && source.includes(nonce); attempt += 1) nonce = random()
+  for (let counter = 0; source.includes(nonce); counter += 1) nonce = `${random()}${counter.toString(36)}`
+  return nonce
 }
 
 function kindProblem(raw: string, block: boolean): string | null {

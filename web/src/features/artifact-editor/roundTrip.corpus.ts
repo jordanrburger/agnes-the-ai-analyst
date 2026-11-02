@@ -210,6 +210,11 @@ export const KEPT: Kept[] = [
       '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
   },
   {
+    name: 'a reference link whose label holds an uppercase formula stays a link',
+    input: '[$X$]: https://example.com\n\n[$X$]\n',
+    output: '[$X$](https://example.com)\n',
+  },
+  {
     name: 'a reference link whose label holds a formula stays a link',
     input: '[$x$]: https://example.com\n\n[$x$]\n',
     output: '[$x$](https://example.com)\n',
@@ -235,7 +240,6 @@ export const REFUSED: { name: string; input: string }[] = [
   { name: 'a footnote', input: 'x[^1]\n\n[^1]: note\n' },
   { name: 'HTML inside a list', input: '- a\n\n  <div>x</div>\n' },
   { name: 'HTML inside a quote', input: '> <div>x</div>\n' },
-  { name: 'a display formula in a numbered list', input: '1. item\n\n   $$\n   x\n   $$\n' },
 ]
 
 export interface Mode {

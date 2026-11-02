@@ -1,28 +1,23 @@
 import type { JSONContent } from '@tiptap/core'
-import { mathSpans } from './math'
+import { mathSpans, pickNonce } from './math'
 
 const OPEN = '\uE010'
 const CLOSE = '\uE011'
 const NOT_TEXT = '\uFFFC'
 const MARKDOWN_ESCAPED = /[\\`*_[\]~]/
 const CONTAINER_PREFIX = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)*/
-const NONCE_LENGTH = 12
-
-function newNonce(): string {
-  let nonce = ''
-  while (nonce.length < NONCE_LENGTH) nonce += Math.random().toString(36).slice(2)
-  return nonce.slice(0, NONCE_LENGTH)
-}
-
 function isCode(node: JSONContent): boolean {
   return (node.marks ?? []).some((mark) => mark.type === 'code')
 }
 
-function escapeStray(node: JSONContent, stray: string): JSONContent {
+function escapeStray(node: JSONContent, stray: string, ordered = false): JSONContent {
   const children = node.content
   if (!children || node.type === 'codeBlock') return node
   if (!children.some((child) => child.type === 'text' || child.type === 'mathInline'))
-    return { ...node, content: children.map((child) => escapeStray(child, stray)) }
+    {
+    const inOrdered = ordered || node.type === 'orderedList'
+    return { ...node, content: children.map((child) => escapeStray(child, stray, inOrdered)) }
+  }
   let flat = ''
   const owners: [number, number][] = []
   children.forEach((child, index) => {
@@ -54,6 +49,7 @@ function escapeStray(node: JSONContent, stray: string): JSONContent {
   }
   for (const span of mathSpans(flat)) {
     if (flat[span.from] !== '$') continue
+    if (ordered && flat.slice(span.from, span.to).includes('\n')) continue
     const width = span.display ? 2 : 1
     for (let k = 0; k < width; k += 1) {
       mark(span.from + k)
@@ -94,8 +90,7 @@ export interface PreparedMath {
 
 export function prepareMath(content: JSONContent, escapeStrayDollars: boolean): PreparedMath {
   const source = JSON.stringify(content)
-  let nonce = newNonce()
-  while (source.includes(nonce)) nonce = newNonce()
+  const nonce = pickNonce(source)
   const slot = (index: number) => `${OPEN}${nonce}${index}${CLOSE}`
   const stray = `${OPEN}${nonce}s${CLOSE}`
   const pattern = new RegExp(`${OPEN}${nonce}(\\d+|s)${CLOSE}`, 'g')

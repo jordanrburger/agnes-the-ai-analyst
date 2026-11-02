@@ -87,6 +87,7 @@ describe('what the editor writes back', () => {
     ['<https://example.com/$x$>\n', 'https://example.com/$x$'],
     ['see https://example.com/a$x$b ok\n', 'https://example.com/a$x$b'],
     ['www.example.com/$x$\n', '$x$'],
+    ['HTTPS://example.com/$x$\n', 'HTTPS://example.com/$x$'],
   ])('opens %j without leaking a placeholder', (source, kept) => {
     const written = save(source)
     expect(written).toContain(kept)
@@ -105,6 +106,17 @@ describe('what the editor writes back', () => {
     if ('refusal' in opened) throw new Error(opened.refusal)
     expect(serializeBody(opened.editor)).toBe('- $$\n    x\n  $$\n')
     opened.editor.destroy()
+  })
+
+  it('opens a numbered-list display formula as plain text, like a document without formula support', () => {
+    const opened = open('1. item\n\n   $$\n   x\n   $$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).not.toContain('\\$')
+    expect(written).toBe('1. item\n\n   $$\n   x\n   $$\n')
+    expect(save(written)).toBe(written)
   })
 
   it('keeps the marks around a formula, not only the formula', () => {

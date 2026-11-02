@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { collapseBlankRuns, findRefusal, tidyProse } from './guard'
 import {
   formulaProblem,
@@ -6,6 +6,7 @@ import {
   matchBlockMath,
   matchBracketBlock,
   matchInlineMath,
+  pickNonce,
   normalizeFormula,
 } from './math'
 import { formulaPrefixes } from './mathSerialize'
@@ -93,6 +94,19 @@ describe('the formula dialect', () => {
     expect(texts('see https://example.com/a$x$b ok $y$')).toEqual(['$y$'])
     expect(texts('<https://example.com/$x$>')).toEqual([])
     expect(texts('www.example.com/$x$')).toEqual(['$x$'])
+    expect(texts('HTTPS://example.com/$x$')).toEqual([])
+  })
+
+  describe('nonces', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    it('ends with a nonce that is absent even when every random attempt collides', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.123456789)
+      const first = pickNonce('')
+      const source = `${first} ${first}0 ${first}1`
+      const nonce = pickNonce(source)
+      expect(source.includes(nonce)).toBe(false)
+    })
   })
 })
 

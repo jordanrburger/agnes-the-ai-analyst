@@ -1,16 +1,18 @@
 import { MarkdownManager } from '@tiptap/markdown'
 import type { JSONContent } from '@tiptap/core'
-import { maskMath } from './math'
+import { maskMath, pickNonce, plainKey } from './math'
 
 interface LexerLike {
   options?: { extensions?: { childTokens?: Record<string, unknown> } | null }
-  tokens?: { links?: Record<string, unknown> }
+  tokens?: unknown
   inlineTokens: (src: string, tokens?: unknown[]) => unknown[]
 }
 
 interface TokenizerLike {
   lexer?: LexerLike
   url: (src: string) => unknown
+  list: (src: string) => unknown
+  reflink: (src: string, links: Record<string, unknown>) => unknown
 }
 
 interface ManagerLike {
@@ -18,41 +20,40 @@ interface ManagerLike {
 }
 
 interface Scope {
-  nonce: string
+  nonce: string | null
   byToken: Map<string, string>
   byRaw: Map<string, string>
-  aliased: Set<string>
+  plain: Set<string>
 }
 
 const MARK = '⁂'
-const NONCE_LENGTH = 12
-const PLACEHOLDER = new RegExp(`${MARK}[a-z0-9]{${NONCE_LENGTH}}\\d+${MARK}`)
-const PLACEHOLDER_HERE = new RegExp(`^${PLACEHOLDER.source}`)
+const ORDERED_ITEM = /^ {0,3}\d{1,9}[.)][ \t]/
 
 const scopes = new WeakMap<object, Scope>()
 let current: LexerLike | null = null
+let listLexer: LexerLike | null = null
+let orderedDepth = 0
 let depth = 0
 let installed = false
-
-function newNonce(): string {
-  let nonce = ''
-  while (nonce.length < NONCE_LENGTH) nonce += Math.random().toString(36).slice(2)
-  return nonce.slice(0, NONCE_LENGTH)
-}
 
 function scopeOf(lexer: LexerLike): Scope {
   let scope = scopes.get(lexer)
   if (!scope) {
-    scope = { nonce: newNonce(), byToken: new Map(), byRaw: new Map(), aliased: new Set() }
+    scope = { nonce: null, byToken: new Map(), byRaw: new Map(), plain: new Set() }
     scopes.set(lexer, scope)
   }
   return scope
 }
 
-function tokenFor(scope: Scope, raw: string): string {
+function nonceOf(lexer: LexerLike, scope: Scope): string {
+  if (scope.nonce === null) scope.nonce = pickNonce(JSON.stringify(lexer.tokens ?? []))
+  return scope.nonce
+}
+
+function tokenFor(scope: Scope, nonce: string, raw: string): string {
   const known = scope.byRaw.get(raw)
   if (known) return known
-  const token = `${MARK}${scope.nonce}${scope.byToken.size}${MARK}`
+  const token = `${MARK}${nonce}${scope.byToken.size}${MARK}`
   scope.byToken.set(token, raw)
   scope.byRaw.set(raw, token)
   return token
@@ -62,41 +63,49 @@ function activeScope(lexer: LexerLike | null): Scope | null {
   return lexer ? (scopes.get(lexer) ?? null) : null
 }
 
-export function placeholderAt(src: string): { length: number; raw: string } | null {
-  const scope = activeScope(current)
-  if (!scope) return null
-  const found = PLACEHOLDER_HERE.exec(src)
-  if (!found) return null
-  const raw = scope.byToken.get(found[0])
-  return raw === undefined ? null : { length: found[0].length, raw }
+function placeholderRegex(nonce: string): RegExp {
+  return new RegExp(`${MARK}${nonce}\\d+${MARK}`, 'g')
 }
 
-function firstPlaceholder(src: string, scope: Scope): number {
+export function placeholderAt(src: string): { length: number; raw: string } | null {
+  const scope = activeScope(current)
+  if (!scope?.nonce) return null
+  const prefix = `${MARK}${scope.nonce}`
+  if (!src.startsWith(prefix)) return null
+  const digits = /^\d+/.exec(src.slice(prefix.length))
+  if (!digits) return null
+  const end = prefix.length + digits[0].length
+  if (src[end] !== MARK) return null
+  const raw = scope.byToken.get(src.slice(0, end + 1))
+  return raw === undefined ? null : { length: end + 1, raw }
+}
+
+export function nextPlaceholderIndex(src: string): number {
+  const scope = activeScope(current)
+  if (!scope?.nonce) return -1
+  const prefix = `${MARK}${scope.nonce}`
   let from = 0
   while (from < src.length) {
-    const at = src.indexOf(MARK, from)
+    const at = src.indexOf(prefix, from)
     if (at < 0) return -1
-    const found = PLACEHOLDER_HERE.exec(src.slice(at))
-    if (found && scope.byToken.has(found[0])) return at
+    if (placeholderAt(src.slice(at))) return at
     from = at + 1
   }
   return -1
 }
 
-export function nextPlaceholderIndex(src: string): number {
-  const scope = activeScope(current)
-  return scope ? firstPlaceholder(src, scope) : -1
+function unmask(text: string, scope: Scope): string {
+  if (!scope.nonce) return text
+  return text.replace(
+    placeholderRegex(scope.nonce),
+    (token) => scope.byToken.get(token)?.toLowerCase() ?? token,
+  )
 }
 
-function aliasReferenceLabels(lexer: LexerLike, scope: Scope): void {
-  const links = lexer.tokens?.links
-  if (!links) return
-  for (const key of Object.keys(links)) {
-    if (scope.aliased.has(key)) continue
-    scope.aliased.add(key)
-    const masked = maskMath(key, (raw) => tokenFor(scope, raw))
-    if (masked !== null && masked !== key) links[masked] = links[key]
-  }
+export function declinesDisplayInList(raw: string): boolean {
+  if (orderedDepth === 0 || !raw.includes('\n') || !listLexer) return false
+  scopeOf(listLexer).plain.add(plainKey(raw))
+  return true
 }
 
 export function installMathLexing(): void {
@@ -114,9 +123,12 @@ export function installMathLexing(): void {
       return inlineTokens.call(this, src, tokens)
     }
     const scope = scopeOf(this)
-    while (src.includes(scope.nonce)) scope.nonce = newNonce()
-    aliasReferenceLabels(this, scope)
-    const masked = maskMath(src, (raw) => tokenFor(scope, raw))
+    const nonce = nonceOf(this, scope)
+    const masked = maskMath(
+      src,
+      (raw) => tokenFor(scope, nonce, raw),
+      (raw) => scope.plain.has(plainKey(raw)),
+    )
     const previous = current
     current = this
     depth += 1
@@ -131,10 +143,44 @@ export function installMathLexing(): void {
   const tokenizer = marked.Tokenizer.prototype
   const url = tokenizer.url
   tokenizer.url = function (this: TokenizerLike, src: string) {
-    const scope = activeScope(this.lexer ?? current)
-    const cut = scope ? firstPlaceholder(src, scope) : -1
+    const lexerOfUrl = this.lexer ?? current
+    const scope = activeScope(lexerOfUrl)
+    const cut = scope?.nonce ? src.indexOf(`${MARK}${scope.nonce}`) : -1
     if (cut < 0) return url.call(this, src)
     return cut === 0 ? undefined : url.call(this, src.slice(0, cut))
+  }
+
+  const list = tokenizer.list
+  tokenizer.list = function (this: TokenizerLike, src: string) {
+    const ordered = ORDERED_ITEM.test(src)
+    const previous = listLexer
+    if (ordered) {
+      orderedDepth += 1
+      listLexer = this.lexer ?? null
+    }
+    try {
+      return list.call(this, src)
+    } finally {
+      if (ordered) {
+        orderedDepth -= 1
+        listLexer = previous
+      }
+    }
+  }
+
+  const reflink = tokenizer.reflink
+  tokenizer.reflink = function (
+    this: TokenizerLike,
+    src: string,
+    links: Record<string, unknown>,
+  ) {
+    const scope = activeScope(this.lexer ?? current)
+    if (!scope?.nonce) return reflink.call(this, src, links)
+    const folded = new Proxy(links, {
+      get: (target, prop) =>
+        typeof prop === 'string' ? (target[unmask(prop, scope)] ?? target[prop]) : undefined,
+    })
+    return reflink.call(this, src, folded)
   }
 
   const manager = MarkdownManager.prototype as unknown as ManagerLike
