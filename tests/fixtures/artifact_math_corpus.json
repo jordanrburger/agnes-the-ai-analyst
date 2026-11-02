@@ -1,0 +1,20 @@
+{
+  "dialect": "$...$ and \\(...\\) inline, $$...$$ and \\[...\\] display; no space after an opening or before a closing dollar, no digit right after a closing dollar or right before an opening one",
+  "cases": [
+    {"name": "currency_pair", "source": "It costs $5 and $10 today", "inline": [], "display": [], "plain": ["$5 and $10"]},
+    {"name": "emphasis_marks_inside_math", "source": "Value $a*b*c$ here", "inline": ["a*b*c"], "display": [], "plain": []},
+    {"name": "code_span", "source": "Use `$x$` literally", "inline": [], "display": [], "plain": ["<code>$x$</code>"]},
+    {"name": "escaped_dollar", "source": "Price \\$x$ ok", "inline": [], "display": [], "plain": ["$x$"]},
+    {"name": "digit_after_closing", "source": "Tag $x$2 stays", "inline": [], "display": [], "plain": ["$x$2"]},
+    {"name": "paren_delimiters", "source": "Square \\(x^2\\) now", "inline": ["x^2"], "display": [], "plain": []},
+    {"name": "bracket_delimiters", "source": "\\[x^2 + y^2\\]", "inline": [], "display": ["x^2 + y^2"], "plain": []},
+    {"name": "multiline_display", "source": "$$\na+b\n$$", "inline": [], "display": ["a+b"], "plain": []},
+    {"name": "heading", "source": "# Energy $E=mc^2$", "inline": ["E=mc^2"], "display": [], "plain": []},
+    {"name": "list_item", "source": "- item $a_1$ and $a_2$", "inline": ["a_1", "a_2"], "display": [], "plain": []},
+    {"name": "blockquote", "source": "> quote $x^2$", "inline": ["x^2"], "display": [], "plain": []},
+    {"name": "link_label", "source": "[$x$](https://example.com)", "inline": ["x"], "display": [], "plain": ["https://example.com"]},
+    {"name": "unclosed_delimiter", "source": "open $x and no close", "inline": [], "display": [], "plain": ["open $x and no close"]},
+    {"name": "angle_bracket_inside", "source": "Sizes $a<b$ hold", "inline": ["a<b"], "display": [], "plain": []},
+    {"name": "table_cell_with_mid", "source": "| m |\n| --- |\n| $a\\mid b$ |", "inline": ["a\\mid b"], "display": [], "plain": []}
+  ]
+}
