@@ -790,7 +790,7 @@ export function relatedViewsSection(userId: string, brand: string): DetailSectio
     title: '',
     frame: false,
     body: (
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+      <p className="tw:text-sm tw:text-muted-foreground">
         Groups and their grants live in <AppLink href="/admin/access">Access</AppLink> · every token
         on the instance in <AppLink href="/admin/tokens">Tokens</AppLink> · what this person
         actually does with {brand} in{' '}
