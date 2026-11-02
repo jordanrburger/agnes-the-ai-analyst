@@ -106,19 +106,19 @@ class TestCostUsd:
         assert call_cost_usd(model="claude-opus-5") == 0.0
 
     def test_a_cheaper_model_costs_less_for_identical_usage(self):
-        usage = dict(input_tokens=500_000, output_tokens=100_000, cache_read_tokens=9_000_000)
+        usage = {"input_tokens": 500_000, "output_tokens": 100_000, "cache_read_tokens": 9_000_000}
         assert call_cost_usd(model="claude-haiku-4-5", **usage) < call_cost_usd(model="claude-sonnet-5", **usage)
         assert call_cost_usd(model="claude-sonnet-5", **usage) < call_cost_usd(model="claude-opus-5", **usage)
 
     def test_batch_is_half_the_synchronous_price(self):
         """The Anthropic Batches API prices every token term at 50% —
         `batch=True` must not fork the price table, only halve its result."""
-        usage = dict(
-            input_tokens=1_000_000,
-            output_tokens=1_000_000,
-            cache_read_tokens=1_000_000,
-            cache_creation_tokens=1_000_000,
-        )
+        usage = {
+            "input_tokens": 1_000_000,
+            "output_tokens": 1_000_000,
+            "cache_read_tokens": 1_000_000,
+            "cache_creation_tokens": 1_000_000,
+        }
         sync = call_cost_usd(model="claude-sonnet-5", **usage)
         batch = call_cost_usd(model="claude-sonnet-5", batch=True, **usage)
         assert batch == sync * 0.5
@@ -180,6 +180,68 @@ class TestResolvePriceKey:
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE
+
+
+@pytest.mark.parametrize(
+    ("text", "cache_read", "cache_write", "prompt_cache"),
+    [
+        pytest.param("input=0.30 output=2.50", 0.30, 0.30, False, id="no-cache-prices-cache-as-input"),
+        pytest.param("input=1.00 output=4.00 cache_read=0.10", 0.10, 1.00, True, id="cache-write-defaults-to-input"),
+        pytest.param("input=1 output=4 cache_read=0.1 cache_write=1.25", 0.10, 1.25, True, id="both-cache-rates"),
+    ],
+)
+def test_an_admin_price_parses(text, cache_read, cache_write, prompt_cache):
+    from src.llm_pricing import parse_admin_price
+
+    price = parse_admin_price(text)
+    assert price.prompt_cache is prompt_cache
+    assert price.cache_read_per_mtok == pytest.approx(cache_read)
+    assert price.cache_write_per_mtok == pytest.approx(cache_write)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "output=1",
+        "input=0 output=1",
+        "input=1 output=-1",
+        "input=1 output=1 cache_write=2",
+        "input=1 input=2 output=1",
+        "input=x output=1",
+        "input=nan output=1",
+        "input=1,output=1",
+        "input=1 output=1 cache=0.1",
+    ],
+)
+def test_a_malformed_admin_price_is_refused(text):
+    from src.llm_pricing import parse_admin_price
+
+    with pytest.raises(ValueError):
+        parse_admin_price(text)
+
+
+def _admin_prices(monkeypatch, prices, *, enabled):
+    monkeypatch.setattr(
+        "app.instance_config.get_value", lambda *keys, default=None: prices if keys == ("ai", "prices") else default
+    )
+    monkeypatch.setattr("app.switches.switch_value", lambda name: enabled and name == "llm_model_routing")
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["routing-on", "routing-off"])
+def test_an_admin_price_fills_a_gap_in_the_price_table_only(monkeypatch, enabled):
+    from src.llm_pricing import known_model, resolve_price_key
+
+    _admin_prices(
+        monkeypatch,
+        {" Gemini-2.5-Flash ": "input=0.30 output=2.50", "claude-haiku-5-5": "input=9 output=9", "broken": "input=?"},
+        enabled=enabled,
+    )
+    assert resolve_price_key("gemini-2.5-flash") == ("admin:gemini-2.5-flash" if enabled else None)
+    assert call_cost_usd(model="gemini-2.5-flash", input_tokens=1_000_000, cache_read_tokens=1_000_000) == (
+        pytest.approx(0.60) if enabled else pytest.approx(5.5)
+    )
+    assert resolve_price("claude-haiku-5-5") is PRICES["claude-haiku-5-5"]
+    assert known_model("broken") is False
 
 
 def test_the_editor_assistant_reserves_an_unknown_model_at_the_costliest_known_tier():
