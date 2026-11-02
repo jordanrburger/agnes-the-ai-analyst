@@ -58,7 +58,7 @@ def validate_destination(
     if instance_slug is not None and not settings.valid_slug(instance_slug):
         raise Refused(422, "invalid_instance_slug", "lower-case letters, digits and hyphens")
     if project_id is not None and not settings.valid_project_id(project_id):
-        raise Refused(422, "invalid_project_id", "the numeric Keboola project id, digits only")
+        raise Refused(422, "invalid_project_id", "the Storage project id, digits only")
 
 
 def require_project_id(token: str, project_id: str) -> None:
@@ -66,7 +66,7 @@ def require_project_id(token: str, project_id: str) -> None:
         raise Refused(
             422,
             "project_id_required",
-            "a personal access token (kbc_pat_...) needs the numeric project id; send project_id with the provisioning call",
+            "a personal access token (kbc_pat_...) needs the Storage project id; send project_id with the provisioning call",
         )
 
 

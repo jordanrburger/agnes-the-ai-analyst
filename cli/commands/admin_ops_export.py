@@ -154,7 +154,7 @@ def setup(
     bucket: str = typer.Option(..., "--bucket", help="Storage bucket id, for example in.c-<name>."),
     instance_slug: str = typer.Option(..., "--instance-slug", help="Name every exported row carries."),
     project_id: str = typer.Option(
-        "", "--project-id", help="Numeric Keboola project id; required with a personal access token (kbc_pat_...)."
+        "", "--project-id", help="Storage project id (digits); required with a personal access token (kbc_pat_...)."
     ),
     token_file: Path | None = typer.Option(
         None, "--token-file", exists=True, dir_okay=False, help="File holding the Storage token."

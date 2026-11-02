@@ -5033,7 +5033,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "",
             "hint": (
-                "The numeric Keboola project id of the bucket's project, digits only. Required when the "
+                "The Storage project id (digits only): the numeric id of the Keboola project that holds the bucket. Required when the "
                 "Storage token is a personal access token (`kbc_pat_...`); empty for a bucket-scoped token. "
                 "Set by provisioning and fixed afterwards."
             ),

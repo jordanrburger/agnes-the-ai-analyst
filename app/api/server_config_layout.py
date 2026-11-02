@@ -944,7 +944,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "The numeric Keboola project id of the bucket's project. Needed when the Storage token is a "
+        "help": "The Storage project id: the numeric id of the Keboola project that holds the bucket. Needed when the Storage token is a "
         "personal access token (kbc_pat_...), which is sent as a Bearer token with this project id; "
         "leave empty for a bucket-scoped token. Fixed once the export is provisioned.",
     },
