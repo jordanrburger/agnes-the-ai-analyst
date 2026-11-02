@@ -12,7 +12,6 @@ unaffected by this switch when it is off).
 
 from __future__ import annotations
 
-import re
 import uuid
 from pathlib import Path
 
@@ -21,26 +20,10 @@ import pytest
 pytestmark = pytest.mark.usefixtures("server_rail")
 
 NEW_ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory", "nav-activity")
-LIBRARY_ID = "nav-artefacts"
 
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def _rail(html: str) -> str:
-    return html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
-
-
-def _row(rail: str, row_id: str) -> str | None:
-    m = re.search(rf'<a\b[^>]*id="{row_id}"[^>]*>.*?</a>', rail, re.DOTALL)
-    return m.group(0) if m else None
-
-
-def _is_on(row: str) -> bool:
-    m = re.search(r'class="([^"]*)"', row)
-    assert m, f"row has no class attribute: {row}"
-    return "on" in m.group(1).split()
 
 
 def _get(seeded_app, path: str, follow_redirects: bool = True):
@@ -79,39 +62,6 @@ class TestRailRowsOn:
         ("Memory", "/memory", "nav-memory"),
         ("Activity center", "/me/activity", "nav-activity"),
     )
-
-
-@pytest.mark.usefixtures("_named_on")
-class TestActiveState:
-    def test_marketplace_lights_on_its_own_path(self, seeded_app):
-        rail = _rail(_get(seeded_app, "/marketplace").text)
-        assert _is_on(_row(rail, "nav-marketplace"))
-        assert not _is_on(_row(rail, LIBRARY_ID))
-
-    def test_data_packages_lights_on_catalog_detail_paths_too(self, seeded_app):
-        from src.repositories import data_packages_repo
-
-        pkg = data_packages_repo().create(
-            name="Active State DP", slug="active-state-dp", description="d", icon=None, color=None, created_by="admin"
-        )
-        _grant_everyone("data_package", pkg)
-        rail = _rail(_get(seeded_app, "/catalog/p/active-state-dp").text)
-        assert _is_on(_row(rail, "nav-data-packages"))
-
-    def test_memory_lights_on_domain_detail_paths(self, seeded_app):
-        dom = _make_domain("active-state-mem", "Active State Mem")
-        rail = _rail(_get(seeded_app, "/memory/d/active-state-mem").text)
-        assert _is_on(_row(rail, "nav-memory"))
-        assert dom  # created; the slug is what the route resolves on
-
-    def test_library_does_not_light_on_named_pages(self, seeded_app):
-        for path in ("/marketplace", "/data-packages", "/memory"):
-            rail = _rail(_get(seeded_app, path).text)
-            assert not _is_on(_row(rail, LIBRARY_ID)), f"Library wrongly lit on {path}"
-
-    def test_activity_lights_on_its_own_path(self, seeded_app):
-        rail = _rail(_get(seeded_app, "/me/activity").text)
-        assert _is_on(_row(rail, "nav-activity"))
 
 
 @pytest.mark.usefixtures("_named_on")
@@ -207,36 +157,6 @@ def _skill_entity(*, owner: str, owner_name: str, name: str, verified: bool) -> 
     return eid
 
 
-def _make_domain(slug: str, name: str) -> str:
-    from src.db import get_system_db
-    from src.repositories.memory_domains import MemoryDomainsRepository
-
-    conn = get_system_db()
-    return MemoryDomainsRepository(conn).create(
-        slug=slug, name=name, description=f"{name} desc", icon="🎯", color="#dcfce7", created_by="test"
-    )
-
-
-def _grant_everyone(resource_type: str, resource_id: str):
-    """Grant *resource_id* to the Everyone group, REQUIRED tier, and add the
-    admin test user as an explicit member — seeded_app's admin does not
-    carry the auto-membership real Google/email sign-in stamps at login, and
-    the grant-backed kinds (data packages, memory domains, ...) stay grant-
-    scoped even for an admin (see `library_page`'s own docstring)."""
-    from src.db import get_system_db
-    from src.repositories.user_group_members import UserGroupMembersRepository
-
-    conn = get_system_db()
-    row = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()
-    assert row, "Everyone group must be seeded"
-    UserGroupMembersRepository(conn).add_member("admin1", row[0], source="test")
-    conn.execute(
-        "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-        "requirement, assigned_at, assigned_by) VALUES (?, ?, ?, ?, 'required', CURRENT_TIMESTAMP, 'test')",
-        [str(uuid.uuid4()), row[0], resource_type, resource_id],
-    )
-
-
 @pytest.mark.usefixtures("_named_on")
 class TestBuilderHandOff:
     """The skill/plugin builders redirect to `/library?new=<id>`. Under the
@@ -265,65 +185,6 @@ class TestBuilderHandOff:
             f"/library?new={eid}", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
         )
         assert r.status_code == 200
-
-
-def _enable_chat(seeded_app, monkeypatch) -> None:
-    """Chat enabled AND an explicit grant — the rail gates its whole chat zone
-    on `has_explicit_grant`, which admin god-mode does not short-circuit (same
-    recipe as tests/test_ui_layout_theme.py::TestRailChatsDestination)."""
-    from types import SimpleNamespace
-
-    from app.auth import access
-
-    monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
-    seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-class TestFlatRailLayout:
-    """`named_browse_destinations` also flattens the rail: no conversation
-    list in the column, Chats is an ordinary row (not the collapsed-only
-    stand-in), one divider, then the destinations directly beneath.
-
-    The off state must be byte-for-byte today's rail: the list renders, the
-    Chats row folds away when the rail is expanded, no `rail-flat` class.
-    """
-
-    @pytest.mark.usefixtures("_named_on")
-    @pytest.mark.parametrize("nav_style", [None, "topbar"])
-    def test_on_drops_the_list_and_flattens(self, seeded_app, monkeypatch, nav_style):
-        if nav_style:
-            monkeypatch.setenv("AGNES_NAV_STYLE", nav_style)
-        _enable_chat(seeded_app, monkeypatch)
-        resp = _get(seeded_app, "/marketplace")
-        assert resp.status_code == 200, resp.text
-        rail = _rail(resp.text)
-        nav_open = rail.split(">", 1)[0]
-        assert "rail-flat" in nav_open, nav_open
-        assert 'class="rail-history"' not in rail
-        assert 'id="rail-history"' not in rail
-        assert 'class="rail-history-all"' not in rail
-        chats = _row(rail, "nav-chats")
-        assert chats is not None
-        assert "rail-i--collapsed-only" not in chats, chats
-        # Order: New chat, then Chats, then the first destination.
-        positions = [rail.index('href="/chat"'), rail.index('id="nav-chats"'), rail.index('id="nav-marketplace"')]
-        assert positions == sorted(positions), positions
-        # A divider sits between the browse destinations and Activity center.
-        assert rail.count('class="rail-divider"') == 1
-        assert rail.index('id="nav-artefacts"') < rail.index('class="rail-divider"') < rail.index('id="nav-activity"')
-
-
-@pytest.mark.usefixtures("_named_on")
-class TestAuditFollowUps:
-    """Findings from the hands-on UX audit, pinned so they stay fixed."""
-
-    def test_definitions_page_belongs_to_data_packages(self, seeded_app):
-        resp = _get(seeded_app, "/semantic-layer")
-        assert resp.status_code == 200, resp.text
-        assert 'href="/data-packages"' in resp.text.split("</h1>", 1)[0] or 'href="/data-packages"' in resp.text
-        rail = _rail(resp.text)
-        assert _is_on(_row(rail, "nav-data-packages"))
-        assert not _is_on(_row(rail, "nav-artefacts"))
 
 
 @pytest.mark.usefixtures("_named_on")
@@ -365,9 +226,3 @@ class TestCollapsedStripNamesEveryRow:
         # It must come AFTER the shared hide rule it overrides (same specificity).
         hide = css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,')
         assert hide < css.index('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label {')
-
-    def test_active_row_carries_aria_current(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-        rail = _rail(_get(seeded_app, "/me/activity").text)
-        assert 'aria-current="page"' in _row(rail, "nav-activity")
-        assert rail.count('aria-current="page"') == 1

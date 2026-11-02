@@ -116,6 +116,18 @@ describe('rail active state', () => {
     ).toBe(true)
   })
 
+  it('lights each named destination on its own pages and leaves Library and Artifacts dark', () => {
+    const named = nav({ named_browse_destinations: true, can_agent_conversations: true })
+    const lit = (path: string) => activeRows(named, railPlace(path, ''))
+    expect(lit('/marketplace').has('marketplace')).toBe(true)
+    expect(lit('/catalog/p/some-package').has('data-packages')).toBe(true)
+    expect(lit('/memory/d/some-domain').has('memory')).toBe(true)
+    expect(lit('/me/activity').has('activity')).toBe(true)
+    expect(lit('/semantic-layer').has('artifacts')).toBe(false)
+    for (const path of ['/marketplace', '/data-packages', '/memory'])
+      expect(lit(path).has('library')).toBe(false)
+  })
+
   it('enters admin mode on admin pages but not on a builder opened from the app', () => {
     expect(isAdminMode(nav(), railPlace('/admin/users', ''))).toBe(true)
     expect(isAdminMode(nav(), railPlace('/admin/mcp-sources/new', ''))).toBe(false)
