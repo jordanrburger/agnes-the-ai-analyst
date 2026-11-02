@@ -7,7 +7,6 @@ const CLOSE = ''
 const NOT_TEXT = '￼'
 const MARKDOWN_ESCAPED = /[\\`*_[\]~]/
 const SLOT = new RegExp(`${OPEN}(\\d+)${CLOSE}`, 'g')
-const LIST_MARKER = /(?:[-*+]|\d+[.)])[ \t]/
 const CONTAINER_PREFIX = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)*/
 
 function isCode(node: JSONContent): boolean {
@@ -107,7 +106,7 @@ export function prepareMath(content: JSONContent, escapeStrayDollars: boolean): 
           const container = CONTAINER_PREFIX.exec(line)?.[0] ?? ''
           const prefix = container.replace(/[^\s>]/g, ' ')
           const lines = raw.split('\n')
-          const inList = LIST_MARKER.test(container)
+          const inList = container.replace(/>[ \t]?/g, '').length > 0
           return lines
             .map((text, index) => (index > 0 && inList ? text.trimStart() : text))
             .join(`\n${prefix}`)
