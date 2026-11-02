@@ -1586,6 +1586,34 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     assert kept["Open remark"] == 1 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
 
 
+
+def test_a_resumed_import_still_reports_every_unavailable_target(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _make_source(c, tok)
+    archive = c.get(f"/api/artifacts/{source['id']}/archive", params={"scope": "current"}, headers=tok).content
+    new = _post(c, tok, archive).json()["artifact_id"]
+    real_complete = importer._Replay.complete
+    calls = {"n": 0}
+
+    def lost_once(self):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ImportAborted("lease_lost", "lost")
+        return real_complete(self)
+
+    monkeypatch.setattr(importer._Replay, "complete", lost_once)
+    assert _run(new)["status"] == "abandoned"
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+    assert _run(new)["status"] == "complete"
+    assert _one("SELECT count(*) FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 4
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    unavailable = {(i["kind"], i["revision"]) for i in report["unavailable_targets"]}
+    assert unavailable == {("comment", 4), ("comment", 1), ("comment_addressed_in", 4)}
+
 def _page_archive(c, tok) -> tuple[bytes, str]:
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
     page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# P"}, headers=tok).json()
