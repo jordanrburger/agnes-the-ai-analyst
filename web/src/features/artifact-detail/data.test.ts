@@ -93,7 +93,7 @@ describe('dataMeta', () => {
   }
   it('says how fresh the shared numbers are, like the Jinja section status', () => {
     expect(dataMeta('shared', undefined, shared, now)).toMatch(
-      /^Same for everyone · refreshed 5\smin ago$/,
+      /^Same for everyone · refreshed 5 minutes ago$/,
     )
     expect(dataMeta('shared', undefined, { ...shared, queries: [{ name: 'q' }] }, now)).toBe(
       'Same for everyone · not refreshed yet',

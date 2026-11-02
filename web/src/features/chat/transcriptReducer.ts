@@ -58,6 +58,7 @@ export type TranscriptAction =
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
   | { type: 'notice'; notice: ChatNotice }
   | { type: 'turn'; inFlight: boolean }
+  | { type: 'connected'; inFlight: boolean }
   | { type: 'readOnly'; text: string }
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
@@ -1046,6 +1047,9 @@ export const transcriptReducer = (
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'connected':
+      if (action.inFlight) return { ...state, turnInFlight: true }
+      return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
       const rows = action.messages
         .filter((row) => !knownMessage(state.items, row.id))

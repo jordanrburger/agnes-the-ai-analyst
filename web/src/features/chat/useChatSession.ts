@@ -584,6 +584,7 @@ export const useChatSession = ({
       },
       onRefused: (error) => handlers.current.handleAccess(error),
       onTurn: (inFlight) => dispatch({ type: 'turn', inFlight }),
+      onConnected: (inFlight) => dispatch({ type: 'connected', inFlight }),
       onReadOnly: (text) => dispatch({ type: 'readOnly', text }),
     })
     holder.stream = stream
