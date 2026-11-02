@@ -22,7 +22,7 @@ Usage::
 
     DATABASE_URL=postgresql://... scripts/facts_quality_report.py --json report.json --redact
     scripts/facts_quality_report.py --dsn postgresql://... --anchors anchors.yaml --checks checks.yaml
-    scripts/facts_quality_report.py --judge --max-usd 2 --dry-run
+    scripts/facts_quality_report.py --judge --judge-model haiku --max-usd 1 --dry-run
 
 Exit codes: 0 the report ran, even with sections unavailable; 2 it could not
 (bad options, no DSN, unreachable database, no graph tables, unwritable --json).
@@ -65,12 +65,15 @@ DEFAULT_STATEMENT_TIMEOUT_S = 600
 DEFAULT_SAMPLE_SIZE = 300
 DEFAULT_SEED = 1
 WILSON_Z = 1.959964
-JUDGE_MAX_TOKENS = 200
+JUDGE_MAX_TOKENS = 1_500
 JUDGE_MAX_ATTEMPTS = 2
 JUDGE_TIMEOUT_S = 60.0
 CHARS_PER_TOKEN_UPPER_BOUND = 2.0
-CHARS_PER_TOKEN_TYPICAL = 3.5
-TYPICAL_OUTPUT_TOKENS = 40
+EXPECTED_OUTPUT_TOKENS = 400
+EXPECTED_ATTEMPTS = 1.1
+MIN_DECIDED_PER_TYPE = 5
+MAX_UNUSABLE_SHARE = 0.10
+MAX_CANNOT_TELL_SHARE = 0.50
 TOP_TYPE_PAIRS = 25
 CHECK_OPS: dict[str, Callable[[float, float], bool]] = {
     "<": operator.lt,
@@ -97,7 +100,8 @@ SECTION_NAMES = (
 )
 _CHECK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
 _VERDICTS = ("yes", "no", "cannot_tell")
-_NOT_JUDGED = ("refused", "errors", "malformed", "no_quote", "not_reached")
+_NOT_JUDGED = ("refused", "errors", "truncated", "malformed", "no_quote", "not_reached")
+_QUESTIONS = ("supports", "is_type")
 
 JUDGE_SYSTEM = (
     "You audit a knowledge graph. You receive one record: an entity's name and type, the "
@@ -759,7 +763,7 @@ def sample_claims(conn, quotas: dict[str, int], seed: int) -> list[SampledClaim]
         "FROM ("
         "  SELECT c.id, c.fact_id, c.quote, n.type FROM claims c JOIN nodes n ON n.id = c.fact_id "
         "  WHERE n.type = :type ORDER BY md5(c.id || :seed), c.id LIMIT :quota"
-        ") s ORDER BY s.id"
+        ") s ORDER BY md5(s.id || :seed), s.id"
     )
     for type_, quota in sorted(quotas.items()):
         if quota <= 0:
@@ -796,8 +800,10 @@ def judge_claim(extractor: Any, claim: SampledClaim, definition: str) -> tuple[s
     from connectors.llm.exceptions import (
         LLMAuthError,
         LLMFormatError,
+        LLMModelNotFoundError,
         LLMQuotaExhaustedError,
         LLMRefusalError,
+        LLMTruncatedError,
     )
 
     if not claim.quote.strip():
@@ -814,8 +820,10 @@ def judge_claim(extractor: Any, claim: SampledClaim, definition: str) -> tuple[s
         )
     except LLMRefusalError:
         return "refused", None
-    except (LLMAuthError, LLMQuotaExhaustedError):
+    except (LLMAuthError, LLMModelNotFoundError, LLMQuotaExhaustedError):
         raise
+    except LLMTruncatedError:
+        return "truncated", None
     except LLMFormatError:
         return "malformed", None
     except Exception:  # noqa: BLE001
@@ -832,25 +840,48 @@ def _price_call(model: str | None, input_tokens: int, output_tokens: int) -> flo
     return call_cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens, external_rates=True)
 
 
+def _input_tokens_upper_bound(claim: SampledClaim, definition: str) -> int:
+    return int((len(JUDGE_SYSTEM) + len(judge_prompt(claim, definition))) / CHARS_PER_TOKEN_UPPER_BOUND)
+
+
 def estimate_cost(claims: Sequence[SampledClaim], definitions: dict[str, str], model: str | None) -> float:
     total = 0.0
     for claim in claims:
-        chars = len(JUDGE_SYSTEM) + len(judge_prompt(claim, definitions.get(claim.type, "")))
-        total += _price_call(model, int(chars / CHARS_PER_TOKEN_TYPICAL), TYPICAL_OUTPUT_TOKENS)
+        if claim.quote.strip():
+            tokens = _input_tokens_upper_bound(claim, definitions.get(claim.type, ""))
+            total += _price_call(model, tokens, EXPECTED_OUTPUT_TOKENS) * EXPECTED_ATTEMPTS
     return total
 
 
 def worst_case_call(claim: SampledClaim, definition: str, model: str | None) -> float:
-    chars = len(JUDGE_SYSTEM) + len(judge_prompt(claim, definition))
-    single = _price_call(model, int(chars / CHARS_PER_TOKEN_UPPER_BOUND), JUDGE_MAX_TOKENS)
+    single = _price_call(model, _input_tokens_upper_bound(claim, definition), JUDGE_MAX_TOKENS)
     return single * JUDGE_MAX_ATTEMPTS
+
+
+def ceiling_cost(claims: Sequence[SampledClaim], definitions: dict[str, str], model: str | None) -> float:
+    return sum(worst_case_call(c, definitions.get(c.type, ""), model) for c in claims if c.quote.strip())
+
+
+def round_robin(claims: Sequence[SampledClaim]) -> list[SampledClaim]:
+    queues: dict[str, list[SampledClaim]] = {}
+    for claim in claims:
+        queues.setdefault(claim.type, []).append(claim)
+    ordered = [queues[type_] for type_ in sorted(queues)]
+    return [
+        queue[depth] for depth in range(max(map(len, ordered), default=0)) for queue in ordered if depth < len(queue)
+    ]
+
+
+def _call_usage(extractor: Any) -> dict[str, int] | None:
+    usage = getattr(extractor, "last_usage", None)
+    return usage if isinstance(usage, dict) else None
 
 
 def _actual_cost(extractor: Any, model: str | None) -> float | None:
     from src.llm_pricing import call_cost_usd
 
-    usage = getattr(extractor, "last_usage", None)
-    if not isinstance(usage, dict):
+    usage = _call_usage(extractor)
+    if usage is None:
         return None
     return call_cost_usd(
         model=model,
@@ -866,6 +897,7 @@ def _empty_stratum(population: int) -> dict[str, Any]:
     return {
         "population": population,
         "sampled": 0,
+        "judged": 0,
         "supports": dict.fromkeys(_VERDICTS, 0),
         "is_type": dict.fromkeys(_VERDICTS, 0),
         "not_judged": dict.fromkeys(_NOT_JUDGED, 0),
@@ -893,7 +925,7 @@ def run_judge(
     max_usd: float,
     show_failures: bool = False,
 ) -> dict[str, Any]:
-    from connectors.llm.exceptions import LLMAuthError, LLMQuotaExhaustedError
+    from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMQuotaExhaustedError
 
     strata = {t: _empty_stratum(n) for t, n in sorted(population.items())}
     failures: list[dict[str, Any]] = []
@@ -901,8 +933,9 @@ def run_judge(
     dearest_call = 0.0
     estimated_calls = 0
     judged_calls = 0
+    usage_totals = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "max_output_tokens": 0}
     stop_reason: str | None = None
-    for claim in claims:
+    for claim in round_robin(claims):
         stratum = strata.setdefault(claim.type, _empty_stratum(0))
         stratum["sampled"] += 1
         definition = definitions.get(claim.type, "")
@@ -914,7 +947,7 @@ def run_judge(
             continue
         try:
             outcome, verdict = judge_claim(extractor, claim, definition)
-        except (LLMAuthError, LLMQuotaExhaustedError) as exc:
+        except (LLMAuthError, LLMModelNotFoundError, LLMQuotaExhaustedError) as exc:
             stop_reason = type(exc).__name__
             stratum["not_judged"]["not_reached"] += 1
             continue
@@ -925,13 +958,22 @@ def run_judge(
                 estimated_calls += 1
             spent += cost
             dearest_call = max(dearest_call, cost)
+            usage = _call_usage(extractor)
+            if usage is not None:
+                usage_totals["calls"] += 1
+                usage_totals["input_tokens"] += int(usage.get("input_tokens") or 0)
+                usage_totals["output_tokens"] += int(usage.get("output_tokens") or 0)
+                usage_totals["max_output_tokens"] = max(
+                    usage_totals["max_output_tokens"], int(usage.get("output_tokens") or 0)
+                )
         if verdict is None:
             stratum["not_judged"][outcome] += 1
         else:
             judged_calls += 1
+            stratum["judged"] += 1
             stratum["supports"][verdict.supports] += 1
             stratum["is_type"][verdict.is_type] += 1
-        if show_failures and (verdict is None or "no" in verdict):
+        if show_failures and verdict != Verdict("yes", "yes"):
             failures.append(
                 {
                     "claim_id": claim.claim_id,
@@ -947,6 +989,7 @@ def run_judge(
         t: {**s, "supports": _rate_block(s["supports"]), "is_type": _rate_block(s["is_type"])}
         for t, s in strata.items()
     }
+    withheld = {question: _withheld_reasons(by_type, question) for question in _QUESTIONS}
     section: dict[str, Any] = {
         "max_usd": max_usd,
         "spent_usd": round(spent, 6),
@@ -955,10 +998,12 @@ def run_judge(
         "sampled": len(claims),
         "judged": judged_calls,
         "not_judged": {key: sum(s["not_judged"][key] for s in by_type.values()) for key in _NOT_JUDGED},
-        "cannot_tell": {
-            question: sum(s[question]["cannot_tell"] for s in by_type.values()) for question in ("supports", "is_type")
+        "cannot_tell": {question: sum(s[question]["cannot_tell"] for s in by_type.values()) for question in _QUESTIONS},
+        "usage": usage_totals,
+        "weighted_rate": {
+            question: None if withheld[question] else _weighted_rate(by_type, question) for question in _QUESTIONS
         },
-        "weighted_rate": {question: _weighted_rate(by_type, question) for question in ("supports", "is_type")},
+        "weighted_rate_withheld": withheld,
         "by_type": by_type,
     }
     if show_failures:
@@ -974,7 +1019,33 @@ def _weighted_rate(by_type: dict[str, dict[str, Any]], question: str) -> float |
     return sum(s[question]["rate"] * s["population"] for s in rated) / weight
 
 
-def build_instance_extractor() -> tuple[Any, dict[str, Any]]:
+def _withheld_reasons(by_type: dict[str, dict[str, Any]], question: str) -> list[str]:
+    reasons: list[str] = []
+    answerable = sum(s["sampled"] - s["not_judged"]["no_quote"] for s in by_type.values())
+    unusable = sum(s["not_judged"][key] for s in by_type.values() for key in _NOT_JUDGED if key != "no_quote")
+    if answerable and unusable / answerable > MAX_UNUSABLE_SHARE:
+        reasons.append("too_many_not_judged")
+    thin = [
+        type_
+        for type_, s in by_type.items()
+        if s[question]["yes"] + s[question]["no"] < min(MIN_DECIDED_PER_TYPE, s["population"])
+    ]
+    if thin:
+        reasons.append("too_few_answers:" + ",".join(thin))
+    judged = sum(s["judged"] for s in by_type.values())
+    unsure = sum(s[question]["cannot_tell"] for s in by_type.values())
+    if judged and unsure / judged > MAX_CANNOT_TELL_SHARE:
+        reasons.append("mostly_cannot_tell")
+    return reasons
+
+
+def resolve_judge_model(requested: str, ai_config: dict[str, Any] | None) -> str:
+    from connectors.llm.routing import resolve_target, routing_enabled
+
+    return resolve_target(requested, ai_config if routing_enabled() else None)
+
+
+def build_instance_extractor(judge_model: str | None = None) -> tuple[Any, dict[str, Any]]:
     from connectors.llm.factory import (
         DEFAULT_MODEL,
         _load_ai_config_or_none,
@@ -983,15 +1054,19 @@ def build_instance_extractor() -> tuple[Any, dict[str, Any]]:
         provider_settings,
     )
 
-    settings = provider_settings(_load_ai_config_or_none())
+    ai_config = _load_ai_config_or_none()
+    settings = provider_settings(ai_config)
     if not settings:
         if not page_ai_key():
             raise ValueError("no_instance_provider")
         settings = {"provider": "anthropic"}
+    if judge_model:
+        settings = {**settings, "model": resolve_judge_model(judge_model, ai_config)}
     extractor = create_extractor(settings)
     return extractor, {
         "provider": settings.get("provider") or "anthropic",
         "model": settings.get("model") or DEFAULT_MODEL,
+        "model_source": f"--judge-model {judge_model}" if judge_model else "the instance's ai.model",
     }
 
 
@@ -1213,7 +1288,13 @@ def render(payload: dict[str, Any]) -> str:
     judge = sections["judge"]
     if judge and judge.get("dry_run"):
         lines.extend(
-            ["", f"evidence sample: dry run, {judge['sampled']} claims, estimated ${judge['estimated_usd']:.2f}"]
+            [
+                "",
+                (
+                    f"evidence sample: dry run, {judge['sampled']} claims, model {judge['model']}, estimated "
+                    f"${judge['estimated_usd']:.2f}, at most ${judge['ceiling_usd']:.2f}"
+                ),
+            ]
         )
     elif judge:
         lines.extend(
@@ -1222,12 +1303,24 @@ def render(payload: dict[str, Any]) -> str:
                 f"evidence sample: {judge['judged']} of {judge['sampled']} judged, spent ${judge['spent_usd']:.4f} "
                 f"of ${judge['max_usd']:.2f} ({judge['cost_basis']})"
                 + (f", stopped early: {judge['stopped_early']}" if judge["stopped_early"] else ""),
+                f"  model: {judge['model']} ({judge['model_source']})",
                 f"  not judged: {judge['not_judged']}",
+                f"  tokens: {judge['usage']}",
             ]
         )
+        for question in _QUESTIONS:
+            rate, withheld = judge["weighted_rate"][question], judge["weighted_rate_withheld"][question]
+            detail = "n/a" if rate is None else f"{rate:.1%}"
+            lines.append(
+                f"  whole graph, {question}: {detail}" + (f" (withheld: {'; '.join(withheld)})" if withheld else "")
+            )
         for type_, row in judge["by_type"].items():
             if row["sampled"]:
-                lines.append(f"  {type_}: supports {_rate_text(row['supports'])}; is_type {_rate_text(row['is_type'])}")
+                lines.append(
+                    f"  {type_}: {row['judged']} of {row['sampled']} judged; supports {_rate_text(row['supports'])}, "
+                    f"{row['supports']['cannot_tell']} cannot tell; is_type {_rate_text(row['is_type'])}, "
+                    f"{row['is_type']['cannot_tell']} cannot tell"
+                )
         for row in judge.get("failures", []):
             lines.append(
                 f"  FAILURE {row['type']} {row['name']}: {row['outcome']} supports={row['supports']} "
@@ -1316,7 +1409,7 @@ def _execute_judge(report: Report, prepared: dict[str, Any], args: argparse.Name
     claims = prepared["claims"]
     started = time.monotonic()
     try:
-        extractor, identity = build_instance_extractor()
+        extractor, identity = build_instance_extractor(args.judge_model)
     except Exception as exc:  # noqa: BLE001
         reason = str(exc) if str(exc) == "no_instance_provider" else f"provider_not_built:{type(exc).__name__}"
         report.mark_unavailable("judge", reason)
@@ -1324,16 +1417,21 @@ def _execute_judge(report: Report, prepared: dict[str, Any], args: argparse.Name
         print(f"judge: could not build the instance's provider: {detail}", file=sys.stderr)
         return
     estimated = estimate_cost(claims, report.definitions, identity["model"])
+    ceiling = ceiling_cost(claims, report.definitions, identity["model"])
     print(f"judge: command: {masked_command(argv)}")
     print(
-        f"judge: provider {identity['provider']}, model {identity['model']}: {len(claims)} claims across "
-        f"{len({c.type for c in claims})} types, estimated ${estimated:.2f}, cap ${args.max_usd:.2f}"
+        f"judge: provider {identity['provider']}, model {identity['model']} ({identity['model_source']}): "
+        f"{len(claims)} claims across {len({c.type for c in claims})} types, estimated ${estimated:.2f}, "
+        f"at most ${ceiling:.2f}, cap ${args.max_usd:.2f}"
     )
     if estimated > args.max_usd:
-        print("judge: the estimate is over the cap, so the run will stop at the cap with a partial sample")
+        print("judge: the estimate is over the cap, so expect a partial sample, spread evenly across types")
+    elif ceiling > args.max_usd:
+        print("judge: the most it could cost is over the cap, so a long-winded run may stop early, evenly across types")
     common = {
         "provider": identity["provider"],
         "model": identity["model"],
+        "model_source": identity["model_source"],
         "seed": args.seed,
         "sample_size": args.sample_size,
         "skipped_off_ontology_claims": prepared["skipped_off_ontology_claims"],
@@ -1344,6 +1442,7 @@ def _execute_judge(report: Report, prepared: dict[str, Any], args: argparse.Name
             "dry_run": True,
             "sampled": len(claims),
             "estimated_usd": round(estimated, 4),
+            "ceiling_usd": round(ceiling, 4),
             "max_usd": args.max_usd,
             "wall_seconds": round(time.monotonic() - started, 3),
         }
@@ -1361,9 +1460,13 @@ def _execute_judge(report: Report, prepared: dict[str, Any], args: argparse.Name
         **common,
         "dry_run": False,
         "estimated_usd": round(estimated, 4),
+        "ceiling_usd": round(ceiling, 4),
         **section,
         "wall_seconds": round(time.monotonic() - started, 3),
     }
+    for question, reasons in section["weighted_rate_withheld"].items():
+        for reason in reasons:
+            report.mark_unavailable("judge", reason, metric=f"weighted_rate.{question}")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1393,6 +1496,11 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--checks", help="YAML list of named checks, kept outside the repository")
     ap.add_argument("--judge", action="store_true", help="judge an evidence sample through the instance's LLM (paid)")
     ap.add_argument("--max-usd", type=float, help="spending cap, required with --judge; the run stops at it")
+    ap.add_argument(
+        "--judge-model",
+        help="with --judge: a tier (light, standard, heavy, or haiku, sonnet, opus) or a model id; "
+        "default: the instance's ai.model",
+    )
     ap.add_argument("--dry-run", action="store_true", help="with --judge: print the count and estimate, make no calls")
     ap.add_argument(
         "--sample-size", type=int, default=DEFAULT_SAMPLE_SIZE, help="claims to sample (default: %(default)s)"
@@ -1419,6 +1527,8 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "--max-usd must be a finite number above zero"
     if args.dry_run and not args.judge:
         return "--dry-run only applies to --judge"
+    if args.judge_model is not None and (not args.judge or not args.judge_model.strip()):
+        return "--judge-model needs --judge and a tier or model id"
     if args.exclude_collection and not args.exclude_path:
         return "--exclude-collection needs --exclude-path"
     return None
