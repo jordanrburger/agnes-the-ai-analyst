@@ -67,8 +67,10 @@ services:
     volumes:
       - agnes_data:/data
       - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:?run stack.sh up}"
     healthcheck:
-      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8600), 2).close()"]
+      test: ["CMD", "python3", "-c", "import docker; docker.from_env(timeout=3).ping()"]
       interval: 2s
       timeout: 2s
       retries: 30

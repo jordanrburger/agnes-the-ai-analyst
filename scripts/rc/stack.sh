@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SANDBOX_HELPER="${HERE}/../ops/agnes-chat-sandbox-image.sh"
+DOCKER_SOCKET="${AGNES_RC_DOCKER_SOCKET:-/var/run/docker.sock}"
 COMPOSE_FILE="${HERE}/../../tests/remote/stack/docker-compose.yml"
 PORT="${AGNES_RC_PORT:-8000}"
 READY_TIMEOUT_S="${RC_STACK_READY_TIMEOUT_S:-300}"
@@ -27,6 +29,18 @@ require_image() {
   : "${AGNES_RC_POSTGRES_IMAGE:?set AGNES_RC_POSTGRES_IMAGE to the agnes-releases postgres reference}"
 }
 
+socket_gid() {
+  stat -c '%g' "${DOCKER_SOCKET}" 2>/dev/null || stat -f '%g' "${DOCKER_SOCKET}"
+}
+
+load_port() {
+  PORT="$(sed -n 's/^AGNES_RC_PORT=//p' "${STATE_FILE}")"
+}
+
+build_sandbox() {
+  "${SANDBOX_HELPER}" "${AGNES_RC_IMAGE}"
+}
+
 write_state() {
   mkdir -p "${STATE_DIR}"
   chmod 700 "${STATE_DIR}"
@@ -40,6 +54,7 @@ write_state() {
     echo "AGNES_RC_ADMIN_PASSWORD=$(openssl rand -hex 24)"
     echo "AGNES_RC_RUNNER_TOKEN=$(openssl rand -hex 32)"
     echo "AGNES_RC_PORT=${PORT}"
+    echo "DOCKER_GID=$(socket_gid)"
   } > "${STATE_FILE}"
   chmod 600 "${STATE_FILE}"
 }
@@ -49,7 +64,7 @@ require_state() {
     echo "no stack state at ${STATE_FILE}; run stack.sh up first" >&2
     exit 1
   fi
-  PORT="$(sed -n 's/^AGNES_RC_PORT=//p' "${STATE_FILE}")"
+  load_port
 }
 
 wait_ready() {
@@ -86,6 +101,9 @@ case "${cmd}" in
     if [ ! -f "${STATE_FILE}" ]; then
       write_state
     fi
+    load_port
+    docker pull "${AGNES_RC_IMAGE}"
+    build_sandbox
     compose up -d --pull always --wait --wait-timeout "${READY_TIMEOUT_S}" agnes
     wait_ready
     allow_password_login
@@ -94,6 +112,7 @@ case "${cmd}" in
     require_image "${2:-}"
     require_state
     compose pull migrate agnes apps-runner
+    build_sandbox
     compose stop agnes
     compose run --rm --no-deps migrate
     compose up -d --force-recreate --wait --wait-timeout "${READY_TIMEOUT_S}" agnes apps-runner
