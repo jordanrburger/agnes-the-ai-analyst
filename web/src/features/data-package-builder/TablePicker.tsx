@@ -28,8 +28,10 @@ function NotHere({ onConnect }: { onConnect?: () => void }) {
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
       <p className="tw:m-0 tw:font-medium">Can’t find the table you need?</p>
       <p className="tw:m-0 tw:text-muted-foreground">
-        <AppLink href="/admin/tables">Register a table</AppLink> — it is in a source you have
-        already connected, but nothing has cataloged it yet.
+        <ButtonInline asChild color="link">
+          <AppLink href="/admin/tables">Register a table</AppLink>
+        </ButtonInline>{' '}
+        — it is in a source you have already connected, but nothing has cataloged it yet.
       </p>
       {onConnect && (
         <p className="tw:m-0 tw:text-muted-foreground">

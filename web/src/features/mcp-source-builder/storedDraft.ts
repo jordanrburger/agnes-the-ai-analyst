@@ -42,7 +42,9 @@ export interface StoredMcpDraft {
   messages: BuilderMessage[]
 }
 
-export function readMcpDraft(storage: Storage | null = localStorageOrNull()): StoredMcpDraft | null {
+export function readMcpDraft(
+  storage: Storage | null = localStorageOrNull(),
+): StoredMcpDraft | null {
   try {
     const raw = storage?.getItem(DRAFT_KEY)
     if (!raw) return null
