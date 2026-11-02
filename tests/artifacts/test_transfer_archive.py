@@ -168,8 +168,8 @@ MALICIOUS = {
     "backslash": (lambda p: _craft(p, extra=[(_info("a\\b.txt"), b"x")]), "bad_path"),
     "symlink": (lambda p: _craft(p, extra=[(_info("link", mode=stat.S_IFLNK | 0o777), b"/etc")]), "special_file"),
     "duplicate_name": (lambda p: _craft(p, extra=[(_info(".agnes/history/home/v000001/index.html"), b"other")]), "duplicate"),
-    "case_collision": (lambda p: _craft(p, extra=[(_info("VERSIONS/v1/INDEX.html"), b"x")]), "duplicate"),
-    "undeclared_file": (lambda p: _craft(p, extra=[(_info("extra.txt"), b"x")]), "undeclared_file"),
+    "case_collision": (lambda p: _craft(p, extra=[(_info(H.upper()), b"x")]), "duplicate"),
+    "undeclared_file": (lambda p: _craft(p, extra=[(_info(".agnes/extra.txt"), b"x")]), "undeclared_file"),
     "missing_file": (lambda p: _craft(p, omit=(".agnes/history/home/v000001/source.md",)), "missing_file"),
     "bad_checksum": (_bad_sha, "checksum_mismatch"),
     "oversized_manifest": (_oversized_manifest, "manifest_too_large"),
@@ -389,10 +389,6 @@ def _projection_not_listed(body):
     body["pages"][0]["projection"] = {"path": "Home.md", **REF}
 
 
-def _projection_in_history(body):
-    body["projections"] = [{"path": ".agnes/history/x.md", "kind": "page", "page_id": "home", **REF}]
-
-
 INCONSISTENT = {
     "duplicate_revision_number": _mutated(_append_version),
     "duplicate_page_id": _mutated(_two_pages),
@@ -413,7 +409,6 @@ INCONSISTENT = {
     "dangling_source_thread": _with_decision(source_thread_ids=["nope"]),
     "superseding_cycle": _mutated(_cycle),
     "page_names_an_unlisted_projection": _mutated(_projection_not_listed),
-    "projection_outside_the_reading_area": _mutated(_projection_in_history),
 }
 
 
@@ -749,7 +744,7 @@ def test_an_edited_reading_file_is_refused_and_named(tmp_path, build, paths):
 
 
 def test_corrupted_history_is_archive_invalid_even_when_a_reading_file_was_edited(tmp_path):
-    path = _projected(tmp_path, files={"Home.md": b"# Edited\n", S: b"# Tampered\n"})
+    path = _projected(tmp_path, files={"Home.md": b"# Edited\n", S: b"# Ho\n"})
     with pytest.raises(ArchiveInvalid) as caught:
         validate_archive(path, LIMITS)
     assert not isinstance(caught.value, EditedProjection)
@@ -797,7 +792,7 @@ def test_reading_file_names_are_safe_unique_and_never_take_the_reserved_ones():
         "PLAN 3.md",
         "Q3-Q4 \U0001f680 plan.md",
         "_CON.md",
-        "_con.md",
+        "_con 2.md",
         "Home 2.md",
         "readme 2.md",
         "Untitled.md",
@@ -812,3 +807,12 @@ def test_a_long_or_hostile_title_still_makes_a_portable_name():
     assert len(safe_stem("é" * 500).encode()) <= 120
     assert safe_stem("a" + chr(0x202E) + "b\x00c\n d") == "abc d"
     assert safe_stem(".hidden") == "hidden" and safe_stem("a/../b") == "a-..-b"
+
+
+def test_a_reading_file_cannot_live_in_the_machine_part(tmp_path):
+    def inside_history(body):
+        body["projections"] = [{"path": ".agnes/history/x.md", "kind": "page", "page_id": "home", **REF}]
+
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_mutated(inside_history)(tmp_path), LIMITS)
+    assert caught.value.reason == "bad_path"
