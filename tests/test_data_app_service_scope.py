@@ -452,7 +452,7 @@ def test_the_admitted_route_set_is_pinned(client, shared_app):
         "/api/data/{table_id}/download",
         "/api/data/{table_id}/check-access",
         "/api/catalog/tables",
-        "/api/catalog/profile/{table_name}",
+        "/api/catalog/profile/{table_name:path}",
         "/api/catalog/profile/{table_name}/refresh",
         "/api/catalog/metrics/{metric_path:path}",
         "/api/metrics",

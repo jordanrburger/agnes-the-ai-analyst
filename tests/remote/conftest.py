@@ -20,6 +20,7 @@ from tests.remote._config import (
     RemoteConfig,
     get_config,
 )
+from tests.remote._fast import EXCLUDED_MARKERS, is_fast
 from tests.remote._seed import Seeder, SeedError
 
 REMOTE_DIR = Path(__file__).resolve().parent
@@ -121,6 +122,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if node_id is None:
             continue
         item.add_marker(pytest.mark.timeout(cfg.test_timeout_s))
+        if is_fast(node_id) and not any(item.get_closest_marker(m) for m in EXCLUDED_MARKERS):
+            item.add_marker(pytest.mark.remote_fast)
         if not cfg.configured:
             item.add_marker(pytest.mark.skip(reason=MISSING_ENV_REASON))
             continue

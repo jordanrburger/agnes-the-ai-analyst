@@ -99,10 +99,8 @@ from app.web.nav_availability import (
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.rail_model import client_navigation_enabled, rail_model
 from app.web.route_helpers import access_view_target, detail_back, instance_initialized
-from app.web.router import (
-    _build_context,
-    templates,
-)
+from app.web.router import _build_context
+from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
 from src.request_memo import active as request_memo_active
@@ -251,7 +249,7 @@ def _sso_forced(email: str) -> bool:
 
 
 def _debug_enabled() -> bool:
-    from app.web.router import _is_debug
+    from app.web.shell_templates import _is_debug
 
     return _is_debug()
 
@@ -537,9 +535,10 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     email = request.query_params.get("email", "")
     if not email or not request.query_params.get("token", ""):
         return "/login/password"
-    if _sso_forced(email):
-        return "/auth/sso/login"
-    return None
+    from app.auth.provider_registry import sign_in_door_for_email
+
+    door = sign_in_door_for_email(email)
+    return door.path if door else None
 
 
 def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -654,6 +653,11 @@ _SHELL_TEMPLATES: Final = {
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
 }
+_DOCUMENT_TEMPLATES: Final = {
+    "admin": "spa_shell_admin.html",
+    "app": "spa_document.html",
+    "bare": "spa_document_bare.html",
+}
 _SHELL_EXCLUDED_PREFIXES: Final = (
     *API_PATH_PREFIXES,
     "/static/",
@@ -695,7 +699,6 @@ class SpaRoute:
     entity: str | None = None
     section_tabs: bool = False
     detail_back: str | None = None
-    legacy: bool = True
     sheet: bool = False
     full_width: bool = False
     app_screen: bool = False
@@ -719,7 +722,6 @@ _ROUTE_KEYS: Final = frozenset(
         "entity",
         "section_tabs",
         "detail_back",
-        "legacy",
         "sheet",
         "full_width",
         "app_screen",
@@ -1455,7 +1457,6 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
-            legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
@@ -2183,13 +2184,13 @@ def render_shell(
         dev_server = dev_server_from_env()
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-        react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
-        one_document = react_chrome and ctx.get("nav_style") != "topbar"
-        chrome = "app" if one_document and route.chrome == "admin" else route.chrome
+        client_navigation = client_navigation_enabled()
+        react_chrome = user is not None and route.chrome != "bare" and client_navigation
+        chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
         ctx.update(
             spa_react_chrome=react_chrome,
-            spa_admin_styles=one_document,
+            spa_admin_styles=react_chrome,
             spa_title=route.title or route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,
@@ -2218,7 +2219,12 @@ def render_shell(
             spa_page_error=error_page["code"] if error_page else None,
         )
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
-        response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
+        response = templates.TemplateResponse(
+            request,
+            (_DOCUMENT_TEMPLATES if client_navigation else _SHELL_TEMPLATES)[chrome],
+            ctx,
+            status_code=status_code,
+        )
         set_web_csrf_cookie(response, request, token)
         if route.private:
             response.headers["Referrer-Policy"] = "no-referrer"
@@ -2240,7 +2246,6 @@ def render_state_shell(
         title=title,
         chrome="bare" if user is None else chrome,
         admin=False,
-        legacy=False,
         private=True,
     )
     return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)
@@ -2329,6 +2334,61 @@ def path_refusal(request: Request, user: dict[str, Any]) -> HTTPException | None
         return exc
 
 
+def _login_redirect(request: Request) -> RedirectResponse:
+    target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+
+
+async def _checks_answer(
+    request: Request, user: dict[str, Any] | None, route: SpaRoute, routes: list[SpaRoute]
+) -> Response | None:
+    if route.guard in REQUEST_GUARDS:
+        if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
+            return RedirectResponse("/")
+    elif route.guard and not GUARDS[route.guard]():
+        off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
+        if off is not None:
+            payload = off_payload(off, user, request.url.path)
+            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
+        if route.guard in NOT_FOUND_GUARDS:
+            raise HTTPException(status_code=404, detail="Not found")
+        return RedirectResponse("/", status_code=302)
+    if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+        off = (
+            feature_off("wallet", user, request.url.path)
+            if route.access in WALLET_ACCESS and look_next(request)
+            else None
+        )
+        if off is not None:
+            payload = off_payload(off, user, request.url.path)
+            return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
+        raise HTTPException(status_code=403, detail="Access denied")
+    refusal = await run_in_threadpool(entity_refusal, route, request.path_params, request.query_params, user)
+    if refusal is not None:
+        raise refusal
+    return None
+
+
+async def page_answer(
+    request: Request,
+    user: dict[str, Any] | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+) -> Response | None:
+    if route.session_only:
+        if user is None:
+            if bearer_token(request.headers.get("authorization", "")):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            return _login_redirect(request)
+        await run_in_threadpool(require_session_token, request, user)
+    if route.redirect is not None:
+        target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
+        if target:
+            status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
+            return RedirectResponse(target, status_code=status)
+    return await _checks_answer(request, user, route, routes)
+
+
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = (
         REQUIRES[route.requires]
@@ -2341,42 +2401,9 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(
         request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
     ) -> Response:
-        if route.session_only:
-            if user is None:
-                if bearer_token(request.headers.get("authorization", "")):
-                    raise HTTPException(status_code=401, detail="Not authenticated")
-                target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-                return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
-            user = await run_in_threadpool(require_session_token, request, user)
-        if route.redirect is not None:
-            target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
-            if target:
-                status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
-                return RedirectResponse(target, status_code=status)
-        if route.guard in REQUEST_GUARDS:
-            if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
-                return RedirectResponse("/")
-        elif route.guard and not GUARDS[route.guard]():
-            off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
-            if off is not None:
-                payload = off_payload(off, user, request.url.path)
-                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-            if route.guard in NOT_FOUND_GUARDS:
-                raise HTTPException(status_code=404, detail="Not found")
-            return RedirectResponse("/", status_code=302)
-        if route.access and not await run_in_threadpool(ACCESS[route.access], user):
-            off = (
-                feature_off("wallet", user, request.url.path)
-                if route.access in WALLET_ACCESS and look_next(request)
-                else None
-            )
-            if off is not None:
-                payload = off_payload(off, user, request.url.path)
-                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
-            raise HTTPException(status_code=403, detail="Access denied")
-        refusal = await run_in_threadpool(entity_refusal, route, request.path_params, request.query_params, user)
-        if refusal is not None:
-            raise refusal
+        answer = await page_answer(request, user, route, routes)
+        if answer is not None:
+            return answer
         return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
@@ -2471,10 +2498,21 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
         raise HTTPException(status_code=404, detail="Page not found")
     matched = match_spa_route(path)
     if matched is not None:
-        request.scope[PAGE_TEMPLATE_SCOPE_KEY] = matched[0].path
+        route, path_params = matched
+        request.scope[PAGE_TEMPLATE_SCOPE_KEY] = route.path
+        request.scope["path_params"] = path_params
+        if user is None and not (route.public or route.session_only):
+            return _login_redirect(request)
+        if route.admin:
+            refusal = await run_in_threadpool(_requires_refusal, route, user)
+            if refusal is not None:
+                raise refusal
+        answer = await page_answer(request, user, route, SPA_ROUTES)
+        if answer is not None:
+            return answer
+        return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES))
     if user is None:
-        target = path + (f"?{request.url.query}" if request.url.query else "")
-        return RedirectResponse(f"/login?next={quote(target, safe='')}", status_code=302)
+        return _login_redirect(request)
     route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
     return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES, not_found=True))
 

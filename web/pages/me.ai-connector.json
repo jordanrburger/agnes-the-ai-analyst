@@ -1,8 +1,6 @@
 {
   "path": "/me/ai-connector",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Consolidated into /home#connect and redirects there unconditionally (app/web/router.py::me_ai_connector_page); no page of its own. /home is gated directly.",
     "redirectOnly": true
   }

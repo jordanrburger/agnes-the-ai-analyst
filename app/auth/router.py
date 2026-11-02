@@ -438,6 +438,7 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depen
             bucket=body.bucket,
             instance_slug=body.instance_slug,
             token=body.token,
+            project_id=body.project_id,
             interval_hours=body.interval_hours,
         )
     except provision.Refused as exc:

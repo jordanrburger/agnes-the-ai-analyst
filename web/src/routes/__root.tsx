@@ -62,7 +62,7 @@ function ServerGate() {
   const { pathname } = useLocation()
   const navigation = clientNavigation(bootstrap)
   const page =
-    navigation && !navigation.topbar && !embedded ? (
+    navigation && !embedded ? (
       <ShellLayout bootstrap={bootstrap} pathname={pathname}>
         <GatedPage />
       </ShellLayout>

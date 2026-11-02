@@ -153,7 +153,14 @@ export function GroupByBucketDialog({
           </Button>
           <Button
             onClick={() => void submit()}
-            disabled={busy || !slugs.isSuccess || picks.length === 0}
+            disabled={busy}
+            disabledReason={
+              !slugs.isSuccess
+                ? 'Waiting for package names.'
+                : picks.length === 0
+                  ? 'Pick at least one bucket.'
+                  : undefined
+            }
           >
             {busy ? 'Creating…' : `Create ${plural(picks.length, 'package', 'packages')}`}
           </Button>

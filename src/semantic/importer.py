@@ -71,10 +71,10 @@ MODEL_PAGE_PREFIX = "/semantic-layer/"
 
 @functools.cache
 def reserved_model_slugs() -> frozenset[str]:
-    from app.web.router import router as web_router
-    from app.web.spa import spa_router
+    from app.web.server_routes import router as web_router
+    from app.web.spa import SPA_ROUTES
 
-    paths = (getattr(route, "path", "") for route in [*spa_router.routes, *web_router.routes])
+    paths = [*(route.path for route in SPA_ROUTES), *(getattr(route, "path", "") for route in web_router.routes)]
     first_segments = (
         path.removeprefix(MODEL_PAGE_PREFIX).split("/")[0] for path in paths if path.startswith(MODEL_PAGE_PREFIX)
     )

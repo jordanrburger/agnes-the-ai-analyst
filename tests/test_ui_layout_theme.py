@@ -1042,17 +1042,8 @@ class TestRailDashboard:
         unreachable in production (see
         tests/test_web_chat_empty_state.py::TestWhatCountsAsAnEmptyInstance).
         """
-        import app.web.router as web_router
         from app.services import admin_dashboard
 
-        class _HasCompanyTables:
-            def count_non_internal(self):
-                return 3
-
-            def list_all(self):
-                return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
-
-        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasCompanyTables())
         monkeypatch.setattr(
             admin_dashboard,
             "resolve_journey",

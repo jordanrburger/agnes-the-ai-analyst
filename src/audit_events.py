@@ -1124,6 +1124,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
     ),
+    "agent.task.wait": AuditEvent(
+        "agent.task.wait",
+        "mutation",
+        "A running unattended agent paused its task until a later time, left itself a note and ended the run.",
+    ),
+    "agent.self_setup.update": AuditEvent(
+        "agent.self_setup.update",
+        "mutation",
+        "An agent changed its own setup (instructions, tone, priorities or schedules) from its owner's conversation.",
+    ),
+    "agent.self_setup.undo": AuditEvent(
+        "agent.self_setup.undo",
+        "mutation",
+        "An agent took its last setup change back, restoring the kept previous version.",
+    ),
     "agent.question.answer": AuditEvent(
         "agent.question.answer", "mutation", "A person answered a question an agent asked them."
     ),
@@ -1783,6 +1798,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.update": AuditEvent(
         "agent_schedules.update", "mutation", "A scheduled agent invocation was updated."
+    ),
+    "agent_schedules.self_set": AuditEvent(
+        "agent_schedules.self_set", "mutation", "An agent created or replaced one of its own schedules."
+    ),
+    "agent_schedules.self_delete": AuditEvent(
+        "agent_schedules.self_delete", "mutation", "An agent deleted one of its own schedules."
+    ),
+    "agent_schedules.self_run": AuditEvent(
+        "agent_schedules.self_run",
+        "mutation",
+        "An agent, in a live chat with its owner, started one of its own paused routines as an unattended run, "
+        "with the goal the owner gave it.",
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
@@ -3375,6 +3402,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A participant left an issue report, or the reporter, a responder or an admin removed one",
     ),
+    "issue.participant_search": AuditEvent(
+        "issue.participant_search",
+        "read",
+        "The reporter, a responder or an admin searched users by name or email to add one to an issue report",
+    ),
     "issue.shared_read": AuditEvent(
         "issue.shared_read", "read", "A user read the issue reports they take part in as a participant"
     ),
@@ -3742,6 +3774,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
+    ),
+    "chief_of_staff.bound": AuditEvent(
+        "chief_of_staff.bound",
+        "mutation",
+        "Agnes made a person's Chief of Staff and bound it to them as their personal agent.",
+    ),
+    "chief_of_staff.about.update": AuditEvent(
+        "chief_of_staff.about.update",
+        "mutation",
+        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
     ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",

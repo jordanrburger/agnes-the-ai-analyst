@@ -116,7 +116,8 @@ function DeploymentNoteDialog({
           <Button
             type="button"
             variant={save.isPending || unchanged ? 'secondary' : 'primary'}
-            disabled={save.isPending || unchanged}
+            disabled={save.isPending}
+            disabledReason={unchanged ? 'Nothing to save yet.' : undefined}
             onClick={() => save.mutate(text.trim())}
           >
             {save.isPending ? 'Saving…' : 'Save'}

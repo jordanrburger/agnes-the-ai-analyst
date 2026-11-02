@@ -321,6 +321,14 @@ def crawl_item_has_ctag(connection_id: str, kinds: Sequence[str], stable_id: str
     return bool(_crawl_items_repo().has_ctag(connection_id, kinds, stable_id, ctag))
 
 
+def crawl_item_tracked(connection_id: str, kinds: Sequence[str], stable_id: str) -> bool:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return False
+    return bool(_crawl_items_repo().tracks(connection_id, kinds, stable_id))
+
+
 def delete(kind: str, connection_id: str) -> None:
     """Drop this connection's ``kind`` state entirely — the resync path."""
     from src.repositories import use_pg

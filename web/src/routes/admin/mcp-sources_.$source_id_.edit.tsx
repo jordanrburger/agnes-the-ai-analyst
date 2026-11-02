@@ -80,7 +80,8 @@ function EditMcpSourceRoute() {
           <SaveButton
             verb="Save changes"
             saving={saving}
-            disabled={!loaded || !edited || !!blocker || builder.checking}
+            busy={!loaded || builder.checking}
+            disabledReason={blocker ?? (loaded && !edited ? 'Nothing to save yet.' : undefined)}
             onSave={save}
           />
         ),
@@ -118,7 +119,7 @@ function EditMcpSourceRoute() {
               groupIds={groupIds}
               onGroupIdsChange={builder.setGroupIds}
               partialGroupIds={loaded?.partialGroupIds}
-              disabled={saving}
+              pending={saving}
             />
           </div>
         )

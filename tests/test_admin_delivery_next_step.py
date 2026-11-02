@@ -233,7 +233,7 @@ class TestEveryStepCarriesTheHonestCheck:
             ({"count": 1, "distributable": 1, "unpackaged": 0}, {"packages": 1, "groups": 0, "people": 0}),
             ({"count": 1, "distributable": 1, "unpackaged": 0}, {"packages": 1, "groups": 1, "people": 0}),
         ]
-        router_src = (_ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
+        router_src = (_ROOT / "app" / "web" / "server_routes.py").read_text(encoding="utf-8")
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
         spa_manifest = routes_document()
         routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}

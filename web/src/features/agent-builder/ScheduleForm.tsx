@@ -169,7 +169,15 @@ export function ScheduleForm({
             </Button>
           </>
         ) : (
-          <Button type="button" variant="primary" disabled={busy || atLimit} onClick={onSave}>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={busy}
+            disabledReason={
+              atLimit ? `An agent can have at most ${SCHEDULE_LIMIT} schedules.` : undefined
+            }
+            onClick={onSave}
+          >
             {atLimit ? `Limit reached (${SCHEDULE_LIMIT})` : 'Add schedule'}
           </Button>
         )}

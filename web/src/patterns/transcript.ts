@@ -51,6 +51,7 @@ export interface ToolCard {
   call: TranscriptToolUseEvent | null
   result: TranscriptToolResultEvent | null
   key: number
+  resultKey?: number
 }
 
 export type TranscriptCard = TextCard | ToolCard
@@ -92,6 +93,7 @@ export function buildCards(events: readonly TranscriptEvent[]): TranscriptCard[]
         call: ev,
         result: answer?.kind === 'tool_result' ? answer : null,
         key: i,
+        ...(merged ? { resultKey: ri } : {}),
       })
     } else if (ev.kind === 'tool_result') {
       if (!consumed.has(i)) cards.push({ group: 'tool', call: null, result: ev, key: i })
@@ -225,4 +227,53 @@ export function formatTokens(n: number): string {
 
 export function formatUsd(n: number): string {
   return n < 0.01 ? '<$0.01' : `$${n.toFixed(2)}`
+}
+
+export interface CardLocation {
+  turnKey: string
+  runKey: number | null
+  cardKey: number
+}
+
+export function locateEvent(
+  turns: readonly TranscriptTurn[],
+  eventIndex: number,
+): CardLocation | null {
+  for (const turn of turns) {
+    for (const run of toolRuns(turn.cards)) {
+      if (run.type !== 'run') continue
+      const card = run.cards.find((c) => c.key === eventIndex || c.resultKey === eventIndex)
+      if (card) return { turnKey: turn.key, runKey: run.key, cardKey: card.key }
+    }
+  }
+  let found: CardLocation | null = null
+  for (const turn of turns) {
+    for (const run of toolRuns(turn.cards)) {
+      const cards = run.type === 'card' ? [run.card] : run.cards
+      for (const card of cards) {
+        if (card.key > eventIndex) return found
+        found = {
+          turnKey: turn.key,
+          runKey: run.type === 'run' ? run.key : null,
+          cardKey: card.key,
+        }
+      }
+    }
+  }
+  return found
+}
+
+export function errorEventKeys(turns: readonly TranscriptTurn[]): number[] {
+  return turns.flatMap((turn) =>
+    turn.cards.filter((card) => card.group === 'tool' && isErrorCard(card)).map((card) => card.key),
+  )
+}
+
+export function prettyPayload(text: string): string {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return parsed !== null && typeof parsed === 'object' ? JSON.stringify(parsed, null, 2) : text
+  } catch {
+    return text
+  }
 }

@@ -61,7 +61,6 @@ SKIP_DIRS = frozenset({"node_modules", "__pycache__", ".venv", "dist", "build"})
 
 ROUTE_FIELDS = (
     "spa",
-    "legacy",
     "chrome",
     "admin",
     "guard",
@@ -72,8 +71,6 @@ ROUTE_FIELDS = (
     "session_only",
     "title",
 )
-HEAD_SKIP_SUFFIXES = (".css", ".md")
-HEAD_SKIP_PREFIXES = ("docs/",)
 DESTINATION_KINDS = frozenset({"route", "rail", "vocabulary", "switch"})
 CAPABILITY_KINDS = frozenset({"route", "rail", "switch", "cli", "openapi"})
 ADMIN_PATH_PREFIXES = ("/admin", "/api/admin")
@@ -549,22 +546,6 @@ def route_projection(record: Any) -> dict[str, Any] | None:
     return projection
 
 
-def route_heads(record: Any) -> list[str]:
-    if not isinstance(record, dict):
-        return []
-    heads: list[str] = []
-    for section in ("mirror", "staged"):
-        block = record.get(section)
-        if not isinstance(block, dict):
-            continue
-        for files in (block.get("heads") or {}).values():
-            heads += [f for f in files if isinstance(f, str)]
-        heads += [
-            s["path"] for s in block.get("shared") or [] if isinstance(s, dict) and isinstance(s.get("path"), str)
-        ]
-    return sorted({h for h in heads if not h.endswith(HEAD_SKIP_SUFFIXES) and not h.startswith(HEAD_SKIP_PREFIXES)})
-
-
 def route_key(path: str) -> str:
     segments = [
         "{}" if segment.startswith(("{", "$")) else segment for segment in path.strip("/").split("/") if segment
@@ -598,7 +579,7 @@ def implementation_paths(records: dict[str, Any], tree: Tree) -> dict[str, list[
     for name, record in records.items():
         route_path = record.get("path") if isinstance(record, dict) else None
         discovered = spa.get(route_key(route_path), []) if isinstance(route_path, str) else []
-        paths[name] = sorted({*route_heads(record), *discovered})
+        paths[name] = sorted(set(discovered))
     return paths
 
 

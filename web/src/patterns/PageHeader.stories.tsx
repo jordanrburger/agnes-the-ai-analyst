@@ -2,6 +2,7 @@ import { Badge, Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { PageHeader } from './PageHeader'
 import { PaneHostContext } from './PaneHost'
+import { TagChip } from './ResourceMarks'
 
 const meta = {
   title: 'Patterns/PageHeader',
@@ -18,6 +19,28 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
+
+export const WithTopicTags: Story = {
+  args: {
+    eyebrow: undefined,
+    kind: 'page',
+    title: 'Q3 revenue review',
+    subtitle: 'Owned by Dana · Current version v3',
+    tags: (
+      <>
+        {['revenue', 'quarterly review', 'finance'].map((topic) => (
+          <TagChip
+            key={topic}
+            onSelect={() => undefined}
+            selectLabel={`Show artifacts tagged ${topic}`}
+          >
+            {topic}
+          </TagChip>
+        ))}
+      </>
+    ),
+  },
+}
 
 export const WithBackAndActions: Story = {
   args: {

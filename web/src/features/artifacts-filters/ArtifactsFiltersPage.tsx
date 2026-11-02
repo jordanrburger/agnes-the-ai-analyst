@@ -166,6 +166,15 @@ const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
 
 type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash' | 'restore'
 
+const BULK_DONE: Record<BulkAction, string> = {
+  final: 'marked as final',
+  draft: 'reopened as a draft',
+  watch: 'watched',
+  tag: 'labelled',
+  trash: 'moved to trash',
+  restore: 'restored',
+}
+
 const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
@@ -1035,6 +1044,8 @@ export function ArtifactsFiltersPage({
   }, [visibleKey])
   const appsChecked = checkedRows.filter((row) => row.app).length
   const canBulk = (action: BulkAction) => checkedRows.some((row) => bulkEligible(action, row))
+  const bulkReason = (action: BulkAction) =>
+    canBulk(action) ? undefined : `None of the selected items can be ${BULK_DONE[action]}.`
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const runBulk = (action: BulkAction, tag?: string) => {
     if (!bulk.isPending && checkedRows.length > 0)
@@ -1586,7 +1597,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('final')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('final')}
                     onClick={() => runBulk('final')}
                   >
                     Mark as final
@@ -1597,7 +1609,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('draft')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('draft')}
                     onClick={() => runBulk('draft')}
                   >
                     Reopen as draft
@@ -1613,7 +1626,8 @@ export function ArtifactsFiltersPage({
                       type="button"
                       variant="secondary"
                       size="small"
-                      disabled={bulk.isPending || !canBulk('tag')}
+                      disabled={bulk.isPending}
+                      disabledReason={bulkReason('tag')}
                     >
                       Add my label…
                     </Button>
@@ -1623,7 +1637,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('watch')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
                   Watch
@@ -1633,7 +1648,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('trash')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('trash')}
                     onClick={() => runBulk('trash')}
                   >
                     Move to trash
@@ -1646,7 +1662,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('restore')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('restore')}
                 onClick={() => runBulk('restore')}
               >
                 Restore
@@ -1691,7 +1708,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('final')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('final')}
                   onClick={() => runBulk('final')}
                 >
                   Mark as final
@@ -1702,7 +1720,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('draft')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('draft')}
                   onClick={() => runBulk('draft')}
                 >
                   Reopen as draft
@@ -1718,7 +1737,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('tag')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('tag')}
                   >
                     Add my label…
                   </Button>
@@ -1728,7 +1748,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('watch')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
                 Watch
@@ -1738,7 +1759,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('trash')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('trash')}
                   onClick={() => runBulk('trash')}
                 >
                   Move to trash
@@ -1751,7 +1773,8 @@ export function ArtifactsFiltersPage({
               type="button"
               variant="secondary"
               size="small"
-              disabled={bulk.isPending || !canBulk('restore')}
+              disabled={bulk.isPending}
+              disabledReason={bulkReason('restore')}
               onClick={() => runBulk('restore')}
             >
               Restore
@@ -1802,7 +1825,11 @@ export function ArtifactsFiltersPage({
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item
                 disabled={!offerStarters}
-                title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+                title={
+                  offerStarters
+                    ? 'Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched.'
+                    : 'Every starter design system is already in your list.'
+                }
                 onSelect={() => importExamples.mutate()}
               >
                 {offerStarters && missingExamples > 0

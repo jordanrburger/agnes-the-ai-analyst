@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Select } from '@keboola/design'
 import {
+  AppLink,
   IndexBody,
   Note,
   RowActions,
@@ -184,7 +185,8 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
       <Button
         variant="primary"
         size="small"
-        disabled={!picked || busy}
+        disabled={busy}
+        disabledReason={picked ? undefined : 'Pick a group.'}
         onClick={() => {
           onAdd(picked)
           setPicked('')
@@ -579,7 +581,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={offset === 0}
+        disabledReason={offset === 0 ? 'This is the first page.' : undefined}
         onClick={() => onOffset(Math.max(0, offset - LOG_PAGE_SIZE))}
       >
         Previous
@@ -587,7 +589,7 @@ function Pager({
       <Button
         variant="secondary"
         size="small"
-        disabled={end >= total}
+        disabledReason={end >= total ? 'This is the last page.' : undefined}
         onClick={() => onOffset(offset + LOG_PAGE_SIZE)}
       >
         Next
@@ -777,6 +779,23 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       body: <ActivityBody {...inputs.activity} />,
     },
+    relatedViewsSection(user.id, brand),
   ]
   return sections.filter((section) => !hidden.has(section.id))
+}
+
+export function relatedViewsSection(userId: string, brand: string): DetailSection {
+  return {
+    id: 'related-views',
+    title: '',
+    frame: false,
+    body: (
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Groups and their grants live in <AppLink href="/admin/access">Access</AppLink> · every token
+        on the instance in <AppLink href="/admin/tokens">Tokens</AppLink> · what this person
+        actually does with {brand} in{' '}
+        <AppLink href={`/admin/adoption/users/${encodeURIComponent(userId)}`}>Adoption</AppLink>.
+      </p>
+    ),
+  }
 }

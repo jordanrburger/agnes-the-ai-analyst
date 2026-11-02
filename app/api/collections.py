@@ -1426,6 +1426,18 @@ def _resolve_source_stable_id(file_id: str) -> str | None:
     return row.get("source_stable_id") if row else None
 
 
+def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_id: str | None) -> None:
+    _purge_file_row(collection_id, row)
+    _record_corpus_file_event(
+        corpus_id=collection_id,
+        file_id=row["id"],
+        change="deleted",
+        name=row.get("filename"),
+        path=row.get("path"),
+        source_stable_id=source_stable_id,
+    )
+
+
 def _upsert_corpus_file(
     collection_id: str,
     *,

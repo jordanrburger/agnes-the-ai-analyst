@@ -3940,7 +3940,8 @@ p.connection__result {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     'tile text actions'
-    'sub sub sub';
+    'sub sub sub'
+    'tags tags tags';
   align-items: start;
   column-gap: 16px;
   row-gap: 0;
@@ -3949,6 +3950,17 @@ p.connection__result {
 .page-header--entity .page-header__head > .page-header__subtitle {
   grid-area: sub;
   margin-top: 12px;
+}
+
+.page-header--entity .page-header__head > .page-header__tags {
+  grid-area: tags;
+}
+
+.page-header__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .page-header--entity .page-header__head > [data-kind-tile] {
@@ -9149,6 +9161,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 .result-table__cell[data-null='true'] {
   color: var(--ds-text-muted);
   font-style: italic;
+}
+
+.result-table__row[data-removed='true'] .result-table__cell,
+.result-table__table th[data-removed='true'] {
+  color: var(--ds-text-muted);
+  text-decoration: line-through;
+}
+
+.result-table__cell[data-removed='true'] {
+  color: var(--ds-text-muted);
 }
 
 .result-table__cell[data-changed='true']::before {

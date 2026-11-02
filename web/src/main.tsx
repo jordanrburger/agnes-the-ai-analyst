@@ -1,3 +1,4 @@
+import './randomUuidPolyfill'
 import { TooltipProvider } from '@keboola/design'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from './api/queryClient'
@@ -5,6 +6,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createApiClient } from './api/client'
+import { watchIdentity } from './api/identityChange'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
 import { routeLinkClick } from './clientLinks'
@@ -31,6 +33,7 @@ const api = createApiClient(bootstrap.csrf_token)
 if (bootstrap.client_navigation && bootstrap.user.id)
   watchSessionExpiry((href) => window.location.assign(href))
 const queryClient = createQueryClient()
+watchIdentity(queryClient)
 const router = createAppRouter(bootstrap, api)
 if (bootstrap.client_navigation)
   window.addEventListener('click', (event) => routeLinkClick(event, bootstrap, router.history))

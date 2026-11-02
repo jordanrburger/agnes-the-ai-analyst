@@ -109,8 +109,12 @@ export function RefitButton({
   return (
     <Button
       variant="secondary"
-      disabled={!topics || !topics.refit_available || refit.isPending}
-      title={reason ?? undefined}
+      disabled={refit.isPending}
+      disabledReason={
+        !topics
+          ? 'Loading topics…'
+          : (reason ?? (topics.refit_available ? undefined : 'Refit is not available.'))
+      }
       onClick={() => refit.mutate()}
     >
       {refit.isPending ? 'Requesting…' : 'Refit topics'}

@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
-import { AnswerFooter } from './AnswerFooter'
+import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { PIN_COPY, pinFailureCopy, type PinCandidate, type PinToHome } from './pinHome'
 
 const toastMock = vi.hoisted(() => ({
@@ -70,5 +70,35 @@ describe('Pin to Home action', () => {
     expect(toastMock.warning.mock.calls[0]?.[0]).toBe(pinFailureCopy('pin_limit'))
     await openPin(PIN_COPY.label)
     expect(pin).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Bad answer comment', () => {
+  it('sends the same comment again after a failed send', async () => {
+    const sent: (string | undefined)[] = []
+    const results = [true, false, true]
+    const onFeedback = vi.fn<SendFeedback>(async (_turn, _vote, comment) => {
+      sent.push(comment)
+      return results.shift() ?? true
+    })
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <AnswerFooter
+          copyText=""
+          question="how much?"
+          turnId="t1"
+          onFeedback={onFeedback}
+          onAskAgain={undefined}
+          pinToHome={undefined}
+        />
+      </TooltipProvider>,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Bad answer' }))
+    const comment = await screen.findByRole('textbox', { name: 'What was wrong? (optional)' })
+    await user.type(comment, 'Wrong quarter{Enter}')
+    await waitFor(() => expect(sent).toEqual([undefined, 'Wrong quarter']))
+    await user.type(comment, '{Enter}')
+    await waitFor(() => expect(sent).toEqual([undefined, 'Wrong quarter', 'Wrong quarter']))
   })
 })

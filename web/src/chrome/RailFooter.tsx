@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRouteContext } from '@tanstack/react-router'
 import { z } from 'zod'
-import type { Nav } from '../bootstrap'
 
 const VersionSchema = z.object({
   version: z.string(),
@@ -28,11 +27,10 @@ export function buildLabel(v: Version): string {
   return (/^\d/.test(short) ? `v${short}` : short) + (when ? ` · updated ${when}` : '')
 }
 
-function useVersion(enabled: boolean) {
+function useVersion() {
   const { api } = useRouteContext({ from: '__root__' })
   return useQuery({
     queryKey: ['api', 'version'],
-    enabled,
     staleTime: Infinity,
     queryFn: async ({ signal }) => {
       const { data } = await api.GET('/api/version', { signal })
@@ -42,39 +40,21 @@ function useVersion(enabled: boolean) {
   })
 }
 
-export function RailFooter({ nav }: { nav: Nav }) {
-  const showBuild = nav.user.admin
-  const { data: version } = useVersion(showBuild)
-  const footer = nav.footer
+export function RailFooter() {
+  const { data: version } = useVersion()
+  if (!version) return null
   return (
     <footer className="site-footer rail-help-foot">
       <p className="site-footer__line">
-        <span className="site-footer__brand">{nav.brand.name}</span>
-        {showBuild && version ? (
-          <a
-            className="site-footer__build"
-            href="/whats-new"
-            data-agnes-build=""
-            data-agnes-build-plain=""
-            title={`version ${version.version}\nchannel ${version.channel ?? ''}\nimage tag ${version.image_tag ?? ''}\ndeployed ${version.deployed_at ?? ''}`}
-          >
-            {buildLabel(version)}
-          </a>
-        ) : null}
-        {footer?.copyright ? (
-          <span className="site-footer__deploy">Deployed by {footer.copyright}</span>
-        ) : null}
-        <span className="site-footer__privacy">
-          {footer?.privacy_url ? (
-            <a href={footer.privacy_url} target="_blank" rel="noopener">
-              Privacy
-            </a>
-          ) : (
-            <a href="/privacy" data-open-modal="privacy-modal">
-              Privacy
-            </a>
-          )}
-        </span>
+        <a
+          className="site-footer__build"
+          href="/whats-new"
+          data-agnes-build=""
+          data-agnes-build-plain=""
+          title={`version ${version.version}\nchannel ${version.channel ?? ''}\nimage tag ${version.image_tag ?? ''}\ndeployed ${version.deployed_at ?? ''}`}
+        >
+          {buildLabel(version)}
+        </a>
       </p>
     </footer>
   )

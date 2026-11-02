@@ -766,6 +766,14 @@ def get_slack_transport() -> str:
     return value
 
 
+def _configured_home_route() -> str | None:
+    return os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default=None)
+
+
+def home_route_configured() -> bool:
+    return bool((_configured_home_route() or "").strip())
+
+
 def get_home_route() -> str:
     """Path that ``/`` redirects to for an authenticated user.
 
@@ -785,7 +793,7 @@ def get_home_route() -> str:
     ``/dashboard`` keeps such configs working — on the rail layout the
     dashboard itself forwards to the working chat or My Stack.
     """
-    raw = os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default="/dashboard")
+    raw = _configured_home_route() or "/dashboard"
     route = (raw or "").strip()
     if not route.startswith("/") or route.startswith("//"):
         return "/dashboard"
@@ -3193,6 +3201,14 @@ def get_usage_events_retention_days() -> int:
         return max(0, int(raw))
     except (TypeError, ValueError):
         return 0
+
+
+def get_usage_export_statement_timeout_ms() -> int:
+    raw = get_value("telemetry", "export_statement_timeout_s", default=300)
+    try:
+        return max(0, int(raw)) * 1000
+    except (TypeError, ValueError):
+        return 300_000
 
 
 def get_guardrails_min_description_chars() -> int:
