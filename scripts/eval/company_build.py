@@ -713,19 +713,28 @@ def _checkpoint(cache_dir: Path, system_prompt: str, model: str, document: Docum
     return cache_dir / "build" / key / f"{document.id}-{document.sha256[:12]}.json"
 
 
+def _ontology_cost_file(cache_dir: Path, ontology_text: str) -> Path:
+    key = hashlib.sha256(ontology_text.encode()).hexdigest()[:16]
+    return cache_dir / "build" / f"ontology-{key}.cost"
+
+
 def author_ontology(
     out: Path,
     fixture: Fixture,
     client: Any,
     model: str,
     budget: Budget,
+    cache_dir: Path,
     *,
     log: Callable[[str], None],
 ) -> str:
     path = out / ONTOLOGY_FILE
     if path.exists():
         log(f"build: reusing the ontology already at {path}")
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
+        cost_file = _ontology_cost_file(cache_dir, text)
+        budget.settle("ontology", 0.0, float(cost_file.read_text()) if cost_file.exists() else 0.0)
+        return text
     system, user = ontology_prompt(training_documents(fixture))
     estimate = budget.reserve("ontology")
     cost = estimate
@@ -750,6 +759,9 @@ def author_ontology(
     text = yaml.safe_dump(parse_ontology(reply_text(response)), sort_keys=False, allow_unicode=True)
     out.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+    cost_file = _ontology_cost_file(cache_dir, text)
+    cost_file.parent.mkdir(parents=True, exist_ok=True)
+    cost_file.write_text(str(cost))
     return text
 
 
@@ -785,6 +797,7 @@ def extract_all(
         checkpoint = _checkpoint(cache_dir, system, model, document)
         if checkpoint.exists():
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
         else:
             metadata = {"doc_id": document.id, "name": document.name, "path": document.name}
             work = _Work(
@@ -826,6 +839,7 @@ def extract_all(
                     "off_ontology_dropped": off_ontology,
                 },
                 "usage": {k: after[k] - before[k] for k in after},
+                "cost_usd": cost,
             }
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             checkpoint.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
@@ -895,7 +909,9 @@ def build_company(
     upload_documents(driver, fixture, collections)
     await_indexed(driver, fixture, collections)
 
-    ontology_text = author_ontology(out, fixture, ontology_client, ontology_call_model, budget, log=log)
+    ontology_text = author_ontology(
+        out, fixture, ontology_client, ontology_call_model, budget, request.cache_dir, log=log
+    )
     leaks = heldout_leaks(ontology_text, fixture)
     if leaks:
         raise BuildRefused(
@@ -910,12 +926,12 @@ def build_company(
     rejections: list[dict[str, Any]] = []
     for row in extracted:
         report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        written += int(report.get("claims_written") or 0)
         rejected = list(report.get("claims_rejected") or [])
         if rejected:
             rejections += [{"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected]
             pruned += prune_rejected(row, rejected)
-            ingest_document(driver, documents[str(row["doc_id"])], row, collections)
+            report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
+        written += int(report.get("claims_written") or 0)
     usage_cost = round(budget.spent(), 4)
     manifest = {
         **summary,

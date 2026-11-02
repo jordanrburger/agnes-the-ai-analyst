@@ -73,7 +73,7 @@ result through `POST /api/graph/ingest`, and checks each user's `GET /api/graph/
 ```
 
 It prints the command, document count and estimate before the first call. It stops at `--max-usd` with exit 3 and a
-resume command, and finished documents are not paid for again. A provider refusal or usage limit stops it with an error
+resume command. Finished documents are not paid for again but still count toward the cap, so raise `--max-usd` to resume. A provider refusal or usage limit stops it with an error
 rather than counting as a document with no facts.
 
 The extraction model is `extraction_model` in the lock, the product's default. The estimate uses `claude-haiku-5-5`
