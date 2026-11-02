@@ -92,7 +92,7 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -7924,9 +7924,9 @@ class ChatManager:
                 )
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
-            if self._shutting_down:
+            if self._shutting_down or rc == RUNNER_UNREACHABLE_RC:
                 logger.info(
-                    "session %s: runner exited during server shutdown (rc=%s, sandbox=%s); not counted as a crash",
+                    "session %s: runner exit from a restart (rc=%s, sandbox=%s); not counted as a crash",
                     live.chat_id,
                     rc,
                     getattr(live.handle, "sandbox_id", None),
@@ -7935,6 +7935,10 @@ class ChatManager:
                 self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
                 if live.turn_in_flight:
                     await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
+                    if not self._shutting_down:
+                        await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+                if not self._shutting_down:
+                    live.state = SessionState.PAUSED
                 return
             # Crash path
             logger.warning(

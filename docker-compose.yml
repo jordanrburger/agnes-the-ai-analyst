@@ -87,6 +87,10 @@ services:
       # in steady state. The healthcheck should accommodate a boot the
       # deployment genuinely needs rather than the other way round.
       start_period: 180s
+    depends_on:
+      apps-runner:
+        condition: service_started
+        required: false
     restart: unless-stopped
     # Container memory cap. Default 4g suits a small / single-VM deploy.
     # DuckDB enforces memory_limit per-connection and (1.5+) defaults a
