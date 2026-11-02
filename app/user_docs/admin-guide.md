@@ -674,7 +674,7 @@ ignored:
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
 exist, a cascade without a route, a cascade onto a model with no price (while
-the switch is on), a price it cannot read, or a non-Claude model for a workload that only works with
+the switch is on, and in the save that turns it on), a price it cannot read, or a non-Claude model for a workload that only works with
 Claude, and the refusal names the field. Chat and agents running in a sandbox
 are not routed; an agent's own model setting always wins.
 
@@ -706,8 +706,9 @@ llm-route-preview KEY TARGET` (for example `session_analysis/session_facets
 light`, optionally `--window 7d` and `--json`) prices the last 30 days of that
 work's recorded calls at the target's rates: its uncached input, cache writes,
 cache reads and output, each at its own rate, next to what the calls cost as
-recorded. It is an estimate, because it assumes the new model gets the same
-tokens. It says so when the target does not cache prompts, since a workload
+recorded. It counts only the calls the route would move, and it refuses a kind
+of call that ignores routes, such as the readiness probe. It is an estimate,
+because it assumes the new model gets the same tokens. It says so when the target does not cache prompts, since a workload
 that reads most of its input from the cache can then cost more on a model with
 a lower list price, and when the target has no price yet.
 

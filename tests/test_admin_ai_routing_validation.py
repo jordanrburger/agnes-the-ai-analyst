@@ -55,21 +55,31 @@ def test_invalid_routing_config_is_refused(seeded_app, ai, code, field, runtime)
     _refused(seeded_app, ai, code, field, runtime=runtime)
 
 
-def _save_routed(seeded_app, ai: dict, *, routing: bool = True):
+def _save_routed(seeded_app, ai: dict | None, *, routing: bool = True):
+    sections: dict = {"features": {"llm_model_routing_enabled": routing}}
+    if ai is not None:
+        sections["ai"] = ai
     return seeded_app["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"features": {"llm_model_routing_enabled": routing}, "ai": ai}},
+        json={"sections": sections},
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
 
 
-@pytest.mark.parametrize("routing", [True, False], ids=["routing-on-refused", "routing-off-saves-as-before"])
+@pytest.mark.parametrize("routing", [True, False], ids=["routing-on-refused", "routing-off-saves-until-turned-on"])
 def test_a_cascade_onto_an_unpriced_model_is_refused_only_with_routing_on(seeded_app, routing):
     resp = _save_routed(
         seeded_app, {"routes": {"builder": "light"}, "cascades": {"builder": "claude-sonnet-4-5"}}, routing=routing
     )
     if not routing:
         assert resp.status_code == 200, resp.text
+        turned_on = _save_routed(seeded_app, None)
+        assert turned_on.status_code == 422, turned_on.text
+        assert (turned_on.json()["detail"]["error"], turned_on.json()["detail"]["field"]) == (
+            "ai_cascade_unpriced",
+            "features.llm_model_routing_enabled",
+        )
+        assert _save_routed(seeded_app, {"prices": {"claude-sonnet-4-5": "input=3 output=15"}}).status_code == 200
         return
     assert resp.status_code == 422, resp.text
     assert (resp.json()["detail"]["error"], resp.json()["detail"]["field"]) == (

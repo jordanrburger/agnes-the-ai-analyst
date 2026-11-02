@@ -138,6 +138,11 @@ def follows_routes(workload: str, purpose: str | None) -> bool:
     return workload not in UNROUTED_CALL_SITES and route_key(workload, purpose) not in UNROUTED_CALL_SITES
 
 
+def route_followed(key: str) -> bool:
+    workload, _, purpose = key.partition("/")
+    return follows_routes(workload, purpose or None) and key not in RESOLVER_PURPOSES and key not in DERIVED_CALL_SITES
+
+
 def resolver_purpose(workload: str, purpose: str | None) -> str | None:
     return RESOLVER_PURPOSES.get(route_key(workload, purpose), purpose)
 
@@ -232,6 +237,13 @@ def _matched_route(workload: str, purpose: str | None, ai_config: dict | None) -
         if value:
             return key, value
     return None
+
+
+def followed_route_key(workload: str, purpose: str | None, ai_config: dict | None) -> str | None:
+    if not follows_routes(workload, purpose) or route_key(workload, purpose) in DERIVED_CALL_SITES:
+        return None
+    matched = _matched_route(workload, resolver_purpose(workload, purpose), ai_config)
+    return matched[0] if matched else None
 
 
 def resolve_route(

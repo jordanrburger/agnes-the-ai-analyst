@@ -1678,8 +1678,9 @@ window, use `GET /export`.
   `agnes admin telemetry llm-routes`.
 
   `GET /api/admin/telemetry/llm-routes/preview?key=<workload[/purpose]>&target=<tier or model id>&window=7d|30d`
-  (default `30d`) is a cost preview, an estimate: the recorded tokens of that
-  work in the window, priced at the target model's rates per token kind.
+  (default `30d`) is a cost preview, an estimate: the recorded tokens of the
+  calls a route on that key would move in the window, priced at the target
+  model's rates per token kind.
   Body: `key`, `window`, `target`, `target_model` (the target resolved through
   `ai.tiers`), `calls`, `ok_calls`, `recorded_cost_usd`,
   `recorded_cost_per_call_usd`, `estimated_cost_usd`,
@@ -1688,7 +1689,8 @@ window, use `GET /export`.
   `no_prompt_cache` (the target does not cache prompts, so cached tokens are
   priced as uncached input), `unpriced` (the target has no price, so the
   default price was used) and `notes`, which always open with the estimate's
-  assumption. `422` with `code` `bad_key`, `unknown_workload` or
+  assumption. `422` with `code` `bad_key`, `unknown_workload`,
+  `route_not_followed` (no call follows a route on that key) or
   `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
   `404 llm_model_routing_disabled` while the switch is off, mirrored by
   `agnes admin telemetry llm-route-preview`.

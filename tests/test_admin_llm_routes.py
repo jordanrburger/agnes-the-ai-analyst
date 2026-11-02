@@ -364,11 +364,27 @@ def test_a_hand_edited_price_never_reprices_a_known_model(seeded_app_both):
     assert _preview(seeded_app_both, "knowledge", "broken-model")["unpriced"] is True
 
 
+def test_preview_prices_only_the_calls_the_route_would_move(seeded_app_both):
+    _pg_only(seeded_app_both)
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": True}, ai={"routes": {"builder/draft": "heavy"}})
+    _seed_mix("builder", None, "claude-sonnet-5", input_tokens=1_000)
+    _seed_mix("builder", "agent_avatar_role", "claude-sonnet-5", input_tokens=1_000_000)
+    _seed_mix("builder", "draft", "claude-sonnet-5", input_tokens=1_000_000)
+    _seed_mix("ocr", "scan_ocr", "claude-sonnet-5", input_tokens=1_000)
+    _seed_mix("ocr", "scan_ocr_retry", "claude-sonnet-5", input_tokens=1_000)
+    builder = _preview(seeded_app_both, "builder", "light")
+    assert (builder["calls"], builder["tokens"]["input_tokens"]) == (1, 1_000)
+    assert "Leaves out the calls of builder/agent_avatar_role, builder/draft" in " ".join(builder["notes"])
+    ocr = _preview(seeded_app_both, "ocr/scan_ocr", "light")
+    assert (ocr["calls"], ocr["tokens"]["input_tokens"]) == (2, 2_000)
+
+
 @pytest.mark.parametrize(
     ("features", "key", "status", "code"),
     [
         pytest.param(None, "knowledge", 404, "llm_model_routing_disabled", id="routing-off"),
         pytest.param({"llm_model_routing_enabled": True}, "bilder", 422, "unknown_workload", id="unknown-workload"),
+        pytest.param({"llm_model_routing_enabled": True}, "readiness", 422, "route_not_followed", id="unrouted"),
     ],
 )
 def test_preview_refuses(seeded_app_both, features, key, status, code):

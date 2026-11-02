@@ -419,13 +419,10 @@ class LlmCallsPgRepository:
         return list(folded.values())
 
     def token_mix(
-        self, *, workload: str, purpose: str | None, since: datetime | None, long_prompt_tokens: int | None
-    ) -> dict[str, Any]:
+        self, *, workload: str, since: datetime | None, long_prompt_tokens: int | None
+    ) -> list[dict[str, Any]]:
         clauses = ["workload = :workload"]
         params: dict[str, Any] = {"workload": workload}
-        if purpose is not None:
-            clauses.append(f"{_ROUTE_PURPOSE} = :purpose")
-            params["purpose"] = purpose
         if since is not None:
             clauses.append("created_at >= :since")
             params["since"] = since
@@ -449,13 +446,19 @@ class LlmCallsPgRepository:
             for column in _TOKEN_COLUMNS
         )
         sql = (
-            "SELECT COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            f"SELECT {_ROUTE_PURPOSE} AS purpose, COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
             f"COALESCE(SUM(cost_usd), 0) AS cost_usd, {sums} "
-            f"FROM llm_calls WHERE {' AND '.join(clauses)}"
+            f"FROM llm_calls WHERE {' AND '.join(clauses)} GROUP BY 1 ORDER BY 1"
         )
         with self._engine.connect() as conn:
-            row = dict(conn.execute(sa.text(sql), params).mappings().one())
-        return {key: float(value) if key == "cost_usd" else int(value) for key, value in row.items()}
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [
+            {
+                key: value if key == "purpose" else float(value) if key == "cost_usd" else int(value)
+                for key, value in row.items()
+            }
+            for row in rows
+        ]
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears

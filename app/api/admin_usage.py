@@ -17,6 +17,7 @@ import logging
 import os
 import tempfile
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -52,11 +53,13 @@ from connectors.llm.routing import (
     call_site_defaults,
     context_window,
     derived_route,
+    followed_route_key,
     follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
     resolver_purpose,
+    route_followed,
     route_key,
     route_model,
     routing_enabled,
@@ -962,7 +965,7 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
-        if not follows_routes(*_split_route_key(key)) or key in RESOLVER_PURPOSES or key in DERIVED_CALL_SITES:
+        if not route_followed(key):
             codes.append("route_not_followed")
         elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
             codes.append("cascade_not_followed")
@@ -1193,12 +1196,28 @@ def llm_route_preview(
     if not target.strip():
         raise _preview_refusal("empty_target", "a target is a tier or a model id")
     key = route_key(workload, purpose)
+    if not route_followed(key):
+        if key in RESOLVER_PURPOSES:
+            followed = route_key(workload, resolver_purpose(workload, purpose))
+            message = f"{key} takes its model from the route for {followed}; preview {followed} instead"
+        elif key in DERIVED_CALL_SITES:
+            message = f"{key} derives its model from the route of another call and cannot be routed itself"
+        else:
+            message = f"{key} keeps its own model and ignores routes, so a route change cannot change what it costs"
+        raise _preview_refusal("route_not_followed", message)
 
     ai = _load_ai_config_or_none() or {}
     target_model = resolve_target(target, ai)
     price = resolve_price(target_model, external_rates=True)
     since = datetime.now(UTC) - timedelta(days=_CHAT_COST_WINDOWS[window])
-    mix = repo.token_mix(workload=workload, purpose=purpose, since=since, long_prompt_tokens=price.long_prompt_tokens)
+    routed = {**ai, "routes": {**_string_map(ai, "routes"), key: target}}
+    moved: list[dict[str, Any]] = []
+    left_out: list[dict[str, Any]] = []
+    for row in repo.token_mix(workload=workload, since=since, long_prompt_tokens=price.long_prompt_tokens):
+        (moved if followed_route_key(workload, row["purpose"], routed) == key else left_out).append(row)
+    mix: Counter[str] = Counter()
+    for row in moved:
+        mix.update({column: value for column, value in row.items() if column != "purpose"})
     tokens = {kind: mix[kind] for kind in TOKEN_KINDS}
     estimated = _estimated_cost_usd(target_model, mix)
     ok_calls = mix["ok_calls"]
@@ -1224,6 +1243,13 @@ def llm_route_preview(
         )
     if workload in CLAUDE_ONLY_WORKLOADS and not target_model.startswith("claude-"):
         notes.append(f"{workload} accepts only Claude models, so a route to {target_model} would be refused.")
+    if purpose is None and left_out:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in left_out)
+        notes.append(f"Leaves out the calls of {keys}, which take their model from elsewhere.")
+    borrowed = [row for row in moved if row["purpose"] != purpose]
+    if purpose is not None and borrowed:
+        keys = ", ".join(route_key(workload, row["purpose"]) for row in borrowed)
+        notes.append(f"Also prices the calls of {keys}, which take their model from {key}.")
     if not mix["calls"]:
         notes.append("No LLM calls recorded for this work in the window, so there is nothing to price.")
 

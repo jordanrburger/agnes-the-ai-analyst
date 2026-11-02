@@ -696,7 +696,7 @@ error codes, whichever switch state unless the row says otherwise:
 | `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
 | `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
 | `ai_cascade_without_route` | a cascade key has no route under the same key |
-| `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole |
+| `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole, and, in the save that turns the switch on, for any stored cascade (field `features.llm_model_routing_enabled`; add the price in that same save) |
 | `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
 | `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
 
@@ -780,11 +780,14 @@ routes view, which joins the three, confirms the result once routing is live.
 and `agnes admin telemetry llm-route-preview KEY TARGET [--window 30d] [--json]`
 (admin only, Postgres-backed instances, and only while the switch is on;
 `404 llm_model_routing_disabled` otherwise) estimate what one kind of work
-would have cost on another model. The preview takes every call the ledger
-recorded for that workload, or that workload and purpose, in the window
-(30 days by default), with its real mix of uncached input, cache writes, cache
-reads and output, and prices those tokens at the target model's rates for
-each kind. A tier resolves through `ai.tiers` first, and a model that is not
+would have cost on another model. The preview takes the calls the ledger
+recorded in the window (30 days by default) whose model a route on that key
+would set, with their real mix of uncached input, cache writes, cache reads and
+output, and prices those tokens at the target model's rates for each kind. For
+a workload key that is every purpose of the workload except one that keeps its
+own model, derives it from another call or has a route of its own; for a
+purpose key, that purpose and any purpose that resolves onto it (the scan OCR
+retry onto `ocr/scan_ocr`). `notes` names the purposes left out or added. A tier resolves through `ai.tiers` first, and a model that is not
 Claude takes its admin-set price or the bundled `genai-prices` snapshot, as
 the in-process runtime records it. A call whose prompt crossed the target's
 long-prompt threshold is priced at the long-prompt rate, and a call that went
@@ -805,9 +808,10 @@ completed call (`null` without one), the four token sums in `tokens`,
 
 It is an estimate, and `notes` always opens by saying so: it assumes the new
 model would get the same tokens, when a different model writes longer or
-shorter answers, and the window may mix calls from before and after a config
-change. A workload key prices every purpose of that workload, including any a
-more specific route keeps on its own model; preview such a purpose by its own
-key. `422` answers a key that is not `workload` or `workload/purpose`
-(`bad_key`), a workload not in `WORKLOADS` (`unknown_workload`) or a blank
+shorter answers, the window may mix calls from before and after a config
+change, and the ledger does not record which calls came from an agent whose
+own model wins over routes. `422` answers a key that is not `workload` or
+`workload/purpose` (`bad_key`), a workload not in `WORKLOADS`
+(`unknown_workload`), a key whose route no call follows, the same keys the
+routes view warns `route_not_followed` for (`route_not_followed`), or a blank
 target (`empty_target`).

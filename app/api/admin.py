@@ -485,11 +485,14 @@ _SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
 
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
-    if not isinstance(patch_ai, dict):
-        return
+    patch_ai = patch_ai if isinstance(patch_ai, dict) else {}
+    features_patch = sections.get("features")
+    features_patch = features_patch if isinstance(features_patch, dict) else {}
+    switch_patched = "llm_model_routing_enabled" in features_patch
     touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
-    if not touched:
+    if not touched and not switch_patched:
         return
+    from app.instance_config import coerce_flag_value
     from connectors.llm.routing import (
         CLAUDE_ONLY_WORKLOADS,
         TIER_ALIASES,
@@ -640,11 +643,11 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         "so the tier needs a Claude model",
                     )
 
-    features_patch = sections.get("features")
-    if isinstance(features_patch, dict) and "llm_model_routing_enabled" in features_patch:
-        routing_on = bool(features_patch["llm_model_routing_enabled"])
+    routing_was_on = routing_enabled()
+    if switch_patched:
+        routing_on = coerce_flag_value(features_patch["llm_model_routing_enabled"], False)
     else:
-        routing_on = routing_enabled()
+        routing_on = routing_was_on
     if not routing_on:
         return
     priced_models: set[str] = set()
@@ -676,13 +679,16 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
             field = f"ai.prices.{patched_prices[model.lower()]}"
         elif prices_cleared:
             field = "ai.prices"
+        elif not routing_was_on:
+            field = "features.llm_model_routing_enabled"
         else:
             continue
-        raise _ai_routing_refusal(
-            "ai_cascade_unpriced",
-            field,
-            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices",
+        message = (
+            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
         )
+        if field == "features.llm_model_routing_enabled":
+            message += " in the same save that turns on Route AI calls by task"
+        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
