@@ -108,9 +108,13 @@ function dedentContinuation(raw: string): string {
 
 function withCanonicalMath(node: JSONContent): JSONContent {
   if (node.type === 'mathInline' || node.type === 'mathBlock') {
+    const raw = String(node.attrs?.raw ?? '')
     return {
       ...node,
-      attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) },
+      attrs: {
+        ...node.attrs,
+        raw: node.type === 'mathBlock' ? raw.replace(/\s+/g, ' ').trim() : dedentContinuation(raw),
+      },
     }
   }
   if (!node.content) return node

@@ -27,6 +27,7 @@ import {
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '../../patterns'
+import { blocksNumbering } from './mathNodes'
 import type { EditorMode } from './frontMatter'
 
 interface ToolbarProps {
@@ -61,11 +62,19 @@ function useActive(editor: Editor) {
         current.isActive('taskItem') ||
         current.isActive('blockquote') ||
         current.isActive('table'),
+      numberingBlocked: blocksNumbering(
+        current.state.doc,
+        current.state.selection.from,
+        current.state.selection.to,
+      ),
       canUndo: current.can().undo(),
       canRedo: current.can().redo(),
     }),
   })
 }
+
+const NUMBERING_BLOCKED =
+  'Not available here: a formula with a % comment over several lines cannot go in a numbered list.'
 
 const NESTED = 'Not available inside a list, quote or table.'
 
@@ -200,7 +209,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula
       <Tool
         label="Numbered list"
         active={on.ordered}
-        disabledReason={lockedReason}
+        disabledReason={lockedReason ?? (on.numberingBlocked ? NUMBERING_BLOCKED : undefined)}
         onClick={() => run().toggleOrderedList().run()}
       >
         <ListOrderedIcon aria-hidden size={16} />

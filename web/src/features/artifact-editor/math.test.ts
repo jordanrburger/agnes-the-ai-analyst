@@ -77,8 +77,9 @@ describe('the formula dialect', () => {
     expect(formulaProblem('$a$ and $b$', false, false)).not.toBeNull()
     expect(formulaProblem('$x$', false, true)).not.toBeNull()
     expect(formulaProblem('$$x$$', false, true)).toBeNull()
-    expect(formulaProblem('$$x\ny$$', false, true, true)).not.toBeNull()
-    expect(formulaProblem('$$x\ny$$', false, true, false)).toBeNull()
+    expect(formulaProblem('$$x\ny$$', false, true, true)).toBeNull()
+    expect(formulaProblem('$$x %c\ny$$', false, true, true)).toContain('% comment')
+    expect(formulaProblem('$$x %c\ny$$', false, true, false)).toBeNull()
     expect(formulaProblem('$$x$$', false, true, true)).toBeNull()
   })
 

@@ -351,8 +351,8 @@ export function formulaProblem(
   if (!raw.trim()) return 'Write the formula first.'
   if (raw.length > MAX_FORMULA_CHARS) return `Keep a formula under ${MAX_FORMULA_CHARS} characters.`
   if (/\n[ \t]*\n/.test(raw)) return 'A formula cannot contain an empty line.'
-  if (insideOrdered && block && raw.includes('\n'))
-    return 'A formula on its own line cannot span several lines in a list that has numbered items. Write it on one line.'
+  if (insideOrdered && block && raw.includes('\n') && raw.includes('%'))
+    return 'A formula with a % comment cannot span several lines in a list that has numbered items. Write it on one line or remove the comment.'
   if (insideTable && raw.includes('|'))
     return 'A table cell cannot hold a bar. Write \\mid or \\vert instead.'
   if (kindProblem(raw, block))

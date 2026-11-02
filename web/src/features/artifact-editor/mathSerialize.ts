@@ -81,17 +81,35 @@ function escapeStray(node: JSONContent, stray: string, ordered = false): JSONCon
   }
 }
 
-function slotted(node: JSONContent, raws: string[], slot: (index: number) => string): JSONContent {
+export function collapseDisplay(raw: string): string {
+  return raw
+    .split('\n')
+    .map((line) => line.trim())
+    .join(' ')
+}
+
+export function canCollapse(raw: string): boolean {
+  return raw.includes('\n') && !raw.includes('%')
+}
+
+function slotted(
+  node: JSONContent,
+  raws: string[],
+  slot: (index: number) => string,
+  ordered = false,
+): JSONContent {
   if (node.type === 'mathInline') {
     raws.push(String(node.attrs?.raw ?? ''))
     return { type: 'text', text: slot(raws.length - 1), marks: node.marks }
   }
   if (node.type === 'mathBlock') {
-    raws.push(String(node.attrs?.raw ?? ''))
+    const raw = String(node.attrs?.raw ?? '')
+    raws.push(ordered && canCollapse(raw) ? collapseDisplay(raw) : raw)
     return { type: 'paragraph', content: [{ type: 'text', text: slot(raws.length - 1) }] }
   }
   if (!node.content) return node
-  return { ...node, content: node.content.map((child) => slotted(child, raws, slot)) }
+  const inOrdered = ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
+  return { ...node, content: node.content.map((child) => slotted(child, raws, slot, inOrdered)) }
 }
 
 export interface PreparedMath {

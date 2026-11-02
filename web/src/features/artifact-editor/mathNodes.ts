@@ -51,6 +51,23 @@ export function insideOrderedAt(doc: PmNode, pos: number): boolean {
   return false
 }
 
+export function blocksNumbering(doc: PmNode, from: number, to: number): boolean {
+  const commented = (node: PmNode) => {
+    const raw = String(node.attrs.raw ?? '')
+    return node.type.name === 'mathBlock' && raw.includes('\n') && raw.includes('%')
+  }
+  let blocked = false
+  doc.forEach((child, offset) => {
+    if (blocked || offset + child.nodeSize <= from || offset > to) return
+    if (commented(child)) blocked = true
+    child.descendants((node) => {
+      if (commented(node)) blocked = true
+      return !blocked
+    })
+  })
+  return blocked
+}
+
 export function leafTextOf(node: PmNode): string {
   return MATH_NODES.has(node.type.name) ? String(node.attrs.raw ?? '') : ' '
 }

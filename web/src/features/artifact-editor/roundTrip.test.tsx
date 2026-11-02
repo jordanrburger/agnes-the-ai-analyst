@@ -14,7 +14,7 @@ import { detectMode, withMode } from './frontMatter'
 import { locateQuote } from './highlight'
 import { KEPT, MATH_CORPUS, MODES, REFUSED } from './roundTrip.corpus'
 import { texOf } from './math'
-import { insideOrderedAt } from './mathNodes'
+import { blocksNumbering, insideOrderedAt } from './mathNodes'
 
 type Opened = { refusal: string } | { editor: Editor; frontMatter: string }
 
@@ -169,6 +169,42 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
     expect(written).toContain('\\$x\\$')
     expect(save(written)).toBe(written)
+  })
+
+  it('writes a multi-line display formula on one line when its list becomes numbered', () => {
+    const opened = open('- item\n\n  $$x\n  y$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    opened.editor.commands.setTextSelection(3)
+    opened.editor.chain().focus().toggleOrderedList().run()
+    const written = serializeBody(opened.editor)
+    expect(written).toContain('$$x y$$')
+    expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+    opened.editor.destroy()
+    const again = open(written)
+    if ('refusal' in again) throw new Error(again.refusal)
+    const raws: string[] = []
+    again.editor.state.doc.descendants((node) => {
+      if (node.type.name.startsWith('math'))
+        raws.push(`${node.type.name}:${String(node.attrs.raw)}`)
+      return true
+    })
+    again.editor.destroy()
+    expect(raws).toEqual(['mathBlock:$$x y$$'])
+  })
+
+  it('does not collapse a formula with a comment and blocks numbering for it', () => {
+    const opened = open('- item\n\n  $$x %c\n  y$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(blocksNumbering(opened.editor.state.doc, 0, opened.editor.state.doc.content.size)).toBe(
+      true,
+    )
+    opened.editor.destroy()
+    const plain = open('- item\n\n  $$x\n  y$$\n')
+    if ('refusal' in plain) throw new Error(plain.refusal)
+    expect(blocksNumbering(plain.editor.state.doc, 0, plain.editor.state.doc.content.size)).toBe(
+      false,
+    )
+    plain.editor.destroy()
   })
 
   it('knows when a position sits in a list that has numbered items', () => {
