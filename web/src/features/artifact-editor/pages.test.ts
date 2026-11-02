@@ -8,6 +8,8 @@ import {
   pageLock,
   PAGES_OFF,
   finishCreation,
+  revalidateLock,
+  singleFlight,
   shouldRevalidateLock,
   switchDraft,
 } from './pages'
@@ -182,5 +184,47 @@ describe('finishing a created page', () => {
       open,
     })
     expect(open).toHaveBeenCalled()
+  })
+})
+
+describe('revalidating a lock against the draft', () => {
+  it('clears only when the working copy reports nothing blocking it', async () => {
+    expect(await revalidateLock(async () => ({ blocked: null }))).toEqual({ cleared: true })
+    expect(await revalidateLock(async () => ({}))).toEqual({ cleared: true })
+    const blocked = { code: 'insufficient_level', message: 'Editors only.' }
+    expect(await revalidateLock(async () => ({ blocked }))).toEqual({ cleared: false, blocked })
+  })
+})
+
+describe('completing a created page', () => {
+  it('shares one run between callers while it is pending', async () => {
+    let release: () => void = () => undefined
+    const run = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          release = () => resolve('done')
+        }),
+    )
+    const once = singleFlight(run)
+    const first = once()
+    const second = once()
+    release()
+    expect(await first).toBe('done')
+    expect(await second).toBe('done')
+    expect(run).toHaveBeenCalledTimes(1)
+    await once()
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not open the draft when the user went elsewhere meanwhile', async () => {
+    const open = vi.fn()
+    await finishCreation({
+      page: { id: 'p9' },
+      record: () => undefined,
+      refresh: async () => undefined,
+      open,
+      superseded: () => true,
+    })
+    expect(open).not.toHaveBeenCalled()
   })
 })

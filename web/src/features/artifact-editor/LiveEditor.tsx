@@ -46,7 +46,10 @@ import {
   PAGES_OFF,
   pageLock,
   refusalReason,
+  revalidateLock,
   shouldRevalidateLock,
+  singleFlight,
+  type BlockedState,
   type ServerLock,
   switchDraft,
   type SwitchResult,
@@ -148,6 +151,11 @@ export function LiveEditor({
   const leavingRef = useRef(false)
   const switchingRef = useRef(false)
   const lockedRef = useRef(false)
+  const epochRef = useRef(0)
+  const refreshPagesRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
+  const openCreatedRef = useRef<(made: { id: string; title: string }) => Promise<unknown>>(
+    () => Promise.resolve(),
+  )
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
@@ -491,9 +499,21 @@ export function LiveEditor({
   lockedRef.current = locked
 
   const revalidate = useCallback(async () => {
-    const result = await saverRef.current?.probe()
-    if (result === 'saved') setServerLock(null)
-  }, [])
+    try {
+      const outcome = await revalidateLock(
+        async () => (await api.get(copy.id)) as WorkingCopy & { blocked?: BlockedState | null },
+      )
+      if (outcome.cleared) setServerLock(null)
+      else
+        setServerLock({
+          reason: outcome.blocked.message,
+          code: outcome.blocked.code,
+          at: Date.now(),
+        })
+    } catch {
+      return
+    }
+  }, [api, copy.id])
 
   useEffect(() => {
     if (shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt)) void revalidate()
@@ -513,14 +533,33 @@ export function LiveEditor({
   const refreshPages = () =>
     queryClient.invalidateQueries({ queryKey: KEYS.pages(artifactId ?? '') })
 
-  const reopenCreated = async (made: { id: string; title: string }) => {
+  const openCreated = async (made: { id: string; title: string }) => {
     if (!artifactId) return
     const result = await openDraft(artifactId, made.id)
     setReceipt(result.ok ? null : { ...made, message: result.message })
     return result
   }
 
+  refreshPagesRef.current = refreshPages
+  openCreatedRef.current = openCreated
+
+  const completeCreation = useMemo(
+    () =>
+      singleFlight((made: { id: string; title: string }) => {
+        const epoch = epochRef.current
+        return finishCreation({
+          page: made,
+          record: (page) => setReceipt({ ...page, message: null }),
+          refresh: refreshPagesRef.current,
+          open: openCreatedRef.current,
+          superseded: () => epochRef.current !== epoch,
+        })
+      }),
+    [],
+  )
+
   const openDraft = async (targetArtifact: string, targetPage: string | null) => {
+    epochRef.current += 1
     if (switchingRef.current) {
       return {
         ok: false,
@@ -845,14 +884,7 @@ export function LiveEditor({
               busy={switchBusy}
               refreshPages={refreshPages}
               onOpen={(next) => openDraft(artifactId, next)}
-              onCreated={(made) =>
-                finishCreation({
-                  page: made,
-                  record: (page) => setReceipt({ ...page, message: null }),
-                  refresh: refreshPages,
-                  open: reopenCreated,
-                })
-              }
+              onCreated={completeCreation}
             />
           ) : pagesQuery.isError ? (
             <StateView
@@ -966,7 +998,7 @@ export function LiveEditor({
           <Note
             tone="neutral"
             heading={`“${receipt.title}” was created and published`}
-            actions={[{ label: 'Open it again', onClick: () => void reopenCreated(receipt) }]}
+            actions={[{ label: 'Open it again', onClick: () => void completeCreation(receipt) }]}
             onDismiss={() => setReceipt(null)}
           >
             {receipt.message

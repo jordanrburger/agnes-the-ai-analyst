@@ -70,20 +70,4 @@ describe('autosave while the page is read-only', () => {
     saver.resume()
     expect(statuses.at(-1)).toBe('saved')
   })
-
-  it('probes once with the lock still on, even when nothing is dirty', async () => {
-    vi.useRealTimers()
-    const save = vi.fn(async () => ({ revision: 2 }))
-    const saver = new Autosaver({
-      read: () => draft,
-      save,
-      revision: 1,
-      acknowledged: digest(draft),
-      onStatus: () => undefined,
-      onAcknowledged: () => undefined,
-      suspended: () => true,
-    })
-    expect(await saver.probe()).toBe('saved')
-    expect(save).toHaveBeenCalledTimes(1)
-  })
 })

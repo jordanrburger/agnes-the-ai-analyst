@@ -134,8 +134,36 @@ export async function finishCreation<T extends { id: string }>(input: {
   record: (page: T) => void
   refresh: () => Promise<unknown>
   open: (page: T) => Promise<unknown>
+  superseded?: () => boolean
 }): Promise<unknown> {
   input.record(input.page)
   await input.refresh().catch(() => undefined)
+  if (input.superseded?.()) return null
   return input.open(input.page)
+}
+
+export function singleFlight<A extends unknown[], T>(run: (...args: A) => Promise<T>) {
+  let inflight: Promise<T> | null = null
+  return (...args: A): Promise<T> => {
+    if (inflight) return inflight
+    const started = run(...args).finally(() => {
+      inflight = null
+    })
+    inflight = started
+    return started
+  }
+}
+
+export interface BlockedState {
+  code: string
+  message: string
+}
+
+export type Revalidation = { cleared: true } | { cleared: false; blocked: BlockedState }
+
+export async function revalidateLock(
+  fetchCopy: () => Promise<{ blocked?: BlockedState | null }>,
+): Promise<Revalidation> {
+  const copy = await fetchCopy()
+  return copy.blocked ? { cleared: false, blocked: copy.blocked } : { cleared: true }
 }

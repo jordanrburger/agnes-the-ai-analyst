@@ -92,16 +92,6 @@ export class Autosaver {
     this.options.onStatus({ state: 'saved' })
   }
 
-  probe(): Promise<FlushResult> {
-    if (this.stopped || this.blocked) return Promise.resolve('failed')
-    this.clearTimers()
-    if (this.running) return this.running
-    this.running = this.loop(true).finally(() => {
-      this.running = null
-    })
-    return this.running
-  }
-
   markConflict(): void {
     this.clearTimers()
     this.blocked = true
@@ -138,13 +128,12 @@ export class Autosaver {
     return this.running
   }
 
-  private async loop(force = false): Promise<FlushResult> {
-    let forced = force
+  private async loop(): Promise<FlushResult> {
     for (;;) {
       if (this.stopped) return this.lastResult
       const draft = this.options.read()
       const key = digest(draft)
-      if (!forced && this.options.suspended?.()) {
+      if (this.options.suspended?.()) {
         if (key === this.ackKey) {
           this.lastResult = 'saved'
           this.options.onStatus({ state: 'saved' })
@@ -153,7 +142,7 @@ export class Autosaver {
         this.options.onStatus({ state: 'unsaved' })
         return 'failed'
       }
-      if (key === this.ackKey && !forced) {
+      if (key === this.ackKey) {
         this.options.onStatus({ state: 'saved' })
         this.lastResult = 'saved'
         return 'saved'
@@ -164,7 +153,6 @@ export class Autosaver {
         this.options.onStatus({ state: 'failed', message: problem })
         return 'failed'
       }
-      forced = false
       this.options.onStatus({ state: 'saving' })
       try {
         const saved = await this.options.save(draft, this.revisionNow)
