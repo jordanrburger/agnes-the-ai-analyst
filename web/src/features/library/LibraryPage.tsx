@@ -17,6 +17,7 @@ import {
   type IndexPageProps,
   type IndexPageSingle,
   type IndexViewsModel,
+  type KnowledgeMapView,
   type RowSelection,
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
@@ -96,6 +97,7 @@ import {
 } from './views'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
+const MAP_VIEW_KEY = 'library-knowledge-map-view'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
@@ -229,6 +231,13 @@ export function useLibraryPage({
   const [dismissed, setDismissed] = useState(() =>
     readStored(CONNECT_DISMISS_KEY, (raw) => raw === '1', false),
   )
+  const [mapView, setMapView] = useState<KnowledgeMapView>(() =>
+    readStored<KnowledgeMapView>(MAP_VIEW_KEY, (raw) => (raw === '3d' ? '3d' : '2d'), '2d'),
+  )
+  const chooseMapView = (next: KnowledgeMapView) => {
+    setMapView(next)
+    writeStored(MAP_VIEW_KEY, next)
+  }
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = surface === 'library' && data?.narrowed === true
@@ -684,6 +693,8 @@ export function useLibraryPage({
         overview={overview}
         failed={knowledge.overview.isError}
         onDive={explore}
+        view={mapView}
+        onViewChange={chooseMapView}
       />
     ) : null
 
@@ -954,6 +965,8 @@ export function useLibraryPage({
         )
       }
       onClose={closeMap}
+      view={mapView}
+      onViewChange={chooseMapView}
     />
   ) : null
 
