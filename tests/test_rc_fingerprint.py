@@ -34,7 +34,9 @@ settings:
 SYNCED = {"features": {"news_enabled": False, "future_thing": True}, "chat": {"llm": {"provider": "vertex"}}}
 
 
-def _transport(overlay: dict, *, build_tag: str = "v1", flags: tuple[str, ...] = ("news",)) -> httpx.MockTransport:
+def _transport(
+    overlay: dict, *, build_tag: str = "v1", flags: tuple[str, ...] = ("news",), merged: dict | None = None
+) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/api/version":
@@ -43,7 +45,7 @@ def _transport(overlay: dict, *, build_tag: str = "v1", flags: tuple[str, ...] =
             return httpx.Response(
                 200,
                 json={
-                    "sections": overlay,
+                    "sections": overlay if merged is None else merged,
                     "feature_flags": [
                         {
                             "name": name,
@@ -94,6 +96,22 @@ def test_compare_equal_and_differing(tmp_path, capsys):
     assert fp.main(["compare", str(a), str(same)]) == fp.EXIT_EQUAL
     assert fp.main(["compare", str(a), str(drifted)]) == fp.EXIT_DIFFERENT
     assert "differs: config.chat.llm.provider" in capsys.readouterr().out
+
+
+def test_compare_sees_static_settings_and_numeric_token_budgets(tmp_path):
+    def capture(name: str, budget: int, static: str) -> Path:
+        merged = {**SYNCED, "chat": {"llm": {"provider": "vertex"}, "max_session_tokens": budget, "other": static}}
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE)
+        out = tmp_path / f"{name}.json"
+        transport = _transport(SYNCED, flags=("news", "future"), merged=merged)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    base = capture("a", 1000, "x")
+    assert fp.main(["compare", str(base), str(capture("b", 1000, "x"))]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(base), str(capture("c", 2000, "x"))]) == fp.EXIT_DIFFERENT
+    assert fp.main(["compare", str(base), str(capture("d", 1000, "y"))]) == fp.EXIT_DIFFERENT
 
 
 def test_compare_ignores_keys_unknown_on_either_release(tmp_path):

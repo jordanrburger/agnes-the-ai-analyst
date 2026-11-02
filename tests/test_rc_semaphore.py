@@ -526,6 +526,15 @@ def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_
     assert final.of("regression")[0].reason == sem.REASON_OUTSIDE_KNOWN_ISSUE
 
 
+def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_baseline_is_a_regression(tmp_path):
+    known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n"
+    xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
+    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": []}, known=known))
+    assert final.verdict == "RED"
+    assert final.of("regression")[0].reason == sem.REASON_KNOWN_PASSES_ON_BASELINE
+    assert final.counts["known"] == 0
+
+
 def test_final_a_failed_upgrade_is_red(tmp_path):
     upgrade = {"ok": False, "checks": [{"name": "grants", "ok": False, "detail": "a grant was lost"}]}
     final = _final_of(_stages(tmp_path, upgrade=upgrade))
@@ -545,6 +554,10 @@ def test_final_a_failed_upgrade_is_red(tmp_path):
         pytest.param(
             {"outcomes": {("candidate", "ui"): {"pytest_exit": "1", "scan": "deleted"}}}, "S3", id="scan-deleted"
         ),
+        pytest.param(
+            {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}}, "S2", id="named-upgrade-junit-missing"
+        ),
+        pytest.param({"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": []}}, "S3", id="baseline-all-skipped"),
     ],
 )
 def test_final_an_unfinished_stage_is_no_verdict_never_red(tmp_path, override, stage):

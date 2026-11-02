@@ -590,7 +590,9 @@ def _read_s2(stages_dir: Path, unfinished: list[tuple[str, str]]) -> list[Findin
             )
     junit_name = record.get("junit")
     junit = stages_dir / "s2" / junit_name if isinstance(junit_name, str) and junit_name else None
-    if junit is not None and junit.is_file():
+    if junit is not None and not junit.is_file():
+        unfinished.append((S2, "the upgrade record names a junit report that is missing"))
+    elif junit is not None:
         try:
             findings += [
                 Finding(UPGRADE, case.node_id, [case.node_id], message=case.message)
@@ -622,9 +624,14 @@ def _read_instance_shards(
             unfinished.append((S3, f"{instance}/{shard}: {problem}"))
             continue
         try:
-            cases.extend(summ.parse_junit(directory / JUNIT))
+            parsed = summ.parse_junit(directory / JUNIT)
         except summ.InputError as exc:
             unfinished.append((S3, f"{instance}/{shard}: the junit report is unreadable ({exc})"))
+            continue
+        if parsed and all(case.outcome == "skipped" for case in parsed):
+            unfinished.append((S3, f"{instance}/{shard}: every test was skipped"))
+            continue
+        cases.extend(parsed)
     return cases
 
 
@@ -735,6 +742,13 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalV
             case, known=known, prev_nodes=prev_nodes, baseline_first=baseline_first, reruns=reruns
         )
         raw.append((cls, case, reason))
+    known_failing: list[tuple[str, str]] = []
+    for case, label in summary.known_failing:
+        if baseline_first.get(case.node_id) == "passed":
+            raw.append((REGRESSION, case, REASON_KNOWN_PASSES_ON_BASELINE))
+        else:
+            known_failing.append((case.node_id, label))
+    counts["known"] = len(known_failing)
     raw += [(KNOWN_NOW_PASSING, case, entry.label) for case, entry in summary.known_passing]
     findings = [*upgrade_findings, *_group(raw, culprits)]
     findings.sort(key=lambda finding: FINDING_ORDER.index(finding.cls))
@@ -752,7 +766,7 @@ def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalV
         colour,
         counts=counts,
         findings=findings,
-        known_failing=[(case.node_id, label) for case, label in summary.known_failing],
+        known_failing=known_failing,
         notes=notes,
     )
 

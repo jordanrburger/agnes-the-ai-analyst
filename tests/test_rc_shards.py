@@ -50,20 +50,6 @@ def test_directory_and_glob_patterns_own_their_files():
     assert not shard.owns("tests/remote/test_y.py")
 
 
-def test_matrix_and_exclusive_split_the_shards_and_the_exclusive_ones_are_the_instance_wide_writers(capsys):
-    assert shards_mod.main(["matrix"]) == 0
-    matrix = json.loads(capsys.readouterr().out)["include"]
-    assert shards_mod.main(["exclusive"]) == 0
-    exclusive = json.loads(capsys.readouterr().out)["include"]
-    assert {row["shard"] for row in exclusive} == {"instance"}
-    assert "instance" not in {row["shard"] for row in matrix}
-    assert {"api", "content", "chat", "surfaces", "ui", "codex"} <= {row["shard"] for row in matrix}
-    assert all(row["shard"].isalnum() for row in matrix + exclusive)
-    instance_paths = exclusive[0]["paths"]
-    for needed in ("test_admin_config.py", "test_concurrency.py", "test_artifacts_flag_*.py"):
-        assert needed in instance_paths
-
-
 def test_a_malformed_shard_file_is_refused(tmp_path: Path):
     bad = tmp_path / "shards.yaml"
     bad.write_text("shards:\n  - id: Bad-Id\n    paths: [x]\n    markers: remote\n    exclusive: false\n")

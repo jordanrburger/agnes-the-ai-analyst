@@ -441,6 +441,11 @@ def test_json_plan_of_a_drifted_instance_and_check_after_apply(tmp_path):
     assert len(plan["in_sync"]) == 1
 
 
+def test_json_plan_redacts_a_credential_like_desired_value():
+    item = ap.Item("setting", "x", ap.CHANGE, ("a", "b"), desired=f"Authorization: Bearer {TOKEN}")
+    assert TOKEN not in json.dumps(ap.plan_document([item]))
+
+
 def test_json_plan_names_switches_the_release_does_not_declare(tmp_path):
     body = {"switches": {**NEWS, "future": {"path": "features.future_thing", "value": True}}}
     instance = _news_instance(overlay={"features": {"news_enabled": False}})

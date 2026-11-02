@@ -522,7 +522,7 @@ def plan_document(items: Sequence[Item]) -> dict[str, list[dict[str, Any]]]:
             "kind": item.kind,
             "label": item.label,
             "path": dotted(item.path) if item.path else None,
-            "desired": item.desired,
+            "desired": scanner.redact(item.desired) if isinstance(item.desired, str) else item.desired,
             "current": scanner.redact(item.current),
             "reason": scanner.redact(item.reason),
         }

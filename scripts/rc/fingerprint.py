@@ -49,7 +49,9 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _secret_shaped(path: str, patterns: Sequence[str]) -> bool:
+def _secret_shaped(path: str, value: Any, patterns: Sequence[str]) -> bool:
+    if isinstance(value, (bool, int, float)):
+        return False
     lowered = path.lower()
     return any(pattern in lowered for pattern in patterns)
 
@@ -58,12 +60,12 @@ def config_leaves(profile: Any, snapshot: Any) -> dict[str, str]:
     touched = {entry.path[0] for entry in profile.switches} | {entry.path[0] for entry in profile.settings}
     leaves: dict[str, str] = {}
     for section in sorted(touched):
-        if section not in snapshot.overlay:
-            continue
-        for path, value in _flatten({section: snapshot.overlay[section]}, ()).items():
+        effective = _flatten({section: _mapping(snapshot.merged.get(section))})
+        effective.update(_flatten({section: _mapping(snapshot.overlay.get(section))}))
+        for path, value in effective.items():
             if path.rsplit(".", 1)[-1] in NEVER_HASHED_LEAVES:
                 continue
-            if _secret_shaped(path, snapshot.secret_patterns) or path in snapshot.omitted:
+            if _secret_shaped(path, value, snapshot.secret_patterns) or path in snapshot.omitted:
                 continue
             leaves[path] = _digest(value)
     return leaves
