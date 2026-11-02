@@ -780,14 +780,6 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         session_row = row["_session"]
     else:
         session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
-    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if is_action_mode_session(session_row) and not (
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
@@ -800,6 +792,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
+    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
