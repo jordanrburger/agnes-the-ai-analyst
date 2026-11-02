@@ -150,6 +150,7 @@ export interface ChatPageProps {
   chatId: string | null
   brand: string
   branded: boolean
+  brandMark: string | null
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
@@ -182,6 +183,7 @@ export const ChatPage = ({
   chatId,
   brand,
   branded,
+  brandMark,
   landingPreview,
   viewer,
   embeddedAgent,
@@ -1327,6 +1329,7 @@ export const ChatPage = ({
                 view={landing.view}
                 brand={brand}
                 branded={branded}
+                brandMark={brandMark}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
                   chatId ? (
