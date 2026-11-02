@@ -547,15 +547,15 @@ export function LiveEditor({
     () =>
       singleFlight(
         (made: { id: string; title: string }) => {
-        epochRef.current += 1
-        const epoch = epochRef.current
-        return finishCreation({
-          page: made,
-          record: (page) => setReceipt({ ...page, message: null }),
-          refresh: refreshPagesRef.current,
-          open: openCreatedRef.current,
-          superseded: () => epochRef.current !== epoch,
-        })
+          epochRef.current += 1
+          const epoch = epochRef.current
+          return finishCreation({
+            page: made,
+            record: (page) => setReceipt({ ...page, message: null }),
+            refresh: refreshPagesRef.current,
+            open: openCreatedRef.current,
+            superseded: () => epochRef.current !== epoch,
+          })
         },
         (made) => made.id,
       ),
