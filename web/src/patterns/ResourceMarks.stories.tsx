@@ -54,6 +54,9 @@ export const AuthorTrustMarks: Story = {
       <span style={{ display: 'inline-flex', gap: 6 }}>
         Tomas Berg <AuthorTrust level="verified" />
       </span>
+      <span style={{ display: 'inline-flex', gap: 6 }}>
+        Acme Data <AuthorTrust level="org" />
+      </span>
     </div>
   ),
 }

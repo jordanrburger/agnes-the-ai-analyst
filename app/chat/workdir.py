@@ -772,9 +772,11 @@ class WorkdirManager:
                     if rendered and rendered.strip():
                         # An admin's editor-mode prompt replaces the shipped
                         # template, and with it the ```sources section.
-                        from app.chat.agent_profile import ensure_provenance_rails
+                        from app.chat.agent_profile import _colleague_rails, ensure_provenance_rails
 
-                        (ws / "CLAUDE.md").write_text(ensure_provenance_rails(rendered), encoding="utf-8")
+                        (ws / "CLAUDE.md").write_text(
+                            ensure_provenance_rails(rendered) + _colleague_rails(), encoding="utf-8"
+                        )
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(

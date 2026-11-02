@@ -1,5 +1,5 @@
 import { Badge, Button, Tooltip } from '@keboola/design'
-import { BadgeCheck } from '@keboola/design/icons'
+import { BadgeCheck, Building2 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 export interface TagChipProps {
   children: ReactNode
@@ -71,9 +71,14 @@ export function IconFlag({ tooltip, children }: IconFlagProps) {
   )
 }
 
-export type TrustLevel = 'verified' | 'community'
+export type TrustLevel = 'org' | 'verified' | 'community'
 
 const TRUST = {
+  org: {
+    color: 'blue-inverse',
+    label: 'Organization',
+    title: 'Published by your organization',
+  },
   verified: {
     color: 'blue-inverse',
     label: 'Verified',
@@ -113,7 +118,13 @@ export function AuthorTrust({
         role={iconOnly ? 'img' : undefined}
         aria-label={iconOnly ? trust.label : (title ?? trust.title)}
       >
-        {level === 'community' ? <span aria-hidden>·</span> : <BadgeCheck aria-hidden size={14} />}
+        {level === 'community' ? (
+          <span aria-hidden>·</span>
+        ) : level === 'org' ? (
+          <Building2 aria-hidden size={14} />
+        ) : (
+          <BadgeCheck aria-hidden size={14} />
+        )}
         {!iconOnly && <span>{trust.label}</span>}
       </span>
     </Tooltip>

@@ -46,6 +46,7 @@ work — that is worse than not having the flag.
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
@@ -106,6 +107,10 @@ goes in later paragraphs, which only the command's own `--help` shows.
   the sections by what a user wants to do ("Runs & results", "Sharing &
   access"), define them once as module constants, and put every visible
   subcommand in one.
+- **No Rich markup in help text.** Typer renders help with Rich, so a
+  bracketed word such as `[default: auto]` in a command's help, epilog or an
+  option's help is read as a style tag and disappears. Write a literal bracket
+  as `\[` (`"\\["` in Python source).
 
 `scripts/cli_help_lint.py` walks the whole command tree and checks these
 rules; `tests/test_cli_help_panels.py` fails on a command that breaks one.
@@ -181,7 +186,8 @@ next correct step, not just echo the server error:
       listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Help text: a one-line summary in the user's language, details in later
-      paragraphs; a group past 12 subcommands is split into sections.
+      paragraphs; a group past 12 subcommands is split into sections; no Rich
+      markup in command or option help (a literal bracket is `\[`).
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
 - [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`

@@ -1,0 +1,34 @@
+{
+  "claims_pruned_after_rejection": 0,
+  "claims_written": 26,
+  "cost_usd": 0.0,
+  "documents": 10,
+  "documents_retried": 0,
+  "documents_without_facts": 1,
+  "extraction_model": "claude-haiku-5-5",
+  "extraction_prompt_fingerprint": "25b49b8043c0531a",
+  "extraction_prompt_origin": "builtin",
+  "extraction_prompt_version": "3",
+  "lock_version": "outfitters-mini-2-unbuilt",
+  "off_ontology_dropped": 1,
+  "ontology_model": "claude-sonnet-5-5",
+  "ontology_provenance": {
+    "heldout_documents_in_input": [],
+    "heldout_only_names_checked": 6,
+    "heldout_only_names_found": [],
+    "input_documents": [
+      "doc-supplier-northpeak-gear",
+      "doc-store-harbor-street",
+      "doc-store-pine-hollow",
+      "doc-catalog-tents",
+      "doc-policy-returns",
+      "doc-club-terms",
+      "doc-finance-margins"
+    ]
+  },
+  "provider": "scripted",
+  "quotes_dropped": 0,
+  "quotes_repaired": 0,
+  "rejections": [],
+  "truncated_replies": 0
+}
