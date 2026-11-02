@@ -51,6 +51,7 @@ export interface ToolCard {
   call: TranscriptToolUseEvent | null
   result: TranscriptToolResultEvent | null
   key: number
+  resultKey?: number
 }
 
 export type TranscriptCard = TextCard | ToolCard
@@ -92,6 +93,7 @@ export function buildCards(events: readonly TranscriptEvent[]): TranscriptCard[]
         call: ev,
         result: answer?.kind === 'tool_result' ? answer : null,
         key: i,
+        ...(merged ? { resultKey: ri } : {}),
       })
     } else if (ev.kind === 'tool_result') {
       if (!consumed.has(i)) cards.push({ group: 'tool', call: null, result: ev, key: i })
@@ -237,6 +239,13 @@ export function locateEvent(
   turns: readonly TranscriptTurn[],
   eventIndex: number,
 ): CardLocation | null {
+  for (const turn of turns) {
+    for (const run of toolRuns(turn.cards)) {
+      if (run.type !== 'run') continue
+      const card = run.cards.find((c) => c.key === eventIndex || c.resultKey === eventIndex)
+      if (card) return { turnKey: turn.key, runKey: run.key, cardKey: card.key }
+    }
+  }
   let found: CardLocation | null = null
   for (const turn of turns) {
     for (const run of toolRuns(turn.cards)) {

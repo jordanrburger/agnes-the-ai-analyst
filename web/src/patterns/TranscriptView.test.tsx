@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TRANSCRIPT_EVENTS, TRANSCRIPT_TURN_COSTS } from './fixtures/transcript'
-import { buildTurns, errorEventKeys, toolRuns } from './transcript'
+import { buildTurns, errorEventKeys, locateEvent, toolRuns } from './transcript'
 import { TranscriptView } from './TranscriptView'
 
 describe('buildTurns', () => {
@@ -101,5 +101,19 @@ describe('TranscriptView tools for debugging a session', () => {
     window.history.replaceState(null, '', '#ev-0')
     render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
     await waitFor(() => expect(document.activeElement?.id).toBe('ev-0'))
+  })
+})
+
+describe('locateEvent', () => {
+  it('lands a delayed result on its call, even with a card in between', () => {
+    const turns = buildTurns([
+      { kind: 'text', role: 'user', text: 'Go' },
+      { kind: 'tool_use', tool_name: 'Bash', tool_use_id: 'a', input: {} },
+      { kind: 'tool_use', tool_name: 'Bash', tool_use_id: 'b', input: {} },
+      { kind: 'tool_result', tool_name: 'Bash', tool_use_id: 'b', is_error: false, text: 'b done' },
+      { kind: 'tool_result', tool_name: 'Bash', tool_use_id: 'a', is_error: false, text: 'a done' },
+    ])
+    expect(locateEvent(turns, 4)?.cardKey).toBe(1)
+    expect(locateEvent(turns, 3)?.cardKey).toBe(2)
   })
 })

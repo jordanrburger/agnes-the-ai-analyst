@@ -96,18 +96,33 @@ function attributeFacts(card: ToolCard): Fact[] {
   const source = card.call ?? card.result
   const usage = source?.usage
   const rows: [string, string | number | null | undefined][] = [
-    ['uuid', source?.uuid],
-    ['tool_use_id', card.call?.tool_use_id ?? card.result?.tool_use_id],
-    ['duration', card.result?.duration_ms != null ? formatDuration(card.result.duration_ms) : null],
-    ['model', source?.model],
-    ['input tokens', usage?.input],
-    ['output tokens', usage?.output],
-    ['cache read', usage?.cache_read],
-    ['cache creation', usage?.cache_creation],
+    ['Event ID', source?.uuid],
+    ['Tool call ID', card.call?.tool_use_id ?? card.result?.tool_use_id],
+    ['Duration', card.result?.duration_ms != null ? formatDuration(card.result.duration_ms) : null],
+    ['Model', source?.model],
+    ['Input tokens', usage?.input],
+    ['Output tokens', usage?.output],
+    ['Cache read', usage?.cache_read],
+    ['Cache written', usage?.cache_creation],
   ]
   return rows
     .filter((row): row is [string, string | number] => row[1] != null && row[1] !== '')
     .map(([label, value]) => ({ label, value: String(value) }))
+}
+
+function CopyLink({ eventKey }: { eventKey: number }) {
+  const copy = () => {
+    window.history.replaceState(null, '', `#${anchorId(eventKey)}`)
+    return copyToClipboard(window.location.href).then(
+      () => toast.success('Link copied'),
+      () => toast.error('Your browser blocked the clipboard. Copy the address bar instead.'),
+    )
+  }
+  return (
+    <ButtonInline color="link" onClick={() => void copy()}>
+      Copy link
+    </ButtonInline>
+  )
 }
 
 function Attributes({ card }: { card: ToolCard }) {
@@ -166,6 +181,9 @@ function ToolStep({ card }: { card: ToolCard }) {
           ) : (
             <p className="transcript__muted">No result: the call was interrupted.</p>
           )}
+          <span className="transcript__control-links">
+            <CopyLink eventKey={card.key} />
+          </span>
           <Attributes card={card} />
         </div>
       </InlineStepDetail>
@@ -209,6 +227,7 @@ function Message({ card }: { card: TextCard }) {
           <ProseBlock source={card.ev.text} />
         </MessageBubble>
       )}
+      <CopyLink eventKey={card.key} />
     </div>
   )
 }
