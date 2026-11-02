@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -48,7 +48,7 @@ describe('the editor after the server was updated', () => {
   beforeEach(() => {
     script = document.createElement('script')
     script.type = 'module'
-    script.src = '/static/spa/assets/index-aaa.js'
+    script.src = '/static/spa/assets/main-aaa.js'
     document.head.append(script)
   })
   afterEach(() => script.remove())
@@ -91,7 +91,7 @@ describe('the editor after the server was updated', () => {
   }
 
   it('offers a reload once a save that waited goes through and the page runs an older bundle', async () => {
-    const state = serve('/static/spa/assets/index-bbb.js')
+    const state = serve('/static/spa/assets/main-bbb.js')
     await typeIntoTitle()
     const reload = await screen.findByRole('button', { name: 'Reload' }, { timeout: 8000 })
     expect(state.saves).toBe(2)
@@ -101,10 +101,59 @@ describe('the editor after the server was updated', () => {
   }, 20000)
 
   it('offers nothing when the server restarted but serves the same bundle', async () => {
-    const state = serve('/static/spa/assets/index-aaa.js')
+    const state = serve('/static/spa/assets/main-aaa.js')
     await typeIntoTitle()
     await waitFor(() => expect(state.shells).toBe(1), { timeout: 8000 })
     expect(state.saves).toBe(2)
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+  }, 20000)
+
+  it('checks the shell once more after a pause when the first check could not read it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let shells = 0
+    let saves = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === '/') {
+        shells += 1
+        return shells === 1
+          ? new Response('down', { status: 503 })
+          : shell('/static/spa/assets/main-bbb.js')
+      }
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      if (req.method === 'PUT') {
+        saves += 1
+        if (saves === 1)
+          return json({ error: 'server_upgrading', detail: 'Agnes is upgrading.', retry_after: 1 }, 503)
+        return json({ ...copy, revision: 4 })
+      }
+      if (path === '/api/artifacts/working-copies/wc1') return json(copy)
+      return json({ detail: { error: 'not_found' } }, 404)
+    })
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    try {
+      const client = createApiClient('csrf', 'http://localhost')
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <EditorPage client={client} workingCopyId="wc1" userId="u1" />
+        </QueryClientProvider>,
+      )
+      await advance(300)
+      await advance(300)
+      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Docx' } })
+      await advance(1_600)
+      await advance(1_100)
+      expect(saves).toBe(2)
+      expect(shells).toBe(1)
+      expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+      await advance(15_100)
+      expect(shells).toBe(2)
+      expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   }, 20000)
 })

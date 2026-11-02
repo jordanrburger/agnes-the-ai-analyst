@@ -1,32 +1,70 @@
-import { describe, expect, it } from 'vitest'
-import { bundleChanged, bundleFromHtml, loadedBundle } from './bundle'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { bundleChanged, bundleFromHtml, loadedBundle, servedBundle } from './bundle'
 
-const page = (...files: string[]) =>
-  `<html><head>${files
-    .map((file) => `<script type="module" src="${file}"></script>`)
-    .join('')}<script src="/other.js"></script></head><body></body></html>`
+const shell = (entry: string, island = true) =>
+  `<!doctype html><html><head>
+<link rel="stylesheet" href="/static/spa/assets/main-abc.css">
+<script type="application/json" id="bootstrap">{"a":1}</script>
+<script type="module" src="${entry}"></script>
+${island ? '<script type="module" src="/static/spa/assets/ask-anywhere-9f.js"></script>' : ''}
+</head><body><div id="agnes-spa"></div></body></html>`
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('the bundle the page runs', () => {
-  it('is the set of built script files, however the page was written', () => {
-    const doc = new DOMParser().parseFromString(
-      page('/static/spa/assets/b-2.js', '/static/spa/assets/a-1.js'),
-      'text/html',
+  it('is the main entry script of the real shell, whatever else the shell loads', () => {
+    expect(bundleFromHtml(shell('/static/spa/assets/main-AAA.js'))).toBe(
+      '/static/spa/assets/main-AAA.js',
     )
-    expect(loadedBundle(doc)).toBe(
-      bundleFromHtml(page('/static/spa/assets/a-1.js', '/static/spa/assets/b-2.js')),
+    expect(bundleFromHtml(shell('/static/spa/assets/main-AAA.js', false))).toBe(
+      bundleFromHtml(shell('/static/spa/assets/main-AAA.js', true)),
     )
   })
 
-  it('is empty when no built bundle is on the page, as with a dev server', () => {
-    expect(bundleFromHtml(page())).toBe('')
+  it('reads the loaded page the same way', () => {
+    const doc = new DOMParser().parseFromString(shell('/static/spa/assets/main-AAA.js'), 'text/html')
+    expect(loadedBundle(doc)).toBe('/static/spa/assets/main-AAA.js')
+  })
+
+  it('is empty when there is no built entry, as with a dev server or a login page', () => {
+    expect(bundleFromHtml('<html><body>Sign in</body></html>')).toBe('')
   })
 
   it('shows a change only when both are known and differ', () => {
-    const before = bundleFromHtml(page('/static/spa/assets/index-aaa.js'))
-    const after = bundleFromHtml(page('/static/spa/assets/index-bbb.js'))
+    const before = bundleFromHtml(shell('/static/spa/assets/main-AAA.js'))
+    const after = bundleFromHtml(shell('/static/spa/assets/main-BBB.js'))
     expect(bundleChanged(before, before)).toBe(false)
     expect(bundleChanged(before, after)).toBe(true)
     expect(bundleChanged('', after)).toBe(false)
     expect(bundleChanged(before, '')).toBe(false)
+  })
+})
+
+describe('asking the server for the current shell', () => {
+  it('does not follow a redirect and reports it as unknown', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 0,
+      type: 'opaqueredirect',
+      redirected: false,
+      text: async () => shell('/static/spa/assets/main-LOGIN.js'),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await servedBundle()).toBe('')
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' })
+  })
+
+  it('treats a redirected or non-200 answer as unknown and a plain 200 as the shell', async () => {
+    const answer = (status: number, redirected: boolean) => ({
+      status,
+      type: 'basic',
+      redirected,
+      text: async () => shell('/static/spa/assets/main-NEW.js'),
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(200, true)))
+    expect(await servedBundle()).toBe('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(503, false)))
+    expect(await servedBundle()).toBe('')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(200, false)))
+    expect(await servedBundle()).toBe('/static/spa/assets/main-NEW.js')
   })
 })

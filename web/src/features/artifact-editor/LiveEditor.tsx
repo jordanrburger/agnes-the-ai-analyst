@@ -148,6 +148,7 @@ export function LiveEditor({
   const recoveredRef = useRef<() => void>(() => undefined)
   const cancelHandoff = useRef<(() => void) | null>(null)
   const handoffUrl = useRef('')
+  const bundleRetry = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -717,11 +718,19 @@ export function LiveEditor({
   }
 
   recoveredRef.current = () => {
-    void servedBundle()
-      .then((served) => {
-        if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
-      })
-      .catch(() => undefined)
+    const check = (retry: boolean) => {
+      void servedBundle()
+        .catch(() => '')
+        .then((served) => {
+          if (served === '' && retry) {
+            if (bundleRetry.current) clearTimeout(bundleRetry.current)
+            bundleRetry.current = setTimeout(() => check(false), 15_000)
+            return
+          }
+          if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
+        })
+    }
+    check(true)
   }
 
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
@@ -742,7 +751,13 @@ export function LiveEditor({
     return true
   }
 
-  useEffect(() => () => cancelHandoff.current?.(), [])
+  useEffect(
+    () => () => {
+      cancelHandoff.current?.()
+      if (bundleRetry.current) clearTimeout(bundleRetry.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     const onFocus = () => void refreshDrafts()
