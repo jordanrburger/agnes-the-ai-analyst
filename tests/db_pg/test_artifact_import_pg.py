@@ -802,3 +802,26 @@ def test_the_cli_reports_a_failed_import_with_a_non_zero_exit(state_backend, see
     result = CliRunner().invoke(app, ["artifact", "import", str(target)])
     assert result.exit_code == 1
     assert "the import failed" in result.output
+
+
+def test_links_to_the_source_instance_do_not_become_local_edges_and_are_reported(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.links import index_artifact
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    local = c.post("/api/artifacts", json={"markdown": "# Local target"}, headers=tok).json()["id"]
+    body = f"# Doc\n\nSee [the other](http://testserver/artifacts/{local}) for details."
+    source = c.post("/api/artifacts", json={"markdown": body}, headers=tok).json()["id"]
+    svc = _service()
+    index_artifact(svc, source)
+    edges = "SELECT target_artifact_id FROM artifact_links WHERE source_artifact_id = :id AND kind = 'reference'"
+    assert [r["target_artifact_id"] for r in _sql(edges, id=source)] == [local]
+
+    new = _import_now(c, tok, _export(c, tok, source))
+    index_artifact(svc, new)
+    assert _sql(edges, id=new) == []
+    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    assert report["source_instance_links"] == [f"http://testserver/artifacts/{local}"]

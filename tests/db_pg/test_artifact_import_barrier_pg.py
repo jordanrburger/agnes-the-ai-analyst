@@ -52,10 +52,12 @@ def _engine():
 
 def _set_state(artifact_id: str, state: str | None, digest: str | None = None) -> None:
     with _engine().begin() as conn:
+        conn.execute(sa.text("ALTER TABLE artifacts DISABLE TRIGGER trg_artifacts_import_state_guard"))
         conn.execute(
             sa.text("UPDATE artifacts SET import_state = :s, import_digest = :d WHERE id = :id"),
             {"s": state, "d": digest, "id": artifact_id},
         )
+        conn.execute(sa.text("ALTER TABLE artifacts ENABLE TRIGGER trg_artifacts_import_state_guard"))
 
 
 def _reader(c, user_id: str = "analyst1") -> TestClient:
