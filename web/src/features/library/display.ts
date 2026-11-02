@@ -40,6 +40,9 @@ const ORGANIZATION_OWNERS = new Set(['Your workspace', 'Your organization', 'Org
 
 export const isOrganizationOwner = (label: string) => ORGANIZATION_OWNERS.has(label)
 
+export const publishedByOrganization = (entry: Entry) =>
+  entry.page.trust_level === 'org' || entry.page.marketplace_builtin === true
+
 export const ownerName = (label: string) =>
   isOrganizationOwner(label) ? ORGANIZATION_OWNER : label
 

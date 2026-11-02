@@ -1,6 +1,11 @@
 import { Tooltip } from '@keboola/design'
 import { Lock } from '@keboola/design/icons'
-import { displayName, isOrganizationOwner, ORGANIZATION_OWNER } from './display'
+import {
+  displayName,
+  isOrganizationOwner,
+  ORGANIZATION_OWNER,
+  publishedByOrganization,
+} from './display'
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   AccessCell,
@@ -19,6 +24,7 @@ import {
   type DisplayField,
   type KindGlyphProps,
   type OverflowMenuItem,
+  type TrustLevel,
   shortDate,
   toDate,
 } from '../../patterns'
@@ -207,6 +213,7 @@ const setBySelf = (entry: Entry) =>
   entry.page.visibility === 'private'
 function trustText(entry: Entry, showUnverified: boolean): string {
   const { page } = entry
+  if (publishedByOrganization(entry)) return 'Organization'
   if (page.verified) return 'Verified'
   if (showUnverified && page.trust_level === 'unverified') return 'Community'
   return ''
@@ -357,14 +364,10 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   items: { width: '120px', text: (entry) => entry.page.meta_text },
   trust: {
     width: '130px',
-    text: (entry, ctx) =>
-      trustText(entry, ctx.showUnverifiedTrust) ||
-      (entry.page.trust_level === 'org' ? 'Organization' : ''),
+    text: (entry, ctx) => trustText(entry, ctx.showUnverifiedTrust),
     cell: (entry, ctx) =>
       trustText(entry, ctx.showUnverifiedTrust) ? (
         <TrustBadge entry={entry} showUnverified={ctx.showUnverifiedTrust} />
-      ) : entry.page.trust_level === 'org' ? (
-        muted('Organization')
       ) : (
         muted('—')
       ),
@@ -537,7 +540,8 @@ export function cardAttention(entry: Entry): string {
   return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
 }
 
-function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {
+function trustLevel(entry: Entry, showUnverified: boolean): TrustLevel | null {
+  if (publishedByOrganization(entry)) return 'org'
   if (entry.page.verified) return 'verified'
   if (entry.page.owner_label === 'You' || ownsIt(entry)) return null
   if (showUnverified && entry.page.trust_level === 'unverified') return 'community'
@@ -628,7 +632,7 @@ export function card(ctx: ColumnContext) {
               <AppLink href={ctx.detailsHref(entry)} data-card-title {...detailsLink(entry, ctx)}>
                 {displayName(entry)}
               </AppLink>
-              {trust === 'verified' && <AuthorTrust level="verified" iconOnly />}
+              {trust && trust !== 'community' && <AuthorTrust level={trust} iconOnly />}
             </span>
             <span className="library-card__line" title={cardLine(entry)}>
               {cardLine(entry)}
