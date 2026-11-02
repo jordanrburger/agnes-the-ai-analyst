@@ -342,7 +342,10 @@ function DataStatus({
               <Button
                 variant="secondary"
                 size="small"
-                disabled={refreshing || !data.can_refresh}
+                disabled={refreshing}
+                disabledReason={
+                  data.can_refresh ? undefined : 'It was refreshed recently. Try again later.'
+                }
                 onClick={onRefresh}
               >
                 {refreshing ? 'Refreshing…' : 'Refresh now'}
@@ -519,7 +522,8 @@ function SecurityCheck({
                 <Button
                   variant="secondary"
                   size="small"
-                  disabled={!reason.trim() || decide.isPending}
+                  disabled={decide.isPending}
+                  disabledReason={reason.trim() ? undefined : 'Write a reason first.'}
                   onClick={() => decide.mutate('approve')}
                 >
                   Approve anyway
@@ -527,7 +531,8 @@ function SecurityCheck({
                 <Button
                   variant="danger"
                   size="small"
-                  disabled={!reason.trim() || decide.isPending}
+                  disabled={decide.isPending}
+                  disabledReason={reason.trim() ? undefined : 'Write a reason first.'}
                   onClick={() => decide.mutate('revoke')}
                 >
                   Revoke approval

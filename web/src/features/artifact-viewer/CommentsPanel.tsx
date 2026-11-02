@@ -290,7 +290,8 @@ function ReplyBox({ t, state, onDone }: { t: Thread; state: CommentsState; onDon
         </Button>
         <Button
           size="small"
-          disabled={send.isPending || !text.trim()}
+          disabled={send.isPending}
+          disabledReason={text.trim() ? undefined : 'Write a reply first.'}
           onClick={() => send.mutate()}
         >
           {send.isPending ? 'Sending…' : 'Reply'}
@@ -570,7 +571,8 @@ export function CommentComposer({
           </Button>
           <Button
             size="small"
-            disabled={post.isPending || !body.trim()}
+            disabled={post.isPending}
+            disabledReason={body.trim() ? undefined : 'Write a comment first.'}
             onClick={() => post.mutate()}
           >
             {post.isPending ? 'Posting…' : 'Post'}

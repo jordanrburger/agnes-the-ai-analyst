@@ -88,7 +88,10 @@ describe('Decisions without AI', () => {
       />,
     )
     const button = await screen.findByRole('button', { name: /Suggest from comments/ })
-    expect((button as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByLabelText(`Suggest from comments. ${AI_OFF_REASON}`)).toBeTruthy()
+    expect(
+      button.getAttribute('aria-disabled') === 'true' || (button as HTMLButtonElement).disabled,
+    ).toBe(true)
+    await userEvent.setup().hover(button)
+    expect((await screen.findAllByText(AI_OFF_REASON)).length).toBeGreaterThan(0)
   })
 })

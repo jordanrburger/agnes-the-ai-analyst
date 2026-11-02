@@ -443,7 +443,7 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
             <Button
               variant="danger"
               size="small"
-              disabled={!owner}
+              disabledReason={owner ? undefined : 'Pick the new owner first.'}
               onClick={() => setConfirming(true)}
             >
               Transfer

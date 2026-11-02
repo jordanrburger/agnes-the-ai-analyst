@@ -125,7 +125,10 @@ export function TextDialog({
             Cancel
           </Button>
           <Button
-            disabled={busy || !ready}
+            disabled={busy}
+            disabledReason={
+              ready ? undefined : value.trim() ? 'Nothing changed yet.' : 'Type a value first.'
+            }
             onClick={() => onSubmit(password ? value : value.trim())}
           >
             {busy ? 'Saving…' : submitLabel}
