@@ -652,6 +652,11 @@ _SHELL_TEMPLATES: Final = {
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
 }
+_DOCUMENT_TEMPLATES: Final = {
+    "admin": "spa_shell_admin.html",
+    "app": "spa_document.html",
+    "bare": "spa_document_bare.html",
+}
 _SHELL_EXCLUDED_PREFIXES: Final = (
     *API_PATH_PREFIXES,
     "/static/",
@@ -2181,7 +2186,8 @@ def render_shell(
         dev_server = dev_server_from_env()
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
-        react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
+        client_navigation = client_navigation_enabled()
+        react_chrome = user is not None and route.chrome != "bare" and client_navigation
         one_document = react_chrome and ctx.get("nav_style") != "topbar"
         chrome = "app" if one_document and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
@@ -2216,7 +2222,12 @@ def render_shell(
             spa_page_error=error_page["code"] if error_page else None,
         )
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
-        response = templates.TemplateResponse(request, _SHELL_TEMPLATES[chrome], ctx, status_code=status_code)
+        response = templates.TemplateResponse(
+            request,
+            (_DOCUMENT_TEMPLATES if client_navigation else _SHELL_TEMPLATES)[chrome],
+            ctx,
+            status_code=status_code,
+        )
         set_web_csrf_cookie(response, request, token)
         if route.private:
             response.headers["Referrer-Policy"] = "no-referrer"
