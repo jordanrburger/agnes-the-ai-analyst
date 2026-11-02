@@ -2357,6 +2357,15 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.keboola_precision_notice": {
+        "label": "Mark partitioned Keboola tables whose numbers lose precision",
+        "area": "data",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "A partitioned Keboola table keeps NUMERIC columns as floating point. This shows a notice on its "
+        "row in Tables naming those columns. Off by default.",
+        "control": "toggle",
+    },
     "features.issue_triage": {
         "label": "Triage issue reports before the support tracker",
         "area": "integrations",

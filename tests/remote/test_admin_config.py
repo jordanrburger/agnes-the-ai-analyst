@@ -350,6 +350,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
+    "keboola_precision_notice": SweptFlag(("features", "keboola_precision_notice")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),

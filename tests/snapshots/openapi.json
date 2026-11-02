@@ -104969,6 +104969,20 @@
             ],
             "title": "Policy Mapping Status"
           },
+          "precision_notice": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Notice"
+          },
           "primary_key": {
             "anyOf": [
               {
@@ -121265,7 +121279,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {

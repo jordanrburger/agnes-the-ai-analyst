@@ -261,6 +261,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_precision_notice",
+        purpose="rollout",
+        issue=5723,
+        introduced="2026-11-02",
+        config_keys=("features", "keboola_precision_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A partitioned Keboola table with NUMERIC, DECIMAL or NUMBER columns keeps them as floating "
+            "point, so large values can lose digits. On: the Tables page marks such a table with a "
+            "precision notice naming the columns, and the admin registry carries them in precision_notice. "
+            "Off: nothing is shown. The table's data is the same either way."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,

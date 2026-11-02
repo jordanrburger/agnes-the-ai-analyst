@@ -93,6 +93,13 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
+A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
+floating point, so large values can lose digits. When the `Mark partitioned
+Keboola tables whose numbers lose precision` setting on
+[Instance settings](/admin/server-config) is on, such a table shows a
+**Precision** mark in its sync column, naming the columns. Reload the table
+with an exact numeric type to clear it.
+
 A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.

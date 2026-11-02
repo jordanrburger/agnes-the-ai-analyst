@@ -15,6 +15,7 @@ table reads identically to a single-file table.
 
 from __future__ import annotations
 
+import json
 import logging
 import tempfile
 from datetime import date, datetime, timezone, timedelta
@@ -251,6 +252,28 @@ def compute_chunk_windows(
 # ───────────────────────────── orchestrator ───────────────────────────────────
 
 
+PRECISION_NOTICE_FILE = "precision_notice.json"
+
+
+def write_precision_notice(output_dir: Path, columns: List[str]) -> None:
+    path = Path(output_dir) / PRECISION_NOTICE_FILE
+    if not columns:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"columns": sorted(columns)}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_precision_notice(table_dir: Path) -> List[str]:
+    try:
+        raw = json.loads((Path(table_dir) / PRECISION_NOTICE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    columns = raw.get("columns") if isinstance(raw, dict) else None
+    return [c for c in columns if isinstance(c, str)] if isinstance(columns, list) else []
+
+
 def extract_partitioned(
     *,
     table_config: Dict[str, Any],
@@ -318,6 +341,7 @@ def extract_partitioned(
             table_id,
             decimal_columns,
         )
+    write_precision_notice(output_dir, decimal_columns)
 
     try:
         pyarrow_schema = client.get_pyarrow_schema(table_id, exact=False)
