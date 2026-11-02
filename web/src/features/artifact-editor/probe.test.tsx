@@ -3,12 +3,10 @@ import { it } from 'vitest'
 import { serializeBody } from './document'
 import { editorExtensions } from './extensions'
 
-it('probe', () => {
-  const src = '- item\n\n  1. nested\n\n     \\[\n     x\n     \\]\n'
-  const editor = new Editor({ extensions: editorExtensions(), content: src, contentType: 'markdown' })
-  console.log('JSON', JSON.stringify(editor.getJSON()))
-  const written = serializeBody(editor)
-  console.log('WRITTEN', JSON.stringify(written))
-  const again = new Editor({ extensions: editorExtensions(), content: written, contentType: 'markdown' })
-  console.log('JSON2', JSON.stringify(again.getJSON()))
-})
+for (const src of ['1. item\n\n   \\[\n   x\n   \\]\n', '1. item\n\n   a \\* b \\[ c\n']) {
+  it('probe ' + src, () => {
+    const editor = new Editor({ extensions: editorExtensions(), content: src, contentType: 'markdown' })
+    console.log('JSON', JSON.stringify(editor.getJSON()))
+    console.log('WRITTEN', JSON.stringify(serializeBody(editor)))
+  })
+}
