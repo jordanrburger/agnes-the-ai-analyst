@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -52,8 +53,19 @@ def client_navigation_enabled() -> bool:
     return bool(switch_value("spa_client_navigation"))
 
 
-def _svg_data_uri(svg: str | None) -> str | None:
-    return "data:image/svg+xml;charset=utf-8," + quote(svg) if svg else None
+_IMG_SOURCE = re.compile(r"""\bsrc\s*=\s*["'](data:image/[^"']*)["']""", re.IGNORECASE)
+
+
+def _logo_image_uri(markup: str | None) -> str | None:
+    text = (markup or "").lstrip("\ufeff").strip()
+    if not text:
+        return None
+    if text.lower().startswith("data:image/"):
+        return text
+    if text.lower().startswith("<img"):
+        found = _IMG_SOURCE.search(text)
+        return found.group(1) if found else None
+    return "data:image/svg+xml;charset=utf-8," + quote(text)
 
 
 def _entry(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -155,8 +167,8 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "name": ctx.get("instance_brand") or instance or "Agnes",
             "short": ctx.get("instance_brand_short") or "Agnes",
             "instance": instance,
-            "logo": _svg_data_uri(logo),
-            "logo_mark": _svg_data_uri(get_instance_logo_mark_svg()) if logo else None,
+            "logo": _logo_image_uri(logo),
+            "logo_mark": _logo_image_uri(get_instance_logo_mark_svg()) if logo else None,
             "orb": static_url("img/agnes-orb.webp"),
         },
         "user": {
