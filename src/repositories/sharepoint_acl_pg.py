@@ -504,8 +504,7 @@ class SharePointAclPgRepository:
             set_={col: stmt.excluded[col] for col in columns},
             where=keeps_set_owner,
         )
-        conn.execute(stmt, values)
-        return len(values)
+        return len(conn.execute(stmt.returning(b.c.corpus_file_id), values).all())
 
     def drop_binding(self, corpus_file_id: str) -> None:
         b = self._bindings

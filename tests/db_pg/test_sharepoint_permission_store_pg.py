@@ -326,7 +326,7 @@ def test_overlapping_connection_rebind_keeps_the_file_on_its_set_owner(repo, pg_
         ),
     )
 
-    repo.upsert_unverified_bindings(CONN, DRIVE, [UnverifiedBinding("f_unique", "i2", "root")])
+    assert repo.upsert_unverified_bindings(CONN, DRIVE, [UnverifiedBinding("f_unique", "i2", "root")]) == 0
     assert _rows(pg_env, "SELECT connection_id, binding_state FROM sp_file_bindings") == [(owner, "verified")]
 
     epoch = sharepoint_drive_sync_repo().acquire_stream(owner, DRIVE, Stream.ACL)
@@ -345,7 +345,7 @@ def test_overlapping_connection_rebind_keeps_the_file_on_its_set_owner(repo, pg_
         " JOIN sp_acl_sets s ON s.id = b.acl_set_id",
     ) == [(owner, "a", "a")]
 
-    repo.upsert_unverified_bindings(owner, DRIVE, [UnverifiedBinding("f_unique", "i2", "b")])
+    assert repo.upsert_unverified_bindings(owner, DRIVE, [UnverifiedBinding("f_unique", "i2", "b")]) == 1
     assert _rows(pg_env, "SELECT connection_id, parent_item_id FROM sp_file_bindings") == [(owner, "b")]
 
 
