@@ -30,7 +30,7 @@ walk every `spa: true` entry, so the flip is what turns them on for a page.
 |---|---|
 | `web/pages/<page>.json` | One file per page, named after its path (`/admin/tables` → `admin.tables.json`, `/` → `index.json`, a `{name:converter}` segment written `{name}`), so two PRs that touch different pages never edit the same file. It holds `path` plus three records: `status` (where the page stands in the migration — `state` one of `blocked`, `building`, `staged`, `jinja`, `flipped`, or `server` for a route that stays a server route and is not ported (D51, e.g. `/artifacts/handoff`), optional `pr`, and the open question in `blocked` when it is blocked; `python3 scripts/spa_status_table.py` prints them all as one table), `route` (below), and `gate` (the gates' entry, written by `scripts/list_web_routes.py --write`). `app/web/page_registry.py` and `web/gates/lib/pageRegistry.ts` are the only readers; a file whose name does not match its path, or that carries an unknown key, fails to load. The `route` record of an SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `requires` (`admin` by default; `transcript_access`, `audit_log_access` or `super_admin` swaps the route's `require_admin` for the matching dependency of `app/auth/super_admin.py`, which behaves as `admin` while super admin mode is off; a route without `admin` takes none), `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `sheet` (bool, default `true` for `chrome: "app"` and `false` otherwise; paints the page on the white `page-sheet` surface instead of the grey app background, and `false` opts an app page out; admin chrome has its own white container), `full_width` (opt-in bool; renders the page in `.container--full` rather than the centred, padded container, for a page with its own secondary sidebar), `app_screen` (opt-in bool; a fixed, full-bleed screen: no container padding, no footer, and the window never scrolls, so the page scrolls its own panes), `public` (opt-in bool, requires `chrome: "bare"`, and `bare` requires it; the shell serves signed-out visitors with no session lookup and an empty user in the bootstrap, so it cannot be combined with `admin`, `access` or `entity`), `redirect` (a key in `REDIRECTS`, e.g. `privacy_policy`; when its resolver returns a URL the route answers `302` to it instead of the shell). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
-| `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
+| `app/web/templates/spa_document.html`, `spa_document_bare.html` | The two shells (app and bare chrome). Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated and git-ignored — never commit or edit it; `pnpm --dir web gen:routes` (also run by `typecheck`, `storybook`, `build-storybook`, `build`, `dev` and `test`) writes it from `web/tsr.config.json`. |
 | `web/src/features/<page>/` | Page components, API wrappers, tests for one page. `routes/me/issues.tsx` with `web/src/features/issues/` is the model (more reference pages in `web/src/patterns/README.md`). `knowledge-digests/` was the pilot and predates the design-system guard; do not copy it. |
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
@@ -256,7 +256,7 @@ an unset key follows the default. Turning it off is the rollback.
 
 ### Links under client navigation
 
-With `spa_client_navigation` on, a click on any same-origin `<a>` to a route the
+A click on any same-origin `<a>` to a route the
 shell serves moves through the client router (`web/src/clientLinks.ts`, one
 `click` listener on `window`), so a plain `<a>` in a pattern or a feature does
 not reload the document. It leaves alone a click a handler already took
@@ -267,7 +267,7 @@ routes). `AppLink` still does the same for a link a component renders itself.
 
 ### A 401 under client navigation
 
-With `spa_client_navigation` on, a `401` from any request sends a signed-in
+A `401` from any request sends a signed-in
 reader to `/login?next=<page>` (`web/src/api/sessionExpiry.ts`, armed in
 `main.tsx`). Every `createApiClient` carries the middleware, and a request
 outside the client goes through `sessionFetch`; ESLint refuses a bare `fetch`
@@ -278,15 +278,13 @@ where the socket first asks for its ticket or URL over HTTP.
 
 ### Client-navigation smoke
 
-`web/gates/client-navigation.nav.ts` proves `spa_client_navigation` once per
+`web/gates/client-navigation.nav.ts` proves client navigation once per
 page archetype (list, detail with id, admin, settings or sub-section,
 query-param deep link, full-screen app): a cold deep link, a section crossing
 with back/forward and no document reload, a 401 that goes to `/login?next=`
 and back, the 403 state for a member (through view-as) and the 404 state for an
-unknown id and an unknown path. Every case runs with the switch on and then
-off; a case that cannot apply with the switch off is skipped with its reason.
-It flips the switch on the server, so it runs on its own after the gates, never
-next to them:
+unknown id and an unknown path. It runs on its own after the gates, never next
+to them:
 
 ```bash
 web/gates/serve.sh start && pnpm --dir web gates:nav; web/gates/serve.sh stop

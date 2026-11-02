@@ -3182,14 +3182,6 @@ FIELDS: dict[str, _Field] = {
         "option_labels": {"rail": ["Left side", ""], "topbar": ["Top bar", ""]},
         "essential": 43,
     },
-    "instance.client_navigation": {
-        "label": "Menu drawn by the app",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "The new pages draw the main menu themselves, so it stays in place when you move "
-        "between pages. On by default. Turn it off to have the server draw the menu, as it did before.",
-    },
     "instance.named_browse_destinations": {
         "label": "Named sections instead of Library",
         "area": "knowledge",

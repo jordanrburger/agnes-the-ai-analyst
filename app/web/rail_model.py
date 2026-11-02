@@ -17,7 +17,6 @@ from app.instance_config import (
     logo_markup_element,
 )
 from app.library_page import data_apps_nav_enabled
-from app.switches import switch_value
 from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
 from app.web.chrome_state import (
     admin_nav_attention,
@@ -51,10 +50,6 @@ CAPABILITIES: tuple[str, ...] = (
     "can_agent_topics",
     "can_chat_channels",
 )
-
-
-def client_navigation_enabled() -> bool:
-    return bool(switch_value("spa_client_navigation"))
 
 
 _IMG_SOURCE = re.compile(r"""\bsrc\s*=\s*["'](data:image/[^"']*)["']""", re.IGNORECASE)
