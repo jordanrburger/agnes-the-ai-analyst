@@ -662,18 +662,19 @@ ignored:
   beats the model setting of the feature itself.
 - **Model cascades** names a stronger tier or model for the same keys. When the first
   model's answer comes back malformed, cut off or refused, the call runs once
-  more on the stronger one. A cascade needs a route under the same key, and its
-  model needs a price.
-- **Model prices** gives a price to a model {{ brand }} has no price for, such as a
-  Gemini model, so its calls are not costed at Claude Opus rates. The key is the
-  model id and the value its price in USD per million tokens, for example
+  more on the stronger one. A cascade needs a route under the same key, and a
+  model with no built-in price needs one in Admin-set prices.
+- **Admin-set prices** gives a price to a model {{ brand }} has no built-in price
+  for, such as a Gemini model, so its calls are not costed at Claude Opus rates.
+  It shows while **Route AI calls by task** is on. The key is the model id and
+  the value its price in USD per million tokens, for example
   `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
   that does not cache prompts. A model {{ brand }} already prices cannot be
   given another price.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, a cascade onto a model with no price, a price
-it cannot read, or a non-Claude model for a workload that only works with
+exist, a cascade without a route, a cascade onto a model with no price (while
+the switch is on), a price it cannot read, or a non-Claude model for a workload that only works with
 Claude, and the refusal names the field. Chat and agents running in a sandbox
 are not routed; an agent's own model setting always wins.
 

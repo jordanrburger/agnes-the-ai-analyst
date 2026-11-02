@@ -335,6 +335,34 @@ def test_preview_prices_cached_tokens_as_input_on_a_model_without_prompt_cache(s
     assert body["estimated_cost_usd"] == pytest.approx(1.00, abs=1e-6)
     assert body["notes"][0].startswith("An estimate")
 
+    from src.llm_pricing import resolve_price_key
+
+    assert resolve_price_key("x-model") == "admin:x-model"
+    _configure(seeded_app_both, features={"llm_model_routing_enabled": False})
+    assert resolve_price_key("x-model") is None
+
+
+def test_a_hand_edited_price_never_reprices_a_known_model(seeded_app_both):
+    import yaml
+
+    from app.secrets import _state_dir
+
+    _pg_only(seeded_app_both)
+    overlay = _state_dir() / "instance.yaml"
+    overlay.parent.mkdir(parents=True, exist_ok=True)
+    overlay.write_text(
+        yaml.safe_dump(
+            {
+                "features": {"llm_model_routing_enabled": True},
+                "ai": {"prices": {"claude-haiku-5-5": "input=9 output=9", "broken-model": "input=?"}},
+            }
+        )
+    )
+    _seed_mix("knowledge", None, "claude-sonnet-5", input_tokens=150_000, output_tokens=1_000)
+    haiku = _preview(seeded_app_both, "knowledge", "claude-haiku-5-5")
+    assert haiku["estimated_cost_usd"] == pytest.approx((150_000 * 0.50 + 1_000 * 2.50) / 1e6)
+    assert _preview(seeded_app_both, "knowledge", "broken-model")["unpriced"] is True
+
 
 @pytest.mark.parametrize(
     ("features", "key", "status", "code"),

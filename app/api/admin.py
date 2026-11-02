@@ -466,6 +466,8 @@ def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
 
 
 def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    if key in patch_ai and patch_ai[key] is None:
+        return {}
     current = current_ai.get(key)
     merged = dict(current) if isinstance(current, dict) else {}
     patch = patch_ai.get(key)
@@ -488,7 +490,15 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
     if not touched:
         return
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from connectors.llm.routing import (
+        CLAUDE_ONLY_WORKLOADS,
+        TIER_ALIASES,
+        TIERS,
+        resolve_target,
+        route_key,
+        routing_enabled,
+        tier_of,
+    )
     from connectors.llm.runtime import runtime_enabled
     from src.llm_pricing import ADMIN_PRICE_FORMAT, parse_admin_price, price_table_key
     from src.observability.llm_context import WORKLOADS
@@ -498,24 +508,29 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
 
     prices_patch = patch_ai.get("prices")
     if "prices" in patch_ai and not isinstance(prices_patch, dict) and prices_patch is not None:
-        raise _ai_routing_refusal("ai_price_invalid", "ai.prices", "ai.prices must map a model id to its price")
+        raise _ai_routing_refusal("ai_price_invalid", "ai.prices", "Admin-set prices must map a model id to its price")
     for entry, value in (prices_patch or {}).items():
         field = f"ai.prices.{entry}"
         model = str(entry).strip()
         if not model:
-            raise _ai_routing_refusal("ai_price_invalid", field, "a price needs a model id")
+            raise _ai_routing_refusal("ai_price_invalid", field, "an entry in Admin-set prices needs a model id")
         if value is None:
             continue
         if price_table_key(model) is not None:
             raise _ai_routing_refusal(
-                "ai_price_known_model", field, f"{model} is already in the price table, which sets its price"
+                "ai_price_known_model",
+                field,
+                f"{model} already has a built-in price, which an admin-set price cannot replace; "
+                "remove it from Admin-set prices",
             )
         if not isinstance(value, str):
-            raise _ai_routing_refusal("ai_price_invalid", field, f"write the price as {ADMIN_PRICE_FORMAT}")
+            raise _ai_routing_refusal(
+                "ai_price_invalid", field, f"{model} in Admin-set prices: write the price as {ADMIN_PRICE_FORMAT}"
+            )
         try:
             parse_admin_price(value)
         except ValueError as exc:
-            raise _ai_routing_refusal("ai_price_invalid", field, str(exc)) from None
+            raise _ai_routing_refusal("ai_price_invalid", field, f"{model} in Admin-set prices: {exc}") from None
 
     tiers_patch = patch_ai.get("tiers")
     if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
@@ -625,6 +640,13 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         "so the tier needs a Claude model",
                     )
 
+    features_patch = sections.get("features")
+    if isinstance(features_patch, dict) and "llm_model_routing_enabled" in features_patch:
+        routing_on = bool(features_patch["llm_model_routing_enabled"])
+    else:
+        routing_on = routing_enabled()
+    if not routing_on:
+        return
     priced_models: set[str] = set()
     for entry, value in _effective_ai_map(current_ai, patch_ai, "prices").items():
         if not isinstance(value, str):
@@ -638,6 +660,7 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
     patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
     patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
+    prices_cleared = "prices" in patch_ai and prices_patch is None
     for key, value in effective_cascades.items():
         if not (isinstance(value, str) and value.strip()):
             continue
@@ -651,12 +674,14 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
             field = f"ai.tiers.{patched_tiers[cascade_tier]}"
         elif model.lower() in patched_prices:
             field = f"ai.prices.{patched_prices[model.lower()]}"
+        elif prices_cleared:
+            field = "ai.prices"
         else:
             continue
         raise _ai_routing_refusal(
             "ai_cascade_unpriced",
             field,
-            f"ai.cascades.{key} sends escalations to {model}, which has no price; add it to ai.prices",
+            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices",
         )
 
 
@@ -9098,7 +9123,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": {},
             "hint": (
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
-                "check. A cascade needs a route under the same key in ai.routes, and its model needs a price."
+                "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
+                "switch is on, a model with a price."
             ),
         },
         "prices": {

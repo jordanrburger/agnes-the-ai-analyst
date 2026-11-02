@@ -158597,6 +158597,7 @@
             "required": true,
             "schema": {
               "description": "workload or workload/purpose",
+              "maxLength": 200,
               "title": "Key",
               "type": "string"
             }
@@ -158608,6 +158609,7 @@
             "required": true,
             "schema": {
               "description": "a tier (light, standard, heavy) or a model id",
+              "maxLength": 200,
               "title": "Target",
               "type": "string"
             }

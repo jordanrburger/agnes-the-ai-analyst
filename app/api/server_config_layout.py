@@ -3783,17 +3783,17 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "For a route key, the tier or model that reruns a call once when its "
         "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
-        "and its model needs a price.",
+        "and a model with no built-in price needs one in Admin-set prices.",
     },
     "ai.prices": {
-        "label": "Model prices",
+        "label": "Admin-set prices",
         "area": "ai",
         "group": "AI provider",
         "tier": "advanced",
-        "help": "The price of a model Agnes has no price for, in USD per million tokens, written as "
-        "input=0.30 output=2.50, optionally with cache_read= and cache_write=. Without cache_read the "
-        "model counts as not caching prompts. A model with no price is costed at Claude Opus rates. "
-        "Used while Route AI calls by task is on.",
+        "help": "What a model with no built-in price costs, so its calls are not costed at Claude Opus "
+        "rates. The key is the model id; the value is USD per million tokens, as input=0.30 output=2.50, "
+        "optionally with cache_read= and cache_write=. Without cache_read the model counts as not "
+        "caching prompts.",
     },
     "auth.providers": {
         "label": "How people sign in",
@@ -5130,6 +5130,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
+    (("ai.prices",), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

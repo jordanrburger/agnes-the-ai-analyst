@@ -433,7 +433,10 @@ class LlmCallsPgRepository:
         if long_prompt_tokens is not None:
             long_prompt = "input_tokens + cache_read_tokens + cache_creation_tokens > :long_prompt_tokens"
             params["long_prompt_tokens"] = long_prompt_tokens
-        batch = "COALESCE(CAST(priced_as->>'batch_multiplier' AS DOUBLE PRECISION), 1) < 1"
+        batch = (
+            "COALESCE(CASE WHEN jsonb_typeof(priced_as->'batch_multiplier') = 'number' "
+            "THEN (priced_as->>'batch_multiplier')::numeric END, 1) < 1"
+        )
         filters = {
             "": "TRUE",
             "long_prompt_": long_prompt,

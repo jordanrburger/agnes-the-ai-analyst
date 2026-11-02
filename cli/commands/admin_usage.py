@@ -488,7 +488,7 @@ def llm_route_preview(
     if resp.status_code == 422:
         try:
             detail = resp.json().get("detail")
-        except Exception:
+        except ValueError:
             detail = None
         if isinstance(detail, dict) and detail.get("message"):
             typer.echo(f"[err] {detail['message']}", err=True)

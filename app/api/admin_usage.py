@@ -1166,8 +1166,8 @@ def _estimated_cost_usd(model: str, mix: dict[str, Any]) -> float:
 
 @router.get("/llm-routes/preview", response_model=LlmRoutePreviewResponse)
 def llm_route_preview(
-    key: str = Query(..., description="workload or workload/purpose"),
-    target: str = Query(..., description="a tier (light, standard, heavy) or a model id"),
+    key: str = Query(..., max_length=200, description="workload or workload/purpose"),
+    target: str = Query(..., max_length=200, description="a tier (light, standard, heavy) or a model id"),
     window: str = Query("30d", description="7d|30d"),
     admin: dict = Depends(require_admin),
     _switch: None = Depends(_require_model_routing),
@@ -1207,8 +1207,10 @@ def llm_route_preview(
     unpriced = resolve_price_key(target_model, external_rates=True) is None
 
     notes = [
-        f"An estimate: the last {window} of this work's tokens priced at {target_model}'s rates; "
-        "it assumes the same tokens on the new model."
+        (
+            f"An estimate: the last {window} of this work's tokens priced at {target_model}'s rates; "
+            "it assumes the same tokens on the new model."
+        )
     ]
     if no_prompt_cache:
         notes.append(
@@ -1228,9 +1230,8 @@ def llm_route_preview(
     log_safe(
         user_id=admin.get("id"),
         action="usage.llm_routes",
-        params={"window": window, "key": key, "target_model": target_model, "calls": mix["calls"]},
+        params={"window": window, "workload": workload, "calls": mix["calls"]},
         result="success",
-        client_kind="web",
     )
 
     return {

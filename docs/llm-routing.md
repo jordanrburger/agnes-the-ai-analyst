@@ -527,8 +527,8 @@ ai:
   `workload` (every purpose of that workload) or `workload/purpose` (that
   purpose only). The more specific key wins.
 - **`ai.cascades`** maps the same keys to the tier or model a failed answer
-  is rerun on. A cascade needs a route under the same key, and its model a
-  price.
+  is rerun on. A cascade needs a route under the same key and, while the
+  switch is on, a model with a price.
 - **`ai.prices`** maps a model id to its admin-set price, for a model the
   built-in price table does not know (see *Admin-set prices* below).
 
@@ -589,8 +589,10 @@ default price, the most expensive general model's ($5 / $25 per million
 tokens). That keeps a guessing budget on the safe side, but it makes a cheap
 routed model look as dear as Opus, and a cascade onto it reserve as if it were.
 
-With the switch on, `ai.prices` fills that gap. A value is the model's price
-in USD per million tokens:
+With the switch on, `ai.prices` fills that gap (**Admin-set prices** under
+AI → AI provider in `/admin/server-config`, shown while **Route AI calls by
+task** is on). The key is the model id and the value its price in USD per
+million tokens:
 
 ```text
 input=<USD> output=<USD> [cache_read=<USD>] [cache_write=<USD>]
@@ -682,7 +684,7 @@ the log, and the model prices as before. With the switch off, or with no
 
 A save to `POST /api/admin/server-config` that touches `ai.tiers`,
 `ai.routes`, `ai.cascades` or `ai.prices` is refused with 422 and one of these
-error codes, whichever switch state:
+error codes, whichever switch state unless the row says otherwise:
 
 | Code | Refused when |
 |---|---|
@@ -694,7 +696,7 @@ error codes, whichever switch state:
 | `ai_route_not_claude_runtime_off` | a non-Claude model is given while `inprocess_llm_runtime` is off (not checked on `openai_compat`) |
 | `ai_route_tier_unset_on_gateway` | on `openai_compat`, a route or cascade names a tier that has no model in `ai.tiers` |
 | `ai_cascade_without_route` | a cascade key has no route under the same key |
-| `ai_cascade_unpriced` | a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier or removes the price a stored cascade depends on |
+| `ai_cascade_unpriced` | only while the switch is on (or the same save turns it on): a cascade's model (a tier counts by its model) has no price in the price table or in `ai.prices`; also when the save changes the tier, removes the price a stored cascade depends on, or clears `ai.prices` as a whole |
 | `ai_price_invalid` | an `ai.prices` value does not parse, or the section is not a map |
 | `ai_price_known_model` | an `ai.prices` key is a model the price table already prices, including a dated or prefixed id of one |
 
