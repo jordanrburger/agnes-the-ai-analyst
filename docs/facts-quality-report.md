@@ -201,7 +201,7 @@ and 3,685,200 Claims (a 2.2 GB database, with quotes of about 150 characters):
 | Slowest statement | 21 s, thin evidence |
 | Temporary disk written, in total | 1.5 GB |
 | Peak memory of the Python process | 383 MB |
-| Drawing the evidence sample | about 15 s more |
+| Layer 1 plus drawing the evidence sample (`--dry-run`), on a second run | 19 s in total |
 
 These are not VM numbers. Allow 3 to 5 minutes on a VM with a cold cache and a
 slower disk: about eight full reads of `claims`, plus the sorts, at around 100 MB/s.
