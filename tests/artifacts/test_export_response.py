@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from starlette.requests import ClientDisconnect
 
 from app.artifacts.export_response import TempFileResponse
 
@@ -49,7 +50,7 @@ def test_the_file_is_removed_after_a_complete_download(tmp_path):
 @pytest.mark.parametrize("fail_on", [1, 2, 3])
 def test_the_file_is_removed_when_sending_fails_at_any_point(tmp_path, fail_on):
     path = _file(tmp_path)
-    with pytest.raises(OSError):
+    with pytest.raises((OSError, ClientDisconnect)):
         asyncio.run(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), fail_on=fail_on))
     assert not (tmp_path / "agnes-export-x.zip").exists()
 

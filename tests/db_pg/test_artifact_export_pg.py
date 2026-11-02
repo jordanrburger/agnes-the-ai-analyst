@@ -496,7 +496,8 @@ def test_the_cli_leaves_no_partial_file_behind_whatever_goes_wrong(
         yield response
 
     monkeypatch.setattr(artifact_mod, "api_get_stream", stream)
-    target = tmp_path / "out.zip"
-    result = CliRunner().invoke(app, ["artifact", "export", "someid", "-o", str(target)])
+    download_dir = tmp_path / "downloads"
+    download_dir.mkdir()
+    result = CliRunner().invoke(app, ["artifact", "export", "someid", "-o", str(download_dir / "out.zip")])
     assert result.exit_code != 0
-    assert list(tmp_path.iterdir()) == []
+    assert list(download_dir.iterdir()) == []
