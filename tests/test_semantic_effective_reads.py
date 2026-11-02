@@ -50,6 +50,10 @@ RAW_READERS: dict[tuple[str, str], str] = {
         "src/semantic/importer.py",
         "release_repurposed_access",
     ): "compares the stored row's own upstream id with the incoming document's",
+    (
+        "src/semantic/importer.py",
+        "stored_upstream_ids",
+    ): "collects the stored rows' own upstream ids to tell a reused row's model apart",
     ("src/semantic/metric_owner_routes.py", "metric_id_for_address"): "metric ids only; annotations never change names",
     ("src/semantic/projection.py", "_sibling_column_claims"): "prune scoping over stored documents",
     (
