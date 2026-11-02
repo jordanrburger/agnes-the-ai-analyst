@@ -1297,6 +1297,16 @@ database named `agnes`, the production default. It takes one pattern list, so
 it matches a prune exactly when every connection on the collection holds those
 patterns; with differing lists, it counts more than the real prune would.
 
+The count also reports excluded files holding claims that a kept byte-identical
+copy relies on. Byte-identical copies in one collection share a document id, and
+their claims all sit on one copy: indexed first, then the lowest file id. When
+that copy is excluded, the prune removes the kept copy's evidence too. The kept
+copy's ledger entry stays `done` with `claims_on_file_id` set, so later passes
+skip it and `reset-no-claims` does not pick it up. A model or prompt change makes
+it stale, but the new claims land on the excluded copy again, so the next prune
+removes them again. The count reads as `unavailable` when `corpus_file_sources`
+has no rows.
+
 Restore the whole schema first, then the data of the tables below. A plain
 `pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
 not restore and the delete would look faster than it is:
@@ -1304,7 +1314,7 @@ not restore and the delete would look faster than it is:
 ```bash
 pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
 pg_dump --data-only --disable-triggers \
-  -t corpus_files -t sp_file_bindings -t claims -t nodes -t edges \
+  -t corpus_files -t corpus_file_sources -t sp_file_bindings -t claims -t nodes -t edges \
   -t node_aliases -t node_alias_sources -t node_alias_file_sources \
   -t node_collection_membership -t edge_collection_membership \
   -t node_collection_type_counts -t graph_collection_stats \
@@ -1312,12 +1322,24 @@ pg_dump --data-only --disable-triggers \
   "$SOURCE_DSN" | psql "$SCRATCH_DSN"
 ```
 
-A prune reads `corpus_files` and `sp_file_bindings` and writes the other eleven.
-`--disable-triggers` needs a superuser on the scratch database. Without it the
-restore fails: the `claims` trigger cannot find its helper functions under
-`pg_dump`'s empty search path, and `sp_file_bindings` references `sp_drives` and
-`sp_acl_sets`, which are not dumped. `source_connections` stays empty, because
-the script takes its patterns as arguments.
+A prune writes eleven of these and reads `corpus_files` and `sp_file_bindings`;
+`corpus_file_sources` serves only the copy count. `--disable-triggers` needs a
+superuser on the scratch database. Without it the restore fails: the `claims`
+trigger cannot find its helper functions under `pg_dump`'s empty search path, and
+`sp_file_bindings` references `sp_drives` and `sp_acl_sets`, which are not dumped.
+`source_connections` stays empty, because the script takes its patterns as
+arguments.
+
+The nightly `agnes-postgres.dump` from `agnes-db-backup.sh` works too: it is a
+custom-format dump of the whole database, so the same list applies at restore
+time, with no change to the running instance. It needs disk for the whole dump,
+not just these tables:
+
+```bash
+pg_restore --schema-only --no-owner --no-privileges -d "$SCRATCH_DSN" agnes-postgres.dump
+pg_restore --data-only --disable-triggers -t corpus_files -t corpus_file_sources [...] \
+  -d "$SCRATCH_DSN" agnes-postgres.dump
+```
 
 Dump every table whole. The orphan sweep covers the entire graph, so a partial
 `claims` would make it delete nodes and edges that still have evidence.

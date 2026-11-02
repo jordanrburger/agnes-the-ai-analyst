@@ -156,7 +156,7 @@ def included_files(
             docs_state[file_id] = {"status": EXCLUDED_STATUS, "at": datetime.now(UTC).isoformat()}
 
 
-def _excluded_where(selection: ExcludedSelection) -> tuple[str, dict[str, Any]]:
+def _excluded_where(selection: ExcludedSelection, alias: str = "f") -> tuple[str, dict[str, Any]]:
     clauses: list[str] = []
     params: dict[str, Any] = {}
     for index, (corpus_id, pattern_sets) in enumerate(selection.items()):
@@ -164,8 +164,8 @@ def _excluded_where(selection: ExcludedSelection) -> tuple[str, dict[str, Any]]:
         matches = []
         for set_index, patterns in enumerate(pattern_sets):
             params[f"likes_{index}_{set_index}"] = [glob_to_like(p) for p in patterns]
-            matches.append(f"f.path ILIKE ANY(:likes_{index}_{set_index})")
-        clauses.append(f"(f.corpus_id = :corpus_{index} AND {' AND '.join(matches)})")
+            matches.append(f"{alias}.path ILIKE ANY(:likes_{index}_{set_index})")
+        clauses.append(f"({alias}.corpus_id = :corpus_{index} AND {' AND '.join(matches)})")
     return f"({' OR '.join(clauses)})" if clauses else "false", params
 
 
@@ -181,6 +181,28 @@ def count_excluded(conn: Any, selection: ExcludedSelection) -> dict[str, int]:
         params,
     ).one()
     return {"files_excluded": int(row[0]), "files_with_claims": int(row[1]), "claims": int(row[2])}
+
+
+def count_retained_copy_evidence(conn: Any, selection: ExcludedSelection) -> dict[str, int] | None:
+    if not conn.execute(sa.text("SELECT to_regclass('corpus_file_sources') IS NOT NULL")).scalar():
+        return None
+    if not conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_file_sources)")).scalar():
+        return None
+    where, params = _excluded_where(selection)
+    kept_where, _ = _excluded_where(selection, alias="k")
+    row = conn.execute(
+        sa.text(
+            "SELECT count(*) AS files, coalesce(sum(cc.n), 0) AS claims FROM corpus_files f JOIN LATERAL "
+            "(SELECT count(*) AS n FROM claims c WHERE c.corpus_file_id = f.id HAVING count(*) > 0) cc ON true "
+            f"WHERE {where} AND EXISTS (SELECT 1 FROM corpus_file_sources own "
+            "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
+            "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
+            "JOIN corpus_files k ON k.id = copy.corpus_file_id "
+            f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE)"
+        ),
+        params,
+    ).one()
+    return {"files": int(row[0]), "claims": int(row[1])}
 
 
 def excluded_path_filter(connection: dict[str, Any]) -> dict[str, Any]:

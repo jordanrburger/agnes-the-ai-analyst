@@ -48,11 +48,15 @@ def _totals(conn: sa.Connection) -> dict[str, int]:
 
 
 def _read_only_counts(engine: sa.Engine, selection: dict[str, list[list[str]]]) -> dict[str, Any]:
-    from connectors.sharepoint.facts_exclusions import count_excluded
+    from connectors.sharepoint.facts_exclusions import count_excluded, count_retained_copy_evidence
 
     with engine.connect() as conn:
         conn.execute(sa.text("SET TRANSACTION READ ONLY"))
-        return {"selected": count_excluded(conn, selection), "totals": _totals(conn)}
+        return {
+            "selected": count_excluded(conn, selection),
+            "totals": _totals(conn),
+            "retained_copy_evidence": count_retained_copy_evidence(conn, selection),
+        }
 
 
 def rehearse(
@@ -94,7 +98,10 @@ def _print_report(report: dict[str, Any]) -> None:
     print(f"database={report['database']} corpus_id={report['corpus_id']} patterns={report['patterns']}")
     for label in ("before", "after"):
         if label in report:
+            retained = report[label]["retained_copy_evidence"]
+            retained_text = retained if retained is not None else "unavailable (corpus_file_sources has no rows)"
             print(f"{label}: selected={report[label]['selected']} totals={report[label]['totals']}")
+            print(f"{label}: excluded files holding claims a kept byte-identical copy relies on: {retained_text}")
     if "pruned" in report:
         print(f"pruned: {report['pruned']}")
     print(f"wall_seconds={report['wall_seconds']}")
