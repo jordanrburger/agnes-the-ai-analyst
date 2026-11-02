@@ -565,13 +565,15 @@ def test_read_visibility_per_persona(shared, role):
     assert preview.status_code == 200 and entry["planted"][0]["token"] in text, f"{role}: preview; {brief(preview)}"
 
 
-def test_reader_grantee_cannot_change_files(shared):
-    corpus, entries, clients = shared
-    grantee = clients["grantee"]
-    file_id = corpus.file_id(entries[0])
-    uploaded = cc.upload(grantee, corpus.collection_id, [("reader-note.md", b"# reader\n")])
-    reingest = grantee.post(f"/api/collections/{corpus.collection_id}/files/{file_id}/reingest")
-    deleted = grantee.delete(f"/api/collections/{corpus.collection_id}/files/{file_id}")
+def test_reader_grantee_cannot_change_files(admin, seeder, remote_config, personas, persona_clients):
+    owner = persona_clients["analyst_b"]
+    grantee = persona_clients["analyst_a"]
+    collection_id = cc.create_collection(owner, seeder, remote_config, "reader-grant", cleanup=admin)
+    cc.grant(admin, seeder, seeder.group_id(GROUP_A), "collection", collection_id)
+    file_id = _one_file(owner, collection_id, "owner-note.md", b"# owner\n")["file_id"]
+    uploaded = cc.upload(grantee, collection_id, [("reader-note.md", b"# reader\n")])
+    reingest = grantee.post(f"/api/collections/{collection_id}/files/{file_id}/reingest")
+    deleted = grantee.delete(f"/api/collections/{collection_id}/files/{file_id}")
     for action, response in (("upload", uploaded), ("reingest", reingest), ("file delete", deleted)):
         assert response.status_code == 403 and error_code(response) == "collection_edit_required", (
             f"reader {action} must be refused; {brief(response)}"
@@ -608,6 +610,8 @@ def test_grantee_cannot_rename_or_delete_the_collection(shared):
 def test_ungranted_persona_cannot_write(shared):
     corpus, entries, clients = shared
     outsider = clients["ungranted"]
+    original = clients["owner"].get(f"/api/collections/{corpus.collection_id}")
+    assert original.status_code == 200, f"owner read before the attempts; {brief(original)}"
     uploaded = cc.upload(outsider, corpus.collection_id, [("outsider.md", b"# outsider\n")])
     deleted = outsider.delete(f"/api/collections/{corpus.collection_id}/files/{corpus.file_id(entries[0])}")
     renamed = outsider.patch(f"/api/collections/{corpus.collection_id}", json={"name": "outsider"})
@@ -615,7 +619,8 @@ def test_ungranted_persona_cannot_write(shared):
     assert deleted.status_code == 403, f"ungranted file delete must be refused; {brief(deleted)}"
     assert renamed.status_code == 404, f"ungranted rename must answer as for a missing collection; {brief(renamed)}"
     current = clients["owner"].get(f"/api/collections/{corpus.collection_id}")
-    assert (json_or_none(current) or {}).get("name") != "outsider", "the ungranted rename must not change the name"
+    assert current.status_code == 200, f"owner read after the attempts; {brief(current)}"
+    assert current.json()["name"] == original.json()["name"], "the ungranted rename must not change the name"
 
 
 def test_non_admin_owner_can_query_own_tabular_upload(shared):
