@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Submit a skill or plugin to Curated Marketplace",
     "chrome": "app",
     "admin": false

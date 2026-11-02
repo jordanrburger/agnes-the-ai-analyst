@@ -9,8 +9,7 @@
     "chrome": "app",
     "guard": "agent_profiles",
     "admin": false,
-    "redirect": "agent_builder",
-    "legacy": false
+    "redirect": "agent_builder"
   },
   "gate": {
     "maxDiffRatio": 0.001,

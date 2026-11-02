@@ -10,8 +10,7 @@
     "admin": true,
     "stylesheets": [
       "css/admin_store_submissions.css"
-    ],
-    "legacy": false
+    ]
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -8,8 +8,7 @@
     "title": "Publish apps",
     "chrome": "admin",
     "admin": true,
-    "guard": "data_apps",
-    "legacy": false
+    "guard": "data_apps"
   },
   "gate": {
     "maxDiffRatio": 0.001,

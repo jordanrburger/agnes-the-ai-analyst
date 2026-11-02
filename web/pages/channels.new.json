@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "New channel",
     "chrome": "app",
     "guard": "chat_channels",

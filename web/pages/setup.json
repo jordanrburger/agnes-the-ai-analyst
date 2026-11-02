@@ -8,8 +8,7 @@
     "title": "Setup",
     "chrome": "bare",
     "admin": false,
-    "public": true,
-    "legacy": false
+    "public": true
   },
   "gate": {
     "maxDiffRatio": 0.001,

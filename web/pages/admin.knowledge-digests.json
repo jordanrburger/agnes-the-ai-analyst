@@ -9,7 +9,6 @@
     "chrome": "admin",
     "guard": "knowledge_digests",
     "admin": true,
-    "legacy": false,
     "stylesheets": [
       "css/icon_btn.css",
       "css/knowledge_digests.css"

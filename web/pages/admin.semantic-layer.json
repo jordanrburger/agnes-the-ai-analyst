@@ -8,8 +8,7 @@
     "title": "Semantic layer health",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true,
-    "legacy": false
+    "section_tabs": true
   },
   "gate": {
     "maxDiffRatio": 0.001,

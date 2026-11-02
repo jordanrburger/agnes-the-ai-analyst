@@ -8,7 +8,6 @@
     "title": "Telemetry health",
     "chrome": "admin",
     "admin": true,
-    "legacy": false,
     "guard": "telemetry_health"
   },
   "gate": {

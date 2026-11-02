@@ -8,8 +8,7 @@
     "title": "Wallet reconciliation",
     "chrome": "app",
     "access": "wallet",
-    "admin": false,
-    "legacy": false
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

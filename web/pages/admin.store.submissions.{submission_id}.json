@@ -8,8 +8,7 @@
     "title": "Submission detail",
     "chrome": "admin",
     "admin": true,
-    "entity": "store_submission",
-    "legacy": false
+    "entity": "store_submission"
   },
   "gate": {
     "maxDiffRatio": 0.001,

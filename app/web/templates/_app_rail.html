@@ -44,7 +44,7 @@
 {% import "macros/_icon.html" as ico %}
 {% import "macros/_agnes_icon.html" as agnes %}
 {% macro _mi(name) %}{{ ico.icon(name, 16, 'rail-menu-ico') }}{% endmacro %}
-{% set _path = chrome_path(request.url.path) %}
+{% set _path = request.url.path %}
 {# Two shapes, because the builders do not share a URL shape: the source and
    package builders are the `/new` form of a collection route, while the apps
    builder IS its route (/admin/linked-apps — `/admin/linked-apps/new` only

@@ -230,42 +230,6 @@ templates.env.filters["store_display_name"] = _store_display_name
 templates.env.filters["svg_scope"] = svg_scope
 
 
-_EXTERNAL_URL_PREFIXES: Final = ("http://", "https://", "//", "data:")
-
-
-def has_cover_variant(url: str) -> bool:
-    """True when ``url`` is one of our serving routes and can take a ``?w=`` variant.
-
-    Our own cover-serving routes (the ``/uploads`` static mount, the two
-    curated-marketplace asset routes, the store entity-photo route) are
-    always emitted as relative paths, never absolute or protocol-relative
-    URLs — so an ``http(s)://`` URL, a protocol-relative ``//host/...`` URL
-    (the browser resolves that against the page's own scheme, still a
-    foreign host), or a ``data:`` URL is by definition an external cover
-    with no variant to request. Templates use this to skip emitting
-    ``srcset``/``sizes`` for those (a duplicated URL under two width
-    descriptors would be a lying srcset).
-    """
-    return not url.lower().startswith(_EXTERNAL_URL_PREFIXES)
-
-
-def cover_variant_url(url: str, width: int) -> str:
-    """Point a served cover-image URL at its ``?w=<width>`` WebP variant.
-
-    An external absolute http(s) URL that isn't one of our own serving
-    routes is returned unchanged — it has no variant to request. Every
-    other URL gets the width appended, as ``&w=`` when it already carries
-    a query string (store photo URLs carry ``?v=<version>``).
-    """
-    if not has_cover_variant(url):
-        return url
-    return f"{url}{'&' if '?' in url else '?'}w={width}"
-
-
-templates.env.filters["cover_w"] = cover_variant_url
-templates.env.filters["has_cover_variant"] = has_cover_variant
-
-
 def _issue_screenshot_blocked_paths() -> list[str]:
     from app.auth.super_admin import super_admin_mode
     from src.issue_privacy import RESTRICTED_PAGES
@@ -364,9 +328,8 @@ def _is_paper_theme() -> bool:
     """Whether the paper theme is active. Registered as a Jinja global for the
     same reason as `data_apps_enabled` above, plus one specific to the trust
     markers: the surfaces that render them live in MACRO files
-    (`macros/_trustmark.html`, `_catalog_card.html`, `_stack_card.html`,
-    `_detail.html`), and several are imported WITHOUT `with context`. Inside
-    such a macro `instance_theme` resolves to Undefined — falsey, so a gate
+    (`macros/_trustmark.html`, `_catalog_card.html`, `_detail.html`), and
+    several are imported WITHOUT `with context`. Inside such a macro `instance_theme` resolves to Undefined — falsey, so a gate
     written against it would silently gate nothing. A global resolves
     everywhere regardless of import style.
 
@@ -495,15 +458,6 @@ templates.env.globals["agent_avatar_looks_json"] = _agent_avatar_looks_json
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.
 templates.env.globals["admin_nav_tabs"] = resolve_section_tabs
-
-# Nav state is derived from the request path, and a page flipped to React keeps
-# its Jinja twin at `/_legacy<path>`: without this the mirror rendered with the
-# navigation blanked out, so the parity comparison was between two different
-# chromes. Strips the prefix for the nav only — the URL the browser shows is
-# untouched.
-from app.web.legacy_mirror import canonical_chrome_path
-
-templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
 def _embedded_view(request: Any) -> dict[str, Any] | None:

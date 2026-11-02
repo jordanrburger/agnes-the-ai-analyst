@@ -10,8 +10,7 @@
     "guard": "artifacts",
     "admin": false,
     "entity": "artifact_ask",
-    "redirect": "artifact_ask",
-    "legacy": false
+    "redirect": "artifact_ask"
   },
   "gate": {
     "maxDiffRatio": 0.001,

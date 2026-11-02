@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Connect editor",
     "chrome": "app",
     "guard": "mcp_connector_ui",

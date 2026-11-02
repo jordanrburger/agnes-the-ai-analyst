@@ -9,8 +9,7 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "privacy_policy",
-    "legacy": false
+    "redirect": "privacy_policy"
   },
   "gate": {
     "maxDiffRatio": 0.001,

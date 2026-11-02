@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Contribute a skill",
     "chrome": "admin",
     "guard": "contribute_skill",

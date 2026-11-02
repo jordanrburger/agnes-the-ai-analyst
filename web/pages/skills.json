@@ -8,8 +8,7 @@
     "title": "Builder",
     "chrome": "app",
     "admin": false,
-    "redirect": "skill_builder",
-    "legacy": false
+    "redirect": "skill_builder"
   },
   "gate": {
     "maxDiffRatio": 0.001,

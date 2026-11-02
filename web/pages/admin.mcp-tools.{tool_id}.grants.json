@@ -8,7 +8,6 @@
     "title": "Tool grants",
     "chrome": "admin",
     "admin": true,
-    "legacy": false,
     "entity": "mcp_tool"
   },
   "gate": {

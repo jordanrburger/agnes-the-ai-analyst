@@ -8,8 +8,7 @@
     "title": "Analyst sessions",
     "chrome": "admin",
     "admin": true,
-    "requires": "transcript_access",
-    "legacy": false
+    "requires": "transcript_access"
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -9,8 +9,7 @@
     "chrome": "app",
     "guard": "studio",
     "admin": false,
-    "entity": "studio_domain",
-    "legacy": false
+    "entity": "studio_domain"
   },
   "gate": {
     "maxDiffRatio": 0.001,

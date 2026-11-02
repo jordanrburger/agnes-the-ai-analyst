@@ -7,8 +7,7 @@
     "spa": true,
     "title": "New MCP source",
     "chrome": "admin",
-    "admin": true,
-    "legacy": false
+    "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,

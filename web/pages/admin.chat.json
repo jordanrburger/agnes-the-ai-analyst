@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Chat runners",
     "chrome": "admin",
     "admin": true

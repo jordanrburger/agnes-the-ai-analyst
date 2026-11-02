@@ -8,8 +8,7 @@
     "title": "My watches",
     "chrome": "app",
     "guard": "artifacts",
-    "admin": false,
-    "legacy": false
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

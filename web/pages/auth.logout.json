@@ -9,8 +9,7 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "signed_out_login",
-    "legacy": false
+    "redirect": "signed_out_login"
   },
   "gate": {
     "maxDiffRatio": 0.001,

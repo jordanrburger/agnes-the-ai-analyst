@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Notifications",
     "chrome": "app",
     "admin": false

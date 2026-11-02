@@ -7,8 +7,7 @@
     "spa": true,
     "title": "API Documentation",
     "chrome": "app",
-    "admin": false,
-    "legacy": false
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

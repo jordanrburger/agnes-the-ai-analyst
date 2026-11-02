@@ -9,8 +9,7 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "instance_initialized",
-    "legacy": false
+    "redirect": "instance_initialized"
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -693,7 +693,6 @@ class SpaRoute:
     entity: str | None = None
     section_tabs: bool = False
     detail_back: str | None = None
-    legacy: bool = True
     sheet: bool = False
     full_width: bool = False
     app_screen: bool = False
@@ -717,7 +716,6 @@ _ROUTE_KEYS: Final = frozenset(
         "entity",
         "section_tabs",
         "detail_back",
-        "legacy",
         "sheet",
         "full_width",
         "app_screen",
@@ -1453,7 +1451,6 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             entity=entity,
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
-            legacy=_typed(raw, "legacy", bool, True, where),
             sheet=_typed(raw, "sheet", bool, chrome == "app", where),
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
@@ -2238,7 +2235,6 @@ def render_state_shell(
         title=title,
         chrome="bare" if user is None else chrome,
         admin=False,
-        legacy=False,
         private=True,
     )
     return render_shell(request, user, route, SPA_ROUTES, off_page=off_page, error_page=error_page)

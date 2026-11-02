@@ -10,8 +10,7 @@
     "admin": false,
     "sheet": true,
     "full_width": true,
-    "redirect": "data_packages_named",
-    "legacy": false
+    "redirect": "data_packages_named"
   },
   "gate": {
     "maxDiffRatio": 0.001,

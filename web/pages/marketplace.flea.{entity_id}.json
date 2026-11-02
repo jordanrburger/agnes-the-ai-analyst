@@ -9,8 +9,7 @@
     "chrome": "app",
     "admin": false,
     "entity": "store_entity",
-    "detail_back": "plugin",
-    "legacy": false
+    "detail_back": "plugin"
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -8,7 +8,6 @@
     "title": "MCP sources",
     "chrome": "admin",
     "admin": true,
-    "legacy": false,
     "stylesheets": [
       "css/icon_btn.css",
       "css/admin_mcp_sources.css"

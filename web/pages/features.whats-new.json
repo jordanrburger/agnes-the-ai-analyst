@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "What's new in Agnes",
     "chrome": "app",
     "admin": false,

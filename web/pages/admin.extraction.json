@@ -9,7 +9,6 @@
     "chrome": "admin",
     "admin": true,
     "section_tabs": true,
-    "legacy": false,
     "guard": "sharepoint"
   },
   "gate": {
