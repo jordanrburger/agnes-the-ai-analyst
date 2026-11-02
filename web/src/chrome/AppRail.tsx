@@ -410,7 +410,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       id="nav-notifications"
       href={adminMode ? '/inbox?from=admin' : '/inbox'}
       on={is('inbox')}
-      icon={<Glyphs.bell />}
+      icon={icon('inbox', is('inbox'))}
       label="Inbox"
       ariaLabel={bell.label || 'Inbox'}
     >
