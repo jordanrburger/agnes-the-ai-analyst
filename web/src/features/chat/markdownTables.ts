@@ -27,6 +27,9 @@ export function splitCells(line: string): string[] {
   return cells
 }
 
+const padCells = (cells: string[], width: number) =>
+  cells.length >= width ? cells : [...cells, ...Array<string>(width - cells.length).fill('')]
+
 export function splitMarkdownTables(text: string): PreviewBlock[] {
   const lines = text.split('\n')
   const blocks: PreviewBlock[] = []
@@ -36,10 +39,14 @@ export function splitMarkdownTables(text: string): PreviewBlock[] {
     buffer = []
   }
   let i = 0
+  let fence: string | null = null
   while (i < lines.length) {
     const head = lines[i] ?? ''
     const next = lines[i + 1]
-    if (head.includes('|') && next !== undefined && isDelimiterRow(next)) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(head)?.[1]
+    if (marker)
+      fence = fence === null ? marker.slice(0, 3) : marker.startsWith(fence) ? null : fence
+    else if (fence === null && head.includes('|') && next !== undefined && isDelimiterRow(next)) {
       const rows: string[][] = []
       let clipped = false
       let j = i + 2
@@ -49,7 +56,13 @@ export function splitMarkdownTables(text: string): PreviewBlock[] {
         j++
       }
       flush()
-      blocks.push({ kind: 'table', head: splitCells(head), rows, clipped })
+      const header = splitCells(head)
+      blocks.push({
+        kind: 'table',
+        head: header,
+        rows: rows.map((row) => padCells(row, header.length)),
+        clipped,
+      })
       i = j
       continue
     }

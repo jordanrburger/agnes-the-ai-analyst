@@ -119,7 +119,12 @@ export const FilePreviewBody = ({ data, name }: { data: FilePreview; name: strin
               empty="This table has no rows."
             />
           ) : block.text.trim() ? (
-            <CodeBlock key={index} code={block.text.trim()} label={`Contents of ${name}`} wrap />
+            <CodeBlock
+              key={index}
+              code={block.text.replace(/^\n+|\n+$/g, '')}
+              label={`Contents of ${name}`}
+              wrap
+            />
           ) : null,
         )}
       </div>

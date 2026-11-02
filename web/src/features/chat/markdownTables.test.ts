@@ -33,4 +33,16 @@ describe('splitMarkdownTables', () => {
       { kind: 'text', text: 'a | b\nno delimiter' },
     ])
   })
+
+  it('leaves a table inside a code fence as written, and pads short rows', () => {
+    const fenced = '```md\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```'
+    expect(splitMarkdownTables(fenced)).toEqual([{ kind: 'text', text: fenced }])
+    const [table] = splitMarkdownTables('| a | b | c |\n| - | - | - |\n| 1 |')
+    expect(table).toEqual({
+      kind: 'table',
+      head: ['a', 'b', 'c'],
+      rows: [['1', '', '']],
+      clipped: false,
+    })
+  })
 })
