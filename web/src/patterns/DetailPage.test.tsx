@@ -108,9 +108,28 @@ describe('DetailPage — remembered sections', () => {
     const first = render(<DetailPage {...props} />)
     expect(screen.getByText('Note body')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: /Notes/ }))
-    expect(window.localStorage.getItem('agnes.section.notes')).toBe('0')
+    expect(window.localStorage.getItem('agnes.section.notes')).toBe('closed')
     first.unmount()
     render(<DetailPage {...props} />)
     expect(screen.queryByText('Note body')).not.toBeVisible()
+  })
+})
+
+describe('DetailPage — choices the Jinja page remembered', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('reads a closed section under its old collapse key', () => {
+    window.localStorage.setItem('agnes.section.artifact-tags', 'closed')
+    render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        rememberSections
+        sectionMemoryKey={(id) => (id === 'pd-tags' ? 'artifact-tags' : id)}
+        sections={() => [
+          { id: 'pd-tags', title: 'My labels', collapsible: 'open', body: <p>Labels body</p> },
+        ]}
+      />,
+    )
+    expect(screen.queryByText('Labels body')).not.toBeVisible()
   })
 })

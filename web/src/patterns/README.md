@@ -331,7 +331,7 @@ React pieces through an island.
   builds it for a connection. `tags` is a row of `TagChip`s under the
   subtitle for a record's topics (an artifact's head keywords).
 - `SideNavPage` / `SideNav`: rendered by the settings archetypes, and by `DetailPage` and `IndexPage` when they get a `nav`.
-- `DetailPage` `rememberSections`: each collapsible section's open or closed choice is kept per viewer in `localStorage` (`agnes.section.<id>`, not per record) and beats the section's default; a `#hash` still opens its section.
+- `DetailPage` `rememberSections`: each collapsible section's open or closed choice is kept per viewer in `localStorage` (`agnes.section.<key>` = `open`/`closed`, not per record; `sectionMemoryKey` maps a section id to its key, e.g. the Jinja page's collapse key) and beats the section's default; a `#hash` still opens its section.
 - `DialogHost`: a pass-through kept for callers that still wrap a dialog; `DialogShell` stacks over a drawer or another dialog on its own.
 - `FacetToggle`, `FilterTabs`: exported but not used by any page and not
   styled for one yet. Use a facet in the `FacetFilter` menu or an

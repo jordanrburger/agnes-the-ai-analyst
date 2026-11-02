@@ -40,6 +40,7 @@ export interface DetailPageProps<T> {
   stickyAside?: boolean
   sectionsBar?: boolean
   rememberSections?: boolean
+  sectionMemoryKey?: (sectionId: string) => string
   variant?: 'default' | 'showcase'
   nav?: ReactNode
   children?: ReactNode
@@ -86,7 +87,7 @@ function storage(): Storage | null {
 function rememberedOpen(id: string): boolean | undefined {
   try {
     const value = storage()?.getItem(PREFIX + id)
-    return value === '1' ? true : value === '0' ? false : undefined
+    return value === 'open' ? true : value === 'closed' ? false : undefined
   } catch {
     return undefined
   }
@@ -94,7 +95,7 @@ function rememberedOpen(id: string): boolean | undefined {
 
 function rememberOpen(id: string, open: boolean): void {
   try {
-    storage()?.setItem(PREFIX + id, open ? '1' : '0')
+    storage()?.setItem(PREFIX + id, open ? 'open' : 'closed')
   } catch {
     return
   }
@@ -185,6 +186,7 @@ export function DetailPage<T>({
   stickyAside = false,
   sectionsBar = false,
   rememberSections = false,
+  sectionMemoryKey = (sectionId: string) => sectionId,
   variant = 'default',
   nav,
   children,
@@ -212,11 +214,12 @@ export function DetailPage<T>({
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
   const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
-  const remembered = (id: string) => (rememberSections ? rememberedOpen(id) : undefined)
+  const remembered = (id: string) =>
+    rememberSections ? rememberedOpen(sectionMemoryKey(id)) : undefined
   const isOpen = (s: DetailSection) =>
     openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
   const choose = (choices: [string, boolean][]) => {
-    if (rememberSections) for (const [id, open] of choices) rememberOpen(id, open)
+    if (rememberSections) for (const [id, open] of choices) rememberOpen(sectionMemoryKey(id), open)
     setOpenIds((prev) => ({ ...prev, ...Object.fromEntries(choices) }))
   }
   const setAll = (open: boolean) => choose(foldable.map((s) => [s.id, open]))

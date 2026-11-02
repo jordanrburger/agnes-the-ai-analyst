@@ -86,6 +86,25 @@ const copy = (text: string) =>
     () => toast('Could not copy — select and copy manually', 'error'),
   )
 
+const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
+  'pd-reach': 'artifact-reach',
+  'pd-access': 'artifact-access',
+  'pd-tags': 'artifact-tags',
+  'pd-summary': 'artifact-summary',
+  'pd-versions': 'artifact-versions',
+  'pd-decisions': 'artifact-decisions',
+  'pd-comments-section': 'artifact-comments',
+  'pd-connections-section': 'artifact-connections',
+  'pd-links': 'artifact-links',
+  lifecycle: 'artifact-settings',
+  'pd-readers': 'artifact-readers',
+  'pd-chat': 'artifact-chat',
+  'pd-data': 'artifact-data',
+  'pd-analytics': 'artifact-analytics',
+  'pd-notifications': 'artifact-notifications',
+  'pd-transfer': 'artifact-transfer',
+}
+
 const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   const mode = panel.settings?.data_mode
   return isDataMode(mode) ? mode : 'none'
@@ -310,6 +329,7 @@ export function useArtifactDetailPage(
     ),
     sectionsBar: true,
     rememberSections: true,
+    sectionMemoryKey: (sectionId) => JINJA_SECTION_KEYS[sectionId] ?? sectionId,
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const entry = context.edit
