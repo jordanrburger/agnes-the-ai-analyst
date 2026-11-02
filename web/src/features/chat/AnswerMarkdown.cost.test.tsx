@@ -71,9 +71,12 @@ const replay = (sealing: boolean) => {
   observer.takeRecords().forEach((record) => (removed += record.removedNodes.length))
   observer.disconnect()
   const nodes = container.querySelectorAll('*').length
-  const result = { parse: parsed.chars / text.length, churn: removed / nodes }
+  const streamed = container.innerHTML
   unmount()
-  return result
+  const fresh = render(view(text, false))
+  const expected = fresh.container.innerHTML
+  fresh.unmount()
+  return { parse: parsed.chars / text.length, churn: removed / nodes, streamed, expected }
 }
 
 describe('streaming answer cost ratchet', () => {
@@ -81,9 +84,12 @@ describe('streaming answer cost ratchet', () => {
     const sealed = replay(true)
     expect(sealed.parse).toBeLessThanOrEqual(PARSE_AMPLIFICATION_MAX)
     expect(sealed.churn).toBeLessThanOrEqual(NODE_CHURN_MAX)
+    expect(sealed.streamed).toBe(sealed.expected)
   })
 
   it('measures the cost the sealing saves', () => {
-    expect(replay(false).parse).toBeGreaterThan(PARSE_AMPLIFICATION_MAX)
+    const whole = replay(false)
+    expect(whole.parse).toBeGreaterThan(PARSE_AMPLIFICATION_MAX)
+    expect(whole.streamed).toBe(whole.expected)
   })
 })
