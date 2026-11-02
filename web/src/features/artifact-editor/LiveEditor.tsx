@@ -672,7 +672,16 @@ export function LiveEditor({
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
     const latest = latestFresh.current
     if (!latest) return false
-    if (!identityChanged({ parent_working_copy_id: copy.parent_working_copy_id, artifact_id: artifactId, page_id: pageId }, latest))
+    if (
+      !identityChanged(
+        {
+          parent_working_copy_id: copy.parent_working_copy_id,
+          artifact_id: artifactId,
+          page_id: pageId,
+        },
+        latest,
+      )
+    )
       return false
     const outcome = await leaveAfterSave(
       async () => (await saverRef.current?.flush()) ?? undefined,

@@ -130,7 +130,11 @@ describe('leaving for the server copy after a publish', () => {
   it('notices a changed identity and ignores an unchanged one', () => {
     const draftPage = { parent_working_copy_id: 'root1', artifact_id: null, page_id: null }
     expect(
-      identityChanged(draftPage, { parent_working_copy_id: null, artifact_id: 'a1', page_id: 'p1' }),
+      identityChanged(draftPage, {
+        parent_working_copy_id: null,
+        artifact_id: 'a1',
+        page_id: 'p1',
+      }),
     ).toBe(true)
     expect(identityChanged(draftPage, { ...draftPage })).toBe(false)
     expect(
