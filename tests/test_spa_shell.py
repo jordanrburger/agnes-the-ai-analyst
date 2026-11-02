@@ -1101,7 +1101,7 @@ def test_catch_all_labels_a_page_load_by_its_page_route(
         ("/me/denied", {}, PLAIN_USER, 200, "APP|Denied|"),
     ],
 )
-def test_catch_all_serves_a_listed_page_through_page_answer(
+def test_catch_all_serves_a_listed_page_through_serve_page(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     path: str,
