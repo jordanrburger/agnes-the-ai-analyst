@@ -1,4 +1,4 @@
-import { Button, CopyField, TextInput, TooltipProvider } from '@keboola/design'
+import { Button, CopyField, TextInput, TooltipProvider, copyToClipboard } from '@keboola/design'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ResultDialog } from './ResultDialog'
 import { StateView } from './StateView'
@@ -68,9 +68,8 @@ type ObtainState = 'idle' | 'pending' | 'copied' | 'obtain_failed' | 'copy_faile
 
 function writeWithinGesture(obtained: Promise<string>): Promise<void> {
   const clipboard = navigator.clipboard
-  if (!clipboard) return Promise.reject(new Error('clipboard_unavailable'))
-  const writeText = () => obtained.then((text) => clipboard.writeText(text))
-  if (typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
+  const writeText = () => obtained.then(copyToClipboard)
+  if (!clipboard || typeof ClipboardItem === 'undefined' || typeof clipboard.write !== 'function') {
     return writeText()
   }
   try {
@@ -83,8 +82,7 @@ function writeWithinGesture(obtained: Promise<string>): Promise<void> {
 }
 
 function writeNow(text: string): Promise<void> {
-  if (!navigator.clipboard) return Promise.reject(new Error('clipboard_unavailable'))
-  return navigator.clipboard.writeText(text)
+  return copyToClipboard(text)
 }
 
 function CopyObtainedValue({

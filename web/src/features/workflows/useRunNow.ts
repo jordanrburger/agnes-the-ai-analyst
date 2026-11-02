@@ -6,7 +6,6 @@ import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
 import { ALL_OF, RUNS_KEY } from './keys'
-import { randomUuid } from '../../uuid'
 
 export function useRunNow(api: ApiClient, artifactId: string) {
   const client = useMemo(() => workflowsApi(api), [api])
@@ -30,7 +29,7 @@ export function useRunNow(api: ApiClient, artifactId: string) {
   return {
     busy: mutation.isPending,
     start: () => {
-      if (!mutation.isPending) mutation.mutate(randomUuid())
+      if (!mutation.isPending) mutation.mutate(crypto.randomUUID())
     },
   }
 }

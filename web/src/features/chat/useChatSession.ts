@@ -60,7 +60,6 @@ import {
   type StopEntry,
 } from './turnStatus'
 import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
-import { randomUuid } from '../../uuid'
 
 export interface StatusLine {
   text: string
@@ -140,7 +139,7 @@ const isTransient = (error: unknown) => {
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-const newClientMsgId = () => randomUuid()
+const newClientMsgId = () => crypto.randomUUID()
 
 const messageText = (state: TranscriptState, clientMsgId: string) => {
   for (const item of state.items) {
@@ -293,7 +292,7 @@ export const useChatSession = ({
     (value: Omit<ChatNotice, 'id'> & { id?: string }) =>
       dispatch({
         type: 'notice',
-        notice: { id: value.id ?? `note-${randomUuid()}`, ...value },
+        notice: { id: value.id ?? `note-${crypto.randomUUID()}`, ...value },
       }),
     [],
   )

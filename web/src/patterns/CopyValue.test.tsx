@@ -215,6 +215,26 @@ describe('CopyValue obtaining its value on click', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
+  it('copies through the selection on a plain-http origin, where the async clipboard is missing', async () => {
+    vi.stubGlobal('navigator', { ...window.navigator, clipboard: undefined })
+    const copied: string[] = []
+    const execCommand = vi.fn((command: string) => {
+      const field = Array.from(document.querySelectorAll('textarea')).at(-1)
+      if (command === 'copy' && field) copied.push(field.value)
+      return command === 'copy'
+    })
+    Object.defineProperty(document, 'execCommand', { value: execCommand, configurable: true })
+    try {
+      render(<CopyValue label="Copy login command" obtain={() => Promise.resolve(SECRET)} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+      expect(copied).toEqual([SECRET])
+      expect(screen.queryByText(/Your browser blocked the clipboard/)).not.toBeInTheDocument()
+    } finally {
+      Reflect.deleteProperty(document, 'execCommand')
+    }
+  })
+
   it('offers a reveal-once dialog when the clipboard is blocked, and only once', async () => {
     const obtain = vi.fn(() => Promise.resolve(SECRET))
     const log = vi.spyOn(console, 'log')

@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import { ASK_EVENT, type AskEventDetail } from '../../patterns/askHandoff'
 import {
   ASK_CONTEXT_NOUN,

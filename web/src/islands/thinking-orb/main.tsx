@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import { createRoot, type Root } from 'react-dom/client'
 import { ThinkingOrb, type ThinkingMoment } from '../../patterns/motion'
 
