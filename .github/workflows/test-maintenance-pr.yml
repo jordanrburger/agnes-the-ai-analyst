@@ -21,7 +21,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.TEST_MAINTENANCE_BOT_PR_TOKEN }}
       BRANCH: ${{ github.ref_name }}
-      ALLOWED_PREFIXES: "tests/ connectors/*/tests/ scripts/ci/selection_rules.json scripts/dev/impacted_tests.py"
+      ALLOWED_DIRS: "tests/ connectors/*/tests/"
+      ALLOWED_FILES: "scripts/ci/selection_rules.json scripts/dev/impacted_tests.py"
       MAX_FILES: "8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,10 +43,14 @@ jobs:
             echo "::error title=Test maintenance PR::${#files[@]} files changed, the limit is $MAX_FILES"
             exit 1
           fi
+          set -f
           for file in "${files[@]}"; do
             ok=no
-            for prefix in $ALLOWED_PREFIXES; do
-              case "$file" in $prefix*) ok=yes ;; esac
+            for dir in $ALLOWED_DIRS; do
+              case "$file" in $dir*) ok=yes ;; esac
+            done
+            for allowed in $ALLOWED_FILES; do
+              [ "$file" = "$allowed" ] && ok=yes
             done
             case "$file" in */conftest.py|tests/quarantine.json|tests/test_value_ratchet_frozen.json) ok=no ;; esac
             if [ "$ok" != yes ]; then
