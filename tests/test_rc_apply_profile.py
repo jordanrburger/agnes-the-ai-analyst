@@ -412,3 +412,64 @@ def test_the_regression_profile_asserts_only_product_defaults_for_swept_flags():
             continue
         default = preset_flag_default(name) if name in PRESET_COUPLED_FLAGS else registry[name].default
         assert profile[name].value == default, f"{name}: the profile must assert the product default {default!r}"
+
+
+def _plan_json(instance: FakeInstance, profile: Path, *extra: str):
+    code, out = _run(instance, profile, "--json", *extra)
+    return code, json.loads(out)
+
+
+def test_json_plan_of_an_in_sync_instance(tmp_path):
+    instance = _news_instance(overlay={"features": {"news_enabled": False}})
+    code, plan = _plan_json(instance, _profile(tmp_path, {"switches": NEWS}))
+    assert code == ap.EXIT_OK
+    assert [row["label"] for row in plan["in_sync"]] == ["news (features.news_enabled)"]
+    assert plan["changes"] == plan["blocked"] == plan["skipped"] == plan["unknown_on_release"] == []
+
+
+def test_json_plan_of_a_drifted_instance_and_check_after_apply(tmp_path):
+    profile = _profile(tmp_path, {"switches": NEWS})
+    code, plan = _plan_json(_news_instance(), profile)
+    assert code == ap.EXIT_OK
+    assert [row["path"] for row in plan["changes"]] == ["features.news_enabled"]
+    assert plan["changes"][0]["desired"] is False
+    code, plan = _plan_json(_news_instance(), profile, "--check")
+    assert code == ap.EXIT_DRIFT
+    code, plan = _plan_json(_news_instance(), profile, "--apply", "--check")
+    assert code == ap.EXIT_OK
+    assert plan["changes"] == []
+    assert len(plan["in_sync"]) == 1
+
+
+def test_json_plan_redacts_a_credential_like_desired_value():
+    item = ap.Item("setting", "x", ap.CHANGE, ("a", "b"), desired=f"Authorization: Bearer {TOKEN}")
+    assert TOKEN not in json.dumps(ap.plan_document([item]))
+
+
+def test_json_plan_names_switches_the_release_does_not_declare(tmp_path):
+    body = {"switches": {**NEWS, "future": {"path": "features.future_thing", "value": True}}}
+    instance = _news_instance(overlay={"features": {"news_enabled": False}})
+    code, plan = _plan_json(instance, _profile(tmp_path, body))
+    assert code == ap.EXIT_OK
+    assert [row["path"] for row in plan["unknown_on_release"]] == ["features.future_thing"]
+    assert plan["skipped"] == []
+
+
+def test_check_fails_when_changes_remain_after_apply(tmp_path):
+    instance = _news_instance()
+    original = instance.handler
+
+    def stale(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"status": "ok", "restart_required": False, "sections_effect": {}})
+        return original(request)
+
+    out = io.StringIO()
+    code = ap.main(
+        ["--profile", str(_profile(tmp_path, {"switches": NEWS})), "--apply", "--check", "--json"],
+        environ=ENV,
+        transport=httpx.MockTransport(stale),
+        out=out,
+    )
+    assert code == ap.EXIT_DRIFT
+    assert len(json.loads(out.getvalue())["changes"]) == 1

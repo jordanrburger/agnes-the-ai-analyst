@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import httpx
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BASE_URL = "https://instance.example.com"
+ENV = {"AGNES_RC_URL": BASE_URL, "AGNES_RC_TOKEN": "agnes_pat_DoNotPrintThisValue0123456789abcdef"}
+
+spec = importlib.util.spec_from_file_location("rc_fingerprint_under_test", REPO_ROOT / "scripts/rc/fingerprint.py")
+assert spec and spec.loader
+fp = importlib.util.module_from_spec(spec)
+sys.modules["rc_fingerprint_under_test"] = fp
+spec.loader.exec_module(fp)
+
+
+PROFILE = """
+name: t
+switches:
+  news:
+    path: features.news_enabled
+    value: false
+  future:
+    path: features.future_thing
+    value: true
+settings:
+  chat.llm.provider: vertex
+"""
+
+SYNCED = {"features": {"news_enabled": False, "future_thing": True}, "chat": {"llm": {"provider": "vertex"}}}
+
+
+def _transport(
+    overlay: dict, *, build_tag: str = "v1", flags: tuple[str, ...] = ("news",), merged: dict | None = None
+) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/version":
+            return httpx.Response(200, json={"version": build_tag, "build_tag": build_tag})
+        if path == "/api/admin/server-config":
+            return httpx.Response(
+                200,
+                json={
+                    "sections": overlay if merged is None else merged,
+                    "feature_flags": [
+                        {
+                            "name": name,
+                            "effective": name == "future",
+                            "source": "config",
+                            "editable": True,
+                            "effect": "live",
+                        }
+                        for name in flags
+                    ],
+                    "editable_sections": ["features", "chat"],
+                    "secret_key_patterns": ["secret", "token"],
+                },
+            )
+        if path == "/api/admin/server-config/overlay":
+            return httpx.Response(200, json={"sections": overlay, "omitted_keys": []})
+        if path == "/api/admin/groups":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+def _capture(tmp_path: Path, name: str, overlay: dict, **kwargs) -> Path:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(PROFILE)
+    out = tmp_path / f"{name}.json"
+    code = fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=_transport(overlay, **kwargs))
+    assert code == fp.EXIT_EQUAL
+    return out
+
+
+def test_fingerprint_records_version_profile_state_and_a_secret_free_hash(tmp_path):
+    overlay = {**SYNCED, "chat": {"llm": {"provider": "vertex"}, "api_token": "agnes_pat_hidden0123456789abcdef"}}
+    out = _capture(tmp_path, "a", overlay, flags=("news", "future"))
+    data = json.loads(out.read_text())
+    assert data["build_tag"] == "v1"
+    assert data["profile"] == {"in_sync": True, "unknown_on_release": []}
+    assert data["engine"] == "vertex"
+    assert "chat.api_token" not in data["leaves"]
+    assert "hidden" not in out.read_text()
+
+
+def test_compare_equal_and_differing(tmp_path, capsys):
+    a = _capture(tmp_path, "a", SYNCED, flags=("news", "future"))
+    same = _capture(tmp_path, "b", SYNCED, build_tag="v2", flags=("news", "future"))
+    drifted = _capture(tmp_path, "c", {**SYNCED, "chat": {"llm": {"provider": "other"}}}, flags=("news", "future"))
+    assert fp.main(["compare", str(a), str(same)]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(a), str(drifted)]) == fp.EXIT_DIFFERENT
+    assert "differs: config.chat.llm.provider" in capsys.readouterr().out
+
+
+def test_compare_sees_static_settings_and_numeric_token_budgets(tmp_path):
+    def capture(name: str, budget: int, static: str) -> Path:
+        merged = {**SYNCED, "chat": {"llm": {"provider": "vertex"}, "max_session_tokens": budget, "other": static}}
+        profile = tmp_path / "profile.yaml"
+        profile.write_text(PROFILE)
+        out = tmp_path / f"{name}.json"
+        transport = _transport(SYNCED, flags=("news", "future"), merged=merged)
+        assert fp.main(["--out", str(out), "--profile", str(profile)], environ=ENV, transport=transport) == 0
+        return out
+
+    base = capture("a", 1000, "x")
+    assert fp.main(["compare", str(base), str(capture("b", 1000, "x"))]) == fp.EXIT_EQUAL
+    assert fp.main(["compare", str(base), str(capture("c", 2000, "x"))]) == fp.EXIT_DIFFERENT
+    assert fp.main(["compare", str(base), str(capture("d", 1000, "y"))]) == fp.EXIT_DIFFERENT
+
+
+def test_compare_ignores_keys_unknown_on_either_release(tmp_path):
+    candidate = _capture(tmp_path, "cand", SYNCED, flags=("news", "future"))
+    older = {"features": {"news_enabled": False}, "chat": {"llm": {"provider": "vertex"}}}
+    baseline = _capture(tmp_path, "base", older, build_tag="v0")
+    assert json.loads(baseline.read_text())["profile"]["unknown_on_release"] == ["features.future_thing"]
+    assert fp.main(["compare", str(candidate), str(baseline)]) == fp.EXIT_EQUAL
