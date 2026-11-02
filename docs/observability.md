@@ -1284,8 +1284,8 @@ two groups of series, each its own check instance in the label:
 - the HTTP request series, as `agnes.http.request.duration.sum` and
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`, 5xx
-  only: `exclude_metrics_by_labels` in the label lists every other status, so
-  a count by route comes from `.duration.count`).
+  only: `exclude_metrics_by_labels` in the label drops every status starting
+  1 to 4, so a count by route comes from `.duration.count`).
   `path_template` is the matched route template, so a dashboard reads latency
   and errors per endpoint. A page's first document load is labelled with the
   page's route from `web/pages/` (`/admin/users`, `/catalog/{table_id}`) even
