@@ -775,7 +775,7 @@ export function useLibraryPage({
           sectionKeys={data ? sections.map((s) => s.key) : undefined}
           requested={search.section}
           isAdmin={user.isAdmin}
-          loadFailed={(data?.load_errors.length ?? 0) > 0}
+          loadFailed={data?.load_errors.includes('memory') === true}
         />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
