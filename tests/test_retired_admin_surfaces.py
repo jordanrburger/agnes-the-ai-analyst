@@ -56,7 +56,7 @@ def _rows(client, token: str) -> set[str]:
 def test_sidebar_row_is_absent_by_default(seeded_app, label):
     """The rows stay in `admin_nav.py`'s inventory (it is what
     test_web_admin_nav.py walks to prove every admin page has a home in the
-    column) — they just must not RENDER. So this asserts on the served HTML,
+    column) — they just must not RENDER. So this asserts on the nav the page serves,
     not on the inventory."""
     assert label not in _rows(seeded_app["client"], seeded_app["admin_token"])
 
