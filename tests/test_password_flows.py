@@ -978,3 +978,122 @@ class TestADeactivatedIdentityShadowsEveryVariant:
         )
         assert r.status_code == 400, r.text
         assert "Invalid or expired reset link" in r.text, r.text[:400]
+
+
+@pytest.mark.parametrize(
+    ("providers", "email"),
+    [
+        ("google,password", "invited@corp.example"),
+        ("google", "outside@elsewhere.example"),
+    ],
+)
+def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email):
+    from src.repositories import users_repo
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", providers)
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    configured = client.post(
+        "/api/admin/server-config",
+        headers=headers,
+        json={"sections": {"auth": {"allowed_domain": "corp.example"}}, "confirm_danger": True},
+    )
+    assert configured.status_code == 200
+
+    resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
+
+    assert resp.status_code == 201
+    assert resp.json()["invite_url"].endswith("/login")
+    assert not users_repo().get_by_email_ci(email).get("setup_token")
+
+
+def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_link_can(seeded_app, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.auth.token_hash import hash_token
+    from src.repositories import users_repo
+
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google,password,email")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    configured = client.post(
+        "/api/admin/server-config",
+        headers=headers,
+        json={"sections": {"auth": {"allowed_domain": "corp.example"}}, "confirm_danger": True},
+    )
+    assert configured.status_code == 200
+    repo = users_repo()
+    repo.create(id="no-password", email="no-password@corp.example", name="N")
+    repo.create(id="holder", email="holder@corp.example", name="H", password_hash="existing-hash")
+    old_invite = "old-invite-token"
+    repo.update(id="no-password", setup_token=hash_token(old_invite), setup_token_created=datetime.now(timezone.utc))
+
+    requested = client.post(
+        "/auth/password/setup/request", data={"email": "no-password@corp.example"}, follow_redirects=False
+    )
+    assert (requested.status_code, requested.headers["location"]) == (303, "/auth/google/login")
+    assert repo.get_by_id("no-password")["setup_token"] == hash_token(old_invite)
+
+    no_password_reset = client.post(
+        "/auth/password/reset", data={"email": "no-password@corp.example"}, follow_redirects=False
+    )
+    unknown_reset = client.post("/auth/password/reset", data={"email": "ghost@corp.example"}, follow_redirects=False)
+    assert no_password_reset.status_code == unknown_reset.status_code == 200
+    assert no_password_reset.text == unknown_reset.text
+    assert not repo.get_by_id("no-password").get("reset_token")
+
+    magic_link_token = "magic-link-token"
+    repo.update(
+        id="no-password", reset_token=hash_token(magic_link_token), reset_token_created=datetime.now(timezone.utc)
+    )
+    client.post(
+        "/auth/password/reset/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": magic_link_token,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+    )
+    assert not repo.get_by_id("no-password").get("password_hash")
+
+    redeemed = client.post(
+        "/auth/password/setup/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": old_invite,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+    )
+    assert (redeemed.status_code, redeemed.headers["location"]) == (303, "/auth/google/login")
+    assert not repo.get_by_id("no-password").get("password_hash")
+
+    client.post("/auth/password/reset", data={"email": "holder@corp.example"}, follow_redirects=False)
+    assert repo.get_by_id("holder").get("reset_token")
+
+    admin_link = client.post("/api/users/no-password/reset-password", headers=headers)
+    assert admin_link.status_code == 200
+    token = parse_qs(urlsplit(admin_link.json()["reset_url"]).query)["token"][0]
+    as_magic_link = client.post("/auth/email/verify", json={"email": "no-password@corp.example", "token": token})
+    assert as_magic_link.status_code == 401
+    confirmed = client.post(
+        "/auth/password/reset/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": token,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+    )
+    assert confirmed.status_code in (200, 302)
+    assert repo.get_by_id("no-password").get("password_hash")

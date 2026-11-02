@@ -16,6 +16,9 @@ from __future__ import annotations
 import hashlib
 
 
+ADMIN_RESET_TOKEN_PREFIX = "admin-"
+
+
 def hash_token(raw: str) -> str:
     """Return the SHA-256 hex digest stored/compared for an at-rest token."""
     return hashlib.sha256(raw.encode()).hexdigest()

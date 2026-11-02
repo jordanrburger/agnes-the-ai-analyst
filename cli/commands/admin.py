@@ -390,8 +390,8 @@ def add_user(
         False,
         "--invite",
         help=(
-            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
-            "sends it only by email."
+            "Also issue an invitation link, to sign-in or to set a password, and email it (needs SMTP_HOST). "
+            "The link is printed too, unless the server sends it only by email."
         ),
     ),
 ):
@@ -445,7 +445,7 @@ def add_user(
             "  Warning: email transport not configured — send this link to the user yourself.",
             err=True,
         )
-    typer.echo(f"  Setup link: {setup_url}")
+    typer.echo(f"  Invitation link: {setup_url}")
 
 
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
