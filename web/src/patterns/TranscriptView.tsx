@@ -115,7 +115,10 @@ function CopyLink({ eventKey }: { eventKey: number }) {
     const { origin, pathname, search } = window.location
     return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
       () => toast.success('Link copied'),
-      () => toast.error('Your browser blocked the clipboard. Copy the address bar instead.'),
+      () => {
+        window.location.hash = anchorId(eventKey)
+        toast.error('Your browser blocked the clipboard. Copy the address bar instead.')
+      },
     )
   }
   return (
