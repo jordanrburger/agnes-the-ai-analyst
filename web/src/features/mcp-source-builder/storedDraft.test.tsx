@@ -4,7 +4,12 @@ import { discardMcpDraft, readMcpDraft, writeMcpDraft } from './storedDraft'
 
 beforeEach(() => window.localStorage.clear())
 
-const checked = { ...EMPTY_DRAFT, name: 'acme_crm', url: 'https://mcp.example.com', introspected: true }
+const checked = {
+  ...EMPTY_DRAFT,
+  name: 'acme_crm',
+  url: 'https://mcp.example.com',
+  introspected: true,
+}
 
 function roundTrip(draft: typeof EMPTY_DRAFT, savedId: string | null = null) {
   writeMcpDraft({ draft, tools: [], groupIds: [], messages: [], savedId })
