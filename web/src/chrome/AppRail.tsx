@@ -1,4 +1,3 @@
-import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { useLocation } from '@tanstack/react-router'
 import {
   useCallback,
@@ -411,7 +410,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       id="nav-notifications"
       href={adminMode ? '/inbox?from=admin' : '/inbox'}
       on={is('inbox')}
-      icon={<InboxIcon aria-hidden strokeWidth={1.6} />}
+      icon={icon('inbox', is('inbox'))}
       label="Inbox"
       ariaLabel={bell.label || 'Inbox'}
     >
