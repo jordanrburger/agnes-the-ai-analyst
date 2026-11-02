@@ -102,3 +102,37 @@ describe('Bad answer comment', () => {
     await waitFor(() => expect(sent).toEqual([undefined, 'Wrong quarter', 'Wrong quarter']))
   })
 })
+
+describe('Copy message', () => {
+  const renderCopy = () =>
+    render(
+      <TooltipProvider>
+        <AnswerFooter
+          copyText="Revenue was 42."
+          question="how much?"
+          turnId="t1"
+          onFeedback={async () => true}
+          onAskAgain={undefined}
+          pinToHome={undefined}
+        />
+      </TooltipProvider>,
+    )
+
+  it('says Message copied only once the copy succeeded', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    renderCopy()
+    await user.click(await screen.findByRole('button', { name: /copy/i }))
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Message copied'))
+    expect(toastMock.warning).not.toHaveBeenCalled()
+  })
+
+  it("says Couldn't copy to clipboard when the copy failed", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'))
+    renderCopy()
+    await user.click(await screen.findByRole('button', { name: /copy/i }))
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledWith("Couldn't copy to clipboard"))
+    expect(toastMock.success).not.toHaveBeenCalled()
+  })
+})
