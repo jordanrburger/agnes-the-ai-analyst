@@ -1403,7 +1403,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The /chat route stamps the value on the page, so a flip reaches "
             "every chat opened after the save without a restart; a tab that is "
             "already open keeps the painter it loaded with until it reloads. "
-            "The gate is web/gates/chat-stream.spec.ts."
+            "Its test is web/src/features/chat/AnswerMarkdown.test.tsx."
         ),
     ),
     Switch(
