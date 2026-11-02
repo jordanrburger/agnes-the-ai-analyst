@@ -108,14 +108,14 @@ describe('the editor after the server was updated', () => {
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
   }, 20000)
 
-  it('checks the shell once more after a pause when the first check could not read it', async () => {
+  it('keeps checking the shell with a growing pause while it answers with a server error', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     let shells = 0
     let saves = 0
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       if (input === '/') {
         shells += 1
-        return shells === 1
+        return shells <= 2
           ? new Response('down', { status: 503 })
           : shell('/static/spa/assets/main-bbb.js')
       }
@@ -154,6 +154,9 @@ describe('the editor after the server was updated', () => {
       expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
       await advance(15_100)
       expect(shells).toBe(2)
+      expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+      await advance(30_100)
+      expect(shells).toBe(3)
       expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
     } finally {
       vi.useRealTimers()

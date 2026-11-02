@@ -56,6 +56,16 @@ describe('asking the server for the current shell', () => {
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' })
   })
 
+  it('reports a server error or a network failure as worth trying again', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce({ status: 503, type: 'basic', redirected: false }),
+    )
+    expect(await servedBundle()).toBeNull()
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('network')))
+    expect(await servedBundle()).toBeNull()
+  })
+
   it('treats a redirected or non-200 answer as unknown and a plain 200 as the shell', async () => {
     const answer = (status: number, redirected: boolean) => ({
       status,
@@ -65,7 +75,7 @@ describe('asking the server for the current shell', () => {
     })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(200, true)))
     expect(await servedBundle()).toBe('')
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(503, false)))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(403, false)))
     expect(await servedBundle()).toBe('')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(answer(200, false)))
     expect(await servedBundle()).toBe('/static/spa/assets/main-NEW.js')

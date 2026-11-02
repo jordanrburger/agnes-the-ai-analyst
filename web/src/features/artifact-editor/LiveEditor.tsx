@@ -102,6 +102,7 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
+const BUNDLE_CHECK_LIMIT_MS = 600_000
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
@@ -718,19 +719,21 @@ export function LiveEditor({
   }
 
   recoveredRef.current = () => {
-    const check = (retry: boolean) => {
+    const check = (attempt: number, waited: number) => {
       void servedBundle()
-        .catch(() => '')
+        .catch(() => null)
         .then((served) => {
-          if (served === '' && retry) {
-            if (bundleRetry.current) clearTimeout(bundleRetry.current)
-            bundleRetry.current = setTimeout(() => check(false), 15_000)
+          if (served === null) {
+            const delay = Math.min(15 * 2 ** attempt, 60) * 1000
+            if (waited + delay > BUNDLE_CHECK_LIMIT_MS) return
+            bundleRetry.current = setTimeout(() => check(attempt + 1, waited + delay), delay)
             return
           }
           if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
         })
     }
-    check(true)
+    if (bundleRetry.current) clearTimeout(bundleRetry.current)
+    check(0, 0)
   }
 
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
