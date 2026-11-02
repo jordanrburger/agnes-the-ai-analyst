@@ -8,7 +8,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import duckdb
@@ -325,16 +325,6 @@ templates.env.globals["onboarding_enabled"] = onboarding_enabled
 
 
 def _is_paper_theme() -> bool:
-    """Whether the paper theme is active. Registered as a Jinja global for the
-    same reason as `data_apps_enabled` above, plus one specific to the trust
-    markers: the surfaces that render them live in MACRO files
-    (`macros/_trustmark.html`, `_catalog_card.html`, `_detail.html`), and
-    several are imported WITHOUT `with context`. Inside such a macro `instance_theme` resolves to Undefined — falsey, so a gate
-    written against it would silently gate nothing. A global resolves
-    everywhere regardless of import style.
-
-    Re-read per call (not cached at import) so the env-var override the theme
-    tests set takes effect without a process restart."""
     try:
         return get_instance_theme() == "paper"
     except Exception:

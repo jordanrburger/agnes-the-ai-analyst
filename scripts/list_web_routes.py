@@ -18,9 +18,6 @@ Key responsibilities:
   are listed because their decorator declares HTML, but they render nothing, and each is
   skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
   so the skip's premise stops being unfalsifiable prose.
-- ``--write``: merge those paths into the ``gate`` record of each ``web/pages/*.json``
-  fragment (settings in ``web/gates/config.json``), keeping each
-  surviving page's tuning (``skip``, ``reason``, ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.
 

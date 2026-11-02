@@ -4,12 +4,6 @@ Project: Agnes — platform for analyzing structured data with extraction,
   facts, and semantic search; operates offline, in-app.
 Module: tests/test_cover_image_perf_contract.py
 Deps:   Pillow (PIL), fastapi.testclient
-Tested: covers src/images/variants.py + the ``?w=`` wiring in
-  app/api/marketplace.py and app/api/store.py. The ``/uploads`` StaticFiles
-  mount's own ``?w=`` wiring (incl. its traversal guard) is tested in tests/test_cover_files.py instead --
-  that mount is frozen to the app's DATA_DIR at construction time, which the
-  session-shared ``seeded_app`` used elsewhere in this file cannot honor.
-
 Key responsibilities:
 - A 480/960 width request returns a resized WebP smaller than the original.
 - Any other width value serves the original bytes untouched.
