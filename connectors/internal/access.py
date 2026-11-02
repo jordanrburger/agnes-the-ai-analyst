@@ -1609,8 +1609,78 @@ def _select_list_with_json_as_text(
     return ", ".join(parts)
 
 
+_PG_INTEGER_OIDS = frozenset({20, 21, 23})
+_DUCKDB_TYPE_BY_PG_OID = {
+    16: "BOOLEAN",
+    20: "BIGINT",
+    21: "BIGINT",
+    23: "BIGINT",
+    25: "VARCHAR",
+    700: "DOUBLE",
+    701: "DOUBLE",
+    1043: "VARCHAR",
+    1082: "DATE",
+    1114: "TIMESTAMP",
+    1184: "TIMESTAMP WITH TIME ZONE",
+}
+
+
+def _pg_materialisation_cap_error(table: InternalTable) -> InternalAccessError:
+    return InternalAccessError(
+        f"internal query over {table.source_table!r} exceeds the "
+        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
+        f"add a more selective WHERE clause"
+    )
+
+
+def _duckdb_type_of_copied_column(pg_oid: int, non_null: int, rows: int) -> str | None:
+    if not non_null:
+        return "INTEGER"
+    if pg_oid in _PG_INTEGER_OIDS and non_null < rows:
+        return "DOUBLE"
+    return _DUCKDB_TYPE_BY_PG_OID.get(pg_oid)
+
+
+def _create_empty_copy_from_pg(
+    pg, conn, table: InternalTable, columns: list[str], masks: Mapping[str, str], select_list: str, where_clause: str
+) -> bool:
+    if not columns:
+        return False
+    source = f"{quote_ident(table.source_table)} {where_clause}"
+    counts = ", ".join(
+        f"count(CASE WHEN {masks[name]} THEN {quote_ident(name)} END)"
+        if name in masks
+        else f"count({quote_ident(name)})"
+        for name in columns
+    )
+    rows, *non_null = pg.exec_driver_sql(
+        f"SELECT count(*), {counts} FROM (SELECT * FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
+    ).one()
+    if rows > _PG_MATERIALIZE_ROW_CAP:
+        raise _pg_materialisation_cap_error(table)
+    if not rows:
+        return False
+    described = pg.exec_driver_sql(f"SELECT {select_list} FROM {source} LIMIT 0")
+    types = [
+        _duckdb_type_of_copied_column(column[1], count, rows)
+        for column, count in zip(described.cursor.description, non_null, strict=True)
+    ]
+    described.close()
+    if None in types:
+        return False
+    definitions = ", ".join(
+        f"{quote_ident(name)} {column_type}" for name, column_type in zip(columns, types, strict=True)
+    )
+    conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+    return True
+
+
 def _materialized_internal_duckdb(
-    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+    refs,
+    where_clauses: Mapping[str, str],
+    column_masks: Mapping[str, Mapping[str, str]] | None = None,
+    *,
+    empty_copy: bool = False,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1648,9 +1718,12 @@ def _materialized_internal_duckdb(
                     ).fetchall()
                 ]
                 masks = (column_masks or {}).get(table_id)
-                select_list = _select_list_with_json_as_text(
-                    table.source_table, _visible_columns(table, phys_cols), masks
-                )
+                columns = _visible_columns(table, phys_cols)
+                select_list = _select_list_with_json_as_text(table.source_table, columns, masks)
+                if empty_copy and _create_empty_copy_from_pg(
+                    pg, conn, table, columns, masks or {}, select_list, where_clause
+                ):
+                    continue
                 q = (
                     f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
                     f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
@@ -1659,11 +1732,7 @@ def _materialized_internal_duckdb(
                 col_names = list(result.keys())
                 fetched = result.mappings().all()
                 if len(fetched) > _PG_MATERIALIZE_ROW_CAP:
-                    raise InternalAccessError(
-                        f"internal query over {table.source_table!r} exceeds the "
-                        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
-                        f"add a more selective WHERE clause"
-                    )
+                    raise _pg_materialisation_cap_error(table)
                 # Empty result → keep the column names so the user SQL's column
                 # references still resolve (COUNT/GROUP BY return empty).
                 src_df = pd.DataFrame(list(fetched)) if fetched else pd.DataFrame(columns=col_names)
@@ -1885,7 +1954,7 @@ def execute_internal_query(
     wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
+        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks, empty_copy=plan_only)
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so
