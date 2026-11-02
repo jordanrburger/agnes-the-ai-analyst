@@ -118,9 +118,9 @@ export const FilePreviewBody = ({ data, name }: { data: FilePreview; name: strin
               caption={block.clipped ? `Showing the first ${TABLE_ROW_CAP} rows.` : undefined}
               empty="This table has no rows."
             />
-          ) : (
-            <CodeBlock key={index} code={block.text} label={`Contents of ${name}`} wrap />
-          ),
+          ) : block.text.trim() ? (
+            <CodeBlock key={index} code={block.text.trim()} label={`Contents of ${name}`} wrap />
+          ) : null,
         )}
       </div>
     )
