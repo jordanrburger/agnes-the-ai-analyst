@@ -684,6 +684,17 @@ class ArtifactsPgRepository:
             )
         return bool(result.rowcount)
 
+    def fail_unleased_in(self, conn: Connection, artifact_id: str, error: str) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                "import_lease_until = now() WHERE id = :id AND import_state = 'importing' "
+                "AND import_progress ->> 'lease' IS NULL"
+            ),
+            {"id": artifact_id, "error": error[:1000]},
+        )
+        return bool(result.rowcount)
+
     def fail_unleased_import(self, artifact_id: str, error: str) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(

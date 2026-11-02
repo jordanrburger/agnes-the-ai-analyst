@@ -1180,3 +1180,128 @@ def test_stale_import_temp_files_are_swept_but_locked_and_fresh_ones_stay(tmp_pa
         fcntl.flock(handle, fcntl.LOCK_EX)
         assert sweep_stale_temp() == 1
     assert not old.exists() and locked.exists() and fresh.exists()
+
+
+
+def test_a_stalled_first_upload_cannot_fail_an_import_a_retry_already_repaired(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+    from src.artifacts.errors import ArtifactError
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    spool = importer.UploadSpool(1 << 30)
+    spool.write(archive)
+    accepted = importer.accept(
+        svc=_service(), owner_user_id="analyst1", spool=spool, as_copy=False, idempotency_key=None
+    )
+    new = accepted.row["id"]
+    assert _post(c, tok, archive).status_code == 202
+    assert importer.upload_key(new) in fake_store.objects
+
+    def late_failure(*args, **kwargs):
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr(fake_store, "put_file", late_failure)
+    with pytest.raises(ArtifactError):
+        importer.finish_accept(_service(), accepted, spool)
+    spool.discard()
+    assert _one("SELECT import_state FROM artifacts WHERE id = :id", id=new) == "importing"
+    assert _run(new)["status"] == "complete"
+
+
+def _own_origin_parts():
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import public_base_url
+
+    parts = urlsplit(public_base_url())
+    return parts.scheme, parts.hostname, f":{parts.port}" if parts.port else ""
+
+
+def test_only_the_exact_origin_of_this_instance_counts_as_local():
+    from src.artifacts.links import is_local_origin, origin_of
+
+    scheme, host, port = _own_origin_parts()
+    other_scheme = "http" if scheme == "https" else "https"
+    assert is_local_origin(f"{scheme}://{host}{port}/artifacts/x")
+    assert is_local_origin(f"{scheme.upper()}://{host.upper()}{port}/artifacts/x")
+    assert is_local_origin(f"{scheme}://{host}.{port}/artifacts/x")
+    assert not is_local_origin(f"{scheme}://{host}:9443/artifacts/x")
+    assert not is_local_origin(f"{other_scheme}://{host}{port}/artifacts/x")
+    assert origin_of("https://BÜCHER.test./x") == ("https", "xn--bcher-kva.test", 443)
+    assert origin_of("https://[broken/x") is None
+
+
+def test_a_malformed_url_in_content_is_reported_and_never_aborts_the_import(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.links import index_artifact
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    html = '<a href="https://[broken]/p/x">old</a> <a href="HTTP://Other.test:9443/artifacts/abc">other</a>'
+    aid = c.post("/api/artifacts", json={"html": html, "title": "Broken"}, headers=tok).json()["id"]
+    new = _import_now(c, tok, _export(c, tok, aid))
+    index_artifact(_service(), new)
+    links = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]["source_instance_links"]
+    assert any(link.startswith("https://[broken") for link in links)
+    assert any(link.lower().startswith("http://other.test:9443") for link in links)
+
+
+def test_the_finalizer_fails_and_can_be_retried_when_an_enqueue_fails(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import src.repositories as repositories
+    from src.artifacts.transfer_import import run_finalize
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _import_now(c, tok, _plain_archive(c, tok))
+    real = repositories.jobs_repo
+
+    class Failing:
+        def enqueue(self, *args, **kwargs):
+            raise RuntimeError("queue down")
+
+    monkeypatch.setattr(repositories, "jobs_repo", lambda: Failing())
+    with pytest.raises(RuntimeError):
+        run_finalize(new)
+    monkeypatch.setattr(repositories, "jobs_repo", real)
+    _sql("DELETE FROM jobs WHERE kind = 'artifacts-index'")
+    assert run_finalize(new)["status"] == "finalized"
+    assert _one("SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND payload_json LIKE :p", p=f"%{new}%") == 1
+
+
+def test_static_assets_used_by_page_versions_are_checked_too(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Home"}, headers=tok).json()["id"]
+    assert c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# Page"}, headers=tok).status_code == 201
+    archive = _export(c, tok, aid)
+    payload = b'<html><script src="/_static/page-only-on-source.js"></script></html>'
+
+    def edit(files, manifest):
+        ref = manifest["pages"][0]["versions"][0]["files"]["html"]
+        files[ref["path"]] = payload
+        ref.update(_ref(ref["path"], payload))
+
+    new = _import_now(c, tok, _rewrite(archive, edit))
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["missing_static_assets"] == ["page-only-on-source.js"]
+
+
+def test_the_import_routes_win_over_the_artifact_id_routes(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    reply = c.get("/api/artifacts/imports/versions", headers=tok)
+    assert reply.status_code == 404 and reply.json()["detail"]["message"] == "no such import"
+    new = _pending_import(c, tok)
+    assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["import_state"] == "importing"

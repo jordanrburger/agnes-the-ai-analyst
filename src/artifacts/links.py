@@ -25,7 +25,7 @@ SWEEP_BATCHES_PER_RUN = 10
 SNIPPET_START = ""
 SNIPPET_STOP = ""
 
-_CANDIDATE = re.compile(r"https?://[^\s\"'<>)\]]+|(?<![\w/:.])/artifacts/[A-Za-z0-9_-]+")
+_CANDIDATE = re.compile(r"https?://[^\s\"'<>)\]]+|(?<![\w/:.])/artifacts/[A-Za-z0-9_-]+", re.IGNORECASE)
 _TRAILING = ".,;:!?"
 
 
@@ -56,15 +56,33 @@ def highlight_terms(text: str | None, query: str | None) -> str | None:
     return "".join(parts)
 
 
-def local_hosts() -> frozenset[str]:
+def origin_of(url: str) -> tuple[str, str, int] | None:
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+        scheme = parts.scheme.lower()
+        port = parts.port or {"http": 80, "https": 443}.get(scheme)
+    except (ValueError, UnicodeError):
+        return None
+    if not host or scheme not in ("http", "https") or port is None:
+        return None
+    return scheme, host, port
+
+
+def local_origins() -> frozenset[tuple[str, str, int]]:
     from app.auth.public_url import public_base_url
     from app.instance_config import artifacts_config, artifacts_origin
 
-    hosts = {urlsplit(public_base_url()).hostname}
+    urls = [public_base_url()]
     reader = (artifacts_config().get("host") or "").strip()
     if reader:
-        hosts.add(urlsplit(artifacts_origin(reader)).hostname)
-    return frozenset(h for h in hosts if h)
+        urls.append(artifacts_origin(reader))
+    return frozenset(o for o in (origin_of(u) for u in urls) if o is not None)
+
+
+def is_local_origin(url: str) -> bool:
+    origin = origin_of(url)
+    return origin is not None and origin in local_origins()
 
 
 def referenced_candidates(text: str | None) -> list[str]:
@@ -76,6 +94,8 @@ def referenced_candidates(text: str | None) -> list[str]:
             kind, _token = parse_artifact_ref(probe)
         except ArtifactRefError:
             continue
+        except ValueError:
+            kind = "unparseable"
         if kind != "bare" and raw not in out:
             out.append(raw)
     return out
@@ -85,7 +105,7 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
     found: list[str] = []
     seen: set[str] = set()
     checked = 0
-    local = local_hosts() if imported else frozenset()
+    local = local_origins() if imported else frozenset()
     for text in texts:
         for match in _CANDIDATE.finditer(text or ""):
             if checked >= MAX_CANDIDATES or len(found) >= MAX_REFERENCES:
@@ -95,11 +115,11 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
                 if imported:
                     continue
                 raw = "https://local" + raw
-            elif imported and urlsplit(raw).hostname not in local:
+            elif imported and origin_of(raw) not in local:
                 continue
             try:
                 kind, token = parse_artifact_ref(raw)
-            except ArtifactRefError:
+            except (ArtifactRefError, ValueError):
                 continue
             if kind == "bare" or token in seen:
                 continue
@@ -180,7 +200,7 @@ def run_index_job(payload: dict) -> dict:
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
 
 
-def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False) -> None:
+def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False) -> None:
     try:
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
@@ -194,4 +214,6 @@ def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False)
         payload = {"artifact_id": artifact_id} if artifact_id else {}
         jobs_repo().enqueue("artifacts-index", payload, idempotency_key=key)
     except Exception:
+        if strict:
+            raise
         log.exception("artifacts: could not enqueue indexing for %s", artifact_id or "a sweep")

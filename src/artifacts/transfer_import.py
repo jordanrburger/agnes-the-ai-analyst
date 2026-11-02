@@ -10,12 +10,14 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+
+import sqlalchemy as sa
 
 from src.artifacts import transfer
 from src.artifacts.builder import BuiltDocument
@@ -100,15 +102,9 @@ def scrub(value: Any) -> Any:
 
 
 def foreign_references(text: str) -> list[str]:
-    from src.artifacts.links import local_hosts, referenced_candidates
+    from src.artifacts.links import is_local_origin, referenced_candidates
 
-    local = local_hosts()
-    out: list[str] = []
-    for raw in referenced_candidates(text):
-        host = urlsplit(raw).hostname if not raw.startswith("/") else None
-        if host is None or host not in local:
-            out.append(raw)
-    return out
+    return [raw for raw in referenced_candidates(text) if raw.startswith("/") or not is_local_origin(raw)]
 
 
 def missing_static_assets(text: str) -> list[str]:
@@ -455,28 +451,56 @@ def enqueue_job(artifact_id: str) -> None:
     )
 
 
+@contextmanager
+def _unleased_claim(svc: Any, artifact_id: str) -> Iterator[Any]:
+    with svc.repo.engine.begin() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT import_state, import_progress ->> 'lease' AS lease FROM artifacts WHERE id = :id FOR UPDATE"
+            ),
+            {"id": artifact_id},
+        ).first()
+        yield conn if row is not None and row[0] == "importing" and not row[1] else None
+
+
+def _job_pending(conn: Any, artifact_id: str) -> bool:
+    return (
+        conn.execute(
+            sa.text("SELECT 1 FROM jobs WHERE idempotency_key = :k AND status IN ('queued', 'running')"),
+            {"k": f"{JOB_KIND}:{artifact_id}"},
+        ).first()
+        is not None
+    )
+
+
+def _fail_unrepaired(svc: Any, artifact_id: str, error: str, *, upload_missing: bool) -> None:
+    with _unleased_claim(svc, artifact_id) as conn:
+        if conn is None or _job_pending(conn, artifact_id):
+            return
+        if upload_missing and svc.store.last_modified(upload_key(artifact_id)) is not None:
+            return
+        svc.repo.fail_unleased_in(conn, artifact_id, error)
+
+
 def finish_accept(svc: Any, accepted: Accepted, spool: UploadSpool) -> None:
     row = accepted.row
     artifact_id = row["id"]
     if not accepted.created:
         progress = row.get("import_progress") or {}
-        if row.get("import_state") == "importing" and not progress.get("lease"):
+        if row.get("import_state") == "importing" and not progress.get("lease") and progress.get("sha256") == spool.sha256:
             try:
-                if svc.store.last_modified(upload_key(artifact_id)) is None:
-                    if progress.get("sha256") != spool.sha256:
-                        return
-                    fresh = svc.repo.get_import_row(artifact_id)
-                    if fresh is None or fresh["import_state"] != "importing" or (fresh["import_progress"] or {}).get("lease"):
-                        return
-                    svc.store.put_file(spool.path, upload_key(artifact_id), spool.md5)
-                enqueue_job(artifact_id)
+                with _unleased_claim(svc, artifact_id) as conn:
+                    if conn is not None:
+                        if svc.store.last_modified(upload_key(artifact_id)) is None:
+                            svc.store.put_file(spool.path, upload_key(artifact_id), spool.md5)
+                        enqueue_job(artifact_id)
             except Exception:
                 log.warning("artifacts: could not re-queue the import of %s", artifact_id, exc_info=True)
         return
     try:
         svc.store.put_file(spool.path, upload_key(artifact_id), spool.md5)
     except Exception as exc:
-        svc.repo.fail_unleased_import(artifact_id, "the upload could not be stored")
+        _fail_unrepaired(svc, artifact_id, "the upload could not be stored", upload_missing=True)
         raise StorageFailed(
             "could not store the uploaded archive; nothing was imported",
             hint="the object store rejected the upload — retry, and check artifacts.object_store",
@@ -484,7 +508,7 @@ def finish_accept(svc: Any, accepted: Accepted, spool: UploadSpool) -> None:
     try:
         enqueue_job(artifact_id)
     except Exception as exc:
-        svc.repo.fail_unleased_import(artifact_id, "the import could not be queued")
+        _fail_unrepaired(svc, artifact_id, "the import could not be queued", upload_missing=False)
         raise StorageFailed("could not queue the import; nothing was imported", hint="retry the import") from exc
 
 
@@ -917,17 +941,18 @@ class _Replay:
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
         links: list[str] = []
         missing_static: list[str] = []
-        for version in manifest.versions:
-            for ref in (version.files.html, version.files.source):
-                if ref is None:
-                    continue
-                text = self.reader.read(ref, text=True).decode("utf-8")
-                for found in foreign_references(text):
-                    if found not in links and len(links) < MAX_REPORT_ITEMS:
-                        links.append(found)
-                for name in missing_static_assets(text):
-                    if name not in missing_static and len(missing_static) < MAX_REPORT_ITEMS:
-                        missing_static.append(name)
+        refs = [r for v in manifest.versions for r in (v.files.html, v.files.source)]
+        refs += [r for p in manifest.pages for pv in p.versions for r in (pv.files.html, pv.files.source)]
+        for ref in refs:
+            if ref is None:
+                continue
+            text = self.reader.read(ref, text=True).decode("utf-8")
+            for found in foreign_references(text):
+                if found not in links and len(links) < MAX_REPORT_ITEMS:
+                    links.append(found)
+            for name in missing_static_assets(text):
+                if name not in missing_static and len(missing_static) < MAX_REPORT_ITEMS:
+                    missing_static.append(name)
         omissions = list(manifest.omissions)
         counts = dict(manifest.counts())
         counts["page_versions"] = sum(len(p.versions) for p in manifest.pages)
@@ -1155,8 +1180,8 @@ def run_finalize(artifact_id: str) -> dict[str, Any]:
     if row is None:
         return {"status": "skipped"}
     svc.store.delete_object(upload_key(artifact_id))
-    enqueue_index(artifact_id)
-    svc._request_code_review(artifact_id)
+    enqueue_index(artifact_id, strict=True)
+    svc._request_code_review(artifact_id, strict=True)
     return {"status": "finalized"}
 
 

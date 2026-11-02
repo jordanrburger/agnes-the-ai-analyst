@@ -1366,7 +1366,7 @@ class ArtifactsService:
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
 
-    def _request_code_review(self, artifact_id: str) -> None:
+    def _request_code_review(self, artifact_id: str, *, strict: bool = False) -> None:
         """A ``viewer`` artifact's head gets the security review its viewer
         data waits for (``src/artifacts/code_review.py``). Best-effort after
         the commit, like the summary enqueue: the data routes request a
@@ -1375,7 +1375,7 @@ class ArtifactsService:
 
         artifact = self.repo.get(artifact_id)
         if artifact is not None:
-            ensure_head_reviewed(artifact, repo=self.repo)
+            ensure_head_reviewed(artifact, repo=self.repo, strict=strict)
 
     def _abort_reserved(
         self,
