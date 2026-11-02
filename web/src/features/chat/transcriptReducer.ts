@@ -185,8 +185,8 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
           : reason === 'server_restarting'
             ? 'The server restarted at this point. Everything above is what ran before it restarted.'
             : (row.content ?? '').trim()
-            ? 'This answer was interrupted before it finished.'
-            : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
+              ? 'This answer was interrupted before it finished.'
+              : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
   return { id, tone: 'warn', text }
 }
 

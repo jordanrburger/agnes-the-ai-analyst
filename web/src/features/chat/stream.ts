@@ -143,7 +143,11 @@ export const closeAction = (code: number, reason: string, readOnly: boolean): Cl
 
 export const reconnectDelay = (attempt: number) => 2 ** attempt * 1000
 
-export const restartReconnectDelay = (startedAt: number, now: number, attempt: number): number | null =>
+export const restartReconnectDelay = (
+  startedAt: number,
+  now: number,
+  attempt: number,
+): number | null =>
   now - startedAt >= RESTART_RECONNECT_DEADLINE_MS
     ? null
     : Math.min(RESTART_RECONNECT_MAX_DELAY_MS, 2 ** attempt * 1000)
@@ -385,7 +389,8 @@ export const createChatStream = (deps: StreamDeps) => {
         settleSubmit(frame.client_msg_id)
         if (frame.kind === 'session_plugins_changed') readOnly = true
         if (frame.kind === 'agent_access') revoked = true
-        if (frame.kind === 'server_restarting') restart = restart ?? { startedAt: Date.now(), attempt: 0 }
+        if (frame.kind === 'server_restarting')
+          restart = restart ?? { startedAt: Date.now(), attempt: 0 }
         break
       case 'assistant_message':
         attempts = 0
