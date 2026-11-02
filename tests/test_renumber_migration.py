@@ -4,6 +4,9 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from scripts.ci.migration_auto_renumber import prepare, refusal_reason
 from scripts.dev.renumber_migration import conflicts_beyond_renumber, main
 
 REVISION = '''"""{slug}
@@ -231,3 +234,71 @@ def test_merge_refuses_a_conflict_outside_migrations_head_and_renumbers_one_that
     assert _read(repo, "migrations/HEAD") == "0004_mine\n"
     assert 'down_revision: str | None = "0003_theirs"' in _read(repo, "migrations/versions/0004_mine.py")
     assert _git(repo, "diff", "--name-only", "--diff-filter=U").stdout == ""
+
+
+def _prepared(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.com")
+    head = _git(repo, "rev-parse", "feature").stdout.strip()
+    _push(repo, "feature")
+    _git(repo, "checkout", "-q", "main")
+    _add_revision(repo, "0003_theirs", "0002_tables")
+    _commit(repo, "theirs")
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    return prepare(repo, "feature", head, base)
+
+
+def test_prepare_refuses_a_symlink_the_branch_added_and_writes_nothing_through_it(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("deploy 0003_mine now\n", encoding="utf-8")
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "notes.md").symlink_to("../outside.txt")
+    (repo / "migrations/shipped/0004_mine").symlink_to("../../.git/hooks/post-commit")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "symlinks"
+    assert prepared["symlinks"] == ["migrations/shipped/0004_mine", "notes.md"]
+    assert "`notes.md`" in refusal_reason(prepared, None, "https://run")
+    assert outside.read_text(encoding="utf-8") == "deploy 0003_mine now\n"
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert not (repo / ".git/hooks/post-commit").exists()
+
+
+def test_prepare_refuses_a_symlink_retargeted_from_mains(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    _commit(repo, "main's link")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").symlink_to("../outside.txt")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "symlinks"
+    assert prepared["symlinks"] == ["AGENTS.md"]
+
+
+def test_prepare_renumbers_past_mains_own_symlink_even_when_the_branch_changed_its_target(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    (repo / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    _commit(repo, "main's link")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "CLAUDE.md").write_text("rules, see 0003_mine\n", encoding="utf-8")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "ready"
+    assert prepared["head"] == "0004_mine"
+    assert _read(repo, "CLAUDE.md") == "rules, see 0004_mine\n"
+    assert (repo / "AGENTS.md").is_symlink()
+    assert _git(repo, "cat-file", "-p", f"{prepared['tree']}:AGENTS.md").stdout == "CLAUDE.md"

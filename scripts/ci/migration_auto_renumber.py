@@ -5,9 +5,11 @@ The migration-renumber workflow runs four steps after a migration lands on main:
   select  lists the open, non-draft pull requests from this repository whose own revisions
           no longer sit on main's head (a fork, a stacked pull request, a reused id or the
           `no-auto-renumber` label keeps a pull request on the comment-only notice);
-  prepare merges main into the pull request with `renumber_migration.py --merge` and refuses
-          when that merge conflicts anywhere but migrations/HEAD, or when a pushed copy could
-          not be repaired; it reads revision files as data and never runs the branch's code;
+  prepare refuses, from git objects and before touching a file, a branch with a symlink that
+          main does not have at the same path with the same target; merges main into the pull
+          request with `renumber_migration.py --merge` and refuses when that merge conflicts
+          anywhere but migrations/HEAD, or when a pushed copy could not be repaired; it reads
+          revision files as data and never runs the branch's code;
   prove   runs the checks a person would, executing the branch's code in a job that holds a
           read-only token: one Alembic head, the revision ratchet, an upgrade from an empty
           database, and an upgrade from each old id through its boot repair, on Postgres;
@@ -50,6 +52,8 @@ MARKER = "<!-- migration-auto-renumber:{head}:{sha} -->"
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 READY = "ready"
+SYMLINK_MODE = "120000"
+MAX_NAMED_SYMLINKS = 20
 FOOTER = "\n\n_Posted by the migration-renumber workflow._"
 
 
@@ -100,12 +104,44 @@ def _bot_identity() -> None:
         os.environ[f"GIT_{role}_EMAIL"] = BOT_EMAIL
 
 
+def _symlinks(checkout: Path, treeish: str) -> dict[str, str]:
+    links: dict[str, str] = {}
+    for line in _git(checkout, "ls-tree", "-r", "--full-tree", treeish).splitlines():
+        meta, path = line.split("\t", 1)
+        mode, _, blob = meta.split()
+        if mode == SYMLINK_MODE:
+            links[path] = blob
+    return links
+
+
+def _symlinks_beyond(checkout: Path, treeish: str, base_links: dict[str, str]) -> list[str]:
+    return sorted(path for path, blob in _symlinks(checkout, treeish).items() if base_links.get(path) != blob)
+
+
+def _symlink_refusal(paths: list[str]) -> dict[str, Any]:
+    names = ", ".join(f"`{path}`" for path in paths[:MAX_NAMED_SYMLINKS])
+    more = f" and {len(paths) - MAX_NAMED_SYMLINKS} more" if len(paths) > MAX_NAMED_SYMLINKS else ""
+    return {
+        "status": "symlinks",
+        "detail": (
+            f"the branch has symlinks that main does not have at the same path with the same target: {names}{more}. "
+            "This workflow would follow them while it holds its push token, so remove them, or merge main if main "
+            "changed them"
+        ),
+        "symlinks": paths,
+    }
+
+
 def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[str, Any]:
     _bot_identity()
     _git(checkout, "check-ref-format", "--branch", branch)
     remote = _git(checkout, "rev-parse", f"refs/remotes/origin/{branch}").strip()
     if remote != head_sha:
         return {"status": "moved", "detail": f"`{branch}` moved to {remote[:9]} after {head_sha[:9]} was selected"}
+    base_links = _symlinks(checkout, base_sha)
+    foreign = _symlinks_beyond(checkout, head_sha, base_links)
+    if foreign:
+        return _symlink_refusal(foreign)
     _git(checkout, "checkout", "-q", "-B", branch, head_sha)
     blocking = conflicts_beyond_renumber(checkout, head_sha, base_sha)
     if blocking:
@@ -120,9 +156,13 @@ def prepare(checkout: Path, branch: str, head_sha: str, base_sha: str) -> dict[s
     ]
     if not moved:
         return {"status": "noop", "detail": "the branch already sits on main's head"}
+    tree = _git(checkout, "write-tree").strip()
+    foreign = _symlinks_beyond(checkout, tree, base_links)
+    if foreign:
+        return _symlink_refusal(foreign)
     return {
         "status": READY,
-        "tree": _git(checkout, "write-tree").strip(),
+        "tree": tree,
         "base_head": result.base_head,
         "head": result.moves[-1].new_id,
         "moves": [
@@ -247,8 +287,9 @@ def success_comment(prepared: dict[str, Any], proof: dict[str, Any], sha: str, b
         f"{_moves_table(prepared)}\n\n"
         f"Proven before the push ([run]({run_url})):\n\n{_proof_lines(proof)}\n\n"
         "Pull before you push again (`git pull --no-rebase`): a push that does not contain this commit is "
-        "rejected. The new head needs CI and an approval again; auto-merge stays armed if it was. Add the "
-        f"`{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
+        "rejected. CI runs again on the new head. A person's approval carries over; an approval from Devin's "
+        "verdict is withdrawn and comes back once Devin has analysed the new head. Auto-merge stays armed if it "
+        f"was. Add the `{OPT_OUT_LABEL}` label to keep the workflow off this pull request."
         f"\n\n{MARKER.format(head=prepared['head'], sha=sha)}{FOOTER}"
     )
 
