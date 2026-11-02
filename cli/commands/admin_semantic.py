@@ -242,6 +242,9 @@ def import_model(
     resp = api_post(_MODELS_PATH, json=payload)
     if resp.status_code == 422:
         body = error_detail_object(resp) or {}
+        if isinstance(body, dict) and body.get("code") == "slug_reserved":
+            typer.echo(f"Failed: {body.get('message')}", err=True)
+            raise typer.Exit(1)
         errors = body.get("errors") if isinstance(body, dict) else None
         typer.echo("Document failed schema validation:", err=True)
         for e in errors or [body]:

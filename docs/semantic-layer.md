@@ -447,6 +447,22 @@ for local DuckDB execution, runnable through `agnes query --remote`. The
 model name is the fully qualified `catalog.schema.view`, for the same
 name-collision reason as Snowflake's `DB.SCHEMA.VIEW`.
 
+## Reserved model names
+
+A model's slug is its name, and the model's page is `/semantic-layer/<slug>`.
+A name equal to a fixed page under `/semantic-layer/` (today `new`, the page
+for building a model) would make that page unreachable, so the set is derived
+from the mounted page routes (`reserved_model_slugs` in
+`src/semantic/importer.py`) and a new fixed page reserves its segment on its own.
+`POST /api/semantic-models/apply` (and `agnes semantic-model apply`, the MCP
+`apply_semantic_model` tool) and `POST /api/admin/semantic-models`
+(`agnes admin semantic import`) refuse such a name with
+`422 {"code": "slug_reserved"}`. A source sync stores it as `<name>-<stable id>`,
+the same suffix it uses for two models sharing a name; a model the source
+already stores under a reserved slug, or under the `<name>-<stable id>` it was
+given, keeps that slug across syncs (an edited document keeps it when it is the
+source's only model of that name), so its grants and Data Package links survive.
+
 ## Ownership: imported models are read-only
 
 A model that came from a registered source cannot be edited through the API —
