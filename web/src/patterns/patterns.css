@@ -3940,7 +3940,8 @@ p.connection__result {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     'tile text actions'
-    'sub sub sub';
+    'sub sub sub'
+    'tags tags tags';
   align-items: start;
   column-gap: 16px;
   row-gap: 0;
@@ -3949,6 +3950,17 @@ p.connection__result {
 .page-header--entity .page-header__head > .page-header__subtitle {
   grid-area: sub;
   margin-top: 12px;
+}
+
+.page-header--entity .page-header__head > .page-header__tags {
+  grid-area: tags;
+}
+
+.page-header__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
 }
 
 .page-header--entity .page-header__head > [data-kind-tile] {
