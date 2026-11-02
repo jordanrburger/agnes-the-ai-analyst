@@ -1057,6 +1057,7 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     return TestClient(app)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     r = shell_app.get("/admin/widgets")
     assert r.status_code == 200
@@ -1070,6 +1071,7 @@ def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     assert "web_csrf=" in r.headers.get("set-cookie", "")
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1569,6 +1571,7 @@ def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     assert '{% if spa_sheet %}class="page-sheet"{% endif %}' in real
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     routes = [spa.SpaRoute(path="/wide", spa=True, title="Wide", chrome="app", admin=False, full_width=True)]
     client = _shell_client(tmp_path, monkeypatch, routes)
@@ -1578,6 +1581,7 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "{% if spa_full_width %}container--full{% endif %}" in real
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_an_app_screen_route_marks_the_body_and_the_stylesheet_strips_the_page_chrome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
