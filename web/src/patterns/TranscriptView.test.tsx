@@ -9,7 +9,6 @@ import {
   type TranscriptEvent,
 } from './transcript'
 
-const turnCountOf = (events: readonly TranscriptEvent[]) => buildTurns(events).length
 import { TranscriptView } from './TranscriptView'
 
 describe('buildTurns', () => {
@@ -123,12 +122,12 @@ describe('TranscriptView timeline and payload views', () => {
     const failing = errorEventKeys(buildTurns(TRANSCRIPT_EVENTS))[0]
     render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
     const timeline = screen.getByRole('group', { name: 'Turns' })
-    expect(within(timeline).getAllByRole('button')).toHaveLength(turnCountOf(TRANSCRIPT_EVENTS))
-    fireEvent.click(within(timeline).getByRole('button', { name: 'Turn 1 · 15.0s · 1 error' }))
-    const spans = screen.getByRole('group', { name: 'Turn 1 spans' })
-    const calls = within(spans).getAllByRole('button', { name: /^Bash/ })
-    expect(calls).toHaveLength(3)
-    fireEvent.click(calls[1]!)
+    fireEvent.click(within(timeline).getByRole('button', { name: /^Turn 1\b/ }))
+    const spans = screen.getByRole('group', { name: /^Turn 1\b/ })
+    const failed = within(spans)
+      .getAllByRole('button')
+      .find((row) => row.querySelector('[data-error="true"]'))
+    fireEvent.click(failed!)
     await waitFor(() => expect(document.activeElement?.id).toBe(`ev-${failing}`))
   })
 

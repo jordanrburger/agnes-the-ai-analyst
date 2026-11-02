@@ -5757,7 +5757,7 @@ button.resource-chip:active {
 }
 
 .transcript__waterfall-row:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 
 .transcript__waterfall-axis {
