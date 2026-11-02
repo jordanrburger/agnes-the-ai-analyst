@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
@@ -37,7 +37,7 @@ describe('creating a draft page', () => {
   it('does not create it while the current page cannot be saved', async () => {
     const { api } = mount({ beforeCreate: () => Promise.resolve(false) })
     await createPage()
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Create page' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create page' })).toBeTruthy())
     expect(api.create).not.toHaveBeenCalled()
   })
 
@@ -69,18 +69,18 @@ describe('creating a draft page when the answer is lost', () => {
       />,
     )
     await createPage()
-    await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1))
     expect(create).toHaveBeenCalledTimes(1)
     expect(onCreated).not.toHaveBeenCalled()
     expect(onOpen).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Fresh')
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         (screen.getByRole('button', { name: 'Create page' }) as HTMLButtonElement).disabled,
       ).toBe(false),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Create page' }))
-    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
   })
 })
 
