@@ -23,10 +23,14 @@ describe('page links in the editor', () => {
     editor.destroy()
   })
 
-  it('does not treat a page link with an extra part as a page link', () => {
+  it('keeps a malformed page link as written and does not resolve it to a page', () => {
+    const known = open('[x](agnes-page:home)\n')
     const editor = open('[x](agnes-page:home?a=1)\n')
-    expect(editor.view.dom.querySelector('[title]')).toBeNull()
-    expect(composeMarkdown('', editor)).not.toContain('](agnes-page:home?a=1)')
+    expect(composeMarkdown('', editor)).toBe('[x](agnes-page:home?a=1)\n')
+    expect(editor.view.dom.querySelector('[title]')?.getAttribute('title')).not.toBe(
+      known.view.dom.querySelector('[title]')?.getAttribute('title'),
+    )
+    known.destroy()
     editor.destroy()
   })
 
