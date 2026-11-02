@@ -57,7 +57,8 @@ work procedure).
 There is no Jinja page to change or extend. `spa_document.html` (app and admin
 chrome) and `spa_document_bare.html` (sign-in pages) are the only page
 documents, rendered by the catch-all in `app/web/spa.py`; their partials under
-`app/web/templates/` carry no page copy. The `--ds-*` tokens in
+`app/web/templates/` carry no page copy. The only other template is
+`data_app_waking.html`, the data-app proxy's holding page. The `--ds-*` tokens in
 `app/web/static/css/design-tokens.css` stay because React reads them, and
 `tests/test_design_system_contract.py` still guards the stylesheets the
 document loads.
