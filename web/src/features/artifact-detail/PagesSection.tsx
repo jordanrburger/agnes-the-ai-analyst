@@ -564,18 +564,20 @@ export function PagesSection({
             else onSelectPage(row.id)
           },
           rowActions: {
-            quick: (row) =>
-              canEdit && !row.trashed_at && webEditor && row.source_type === 'markdown' ? (
+            quick: (row) => {
+              const editPending = editPage.isPending && editPage.variables === row.id
+              return canEdit && !row.trashed_at && webEditor && row.source_type === 'markdown' ? (
                 <IconButton
                   label={`Edit ${row.title}`}
                   variant="invisible"
                   size="icon-sm"
-                  disabled={editPage.isPending && editPage.variables === row.id}
+                  disabled={editPending}
                   onClick={() => editPage.mutate(row.id)}
                 >
                   <Pencil aria-hidden size={16} />
                 </IconButton>
-              ) : null,
+              ) : null
+            },
             menu: (row) =>
               canEdit
                 ? [
