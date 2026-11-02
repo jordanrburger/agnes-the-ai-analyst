@@ -1152,6 +1152,9 @@ def test_runner_unreachable_pauses_without_crash(manager: ChatManager):
         assert live.crash_count == 0
         assert live.state == SessionState.PAUSED
         assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
+        await _wait_until(lambda: ws.closed)
+        assert live.turn_in_flight is False
+        assert manager._repo.get_session(s.id).sandbox_paused_at is not None
 
         await manager.kill(s.id, reason="test_done")
         await attach_task

@@ -7933,12 +7933,16 @@ class ChatManager:
                 )
                 await self._save_crashed_lifetime(live, reason=crash_recovery.RESTART_REASON)
                 self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
-                if live.turn_in_flight:
+                if live.turn_in_flight or not self._shutting_down:
                     await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
-                    if not self._shutting_down:
-                        await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+                if live.turn_in_flight:
+                    self._close_turn(live, {"type": "done"}, reason=crash_recovery.RESTART_REASON)
+                    live.turn_in_flight = False
+                    self._publish_status(live, state="idle")
                 if not self._shutting_down:
                     live.state = SessionState.PAUSED
+                    self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
+                    await self._release_sinks_after_stop(live)
                 return
             # Crash path
             logger.warning(

@@ -361,7 +361,7 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'ready':
       case 'runner_ready':
         quiesce = null
-        if (frame.type === 'ready' && frame.heartbeat !== true) restart = null
+        restart = null
         status('open')
         current.resolveReady(true)
         break
