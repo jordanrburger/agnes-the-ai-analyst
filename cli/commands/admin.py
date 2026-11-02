@@ -390,8 +390,8 @@ def add_user(
         False,
         "--invite",
         help=(
-            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
-            "sends it only by email."
+            "Also issue an invitation link, to sign-in or to set a password, and email it (needs SMTP_HOST). "
+            "The link is printed too, unless the server sends it only by email."
         ),
     ),
 ):

@@ -402,12 +402,6 @@ _DOMAIN_CHECKED_DOORS: tuple[tuple[str, SignInDoor], ...] = (
 
 
 def invite_sign_in_door(email: str) -> SignInDoor | None:
-    """Where an invitation sends ``email``, or ``None`` when it should set a password.
-
-    An address gets a door instead of a password when the ``sso`` door is forced
-    for it, when Google or Microsoft admits its domain through a non-empty
-    ``auth.allowed_domain``, or when the password door is not offered at all.
-    """
     from app.auth.providers import sso
 
     if sso.sso_forced_for_email(email):

@@ -159,7 +159,6 @@ def invite_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, str]:
 
 
 def sign_in_invite_email(email: str, link: str, door_label: str | None) -> tuple[str, str, str]:
-    """Invitation to an address that signs in without a password → ``(subject, body_text, body_html)``."""
     name = _instance_name()
     action = f"Sign in with {door_label}" if door_label else "Sign in"
     body_text, body_html = _render(
