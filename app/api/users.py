@@ -434,10 +434,10 @@ async def create_user(
         logger.exception("allowed-domain check failed for %s", email)
     import secrets
 
-    from app.auth.provider_registry import invite_sign_in_door
+    from app.auth.provider_registry import sign_in_door_for_email
 
     link_withheld = payload.send_invite and _link_withheld(user, conn)
-    invite_door = invite_sign_in_door(email) if payload.send_invite else None
+    invite_door = sign_in_door_for_email(email) if payload.send_invite else None
     user_id = str(uuid.uuid4())
     repo.create(id=user_id, email=email, name=payload.name)
     # New users are auto-granted the Everyone system group at creation

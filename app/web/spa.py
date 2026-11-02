@@ -535,9 +535,10 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     email = request.query_params.get("email", "")
     if not email or not request.query_params.get("token", ""):
         return "/login/password"
-    if _sso_forced(email):
-        return "/auth/sso/login"
-    return None
+    from app.auth.provider_registry import sign_in_door_for_email
+
+    door = sign_in_door_for_email(email)
+    return door.path if door else None
 
 
 def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:

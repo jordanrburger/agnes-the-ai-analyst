@@ -190,11 +190,12 @@ sign-in, with no password to set, when SSO applies to their address, when Google
 or Microsoft sign-in is on and their domain is on the instance's allowed list,
 or when password sign-in is off. Otherwise, it asks them to set a password.
 
-If Google or Microsoft refuses someone who got a sign-in link and password
-sign-in is on, they can ask for a password link under **First Time? Sign Up** on
-the password sign-in page, if email is set up on this server. You can also choose **Send reset link** on
-[People](/admin/users), unless the account is managed through Google groups.
-Otherwise, fix their access at the identity provider.
+People from those domains cannot give themselves a password: **First Time? Sign
+Up** takes them to sign-in, and **Forgot Password?** sends them no link. Anyone who already has
+a password keeps it. If Google or Microsoft refuses someone and they should still
+get in, choose **Send reset link** on [People](/admin/users) so they can set a
+password, unless the account is managed through Google groups. Otherwise, fix
+their access at the identity provider.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.

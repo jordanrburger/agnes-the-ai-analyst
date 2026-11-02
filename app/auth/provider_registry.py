@@ -401,7 +401,7 @@ _DOMAIN_CHECKED_DOORS: tuple[tuple[str, SignInDoor], ...] = (
 )
 
 
-def invite_sign_in_door(email: str) -> SignInDoor | None:
+def sign_in_door_for_email(email: str) -> SignInDoor | None:
     from app.auth.providers import sso
 
     if sso.sso_forced_for_email(email):

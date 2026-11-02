@@ -5,3 +5,9 @@
   to sign-in and no setup token is created. The same happens when password
   sign-in is turned off, where the link used to end on a 404. Everyone else still
   gets the set-a-password invitation.
+- **People whose domain signs in through Google or Microsoft can no longer give
+  themselves a password.** While a domain is on `auth.allowed_domain` and one of
+  those providers is on, a person with no password is sent to sign-in from
+  **First Time? Sign Up**, gets no reset link from **Forgot password**, and an
+  earlier setup link stops working. Existing passwords and the reset link an
+  admin sends keep working.
