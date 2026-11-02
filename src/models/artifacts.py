@@ -1146,6 +1146,13 @@ class ArtifactWorkingCopy(Base):
         ForeignKey("artifact_pages.id", ondelete="CASCADE", name="fk_artifact_working_copies_page"),
         nullable=True,
     )
+    parent_working_copy_id: Mapped[str | None] = mapped_column(
+        String,
+        ForeignKey("artifact_working_copies.id", ondelete="CASCADE", name="fk_artifact_working_copies_parent"),
+        nullable=True,
+    )
+    position: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    planned_page_id: Mapped[str | None] = mapped_column(String, nullable=True)
     title: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     markdown: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
@@ -1172,6 +1179,22 @@ class ArtifactWorkingCopy(Base):
             postgresql_where=text("artifact_id IS NOT NULL"),
         ),
         Index("ix_artifact_working_copies_page", "page_id", postgresql_where=text("page_id IS NOT NULL")),
+        Index(
+            "ix_artifact_working_copies_parent",
+            "parent_working_copy_id",
+            postgresql_where=text("parent_working_copy_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_artifact_working_copies_planned_page",
+            "planned_page_id",
+            unique=True,
+            postgresql_where=text("planned_page_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "parent_working_copy_id IS NULL OR (artifact_id IS NULL AND page_id IS NULL AND position IS NOT NULL "
+            "AND planned_page_id IS NOT NULL AND parent_working_copy_id <> id)",
+            name="ck_artifact_working_copies_draft_page",
+        ),
         CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
     )
 

@@ -279,6 +279,55 @@ class ArtifactPagesService:
             page_id=page_id,
         )
 
+    def validate_page(self, title: str, markdown: str) -> Any:
+        if not title.strip() or len(title) > 500:
+            raise InvalidContent("A page title must contain 1 to 500 characters")
+        if not markdown.strip():
+            raise InvalidContent("A page must not be empty")
+        return self._validated(title, None, self._content(markdown, None, None))
+
+    def publish_planned(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        page_id: str,
+        position: int,
+        title: str,
+        markdown: str,
+        publish_token: str,
+    ) -> dict:
+        self._parent(actor, artifact_id, write=True)
+        built = self.validate_page(title, markdown)
+        try:
+            return self.write_version(
+                artifact_id=artifact_id,
+                page_id=page_id,
+                actor=actor,
+                built=built,
+                note=None,
+                base_version=0,
+                publish_token=publish_token,
+                create_page=True,
+                position=position,
+            )
+        except Exception:
+            self.repo.delete_empty(artifact_id, page_id)
+            raise
+
+    @staticmethod
+    def _require_own_planned_page(conn: Any, page: dict, artifact_id: str, publish_token: str | None) -> None:
+        conflict = ArtifactError("planned_page_conflict", 409, "The planned page id is already in use by another page")
+        if page["artifact_id"] != artifact_id or page["trashed_at"] is not None or not publish_token:
+            raise conflict
+        prefix = publish_token.rsplit(":", 1)[0] + ":"
+        tokens = conn.execute(
+            sa.text("SELECT publish_token FROM artifact_page_versions WHERE page_id = :page"),
+            {"page": page["id"]},
+        ).scalars()
+        if any(token is None or not token.startswith(prefix) for token in tokens):
+            raise conflict
+
     def trash(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
         return self._trash(actor, artifact_id, page_id, True)
 
@@ -311,6 +360,7 @@ class ArtifactPagesService:
         base_version: int | None,
         publish_token: str | None,
         create_page: bool = False,
+        position: int = 0,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -334,7 +384,13 @@ class ArtifactPagesService:
             self._require_edit(actor, parent)
             self.artifacts._refuse_if_finalized(parent)
             if create_page:
-                self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
+                existing = self.repo.get_by_id(page_id, conn=conn, lock=True)
+                if existing is None:
+                    self.repo.create(artifact_id, document.title, page_id=page_id, position=position, conn=conn)
+                else:
+                    self._require_own_planned_page(conn, existing, artifact_id, publish_token)
+                    if existing["head_version"] is None:
+                        self.repo.set_position(conn, page_id, position)
             page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
             if page is None or page["trashed_at"] is not None:
                 raise NotFound("Page not found")

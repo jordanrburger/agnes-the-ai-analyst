@@ -351,6 +351,12 @@ check the page list before you try again. If the page was created but its draft 
 Rename a page by editing its first heading and publishing. Moving a page to the bin, restoring
 it and changing the order stay on the artifact page.
 
+A new document can have pages before it is first published. Choose **New page** in the **Pages**
+tab of the editor and the page is kept as a draft beside the document, not published. **Publish**
+then publishes the document and its pages together. If some pages could not be published, the
+document is live and the others stay as drafts: publish again to finish them. Discarding the
+document discards the pages that were not published; pages already published stay.
+
 Publishing a page publishes a new version of that page only: there is no summary, keyword,
 cover or presentation setting, and the comments button is not shown. When it is done, **Open
 the page** takes you to the page itself. If Pages are switched off, the page is in the bin or
