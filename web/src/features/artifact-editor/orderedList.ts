@@ -28,8 +28,8 @@ export function alignOrderedContinuations(src: string): string {
   let fenced = false
   for (const line of lines) {
     const text = line.trim()
-    if (text.startsWith('```') || text.startsWith('~~~')) fenced = !fenced
-    else if (fenced && ITEM.test(line)) return src
+    if (text.startsWith('```') || text.startsWith('~~~')) fenced = true
+    else if (fenced && (ITEM.exec(line)?.[1]?.length ?? 0) > (first[1]?.length ?? 0)) return src
   }
   const out: string[] = []
   let marked = 0
