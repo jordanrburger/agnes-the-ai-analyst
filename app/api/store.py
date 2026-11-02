@@ -6251,6 +6251,9 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
                         "plain text (.txt)."
                     ),
                 )
+            if "?" in safe_name or "#" in safe_name:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="invalid_filename")
             shutil.move(tmp.name, str(target))
         except HTTPException:
             raise
