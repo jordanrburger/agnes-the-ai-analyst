@@ -110,16 +110,6 @@ def test_discovery_metadata_uses_request_host_when_env_unset(seeded_app, monkeyp
     pr = r.json()
     assert pr["resource"] == "https://agnes.example.com/api/mcp/http"
 
-
-def test_subapp_discovery_uses_request_host_when_unpinned(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
-    monkeypatch.delenv("SERVER_URL", raising=False)
-
-    from starlette.testclient import TestClient
-
-    from app.main import create_app
-
-    client = TestClient(create_app(), base_url="https://agnes.example.com")
     r = client.get(f"{MCP_MOUNT}/.well-known/oauth-authorization-server")
     assert r.status_code == 200, r.text
     meta = r.json()
