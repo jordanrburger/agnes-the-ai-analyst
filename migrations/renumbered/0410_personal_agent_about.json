@@ -48,7 +48,8 @@
     "0455_issue_participants",
     "0456_issue_duplicates",
     "0457_artifact_navigation_pages",
-    "0458_artifact_collection_map"
+    "0458_artifact_collection_map",
+    "0459_ops_label_model_only"
   ],
-  "stamp": "0459_personal_agent_about"
+  "stamp": "0460_personal_agent_about"
 }
