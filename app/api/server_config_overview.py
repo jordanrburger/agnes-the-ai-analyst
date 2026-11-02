@@ -210,7 +210,7 @@ def _nested(path: list[str]) -> dict[str, Any]:
     return out
 
 
-def _acked_restart(section: str, saved_at: datetime) -> bool:
+def _acked_restart(section: str, saved_at: datetime, started_at: datetime) -> bool:
     from app.api import admin
     from src.repositories import process_restart_requests_repo, use_pg
 
@@ -221,7 +221,7 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
         requests = process_restart_requests_repo().list_recent(limit=50)
     except Exception:  # noqa: BLE001 - best effort
         return False
-    covered: set[str] = set()
+    covered: set[str] = {"api"} if saved_at <= started_at else set()
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
         if requested_at is None or requested_at <= saved_at:
@@ -281,7 +281,7 @@ def compute_pending_restart(
     for key, (at, uid, section) in found.items():
         if key in live and key not in uncomparable and _same(live[key], latest.get(key)):
             continue
-        if _acked_restart(section, at):
+        if _acked_restart(section, at, started_at):
             continue
         pending.append(
             PendingRestart(
