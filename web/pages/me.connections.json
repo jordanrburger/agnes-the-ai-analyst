@@ -1,8 +1,6 @@
 {
   "path": "/me/connections",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Redirects to /settings/connections; no page of its own. /settings/connections is gated directly.",
     "redirectOnly": true
   }

@@ -8,12 +8,9 @@
     "title": "Edit",
     "chrome": "app",
     "admin": false,
-    "entity": "store_entity_edit",
-    "legacy": false
+    "entity": "store_entity_edit"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "marketplace-flea-edit"
   }
 }

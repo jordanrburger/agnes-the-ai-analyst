@@ -82,7 +82,6 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
-        ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
         ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
         ({"path": "/x", "spa": True, "full_width": "yes"}, "full_width must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
@@ -181,14 +180,6 @@ def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, o
     r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)
     assert r.status_code == 308
     assert r.headers["location"] == "/artifacts?view=mine&keyword=pricing"
-
-
-def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
-    p = tmp_path / "r.json"
-    p.write_text(json.dumps({"routes": [{"path": "/a", "spa": True}, {"path": "/b", "spa": True, "legacy": False}]}))
-    by_path = {r.path: r for r in spa.parse_spa_routes(json.loads(p.read_text()))}
-    assert by_path["/a"].legacy is True
-    assert by_path["/b"].legacy is False
 
 
 def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
@@ -1048,6 +1039,8 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     )
     (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
     (tdir / "spa_shell_bare.html").write_text("BARE|{{ spa_title }}|{{ spa_bootstrap_json }}")
+    (tdir / "spa_document.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
+    (tdir / "spa_document_bare.html").write_text("BARE|{{ spa_title }}|{{ spa_bootstrap_json }}")
     monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
@@ -1151,6 +1144,33 @@ def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
     assert (r.status_code, r.headers.get("location")) == (
         (302, "/login?next=%2Fno%2Fsuch%3Fx%3D1") if on else (404, None)
     )
+
+
+@pytest.mark.parametrize(
+    "path, template",
+    [("/me/later/42", "/me/later/{item_id}"), ("/no/such/page", "/{full_path:path}")],
+)
+def test_catch_all_labels_a_page_load_by_its_page_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, template: str
+) -> None:
+    from app.observability.metrics import path_template_of
+
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    later = spa.SpaRoute(path="/me/later/{item_id}", spa=True, title="Later", chrome="app", admin=False)
+    monkeypatch.setattr(spa, "SPA_ROUTES", [*ROUTES, later])
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: True)
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    labels: list[str] = []
+
+    @client.app.middleware("http")
+    async def record(request, call_next):
+        response = await call_next(request)
+        labels.append(path_template_of(request.scope))
+        return response
+
+    client.get(path, headers={"accept": "text/html"})
+    assert labels == [template]
 
 
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:

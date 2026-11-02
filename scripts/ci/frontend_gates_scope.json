@@ -82,7 +82,6 @@
     "templates", "url_for"
   ],
   "jinja_tree": "app/web",
-  "legacy_prefix": "/_legacy",
   "api_users": {
     "app/user_docs/**": ["/api/documentation"]
   },
@@ -99,8 +98,6 @@
     "instance\\.setup\\.ts",
     "guards\\.spec\\.ts",
     "layout: detection",
-    "structure: extraction",
-    "parity: compare pipeline",
     "a11y: allowlist only names pages this gate audits"
   ],
   "max_selected_share": 0.4,
