@@ -16,6 +16,8 @@ table reads identically to a single-file table.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import tempfile
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
@@ -354,7 +356,20 @@ def _extract_partitioned(
                 table_id,
                 stale,
             )
-            last_sync = None
+            return _reload_history_into_staging(
+                client=client,
+                table_id=table_id,
+                output_dir=output_dir,
+                partition_by=partition_by,
+                granularity=granularity,
+                primary_key=primary_key,
+                dtypes=dtypes,
+                date_columns=date_columns,
+                pyarrow_schema=pyarrow_schema,
+                chunk_days=table_config.get("initial_load_chunk_days") or DEFAULT_INITIAL_LOAD_CHUNK_DAYS,
+                max_history_days=table_config.get("max_history_days"),
+                now=now,
+            )
 
     if last_sync is None:
         return _first_sync_chunked(
@@ -386,6 +401,26 @@ def _extract_partitioned(
         max_history_days=table_config.get("max_history_days"),
         now=now,
     )
+
+
+def _reload_history_into_staging(*, output_dir: Path, **kwargs) -> Dict[str, Any]:
+    staging = output_dir / ".reload"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        result = _first_sync_chunked(output_dir=staging, **kwargs)
+        fresh = sorted(staging.glob("*.parquet"))
+        fresh_names = {f.name for f in fresh}
+        for path in fresh:
+            os.replace(path, output_dir / path.name)
+        for old in output_dir.glob("*.parquet"):
+            if old.name not in fresh_names:
+                old.unlink()
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    result["rows"] = _count_total_rows(output_dir)
+    result["partitions_written"] = len(list(output_dir.glob("*.parquet")))
+    return result
 
 
 def _first_sync_chunked(
