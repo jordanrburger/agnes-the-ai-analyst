@@ -389,4 +389,28 @@ describe('the side panel buttons of the top bar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Hide comments' }))
     expect(readPanel('art1')).toEqual({ open: false, tab: 'comments' })
   })
+
+  it('treats the tab the panel falls back to as the open one when the saved tab is gone', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/root1': () =>
+        json(
+          copy({
+            id: 'root1',
+            title: 'Doc',
+            artifact_id: 'art1',
+            base_version: 1,
+            published_revision: 3,
+          }),
+        ),
+      'GET /api/artifacts/art1/pages': () =>
+        json({ detail: { error: 'artifact_knowledge_spaces_disabled', message: 'off' } }, 404),
+      'GET /api/artifacts/art1/comments': () => json({ comments: [] }),
+    })
+    writePanel('art1', { open: true, tab: 'pages' })
+    open('root1')
+    const hide = await screen.findByRole('button', { name: 'Hide comments' })
+    expect(hide).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(hide)
+    expect(readPanel('art1')?.open).toBe(false)
+  })
 })
