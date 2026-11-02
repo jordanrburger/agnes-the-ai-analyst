@@ -5,7 +5,7 @@ Endpoints:
   POST   /api/collections                         auth (owned by creator)
   GET    /api/collections                         auth (RBAC-filtered list)
   GET    /api/collections/{collection_id}         require_collection_access("{collection_id}")
-  DELETE /api/collections/{collection_id}         owner or full-surface admin
+  DELETE /api/collections/{collection_id}         owner or admin
   GET    /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
   GET    /api/collections/{collection_id}/files/{file_id}/preview
                                                   collection access OR corpus_file grant
