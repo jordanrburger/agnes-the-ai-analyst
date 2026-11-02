@@ -379,10 +379,11 @@ function frameNodes(
   const box = methods.getGraphBbox(ids ? (node) => ids.has(String(node.id)) : undefined)
   if (!box || !Number.isFinite(box.x[0] + box.x[1] + box.y[0] + box.y[1])) return
   const padding = ids ? FOCUS_PADDING : FIT_PADDING
+  const inner = (room: number) => room - 2 * Math.min(padding, room / 4)
   const zoom = Math.min(
     ids ? FOCUS_MAX_ZOOM : MAX_ZOOM,
-    (width - 2 * shift - 2 * padding) / Math.max(1, box.x[1] - box.x[0]),
-    (height - 2 * lift - 2 * padding) / Math.max(1, box.y[1] - box.y[0]),
+    inner(width - 2 * shift) / Math.max(1, box.x[1] - box.x[0]),
+    inner(height - 2 * lift) / Math.max(1, box.y[1] - box.y[0]),
   )
   methods.centerAt(
     (box.x[0] + box.x[1]) / 2 + shift / zoom,
