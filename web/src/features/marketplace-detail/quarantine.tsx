@@ -227,11 +227,7 @@ export function quarantineNote(viewer: FleaViewer | null): ReactNode {
       : []),
   ]
   return (
-    <Note
-      tone={b.tone}
-      heading={b.heading}
-      actions={actions.length > 0 ? actions : undefined}
-    >
+    <Note tone={b.tone} heading={b.heading} actions={actions.length > 0 ? actions : undefined}>
       {b.body}
       {b.lines.length > 0 && (
         <ul>
