@@ -326,6 +326,7 @@ def test_admin_page_is_refused_while_in_view_as(va):
     assert client.get("/admin/access", follow_redirects=False).status_code == 403
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_not_found_page_in_view_as_does_not_blame_admin_pages(va):
     """The "admin pages are unavailable" copy explains the 403 an admin page
     answers during view-as. On a 404 (an artifact link the target cannot
