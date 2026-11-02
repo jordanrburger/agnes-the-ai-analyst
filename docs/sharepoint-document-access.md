@@ -239,7 +239,11 @@ are hidden there, because in the document model the crawl no longer runs on
 a schedule (`extraction-run-due` skips such a connection) and its date stops
 meaning anything. Run now still starts a crawl by hand, and the card's
 Crawls list shows the crawls of the last 7 days ("No crawls in the last 7
-days" when there are none).
+days" when there are none). A Last sync older than an hour marks the source
+**Stalled** in the Data sources list: the 5-minute dispatch reads every drive
+far more often, so a gap that long means the content delta is not finishing.
+The card's **Spent** is still the cost of the last crawl; the content delta's
+own cost is not attributed to the connection yet.
 
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included

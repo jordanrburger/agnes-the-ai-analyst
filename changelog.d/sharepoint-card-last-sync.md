@@ -8,7 +8,10 @@
   (the oldest drive's last completed content round) and hide the crawl's
   Last run and Next run; its Crawls list keeps only crawls from the last
   7 days, so a crawl started by hand still shows. Connections in the
-  collection model are unchanged.
+  collection model are unchanged. A Last sync older than an hour (the
+  content delta reads each drive at least every 5 minutes) marks the source
+  Stalled in the Data sources list and the fact amber on the card, and Run now
+  says that it walks every library once by hand.
 - **No more "SharePoint crawl overdue" for a connection in document mode.**
   The crawl-overdue watcher now skips a connection whose drives the content
   delta all manages, because it is not crawled on a schedule; an open item for

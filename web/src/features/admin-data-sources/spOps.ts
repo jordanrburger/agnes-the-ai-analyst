@@ -76,6 +76,14 @@ export function spStatusFrom(raw: unknown): SpStatus {
   }
 }
 
+const CONTENT_SYNC_STALE_MS = 60 * 60 * 1000
+
+export function contentSyncStale(syncedAt: string | null, now: number = Date.now()): boolean {
+  if (!syncedAt) return false
+  const at = Date.parse(syncedAt)
+  return Number.isFinite(at) && now - at > CONTENT_SYNC_STALE_MS
+}
+
 export const STATUS_POLL_RUNNING_MS = 3000
 export const STATUS_POLL_IDLE_MS = 30000
 

@@ -17,8 +17,11 @@ const keboola = (over: Partial<DataSource> = {}): DataSource => ({
 
 type FileCell = NonNullable<DataSource['file_source']>
 
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+
 const sharepoint = (
-  cell: Pick<FileCell, 'certificate_status' | 'crawl_status' | 'collections_no_group'>,
+  cell: Pick<FileCell, 'certificate_status' | 'crawl_status' | 'collections_no_group'> &
+    Partial<Pick<FileCell, 'content_sync'>>,
 ): DataSource => ({
   id: 's1',
   name: 'Team documents',
@@ -117,6 +120,33 @@ describe('sourceStatus', () => {
     [
       { certificate_status: 'ok', crawl_status: 'interrupted', collections_no_group: 0 },
       'needs-you',
+    ],
+    [
+      {
+        certificate_status: 'ok',
+        crawl_status: 'interrupted',
+        collections_no_group: 0,
+        content_sync: { synced_at: minutesAgo(5), drives: 2 },
+      },
+      'ready',
+    ],
+    [
+      {
+        certificate_status: 'ok',
+        crawl_status: 'done',
+        collections_no_group: 2,
+        content_sync: { synced_at: minutesAgo(90), drives: 2 },
+      },
+      'stuck',
+    ],
+    [
+      {
+        certificate_status: 'ok',
+        crawl_status: 'done',
+        collections_no_group: 0,
+        content_sync: { synced_at: null, drives: 2 },
+      },
+      'scheduled',
     ],
   ] as const)('folds a SharePoint cell %o to %s', (cell, tone) => {
     expect(sourceStatus(sharepoint(cell))?.tone).toBe(tone)

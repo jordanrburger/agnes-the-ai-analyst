@@ -1,5 +1,6 @@
 import type { SourceCardProps, StatusTone, StripFact } from '../../patterns'
 import { relativeAgo } from '../../patterns/moment'
+import { contentSyncStale } from './spOps'
 import type { DataSource } from './types'
 
 const KIND: Record<string, string> = {
@@ -38,6 +39,8 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
     if (f.certificate_status === 'expired') return { tone: 'failed', reason: 'Certificate expired' }
     if (f.crawl_status === 'failed') return { tone: 'failed', reason: 'Failed' }
     if (f.crawl_status === 'stalled') return { tone: 'stuck', reason: 'Stalled' }
+    if (contentSyncStale(f.content_sync?.synced_at ?? null))
+      return { tone: 'stuck', reason: 'Stalled' }
     if (f.crawl_status === 'running') return { tone: 'running', reason: 'Running' }
     if (f.collections_no_group > 0 || f.certificate_status === 'expiring_soon')
       return { tone: 'needs-you', reason: 'Needs attention' }

@@ -35,6 +35,7 @@ import {
   STATUS_POLL_RUNNING_MS,
   REJECTION_CATEGORIES,
   claimExtractionBusy,
+  contentSyncStale,
   crawlQueued,
   factsLines,
   rejectionGroups,
@@ -102,6 +103,9 @@ interface Props {
   api: ApiClient
 }
 
+const RUN_NOW_DOCUMENT_MODE =
+  'The content sync keeps documents current. Run now walks every library once by hand.'
+
 export function SharePointOps({ source, client, api }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
@@ -143,6 +147,7 @@ export function SharePointOps({ source, client, api }: Props) {
 
   const data = status.data
   const running = data?.running ?? null
+  const documentMode = Boolean(data?.content_sync)
   const queued = data ? crawlQueued(data) : false
   const crawlBusy = running !== null || queued
   useEffect(() => {
@@ -280,7 +285,13 @@ export function SharePointOps({ source, client, api }: Props) {
     </>
   ) : (
     <Tooltip
-      tooltip={extractionReady ? 'Index what changed since the last crawl' : undefined}
+      tooltip={
+        extractionReady
+          ? documentMode
+            ? RUN_NOW_DOCUMENT_MODE
+            : 'Index what changed since the last crawl'
+          : undefined
+      }
       triggerAsChild
     >
       <Button
@@ -343,6 +354,7 @@ export function SharePointOps({ source, client, api }: Props) {
     data.content_sync
       ? {
           label: 'Last sync',
+          tone: contentSyncStale(data.content_sync.synced_at) ? 'warn' : undefined,
           value: data.content_sync.synced_at ? (
             <Timestamp value={data.content_sync.synced_at} />
           ) : (
@@ -541,7 +553,11 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <p>Index what changed since the last crawl. Documents already indexed are not touched.</p>
+        <p>
+          {documentMode
+            ? `${RUN_NOW_DOCUMENT_MODE} Documents already indexed are not touched.`
+            : 'Index what changed since the last crawl. Documents already indexed are not touched.'}
+        </p>
         {RUN_OPTIONS.map((option) => (
           <FormGroup key={option.key}>
             <Checkbox
