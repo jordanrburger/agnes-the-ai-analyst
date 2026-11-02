@@ -6341,7 +6341,7 @@ only.
   visibility barrier hides it everywhere. The upload is spooled to the object store at
   `artifacts/{id}/import/upload.zip`. The worker holds a lease (a token in
   `import_progress` plus `import_lease_until`), renews it in the first statement of every
-  write transaction and locks the artifact row with it, so a worker that lost its lease or
+  write transaction (and every 32 MiB while downloading the stored ZIP) and locks the artifact row with it, so a worker that lost its lease or
   whose owner was deactivated fails its next write; progress (old to new numbers and
   ids) is recorded in the same transaction as the write it describes, so a resumed
   worker continues where the last committed write stopped (unfinished reservations are
@@ -6366,10 +6366,10 @@ only.
   imported artifact still says who wrote it first. `artifacts.imported_from` keeps the
   first-hop source.
 - **Live data stays off.** `data_mode` is `none`. The original `queries.json` is kept as
-  inert evidence (`imported_queries_key`); a version gets an executable manifest only when
-  the bundle validates on this instance as if the importer had just published it (fresh
-  pinning; archived approval pins are refused), otherwise the report lists its queries as
-  not runnable. No snapshots, data identity or actions are created.
+  inert evidence (`imported_queries_key`) and never becomes an executable manifest,
+  whether or not it would validate here; the report lists every version's queries as kept but
+  inactive. The owner runs them by publishing a new version that carries them, which goes through
+  the normal publish checks and approvals. No snapshots, data identity or actions are created.
 - **Design, content and writing-style systems** are attached only when the importer can
   resolve the same reference here and, when the archive names one, the digest matches;
   otherwise the version is detached and the report says so.

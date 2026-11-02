@@ -1414,3 +1414,52 @@ def test_the_foreign_scan_stops_at_the_cap_and_at_the_ceiling(monkeypatch):
     monkeypatch.setattr(importer, "SCAN_CEILING", 50)
     assert importer.foreign_references(ordinary) == []
     assert len(parsed) == 50
+
+
+
+def test_queries_that_would_validate_here_also_stay_inert(state_backend, seeded_app_both, monkeypatch, fake_store):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    queries = json.dumps({"schema": 1, "queries": [{"name": "plain", "sql": "SELECT 1 AS one"}]}).encode()
+
+    def attach(files, manifest):
+        files["versions/v1/queries.json"] = queries
+        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+
+    new = _import_now(c, tok, _rewrite(archive, attach))
+    version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
+    assert version["queries_key"] is None and version["queries_hash"] is None
+    assert fake_store.objects[version["imported_queries_key"]] == queries
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["unresolved_queries"] == [{"version": 1, "original": 1, "queries": ["plain"]}]
+    assert any("inactive" in note for note in report["notes"])
+
+
+def test_a_slow_download_renews_the_lease_and_the_sweep_leaves_the_import_alone(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _pending_import(c, tok)
+    monkeypatch.setattr(importer, "RENEW_BYTES", 1)
+    real_iter = fake_store.iter_bytes
+    remaining: list[float] = []
+
+    def slow(key, chunk_size=1 << 20):
+        for part in real_iter(key, 64):
+            remaining.append(
+                float(_one("SELECT extract(epoch FROM import_lease_until - now()) FROM artifacts WHERE id = :id", id=new))
+            )
+            _sql("UPDATE artifacts SET import_lease_until = now() + interval '5 seconds' WHERE id = :id", id=new)
+            yield part
+
+    monkeypatch.setattr(fake_store, "iter_bytes", slow)
+    assert _run(new)["status"] == "complete"
+    assert len(remaining) > 2 and min(remaining[1:]) > 100
+    assert importer.sweep_imports(_service())["imports_purged"] == 0
+    assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 1

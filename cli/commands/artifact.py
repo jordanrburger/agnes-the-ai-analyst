@@ -2324,7 +2324,7 @@ def _print_import_report(status: dict) -> None:
     )
     for item in report.get("unresolved_queries") or []:
         names = ", ".join(item.get("queries") or []) or "queries"
-        typer.echo(_safe(f"  not runnable: v{item.get('version')} (was v{item.get('original')}) {names}"))
+        typer.echo(_safe(f"  queries kept inactive: v{item.get('version')} (was v{item.get('original')}) {names}"))
     for item in report.get("detached_systems") or []:
         typer.echo(
             _safe(f"  detached {item.get('kind')}: {item.get('ref')} on {len(item.get('versions') or [])} version(s)")

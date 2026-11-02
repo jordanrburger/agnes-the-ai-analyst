@@ -50,6 +50,7 @@ STALE_TEMP_SECONDS = 3600
 MAX_TEXT = 300
 BUSY_RETRY_SECONDS = 60
 RENEW_EVERY = 8
+RENEW_BYTES = 32 << 20
 SCAN_CEILING = 20000
 ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
@@ -588,13 +589,20 @@ class ArchiveReader:
         self._handle.close()
 
 
-def _download_upload(store: Any, artifact_id: str, expected_sha: str, limit: int) -> LockedTemp:
+def _download_upload(
+    store: Any, artifact_id: str, expected_sha: str, limit: int, renew: Callable[[], None]
+) -> LockedTemp:
     temp = LockedTemp("run")
     digest = hashlib.sha256()
     size = 0
+    since_renewal = 0
     try:
         for chunk in store.iter_bytes(upload_key(artifact_id), UPLOAD_CHUNK):
             size += len(chunk)
+            since_renewal += len(chunk)
+            if since_renewal >= RENEW_BYTES:
+                renew()
+                since_renewal = 0
             if size > limit:
                 raise TooLarge("the stored upload is over the transfer limit")
             digest.update(chunk)
@@ -741,16 +749,10 @@ class _Replay:
         except ArtifactError:
             return None
 
-    def queries_for(self, version: transfer.VersionEntry) -> tuple[bytes | None, Any]:
+    def queries_evidence(self, version: transfer.VersionEntry) -> bytes | None:
         if version.files.queries is None:
-            return None, None
-        raw = self.reader.read(version.files.queries, text=True)
-        try:
-            document = json.loads(raw)
-            manifest = self.svc._validate_queries(document, remote_allowed=False)
-        except Exception:
-            return raw, None
-        return raw, (manifest if manifest else None)
+            return None
+        return self.reader.read(version.files.queries, text=True)
 
     def versions(self) -> None:
         for version in sorted(self.manifest.versions, key=lambda v: v.number):
@@ -758,7 +760,7 @@ class _Replay:
                 continue
             html = self.reader.read(version.files.html, text=True).decode("utf-8")
             source = self.reader.read(version.files.source, text=True) if version.files.source else None
-            evidence, queries = self.queries_for(version)
+            evidence = self.queries_evidence(version)
             systems = self.resolve_systems(version)
             base = self.vmap.get(version.base_version) if version.base_version is not None else None
             summary = normalize_summary(version.summary)
@@ -786,7 +788,7 @@ class _Replay:
                 design_system_ref_state=systems["design"][1],
                 content_system=systems["content"],
                 writing_style=systems["style"],
-                queries=queries,
+                queries=None,
                 summary=summary,
                 keywords=normalize_keywords(version.keywords, allow_generic=True),
                 state="live",
@@ -1020,6 +1022,9 @@ class _Replay:
         empty = sum(1 for page in self.manifest.pages if not page.versions)
         if empty:
             notes.append(f"{empty} page(s) without a published version were not imported")
+        notes.append(
+            "live-data queries were kept as inactive evidence; publish a new version with them to run them here"
+        )
         notes.append("data mode is off; the source data settings, sharing, links and webhooks were not imported")
         return notes
 
@@ -1125,6 +1130,11 @@ class _Replay:
         )
 
 
+def _renew(svc: Any, ctx: ImportContext) -> None:
+    with svc.repo.engine.begin() as conn:
+        ctx.fence(conn)
+
+
 def _make_context(svc: Any, row: dict[str, Any], token: str, limit: int) -> ImportContext:
     repo = svc.repo
     artifact_id, owner = row["id"], row["owner_user_id"]
@@ -1170,7 +1180,9 @@ def run_import(artifact_id: str) -> dict[str, Any]:
     try:
         progress = leased.get("import_progress") or {}
         ctx = _make_context(svc, leased, token, int(svc.limits["max_live_versions"]))
-        temp = _download_upload(svc.store, artifact_id, progress.get("sha256", ""), limits.max_transfer_bytes)
+        temp = _download_upload(
+            svc.store, artifact_id, progress.get("sha256", ""), limits.max_transfer_bytes, lambda: _renew(svc, ctx)
+        )
         manifest = transfer.validate_archive(temp.path, limits)
         validate_importable(svc, manifest)
         reader = ArchiveReader(temp.path, limits)

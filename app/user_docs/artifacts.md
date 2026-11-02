@@ -931,8 +931,8 @@ What comes across, and what does not:
 - Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"
   next to your own name: they are what the file says, not accounts on this instance.
 - Sharing, the reader link, passwords, webhooks and live-data settings are not imported
-  and live data is switched off. Queries in the file are kept as evidence and listed in
-  the report as not runnable unless they check out on this instance.
+  and live data is switched off. Queries in the file are kept but inactive and listed in
+  the report; publish a new version with them to run them here.
 - A design system, content system or writing style is attached only if you can use the
   same one here; otherwise the report lists it as detached.
 - Links inside the content that point at the source instance are left as they are and
