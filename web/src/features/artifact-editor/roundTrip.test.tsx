@@ -121,6 +121,12 @@ describe('what the editor writes back', () => {
     expect(save(written)).toBe(written)
   })
 
+  it('refuses a numbered item whose fence holds a list-looking line that breaks the structure', () => {
+    const opened = open('1. item\n   ```\n   x\n   1. command\n   y\n   ```\n2. next\n')
+    expect('refusal' in opened).toBe(true)
+    if ('editor' in opened) opened.editor.destroy()
+  })
+
   it('applies the numbered-list fallback only to that formula, not to the same text elsewhere', () => {
     const opened = open('1. item\n\n   $$\n   x\n   $$\n\nElsewhere $$ x $$ here\n')
     if ('refusal' in opened) throw new Error(opened.refusal)

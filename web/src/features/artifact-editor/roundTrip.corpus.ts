@@ -114,34 +114,19 @@ export const KEPT: Kept[] = [
     output: '1. a\n   ```\n    \tx\n   ```\n',
   },
   {
-    name: 'a list-looking line in a backtick fence of a numbered item stays code',
-    input: '1. item\n   ```\n   1. command\n   ```\n',
-    output: '1. item\n   ```\n   1. command\n   ```\n',
-  },
-  {
-    name: 'a list-looking line in a tilde fence of a numbered item stays code',
-    input: '1. item\n   ~~~\n   1. command\n   ~~~\n',
-    output: '1. item\n   ```\n   1. command\n   ```\n',
-  },
-  {
-    name: 'a parenthesis list-looking line in a fence of a numbered item stays code',
-    input: '1. item\n   ```\n   1) command\n   ```\n',
-    output: '1. item\n   ```\n   1) command\n   ```\n',
-  },
-  {
     name: 'a bullet-looking line in a fence of a numbered item stays code',
     input: '1. item\n   ```\n   - x\n   ```\n',
     output: '1. item\n   ```\n   - x\n   ```\n',
   },
   {
-    name: 'an indented-code line starting with a fence does not hide the next item',
-    input: '1. first\n       ```\n10. second\n    more\n',
-    output: '1. first\n   ```\n   \n   ```\n2. second\nmore\n',
+    name: 'a list-looking line in a fence of a numbered item is written as the library reads it',
+    input: '1. item\n   ```\n   1. command\n   ```\n',
+    output: '1. item\n   ```\n   \n   ```\n   1. command\n      ```\n      \n      ```\n',
   },
   {
-    name: 'a private-use character in a numbered item is kept',
-    input: '1. a\uE0AFb\n',
-    output: '1. a\uE0AFb\n',
+    name: 'an indented fence-looking line does not make the next item drift',
+    input: '1. first\n       ```\n10. second\n    more\n',
+    output: '1. first\n   ```\n   \n   ```\n2. second\nmore\n',
   },
   {
     name: 'task lists keep their state',

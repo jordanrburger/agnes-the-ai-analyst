@@ -25,12 +25,6 @@ export function alignOrderedContinuations(src: string): string {
   const lines = src.split('\n')
   const first = ITEM.exec(lines[0] ?? '')
   if (!first || /\t/.test(first[1] ?? '') || (first[1]?.length ?? 0) >= 4) return src
-  let fenced = false
-  for (const line of lines) {
-    const text = line.trim()
-    if (text.startsWith('```') || text.startsWith('~~~')) fenced = true
-    else if (fenced && (ITEM.exec(line)?.[1]?.length ?? 0) > (first[1]?.length ?? 0)) return src
-  }
   const out: string[] = []
   let marked = 0
   let content = 0
