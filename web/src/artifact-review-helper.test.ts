@@ -78,3 +78,47 @@ describe('artifact review helper passage selection', () => {
     expect(quotes).toEqual(['OpenClaw'])
   })
 })
+
+function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]) {
+  document.body.innerHTML = html
+  vi.spyOn(window, 'postMessage').mockImplementation(() => {})
+  const script = document.createElement('script')
+  script.setAttribute('data-origin', 'https://reader.example')
+  vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+  track(document)
+  track(window)
+  new Function(HELPER)()
+  const send = (list: { tid: string; exact: string }[]) =>
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { type: 'pub-anchors', anchors: list } }),
+    )
+  send(anchors)
+  return send
+}
+
+describe('artifact review helper highlights', () => {
+  it('keeps a highlight inside a flex item as one run of text', () => {
+    const send = loadWithAnchors(
+      '<ul><li id="i" style="display:flex">Every system connected: ERP, CRM and banks</li></ul>',
+      [
+        { tid: 't1', exact: 'Every system connected' },
+        { tid: 't2', exact: 'ERP, CRM' },
+      ],
+    )
+    const item = document.querySelector('#i')!
+    expect(item.childNodes).toHaveLength(1)
+    expect(item.firstElementChild!.matches('pub-run')).toBe(true)
+    expect(item.querySelectorAll('mark[data-pub-tid]')).toHaveLength(2)
+    expect(item.textContent).toBe('Every system connected: ERP, CRM and banks')
+
+    send([])
+    expect(item.innerHTML).toBe('Every system connected: ERP, CRM and banks')
+  })
+
+  it('leaves a highlight in ordinary flow unwrapped', () => {
+    loadWithAnchors('<p id="p">Every system connected: ERP</p>', [{ tid: 't1', exact: 'system' }])
+    expect(document.querySelector('#p')!.innerHTML).toBe(
+      'Every <mark data-pub-tid="t1">system</mark> connected: ERP',
+    )
+  })
+})

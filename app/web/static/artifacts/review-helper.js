@@ -40,6 +40,7 @@
   var MAX_EXACT = 2000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
+  var RUN_TAG = "pub-run";
   var SCROLL_THROTTLE_MS = 200;
   var SELECTION_DEBOUNCE_MS = 350;
 
@@ -257,15 +258,45 @@
     return null;
   }
 
-  function clearMarks() {
-    var marks = document.querySelectorAll("mark[" + ATTR + "]");
-    for (var i = 0; i < marks.length; i++) {
-      var mark = marks[i];
-      var parent = mark.parentNode;
+  function unwrapAll(selector) {
+    var nodes = document.querySelectorAll(selector);
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var parent = node.parentNode;
       if (!parent) { continue; }
-      while (mark.firstChild) { parent.insertBefore(mark.firstChild, mark); }
-      parent.removeChild(mark);
+      while (node.firstChild) { parent.insertBefore(node.firstChild, node); }
+      parent.removeChild(node);
       if (parent.normalize) { parent.normalize(); }
+    }
+  }
+
+  function clearMarks() {
+    unwrapAll("mark[" + ATTR + "]");
+    unwrapAll(RUN_TAG);
+  }
+
+  function isRunPiece(node) {
+    if (node.nodeType === 3) { return true; }
+    return node.nodeType === 1 && node.nodeName === "MARK" && node.hasAttribute(ATTR);
+  }
+
+  function keepInFlow(mark) {
+    var parent = mark.parentNode;
+    if (!parent || parent.nodeType !== 1) { return; }
+    var display = "";
+    try { display = String(window.getComputedStyle(parent).display || ""); } catch (err) { return; }
+    if (display.indexOf("flex") < 0 && display.indexOf("grid") < 0) { return; }
+    var first = mark;
+    while (first.previousSibling && isRunPiece(first.previousSibling)) { first = first.previousSibling; }
+    var last = mark;
+    while (last.nextSibling && isRunPiece(last.nextSibling)) { last = last.nextSibling; }
+    var run = document.createElement(RUN_TAG);
+    parent.insertBefore(run, first);
+    var node = first;
+    while (node) {
+      var next = node === last ? null : node.nextSibling;
+      run.appendChild(node);
+      node = next;
     }
   }
 
@@ -274,6 +305,7 @@
     mark.setAttribute(ATTR, tid);
     try {
       range.surroundContents(mark);
+      keepInFlow(mark);
       return true;
     } catch (err) {
       /* The quote crosses element boundaries; rebuild it instead. */
@@ -281,6 +313,7 @@
     try {
       mark.appendChild(range.extractContents());
       range.insertNode(mark);
+      keepInFlow(mark);
       return true;
     } catch (err2) {
       return false;
