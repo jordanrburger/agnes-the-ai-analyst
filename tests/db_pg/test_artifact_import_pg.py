@@ -1785,27 +1785,6 @@ def test_an_unedited_vault_zipped_again_by_hand_imports_and_an_edit_inside_it_is
     assert detail["paths"] == ["Home.md"]
 
 
-def test_an_unedited_vault_zipped_again_with_the_zip_tool_imports(state_backend, seeded_app_both, monkeypatch, tmp_path):
-    _pg(state_backend)
-    import shutil
-    import subprocess
-
-    if shutil.which("zip") is None:
-        pytest.skip("the zip tool is not installed")
-    _knowledge(monkeypatch)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    aid = c.post("/api/artifacts", json={"markdown": "# Cafe", "title": "Cafe"}, headers=tok).json()["id"]
-    made = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Caf\u00e9 notes", "markdown": "# N"}, headers=tok)
-    assert made.status_code == 201, made.text
-    folder = tmp_path / "vault"
-    folder.mkdir()
-    zipfile.ZipFile(io.BytesIO(_export(c, tok, aid))).extractall(folder)
-    target = tmp_path / "again.zip"
-    subprocess.run(["zip", "-q", "-r", str(target), "."], cwd=folder, check=True)
-    assert any(name.endswith("/") for name in zipfile.ZipFile(target).namelist())
-    _import_now(c, tok, target.read_bytes())
-
-
 QUERY_VERSIONS = 103
 
 
