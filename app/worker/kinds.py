@@ -1522,6 +1522,16 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_artifacts_import(payload: dict) -> dict:
+    """``artifacts-import`` — see ``src.artifacts.transfer_import.run_import``."""
+    from src.artifacts.transfer_import import run_import
+
+    artifact_id = payload.get("artifact_id")
+    if not isinstance(artifact_id, str) or not artifact_id:
+        raise RuntimeError("artifacts-import: payload needs an artifact_id")
+    return run_import(artifact_id)
+
+
 def _run_knowledge_repository_capture(payload: dict) -> dict:
     from src.knowledge_repository.capture import run
 
@@ -1694,6 +1704,14 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     except Exception:
         logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
         result["counters_error"] = True
+    try:
+        from src.artifacts.service import service
+        from src.artifacts.transfer_import import sweep_imports
+
+        result.update(sweep_imports(service()))
+    except Exception:
+        logger.warning("artifacts-reserved-expire: import recovery failed; retrying on the next run", exc_info=True)
+        result["imports_error"] = True
     log_safe(
         user_id=None,
         action="artifact.gc",
@@ -3075,6 +3093,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-import",
+            handler=_run_artifacts_import,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

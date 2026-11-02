@@ -47,6 +47,8 @@ _PUB_COLS = (
     "imported_from, created_at, updated_at"
 )
 
+_IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
+
 #: The data settings that decide WHICH authority produces an artifact's live
 #: rows. A write that changes any of them moves ``data_generation``, which
 #: retires every stored snapshot (``src.artifacts.live_data``); the other
@@ -277,6 +279,9 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     imported = row.get("imported_from")
     if isinstance(imported, str):
         row["imported_from"] = json.loads(imported)
+    import_progress = row.get("import_progress")
+    if isinstance(import_progress, str):
+        row["import_progress"] = json.loads(import_progress)
     questions = row.get("chat_suggested_questions")
     if isinstance(questions, str):
         row["chat_suggested_questions"] = json.loads(questions)
@@ -500,6 +505,312 @@ class ArtifactsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def import_accept_lock(self, conn: Connection) -> None:
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact-import-accept'))"))
+
+    def create_import_operation(
+        self,
+        conn: Connection,
+        *,
+        artifact_id: str,
+        owner_user_id: str,
+        title: str,
+        visibility: str,
+        instance_audience: str,
+        reader_menu: bool,
+        digest: str | None,
+        lease_seconds: int,
+        progress: dict[str, Any],
+        imported_from: dict[str, Any] | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifacts (id, share_id, owner_user_id, title, visibility, instance_audience, "
+                "reader_menu, import_state, import_digest, import_lease_until, import_progress, imported_from) "
+                "VALUES (:id, :id, :owner, :title, :vis, :aud, :rm, 'importing', :digest, "
+                "now() + (:lease * interval '1 second'), CAST(:progress AS jsonb), CAST(:origin AS jsonb))"
+            ),
+            {
+                "id": artifact_id,
+                "owner": owner_user_id,
+                "title": title,
+                "vis": visibility,
+                "aud": instance_audience,
+                "rm": reader_menu,
+                "digest": digest,
+                "lease": lease_seconds,
+                "progress": json.dumps(progress),
+                "origin": _json(imported_from),
+            },
+        )
+
+    def find_import(
+        self,
+        conn: Connection,
+        *,
+        owner_user_id: str,
+        digest: str | None = None,
+        key: str | None = None,
+        export_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        if digest is not None:
+            where = "import_digest = :v AND (import_state IS NULL OR import_state = 'importing')"
+            value = digest
+        elif key is not None:
+            where = "import_progress ->> 'idempotency_key' = :v AND import_state IS DISTINCT FROM 'failed'"
+            value = key
+        elif export_id is not None:
+            where = "import_progress ->> 'export_id' = :v AND import_state IS DISTINCT FROM 'failed'"
+            value = export_id
+        else:
+            raise ValueError("find_import needs a digest, a key or an export id")
+        row = (
+            conn.execute(
+                sa.text(
+                    f"SELECT {_IMPORT_COLS} FROM artifacts WHERE owner_user_id = :owner AND {where} "
+                    "ORDER BY created_at, id LIMIT 1"
+                ),
+                {"owner": owner_user_id, "v": value},
+            )
+            .mappings()
+            .first()
+        )
+        return _row(row)
+
+    def count_importing(self, conn: Connection, *, owner_user_id: str | None = None) -> int:
+        where = "import_state = 'importing' AND import_lease_until > now()"
+        params: dict[str, Any] = {}
+        if owner_user_id is not None:
+            where += " AND owner_user_id = :owner"
+            params["owner"] = owner_user_id
+        return int(conn.execute(sa.text(f"SELECT count(*) FROM artifacts WHERE {where}"), params).scalar_one())
+
+    def get_import_row(self, artifact_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_IMPORT_COLS} FROM artifacts WHERE id = :id AND import_state IS NOT NULL"),
+                    {"id": artifact_id},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def take_import_lease(self, artifact_id: str, token: str, ttl_seconds: int) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifacts SET import_progress = jsonb_set(coalesce(import_progress, '{}'::jsonb), "
+                        "'{lease}', to_jsonb(CAST(:token AS text))), "
+                        "import_lease_until = now() + (:ttl * interval '1 second') "
+                        "WHERE id = :id AND import_state = 'importing' "
+                        "AND (import_progress ->> 'lease' IS NULL OR import_lease_until < now()) "
+                        f"RETURNING {_IMPORT_COLS}"
+                    ),
+                    {"id": artifact_id, "token": token, "ttl": ttl_seconds},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def fence_import(
+        self, conn: Connection, artifact_id: str, owner_user_id: str, token: str, ttl_seconds: int
+    ) -> str | None:
+        renewed = conn.execute(
+            sa.text(
+                "UPDATE artifacts a SET import_lease_until = now() + (:ttl * interval '1 second') "
+                "WHERE a.id = :id AND a.import_state = 'importing' AND a.owner_user_id = :owner "
+                "AND a.import_progress ->> 'lease' = :token AND a.import_lease_until > now() "
+                "AND EXISTS (SELECT 1 FROM users u WHERE u.id = a.owner_user_id AND u.active IS NOT FALSE) "
+                "RETURNING a.id"
+            ),
+            {"id": artifact_id, "owner": owner_user_id, "token": token, "ttl": ttl_seconds},
+        ).first()
+        if renewed is not None:
+            return None
+        state = (
+            conn.execute(
+                sa.text(
+                    "SELECT import_state, import_progress ->> 'lease' AS lease, import_lease_until > now() AS live "
+                    "FROM artifacts WHERE id = :id"
+                ),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .first()
+        )
+        if state is None:
+            return "gone"
+        if state["import_state"] != "importing":
+            return "not_importing"
+        if state["lease"] != token or not state["live"]:
+            return "lease_lost"
+        return "owner_inactive"
+
+    def record_import_progress(self, conn: Connection, artifact_id: str, path: list[str], value: Any) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_progress = jsonb_set(coalesce(import_progress, '{}'::jsonb), "
+                "CAST(:path AS text[]), CAST(:value AS jsonb), true) WHERE id = :id AND import_state = 'importing'"
+            ),
+            {"id": artifact_id, "path": path, "value": json.dumps(value)},
+        )
+
+    def fail_import(self, artifact_id: str, token: str, error: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                    "import_lease_until = now() "
+                    "WHERE id = :id AND import_state = 'importing' AND import_progress ->> 'lease' = :token"
+                ),
+                {"id": artifact_id, "token": token, "error": error[:1000]},
+            )
+        return bool(result.rowcount)
+
+    def fail_unleased_import(self, artifact_id: str, error: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET import_state = 'failed', import_error = :error, "
+                    "import_lease_until = now() WHERE id = :id AND import_state = 'importing' "
+                    "AND import_progress ->> 'lease' IS NULL"
+                ),
+                {"id": artifact_id, "error": error[:1000]},
+            )
+        return bool(result.rowcount)
+
+    def reset_import_allocator(self, conn: Connection, artifact_id: str) -> list[str]:
+        keys: list[str] = []
+        reserved = conn.execute(
+            sa.text(
+                "DELETE FROM artifact_versions WHERE artifact_id = :id AND state = 'reserved' "
+                "RETURNING html_key, source_key, queries_key, imported_queries_key, cover_key"
+            ),
+            {"id": artifact_id},
+        ).all()
+        pages = conn.execute(
+            sa.text(
+                "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id "
+                "AND p.artifact_id = :id AND v.state = 'reserved' RETURNING v.html_key, v.source_key"
+            ),
+            {"id": artifact_id},
+        ).all()
+        for row in (*reserved, *pages):
+            keys.extend(k for k in row if k)
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET next_version = coalesce((SELECT max(number) FROM artifact_versions "
+                "WHERE artifact_id = :id), 0) + 1 WHERE id = :id"
+            ),
+            {"id": artifact_id},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_pages p SET latest_version = coalesce((SELECT max(number) "
+                "FROM artifact_page_versions v WHERE v.page_id = p.id), 0) WHERE p.artifact_id = :id"
+            ),
+            {"id": artifact_id},
+        )
+        return keys
+
+    def set_version_import_meta(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        author_name: str | None,
+        created_at: datetime | None,
+        original_id: str,
+        queries_key: str | None,
+        summary_source: str | None,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET imported_author_name = :author, imported_created_at = :created, "
+                "imported_original_id = :original, imported_queries_key = :queries, "
+                "summary_source = CASE WHEN summary IS NULL THEN summary_source "
+                "ELSE coalesce(:summary_source, summary_source) END "
+                "WHERE artifact_id = :id AND number = :n"
+            ),
+            {
+                "id": artifact_id,
+                "n": number,
+                "author": author_name,
+                "created": created_at,
+                "original": original_id,
+                "queries": queries_key,
+                "summary_source": summary_source,
+            },
+        )
+
+    def set_import_cover(self, conn: Connection, artifact_id: str, key: str, sha256: str) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifacts SET cover_key = :key, cover_sha256 = :sha, cover_updated_at = current_timestamp "
+                "WHERE id = :id"
+            ),
+            {"id": artifact_id, "key": key, "sha": sha256},
+        )
+
+    def finish_import_pages(self, conn: Connection, artifact_id: str, pages: list[dict[str, Any]]) -> None:
+        for page in pages:
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_pages SET title = :title, position = :position, head_version = :head, "
+                    "trashed_at = :trashed_at, updated_at = current_timestamp "
+                    "WHERE id = :page AND artifact_id = :id"
+                ),
+                {
+                    "id": artifact_id,
+                    "page": page["id"],
+                    "title": page["title"],
+                    "position": page["position"],
+                    "head": page["head_version"],
+                    "trashed_at": page["trashed_at"],
+                },
+            )
+
+    def finish_import(self, conn: Connection, artifact_id: str, progress: dict[str, Any]) -> bool:
+        result = conn.execute(
+            sa.text(
+                "UPDATE artifacts SET import_state = NULL, import_lease_until = NULL, import_error = NULL, "
+                "import_progress = CAST(:progress AS jsonb), updated_at = current_timestamp "
+                "WHERE id = :id AND import_state = 'importing'"
+            ),
+            {"id": artifact_id, "progress": json.dumps(progress)},
+        )
+        return bool(result.rowcount)
+
+    def list_import_recovery(self, now: datetime, failed_before: datetime, *, limit: int = 100) -> list[str]:
+        with self._engine.connect() as conn:
+            return list(
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifacts WHERE (import_state = 'failed' AND import_lease_until < :failed) "
+                        "OR (import_state = 'importing' AND (import_lease_until IS NULL OR import_lease_until < :now)) "
+                        "ORDER BY created_at, id LIMIT :limit"
+                    ),
+                    {"now": now, "failed": failed_before, "limit": max(1, min(int(limit), 1000))},
+                ).scalars()
+            )
+
+    def lock_purgeable_import(self, conn: Connection, artifact_id: str, now: datetime, failed_before: datetime) -> bool:
+        row = conn.execute(
+            sa.text(
+                "SELECT id FROM artifacts WHERE id = :id AND import_state IS NOT NULL "
+                "AND ((import_state = 'failed' AND import_lease_until < :failed) "
+                "OR (import_state = 'importing' AND (import_lease_until IS NULL OR import_lease_until < :now))) "
+                "FOR UPDATE"
+            ),
+            {"id": artifact_id, "now": now, "failed": failed_before},
+        ).first()
+        return row is not None
 
     def get_by_share_id(self, share_id: str) -> dict[str, Any] | None:
         return self._one("share_id = :v", share_id)

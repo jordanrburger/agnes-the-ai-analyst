@@ -1188,7 +1188,7 @@ Versioned HTML or Markdown Pages inherit their parent artifact's permissions; di
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, whole-artifact ZIP import that a background job replays behind a visibility barrier until it completes, design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]

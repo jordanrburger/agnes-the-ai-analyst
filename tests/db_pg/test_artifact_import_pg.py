@@ -1,0 +1,804 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+
+import pytest
+import sqlalchemy as sa
+
+from src.artifacts.builder import BuiltDocument
+from src.artifacts.import_context import ImportAborted, ImportedVersion
+from tests.artifacts.fakes import FakeObjectStore
+
+pytestmark = pytest.mark.pg_only
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def fake_store(monkeypatch) -> FakeObjectStore:
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    return store
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch, fake_store):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+
+
+def _pg(state_backend) -> None:
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+
+
+def _knowledge(monkeypatch, on: bool = True) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: on if name == "artifact_knowledge_spaces" else real(name)
+    )
+
+
+def _sql(sql: str, **params) -> list[dict]:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        result = conn.execute(sa.text(sql), params)
+        return [dict(r) for r in result.mappings()] if result.returns_rows else []
+
+
+def _one(sql: str, **params):
+    rows = _sql(sql, **params)
+    return next(iter(rows[0].values())) if rows else None
+
+
+def _service():
+    from src.artifacts.service import service
+
+    return service()
+
+
+def _run(artifact_id: str) -> dict:
+    from src.artifacts.transfer_import import run_import
+
+    return run_import(artifact_id)
+
+
+def _post(c, headers: dict, data: bytes, **params):
+    return c.post(
+        "/api/artifacts/import", content=data, headers={**headers, "Content-Type": "application/zip"}, params=params
+    )
+
+
+def _import_now(c, headers: dict, data: bytes, **params) -> str:
+    accepted = _post(c, headers, data, **params)
+    assert accepted.status_code == 202, accepted.text
+    artifact_id = accepted.json()["artifact_id"]
+    assert _run(artifact_id)["status"] == "complete"
+    return artifact_id
+
+
+def _export(c, headers: dict, artifact_id: str) -> bytes:
+    response = c.get(f"/api/artifacts/{artifact_id}/export", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.content
+
+
+def _ref(path: str, payload: bytes) -> dict:
+    return {"path": path, "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+
+
+def _rewrite(data: bytes, edit: Callable[[dict, dict], None]) -> bytes:
+    source = zipfile.ZipFile(io.BytesIO(data))
+    files = {info.filename: source.read(info.filename) for info in source.infolist()}
+    manifest = json.loads(files.pop("manifest.json"))
+    edit(files, manifest)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        target.writestr("manifest.json", json.dumps(manifest))
+        for name, payload in files.items():
+            target.writestr(name, payload)
+    return out.getvalue()
+
+
+def _commented(data: bytes) -> bytes:
+    source = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            target.writestr(info, source.read(info.filename))
+        target.comment = b"another copy"
+    return out.getvalue()
+
+
+def _make_source(c, tok) -> dict:
+    created = c.post("/api/artifacts", json={"markdown": "# Plan\n\nBody *one*.", "title": "Plan"}, headers=tok)
+    assert created.status_code == 201, created.text
+    aid = created.json()["id"]
+    v2 = c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Plan\n\ntwo", "base_version": 1}, headers=tok)
+    assert v2.status_code == 201, v2.text
+    v3 = c.post(
+        f"/api/artifacts/{aid}/versions",
+        json={
+            "html": "<h1>Plan</h1><p>three</p>",
+            "markdown_source": "# Plan\n\nthree",
+            "base_version": 1,
+            "require_head": False,
+            "note": "branch",
+            "summary": "Third take.",
+            "keywords": ["plan"],
+        },
+        headers=tok,
+    )
+    assert v3.status_code == 201, v3.text
+    v4 = c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Plan\n\nfour", "base_version": 3}, headers=tok)
+    assert v4.status_code == 201, v4.text
+    assert c.delete(f"/api/artifacts/{aid}/versions/2", headers=tok).status_code == 204
+    pinned = c.put(f"/api/artifacts/{aid}/head", json={"mode": "pinned", "number": 3}, headers=tok)
+    assert pinned.status_code == 200, pinned.text
+    t1 = c.post(f"/api/artifacts/{aid}/comments", json={"body": "Open remark", "version": 3}, headers=tok).json()
+    t2 = c.post(f"/api/artifacts/{aid}/comments", json={"body": "Fixed remark", "version": 4}, headers=tok).json()
+    t3 = c.post(f"/api/artifacts/{aid}/comments", json={"body": "Odd remark", "version": 1}, headers=tok).json()
+    assert (
+        c.patch(
+            f"/api/artifacts/{aid}/comments/{t2['id']}",
+            json={"status": "addressed", "addressed_in_version": 4},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    assert (
+        c.patch(
+            f"/api/artifacts/{aid}/comments/{t3['id']}",
+            json={"status": "dismissed", "note": "not needed"},
+            headers=tok,
+        ).status_code
+        == 200
+    )
+    assert (
+        c.post(f"/api/artifacts/{aid}/comments/{t1['id']}/replies", json={"body": "Agreed"}, headers=tok).status_code
+        == 201
+    )
+    from src.repositories import artifact_comments_repo
+
+    form = artifact_comments_repo().create_thread(
+        artifact_id=aid, version_number=3, selector=None, body="form answer", author_user_id="analyst1", origin="form"
+    )
+    d1 = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={
+            "title": "Go",
+            "outcome": "accepted",
+            "decided_by_name": "CEO",
+            "version_number": 3,
+            "source_thread_ids": [t1["id"]],
+        },
+        headers=tok,
+    )
+    assert d1.status_code == 201, d1.text
+    d2 = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={"title": "Go again", "outcome": "accepted", "supersedes_id": d1.json()["id"]},
+        headers=tok,
+    )
+    assert d2.status_code == 201, d2.text
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Appendix", "markdown": "# Appx"}, headers=tok).json()
+    assert (
+        c.post(
+            f"/api/artifacts/{aid}/pages/{page['id']}/versions",
+            json={"markdown": "# Appx two", "base_version": 1},
+            headers=tok,
+        ).status_code
+        == 201
+    )
+    old = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Old", "markdown": "# Old"}, headers=tok).json()
+    assert c.delete(f"/api/artifacts/{aid}/pages/{old['id']}", headers=tok).status_code == 204
+    settings = c.patch(
+        f"/api/artifacts/{aid}",
+        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final"},
+        headers=tok,
+    )
+    assert settings.status_code == 200, settings.text
+    return {
+        "id": aid,
+        "threads": {"open": t1["id"], "addressed": t2["id"], "dismissed": t3["id"], "form": form["id"]},
+        "decisions": {"first": d1.json()["id"], "second": d2.json()["id"]},
+        "page": page["id"],
+        "trashed_page": old["id"],
+    }
+
+
+def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    source = _make_source(c, owner)
+    archive = _export(c, owner, source["id"])
+
+    accepted = _post(c, importer, archive)
+    assert accepted.status_code == 202 and accepted.json()["import_state"] == "importing"
+    new = accepted.json()["artifact_id"]
+    assert new != source["id"]
+    assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 404
+    assert _run(new)["status"] == "complete"
+
+    status = c.get(f"/api/artifacts/{new}/import", headers=importer).json()
+    assert status["import_state"] == "complete" and status["report"]["counts"]["versions"] == 3
+    assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 200
+    art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
+    assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 2, "final", False)
+    assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
+
+    old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
+    now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}
+    assert sorted(old) == [1, 3, 4] and sorted(now) == [1, 2, 3]
+    for before, after in {1: 1, 3: 2, 4: 3}.items():
+        assert now[after]["html_sha256"] == old[before]["html_sha256"]
+        assert fake_store.objects[now[after]["html_key"]] == fake_store.objects[old[before]["html_key"]]
+        assert now[after]["source_type"] == old[before]["source_type"]
+        assert now[after]["state"] == "live" and now[after]["author_user_id"] == "admin1"
+        assert now[after]["imported_author_name"] == "Analyst" and now[after]["imported_original_id"] == str(before)
+    assert (now[1]["base_version"], now[2]["base_version"], now[3]["base_version"]) == (None, 1, 2)
+    assert now[2]["note"] == "branch" and now[2]["summary"] == "Third take."
+
+    threads = {
+        r["imported_original_id"]: r
+        for r in _sql("SELECT * FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
+    }
+    ids = source["threads"]
+    assert (threads[ids["open"]]["status"], threads[ids["open"]]["version_number"]) == ("open", 2)
+    assert (threads[ids["addressed"]]["status"], threads[ids["addressed"]]["addressed_in_version"]) == ("addressed", 3)
+    assert (threads[ids["dismissed"]]["status"], threads[ids["dismissed"]]["status_note"]) == (
+        "dismissed",
+        "not needed",
+    )
+    assert threads[ids["form"]]["origin"] == "form" and threads[ids["dismissed"]]["version_number"] == 1
+    assert all(t["imported_author_name"] == "Analyst" and t["author_user_id"] == "admin1" for t in threads.values())
+    replies = _sql(
+        "SELECT r.* FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
+        "WHERE t.artifact_id = :id",
+        id=new,
+    )
+    assert [(r["body"], r["imported_author_name"]) for r in replies] == [("Agreed", "Analyst")]
+
+    decisions = {
+        r["imported_original_id"]: r for r in _sql("SELECT * FROM artifact_decisions WHERE artifact_id = :id", id=new)
+    }
+    first, second = decisions[source["decisions"]["first"]], decisions[source["decisions"]["second"]]
+    assert second["supersedes_id"] == first["id"] and first["version_number"] == 2
+    assert first["source_thread_ids"] == [threads[ids["open"]]["id"]]
+    assert first["decided_by_name"] == "CEO" and first["recorded_by"] == "admin1"
+    assert first["imported_recorder_name"] == "Analyst"
+
+    pages = {r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id", id=new)}
+    assert set(pages) == {"Appendix", "Old"} and pages["Appendix"]["id"] != source["page"]
+    assert pages["Appendix"]["head_version"] == 2 and pages["Appendix"]["trashed_at"] is None
+    assert pages["Old"]["trashed_at"] is not None
+    assert _one("SELECT count(*) FROM artifact_page_versions WHERE page_id = :p", p=pages["Appendix"]["id"]) == 2
+    assert _one("SELECT import_state FROM artifacts WHERE id = :id", id=new) is None
+    assert _one("SELECT data_mode FROM artifacts WHERE id = :id", id=new) == "none"
+
+
+def test_a_second_hop_keeps_the_original_author(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    source = _make_source(c, analyst)
+    first = _import_now(c, admin, _export(c, analyst, source["id"]))
+    second_archive = _export(c, admin, first)
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(second_archive)).read("manifest.json"))
+    assert manifest["artifact"]["imported_from"]["artifact_id"] == source["id"]
+    assert {v["author_name"] for v in manifest["versions"]} == {"Analyst"}
+    assert all(v["provenance"]["author_name"] == "Analyst" for v in manifest["versions"])
+    assert {cm["author_name"] for cm in manifest["comments"]} == {"Analyst"}
+
+    third = _import_now(c, analyst, second_archive)
+    rows = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=third)
+    assert rows and {r["imported_author_name"] for r in rows} == {"Analyst"}
+    assert {r["author_user_id"] for r in rows} == {"analyst1"}
+    assert _one("SELECT imported_from ->> 'artifact_id' FROM artifacts WHERE id = :id", id=third) == source["id"]
+    assert {r["imported_original_id"] for r in rows} == {"1", "3", "4"}
+
+
+def test_a_failure_mid_replay_hides_the_artifact_and_the_sweep_purges_rows_and_blobs(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.gc import drain_blob_deletions
+    from src.artifacts.transfer_import import sweep_imports
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, _make_source(c, tok)["id"])
+    new = _post(c, tok, archive).json()["artifact_id"]
+    real_put = fake_store.put_bytes
+
+    def failing_put(key, data, md5):
+        if "/v2/" in key:
+            raise RuntimeError("store down")
+        real_put(key, data, md5)
+
+    monkeypatch.setattr(fake_store, "put_bytes", failing_put)
+    assert _run(new)["status"] == "failed"
+    monkeypatch.setattr(fake_store, "put_bytes", real_put)
+
+    status = c.get(f"/api/artifacts/{new}/import", headers=tok).json()
+    assert status["import_state"] == "failed" and "nothing was published" in status["error"]
+    assert c.get(f"/api/artifacts/{new}", headers=tok).status_code == 404
+    assert new not in c.get("/api/artifacts", headers=tok).text
+    assert any(k.startswith(f"artifacts/{new}/") for k in fake_store.objects)
+
+    svc = _service()
+    assert sweep_imports(svc, failed_grace_seconds=3600)["imports_purged"] == 0
+    assert sweep_imports(svc, failed_grace_seconds=0)["imports_purged"] == 1
+    assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 0
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id", id=new) == 0
+    drain_blob_deletions(repo=svc.repo, store=fake_store, limit=1000)
+    assert not [k for k in fake_store.objects if k.startswith(f"artifacts/{new}/")]
+
+
+def test_retrying_the_same_file_returns_the_same_artifact_without_a_duplicate(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    first = _post(c, tok, archive)
+    lost = _post(c, tok, archive)
+    assert first.status_code == lost.status_code == 202
+    assert first.json()["artifact_id"] == lost.json()["artifact_id"]
+    assert _run(first.json()["artifact_id"])["status"] == "complete"
+    done = _post(c, tok, archive)
+    assert done.status_code == 200 and done.json() == {
+        "artifact_id": first.json()["artifact_id"],
+        "import_state": "complete",
+    }
+    assert _one("SELECT count(*) FROM artifacts WHERE imported_from IS NOT NULL") == 1
+
+
+def test_concurrent_identical_imports_converge_on_one_artifact(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from fastapi.testclient import TestClient
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    clients = [c, TestClient(c.app)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda client: _post(client, tok, archive), clients))
+    assert [r.status_code for r in results] == [202, 202]
+    assert len({r.json()["artifact_id"] for r in results}) == 1
+    assert _one("SELECT count(*) FROM artifacts WHERE imported_from IS NOT NULL") == 1
+
+
+def test_the_same_export_id_with_other_bytes_conflicts_unless_it_is_a_keyed_copy(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    original = _import_now(c, tok, archive)
+    variant = _commented(archive)
+
+    conflict = _post(c, tok, variant)
+    assert conflict.status_code == 409 and conflict.json()["detail"]["error"] == "import_conflict"
+    assert conflict.json()["detail"]["artifact_id"] == original
+
+    unkeyed = _post(c, tok, variant, as_copy="true")
+    assert unkeyed.status_code == 400
+    keyed = {**tok, "Idempotency-Key": "copy-1"}
+    first = _post(c, keyed, variant, as_copy="true")
+    assert first.status_code == 202 and first.json()["artifact_id"] != original
+    retry = _post(c, keyed, variant, as_copy="true")
+    assert retry.json()["artifact_id"] == first.json()["artifact_id"]
+    assert _run(first.json()["artifact_id"])["status"] == "complete"
+    other = _post(c, {**tok, "Idempotency-Key": "copy-2"}, variant, as_copy="true")
+    assert other.status_code == 202 and other.json()["artifact_id"] not in (original, first.json()["artifact_id"])
+
+
+def test_a_person_runs_one_import_at_a_time(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    two = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# Two"}, headers=tok).json()["id"])
+    running = _post(c, tok, one)
+    assert running.status_code == 202
+    blocked = _post(c, tok, two)
+    assert blocked.status_code == 429 and blocked.json()["detail"]["error"] == "import_in_progress"
+    assert _run(running.json()["artifact_id"])["status"] == "complete"
+    assert _post(c, tok, two).status_code == 202
+
+
+def test_a_switch_turned_off_before_the_worker_starts_fails_the_import_cleanly(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import sweep_imports
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    new = _post(c, tok, archive).json()["artifact_id"]
+    _knowledge(monkeypatch, False)
+    assert _run(new) == {"status": "failed", "reason": "switch_off"}
+    assert _one("SELECT import_state FROM artifacts WHERE id = :id", id=new) == "failed"
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id", id=new) == 0
+    assert _post(c, tok, archive).status_code == 404
+    assert sweep_imports(_service(), failed_grace_seconds=0)["imports_purged"] == 1
+    assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 0
+
+
+def test_an_importer_deactivated_mid_import_fails_it_and_the_sweep_purges_it(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.service import ArtifactsService
+    from src.artifacts.transfer_import import sweep_imports
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, _make_source(c, tok)["id"])
+    new = _post(c, tok, archive).json()["artifact_id"]
+    real_cover = ArtifactsService._store_version_cover
+
+    def deactivating(self, *args, **kwargs):
+        _sql("UPDATE users SET active = false WHERE id = 'analyst1'")
+        return real_cover(self, *args, **kwargs)
+
+    monkeypatch.setattr(ArtifactsService, "_store_version_cover", deactivating)
+    result = _run(new)
+    assert result["status"] == "failed" and result["reason"] == "owner_inactive"
+    row = _sql("SELECT import_state, import_error FROM artifacts WHERE id = :id", id=new)[0]
+    assert row["import_state"] == "failed" and "owner inactive" in row["import_error"]
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'", id=new) == 0
+    assert sweep_imports(_service(), failed_grace_seconds=0)["imports_purged"] == 1
+    assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 0
+
+
+def _pending_import(c, tok) -> str:
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    return _post(c, tok, archive).json()["artifact_id"]
+
+
+def test_an_expired_lease_is_taken_over_and_the_old_worker_is_fenced_out(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import _make_context
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _pending_import(c, tok)
+    svc = _service()
+    row = svc.repo.get_import_row(new)
+    assert svc.repo.take_import_lease(new, "worker-1", 300) is not None
+    assert svc.repo.take_import_lease(new, "worker-2", 300) is None
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+    assert svc.repo.take_import_lease(new, "worker-2", 300) is not None
+
+    stale = _make_context(svc, row, "worker-1", 5)
+    current = _make_context(svc, row, "worker-2", 5)
+    with svc.repo.engine.begin() as conn, pytest.raises(ImportAborted) as lost:
+        stale.fence(conn)
+    assert lost.value.reason == "lease_lost"
+    with svc.repo.engine.begin() as conn:
+        current.fence(conn)
+    with pytest.raises(ImportAborted):
+        svc._write_version(
+            artifact_id=new,
+            actor={"id": "analyst1"},
+            built=(BuiltDocument(html="<p>x</p>", title="x", source_type="html"), None, None),
+            note=None,
+            base_version=None,
+            design_system_ref=None,
+            state="live",
+            import_ctx=stale,
+            imported=ImportedVersion(
+                original_number=1,
+                original_id="1",
+                html_sha256=hashlib.sha256(b"<p>x</p>").hexdigest(),
+                author_name=None,
+                created_at=None,
+            ),
+        )
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id", id=new) == 0
+
+
+def test_the_sweep_never_purges_an_import_whose_worker_renewed_its_lease(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import purge_import, sweep_imports
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _pending_import(c, tok)
+    svc = _service()
+    assert sweep_imports(svc)["imports_purged"] == 0
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+    cutoff = datetime.now(UTC)
+    assert svc.repo.list_import_recovery(cutoff, cutoff) == [new]
+    assert svc.repo.take_import_lease(new, "worker-3", 300) is not None
+    assert purge_import(svc, new, now=cutoff, failed_before=cutoff) is False
+    assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 1
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+    assert sweep_imports(svc)["imports_purged"] == 1
+
+
+def test_replay_creates_no_follows_events_jobs_or_counters_and_one_audit_row(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    archive = _export(c, owner, _make_source(c, owner)["id"])
+    new = _import_now(c, importer, archive)
+
+    assert _one("SELECT count(*) FROM artifact_events WHERE artifact_id = :id", id=new) == 0
+    assert _one("SELECT count(*) FROM artifact_follows WHERE artifact_id = :id", id=new) == 0
+    assert _one("SELECT count(*) FROM artifact_counters WHERE key LIKE :k", k=f"{new}:%") == 0
+    assert (
+        _one(
+            "SELECT count(*) FROM artifact_comment_mentions m JOIN artifact_comment_threads t ON t.id = m.thread_id "
+            "WHERE t.artifact_id = :id",
+            id=new,
+        )
+        == 0
+    )
+    queued = {r["kind"] for r in _sql("SELECT kind FROM jobs WHERE payload_json::text LIKE :p", p=f"%{new}%")}
+    assert queued <= {"artifacts-import", "artifacts-index", "artifacts-code-review"}
+    actions = [r["action"] for r in _sql("SELECT action FROM audit_log WHERE resource = :id", id=new)]
+    assert actions == ["artifact.imported"]
+
+
+def test_queries_with_approval_pins_stay_inert_and_are_reported(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# Data"}, headers=tok).json()["id"])
+    queries = json.dumps(
+        {
+            "schema": 1,
+            "queries": [
+                {"name": "revenue", "sql": "SELECT 1", "metric": "m1", "approval_id": "ap1", "definition_hash": "h"}
+            ],
+        }
+    ).encode()
+
+    def attach(files, manifest):
+        files["versions/v1/queries.json"] = queries
+        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+
+    new = _import_now(c, tok, _rewrite(archive, attach))
+    version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
+    assert version["queries_key"] is None and version["queries_hash"] is None
+    assert fake_store.objects[version["imported_queries_key"]] == queries
+    assert _one("SELECT data_mode FROM artifacts WHERE id = :id", id=new) == "none"
+    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    assert report["unresolved_queries"] == [{"version": 1, "original": 1, "queries": ["revenue"]}]
+
+
+def test_a_system_reference_that_does_not_match_its_digest_is_detached_and_reported(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.content_systems import resolve, starters
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# Doc"}, headers=tok).json()["id"])
+    entry = next(
+        e
+        for e in starters.manifest()["starters"]
+        if resolve.resolve(f"agnes/{e['slug']}@{e['latest']}", "analyst1").content_kind == "structure"
+    )
+    ref = f"agnes/{entry['slug']}@{entry['latest']}"
+
+    def pin(files, manifest):
+        manifest["versions"][0]["content_system_ref"] = ref
+        manifest["versions"][0]["content_system_digest"] = "0" * 64
+        manifest["versions"][0]["design_system_ref"] = "ds_missing@1"
+
+    new = _import_now(c, tok, _rewrite(archive, pin))
+    row = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
+    assert row["content_system_ref"] is None and row["design_system_ref"] is None
+    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    assert {(d["kind"], d["ref"]) for d in report["detached_systems"]} == {
+        ("content_system", ref),
+        ("design_system", "ds_missing@1"),
+    }
+
+
+def test_a_public_payload_cannot_reach_the_import_context(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    created = c.post(
+        "/api/artifacts",
+        json={"markdown": "# One", "import_ctx": {"artifact_id": "x"}, "import_state": "importing", "imported": {}},
+        headers=tok,
+    )
+    assert created.status_code in (201, 422), created.text
+    if created.status_code == 201:
+        aid = created.json()["id"]
+        patched = c.patch(f"/api/artifacts/{aid}", json={"import_state": "importing", "title": "T"}, headers=tok)
+        assert patched.status_code in (200, 422)
+        assert c.get(f"/api/artifacts/{aid}", headers=tok).status_code == 200
+        row = _sql("SELECT import_state, imported_from FROM artifacts WHERE id = :id", id=aid)[0]
+        assert row["import_state"] is None and row["imported_from"] is None
+        version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=aid)[0]
+        assert version["imported_original_id"] is None and version["imported_author_name"] is None
+    schema = json.dumps(c.app.openapi())
+    assert "ImportContext" not in schema and "import_ctx" not in schema
+
+
+def test_import_state_can_never_be_set_on_an_existing_artifact(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    visible = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    with pytest.raises(sa.exc.DBAPIError, match="can only be set when an artifact is created"):
+        _sql("UPDATE artifacts SET import_state = 'importing' WHERE id = :id", id=visible)
+    pending = _pending_import(c, tok)
+    _sql("UPDATE artifacts SET import_state = 'failed' WHERE id = :id", id=pending)
+    for target in ("importing", "NULL"):
+        value = "NULL" if target == "NULL" else f"'{target}'"
+        with pytest.raises(sa.exc.DBAPIError, match="can only be purged"):
+            _sql(f"UPDATE artifacts SET import_state = {value} WHERE id = :id", id=pending)
+    assert c.get(f"/api/artifacts/{visible}", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{pending}", headers=tok).status_code == 404
+
+
+def _traversal(files, manifest):
+    files["../escape.txt"] = b"x"
+
+
+def _undeclared(files, manifest):
+    files["extra.bin"] = b"x"
+
+
+def _nul_comment(files, manifest):
+    manifest["comments"] = [
+        {
+            "id": "c1",
+            "version_number": 1,
+            "body": "bad \x00 body",
+            "origin": "comment",
+            "status": "open",
+        }
+    ]
+
+
+def _bomb(files, manifest):
+    payload = b"a" * (40 * 1024 * 1024)
+    files["versions/v1/index.html"] = payload
+    manifest["versions"][0]["files"]["html"] = _ref("versions/v1/index.html", payload)
+
+
+@pytest.mark.parametrize("edit", [_traversal, _undeclared, _nul_comment, _bomb], ids=lambda f: f.__name__.strip("_"))
+def test_a_hostile_archive_is_refused_before_anything_is_written(
+    state_backend, seeded_app_both, monkeypatch, fake_store, edit
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"])
+    before_rows = _one("SELECT count(*) FROM artifacts")
+    before_keys = set(fake_store.objects)
+    refused = _post(c, tok, _rewrite(archive, edit))
+    assert refused.status_code in (413, 422), refused.text
+    assert _one("SELECT count(*) FROM artifacts") == before_rows
+    assert set(fake_store.objects) == before_keys
+    garbage = _post(c, tok, b"this is not a zip file")
+    assert garbage.status_code == 422 and garbage.json()["detail"]["error"] == "archive_invalid"
+    assert _one("SELECT count(*) FROM artifacts") == before_rows
+
+
+def test_the_import_status_belongs_to_the_person_who_started_it(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    new = _pending_import(c, analyst)
+    mine = c.get(f"/api/artifacts/{new}/import", headers=analyst)
+    assert mine.status_code == 200 and mine.json()["import_state"] == "importing"
+    assert mine.json()["progress"]["versions_total"] == 1
+    assert c.get(f"/api/artifacts/{new}/import", headers=admin).status_code == 404
+    _knowledge(monkeypatch, False)
+    off = c.get(f"/api/artifacts/{new}/import", headers=analyst)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+
+
+def _routed(c, tok, on_status: Callable[[str], None] | None = None):
+    def post(path, *, timeout=30.0, params=None, content=None, headers=None, **kwargs):
+        body = b"".join(content) if content is not None else b""
+        sent = {k: v for k, v in (headers or {}).items() if k.lower() != "content-length"}
+        return c.post(path, content=body, params=params, headers={**tok, **sent})
+
+    def get(path, *, timeout=30.0, **kwargs):
+        if on_status is not None and path.endswith("/import"):
+            on_status(path.rsplit("/", 2)[-2])
+        return c.get(path, headers=tok, **kwargs)
+
+    return post, get
+
+
+def test_the_cli_uploads_waits_and_prints_the_report(state_backend, seeded_app_both, monkeypatch, tmp_path):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _make_source(c, tok)
+    target = tmp_path / "plan.zip"
+    target.write_bytes(_export(c, tok, source["id"]))
+    ran: list[str] = []
+
+    def work(artifact_id: str) -> None:
+        if artifact_id not in ran:
+            ran.append(artifact_id)
+            _run(artifact_id)
+
+    post, get = _routed(c, tok, work)
+    monkeypatch.setattr(artifact_mod, "api_post", post)
+    monkeypatch.setattr(artifact_mod, "api_get", get)
+    monkeypatch.setattr(artifact_mod, "_IMPORT_POLL_S", 0.0)
+
+    result = CliRunner().invoke(app, ["artifact", "import", str(target)])
+    assert result.exit_code == 0, result.output
+    assert "Imported 3 versions, 2 pages, 4 comments (1 replies), 2 decisions" in result.output
+    assert "source: server" in result.output and "never matched to accounts" in result.output
+    assert len(ran) == 1
+
+    again = CliRunner().invoke(app, ["artifact", "import", str(target), "--json"])
+    assert again.exit_code == 0, again.output
+    assert json.loads(again.output)["artifact_id"] == ran[0]
+
+    detached = CliRunner().invoke(app, ["artifact", "import", str(target), "--no-wait", "--as-copy"])
+    assert detached.exit_code == 0 and "Import importing:" in detached.output
+
+
+def test_the_cli_reports_a_failed_import_with_a_non_zero_exit(state_backend, seeded_app_both, monkeypatch, tmp_path):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    target = tmp_path / "one.zip"
+    target.write_bytes(_export(c, tok, c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]))
+
+    def sabotage(artifact_id: str) -> None:
+        _sql(
+            "UPDATE artifacts SET import_progress = jsonb_set(import_progress, '{sha256}', '\"bad\"') WHERE id = :id",
+            id=artifact_id,
+        )
+        _run(artifact_id)
+
+    post, get = _routed(c, tok, sabotage)
+    monkeypatch.setattr(artifact_mod, "api_post", post)
+    monkeypatch.setattr(artifact_mod, "api_get", get)
+    monkeypatch.setattr(artifact_mod, "_IMPORT_POLL_S", 0.0)
+    result = CliRunner().invoke(app, ["artifact", "import", str(target)])
+    assert result.exit_code == 1
+    assert "the import failed" in result.output

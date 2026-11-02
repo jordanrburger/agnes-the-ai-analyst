@@ -15,6 +15,7 @@ from src.artifacts.errors import (
     RetentionFull,
     StorageFailed,
 )
+from src.artifacts.import_context import ImportAborted, ImportMismatch
 from src.repositories import artifact_pages_repo
 
 
@@ -311,9 +312,22 @@ class ArtifactPagesService:
         base_version: int | None,
         publish_token: str | None,
         create_page: bool = False,
+        import_ctx: Any = None,
+        imported: Any = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
+        if import_ctx is not None:
+            return self._write_imported(
+                ctx=import_ctx,
+                imported=imported,
+                artifact_id=artifact_id,
+                page_id=page_id,
+                built=built,
+                note=note,
+                base_version=base_version,
+                create_page=create_page,
+            )
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
         if source_bytes is None:
@@ -421,4 +435,88 @@ class ArtifactPagesService:
             if isinstance(exc, ArtifactError):
                 raise
             raise StorageFailed("Could not publish the page; no new version is visible") from exc
+        return {**self.repo.version(page_id, number), "artifact_id": artifact_id}
+
+    def _write_imported(
+        self,
+        *,
+        ctx: Any,
+        imported: Any,
+        artifact_id: str,
+        page_id: str,
+        built: Any,
+        note: str | None,
+        base_version: int | None,
+        create_page: bool,
+    ) -> dict:
+        document, source_bytes, _ = built
+        html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
+        if source_bytes is None:
+            raise InvalidContent("Artifact pages require Markdown source")
+        if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
+            raise ImportMismatch(f"page version {imported.original_number} no longer matches the archive checksum")
+        with self.repo.engine.begin() as conn:
+            ctx.fence(conn)
+            if create_page:
+                self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
+                ctx.record(conn, ["pages", imported.original_page_id], page_id)
+            page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
+            if page is None:
+                raise NotFound("Page not found")
+            count = conn.execute(
+                sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = :page"), {"page": page_id}
+            ).scalar_one()
+            if count >= self.artifacts.limits["max_live_versions"]:
+                raise RetentionFull("This page has reached its version limit")
+            number = page["latest_version"] + 1
+            prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
+            html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"
+            self.repo.reserve(
+                conn,
+                page_id=page_id,
+                number=number,
+                title=document.title,
+                note=note,
+                base_version=base_version,  # type: ignore[arg-type]
+                author_user_id=ctx.owner_user_id,
+                author_agent_id=None,
+                html_key=html_key,
+                source_key=source_key,
+                source_type=document.source_type,
+                publish_token=None,
+            )
+            self.repo.set_import_meta(
+                conn,
+                page_id,
+                number,
+                author_name=imported.author_name,
+                created_at=imported.created_at,
+                original_id=imported.original_id,
+            )
+        try:
+            self.artifacts._upload_version_blobs(
+                html_key=html_key, html_bytes=html_bytes, source_key=source_key, source_bytes=source_bytes
+            )
+            with self.repo.engine.begin() as conn:
+                ctx.fence(conn)
+                if not self.repo.finalize(
+                    conn,
+                    page_id,
+                    number,
+                    html_bytes=len(html_bytes),
+                    source_bytes=len(source_bytes),
+                    html_sha256=imported.html_sha256,
+                    title=document.title,
+                ):
+                    raise StorageFailed("Page reservation was lost during the import")
+                ctx.record(conn, ["page_versions", f"{imported.original_page_id}:{imported.original_number}"], number)
+        except ImportAborted:
+            raise
+        except Exception as exc:
+            with self.repo.engine.begin() as conn:
+                self.repo.abort(conn, page_id, number)
+                self.artifacts.repo.enqueue_blob_deletions(conn, artifact_id, [html_key, source_key])
+            if isinstance(exc, ArtifactError):
+                raise
+            raise StorageFailed("Could not store the imported page version") from exc
         return {**self.repo.version(page_id, number), "artifact_id": artifact_id}

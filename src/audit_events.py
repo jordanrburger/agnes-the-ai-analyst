@@ -3694,6 +3694,17 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.import_requested": AuditEvent(
+        "artifact.import_requested",
+        "mutation",
+        "A person uploaded an artifact ZIP for import; the row names the new artifact, never any content.",
+    ),
+    "artifact.imported": AuditEvent(
+        "artifact.imported",
+        "mutation",
+        "An artifact import finished and the imported artifact became visible; the row records the export id "
+        "and the counts of versions, pages, comments and decisions, never any content.",
+    ),
     "artifact.exported": AuditEvent(
         "artifact.exported",
         "read",

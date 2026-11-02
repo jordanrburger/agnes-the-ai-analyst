@@ -4,6 +4,7 @@ import html as html_lib
 import logging
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from src.artifacts.errors import NotFound
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
@@ -55,7 +56,17 @@ def highlight_terms(text: str | None, query: str | None) -> str | None:
     return "".join(parts)
 
 
-def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
+def source_hosts(artifact: dict) -> frozenset[str]:
+    from app.auth.public_url import public_base_url
+
+    origin = artifact.get("imported_from") or {}
+    host = urlsplit(str(origin.get("base_url") or "")).hostname
+    if not host or host == urlsplit(public_base_url()).hostname:
+        return frozenset()
+    return frozenset({host})
+
+
+def referenced_artifact_ids(repo: Any, *texts: str | None, skip_hosts: frozenset[str] = frozenset()) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     checked = 0
@@ -66,6 +77,8 @@ def referenced_artifact_ids(repo: Any, *texts: str | None) -> list[str]:
             raw = match.group(0).rstrip(_TRAILING)
             if raw.startswith("/"):
                 raw = "https://local" + raw
+            elif urlsplit(raw).hostname in skip_hosts:
+                continue
             try:
                 kind, token = parse_artifact_ref(raw)
             except ArtifactRefError:
@@ -111,7 +124,9 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         meta=meta,
         body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
-    targets = [t for t in referenced_artifact_ids(repo, *authored) if t != artifact_id]
+    targets = [
+        t for t in referenced_artifact_ids(repo, *authored, skip_hosts=source_hosts(artifact)) if t != artifact_id
+    ]
     repo.replace_reference_links(artifact_id, number, targets)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp:
         return index_artifact(svc, artifact_id, _attempt + 1) if _attempt < MAX_INDEX_ATTEMPTS else "indexed"

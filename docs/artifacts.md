@@ -5646,6 +5646,7 @@ agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
 agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
 agnes artifact export <id> [-o FILE]       # whole artifact as one ZIP (Editor; switch artifact_knowledge_spaces)
+agnes artifact import FILE [--as-copy]     # a ZIP from export becomes a new artifact you own (switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
@@ -6284,6 +6285,85 @@ binary archive.
   allowed because the server itself stores them. Checksums prove integrity, not
   authenticity, and no URL in a manifest is ever fetched.
 
+## Whole-artifact import
+
+`POST /api/artifacts/import` takes the ZIP made by the export (the request body
+is the archive itself, `application/zip`, streamed to a temp file and capped by
+`artifacts.limits.max_transfer_bytes`) and creates a NEW artifact owned by the
+caller with the whole history. It sits behind the `artifact_knowledge_spaces`
+switch (checked when the request is accepted and again when the worker starts).
+CLI: `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` and `agnes
+artifact import-status <id>`; there is no MCP tool (binary body). The import runs
+in the `artifacts-import` background job; `GET /api/artifacts/{id}/import`
+returns `{import_state, phase, progress, error, report}` for the person who started it
+only.
+
+- **Checked before anything is stored.** `validate_archive` plus an import-specific
+  pass (NUL characters, unpaired surrogates, titles, notes, summaries, comment,
+  reply and decision text and limits, selectors, statuses, version counts against
+  `max_live_versions`, HTML Pages only while the Collection reader is on) run on the
+  spooled upload; a failure answers `422 archive_invalid` naming the file or field
+  and creates no row. The worker validates the stored copy again.
+- **Retry safety.** The sha256 of the uploaded bytes is the import digest: the same
+  person uploading the same file again gets the existing operation back (`200` when it
+  completed, `202` while it runs), whatever happened to the first response. A different
+  file carrying an export id this person already imported answers `409 import_conflict`
+  unless `?as_copy=true`, which needs an `Idempotency-Key` header and dedupes retries by
+  that key instead of by digest. One import per person at a time, and at most
+  `artifacts.limits.max_concurrent_imports` (default 4) on the instance (`429`).
+- **Invisible until complete.** The new row carries `import_state = importing` and the
+  visibility barrier hides it everywhere. The upload is spooled to the object store at
+  `artifacts/{id}/import/upload.zip`. The worker holds a lease (a token in
+  `import_progress` plus `import_lease_until`), renews it in the first statement of every
+  write transaction and locks the artifact row with it, so a worker that lost its lease or
+  whose owner was deactivated fails its next write; progress (old to new numbers and
+  ids) is recorded in the same transaction as the write it describes, so a resumed
+  worker continues where the last committed write stopped (unfinished reservations are
+  removed and the version counter reset, which keeps numbers contiguous).
+- **Exact bytes.** Each version is built from the saved HTML, its original `source_type`
+  and its source bytes, never re-rendered, and goes through `ArtifactsService._write_version`
+  with a private `ImportContext` that only the worker creates (it is not a field of any
+  request model, settings payload or CLI flag). The stored sha256 must equal the manifest's.
+  Versions are renumbered `1..N` in original order; `base_version`, comment and decision
+  version numbers and the head are remapped. A reference to a version the source had
+  deleted is listed in the report (`dropped_references`); a comment that pointed at one is
+  stored against version 0. Replay ignores `require_head` and the daily version counter
+  (the import budget is `max_live_versions`), and emits no follows, notifications,
+  mentions, events, summary jobs, review requests, certified checks or telemetry; retention,
+  file limits and shape validation still apply.
+- **Provenance.** Original author names, dates and ids are stored in the `imported_*`
+  columns as claims; the local author, recorder and timestamps are the importer and now. A
+  second hop keeps the ORIGINAL claims (the exporter re-exports them), so the archive of an
+  imported artifact still says who wrote it first. `artifacts.imported_from` keeps the
+  first-hop source.
+- **Live data stays off.** `data_mode` is `none`. The original `queries.json` is kept as
+  inert evidence (`imported_queries_key`); a version gets an executable manifest only when
+  the bundle validates on this instance as if the importer had just published it (fresh
+  pinning; archived approval pins are refused), otherwise the report lists its queries as
+  not runnable. No snapshots, data identity or actions are created.
+- **Design, content and writing-style systems** are attached only when the importer can
+  resolve the same reference here and, when the archive names one, the digest matches;
+  otherwise the version is detached and the report says so.
+- **Content is kept verbatim.** HTML, Markdown, comments and decisions are not rewritten.
+  Reference indexing ignores links to the source instance's host (unless it is this
+  instance), so a source artifact id that happens to exist here is not turned into an
+  edge; the report lists the links that still point at the source instance.
+- **Completion** is one short transaction: settings, head (`head_mode`/`head_version`
+  mapped), Page position, head and trash state, the cover and the collection settings
+  are applied, `import_state` is cleared and `import_progress` is replaced by the report.
+  Search and reference indexing and the head's code review are queued afterwards; no
+  version is ever marked reviewed or approved. One audit row, `artifact.imported`, records
+  the export id, size and counts.
+- **Failure and recovery.** A failed import is marked `failed` (the owner can read the
+  error) and stays invisible. The `artifacts-reserved-expire` job (daily, also
+  `POST /api/admin/artifacts/gc`) runs the recovery sweep: under a lock on the artifact
+  row it removes `failed` operations older than an hour and `importing` ones whose
+  lease expired, together with every blob under `artifacts/{id}/` through the deletion
+  outbox; a worker that renewed its lease is never purged. A trigger on `artifacts`
+  (migration `0465`) refuses any update that sets `import_state` on an existing visible
+  artifact or releases a `failed` one, so the lifecycle only goes
+  `importing` to `failed` or to complete.
+
 ## Limits and usage
 
 All limits live under `artifacts.limits.*` (and
@@ -6322,6 +6402,7 @@ the table below except the form response cap, are set in
 | exports per artifact per client per hour | 20 |
 | size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
 | metadata part of one ZIP export (`max_transfer_manifest_bytes`, 1 MiB to 1 GiB, editable live) | 128 MiB |
+| artifact ZIP imports running at once (`max_concurrent_imports`, 1 to 100, editable live) | 4 |
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |

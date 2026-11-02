@@ -886,6 +886,37 @@ if a stored file is missing the export stops with an error instead of handing
 you an incomplete ZIP. One export counts as one of your hourly ZIP exports, across all
 artifacts.
 
+## Importing an artifact
+
+`agnes artifact import q3-review.zip` turns a ZIP made by `agnes artifact export` into a
+new artifact that you own, with every version, Page, comment, reply, form response and
+decision it held. The file is checked first and a damaged or oversized one is refused
+before anything is stored; then the import runs in the background and the command prints
+what it did. Until it finishes the new artifact is invisible to everyone, including you
+in the list. Run `agnes artifact import-status <id>` to follow one you started with
+`--no-wait`.
+
+Importing the same file again returns the artifact the first run made instead of making
+a second one, so a retry after a dropped connection is safe. Use `--as-copy` when you
+really want another copy. You can run one import at a time.
+
+What comes across, and what does not:
+
+- Versions keep their exact content and are renumbered from 1; the pinned version, if
+  there was one, stays pinned. Comments, decisions and their links to versions are carried
+  over. A reference to a version the source had deleted is listed in the report.
+- Names and dates of the original authors are shown as "Originally Alice, 3 Oct 2026"
+  next to your own name: they are what the file says, not accounts on this instance.
+- Sharing, the reader link, passwords, webhooks and live-data settings are not imported
+  and live data is switched off. Queries in the file are kept as evidence and listed in
+  the report as not runnable unless they check out on this instance.
+- A design system, content system or writing style is attached only if you can use the
+  same one here; otherwise the report lists it as detached.
+- Links inside the content that point at the source instance are left as they are and
+  listed in the report.
+
+This is available when your instance has knowledge spaces turned on.
+
 ## Live data
 
 An artifact can include named queries that run against the data in
@@ -1640,6 +1671,7 @@ agnes artifact knowledge <id>      # everything about one artifact in one read, 
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
+agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,

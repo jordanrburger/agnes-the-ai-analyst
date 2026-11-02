@@ -560,6 +560,7 @@ data*.
 | `max_working_copy_bytes` (web editor) | 30 MiB (`31457280`) |
 | `max_transfer_bytes` (ZIP export) | 512 MiB (`536870912`) |
 | `max_transfer_manifest_bytes` (ZIP export) | 128 MiB (`134217728`) |
+| `max_concurrent_imports` (ZIP import) | 4 |
 | `max_webhooks_per_artifact` | 5 |
 | `max_watch_channels_per_user` | 20 |
 | `max_webhook_tests_per_hour` | 20 |

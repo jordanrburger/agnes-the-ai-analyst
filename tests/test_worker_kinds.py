@@ -106,6 +106,7 @@ class TestRegisterAllKinds:
         "artifacts-blob-delete",
         "artifacts-reserved-expire",
         "artifacts-reconcile",
+        "artifacts-import",
         "artifacts-index",
         "artifact-event-sequence",
         "artifact-follow-backfill",
