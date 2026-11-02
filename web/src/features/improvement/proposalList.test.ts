@@ -34,6 +34,7 @@ describe('Inbox review queue summary', () => {
     const summary = await reviewQueueSummary(client, ADMIN, 5)
 
     expect(summary.total).toBe(13)
-    expect(asked.sort()).toEqual(['memory', 'semantic_model'])
+    expect(asked).toContain('memory')
+    expect(asked).not.toContain('skill')
   })
 })

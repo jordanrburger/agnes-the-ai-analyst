@@ -28,7 +28,9 @@ export function ReviewQueuePanel({ api, item, onOpenPage, onMarkRead }: ReviewQu
     queryKey: ['improvement', 'proposals', 'inbox-summary'],
     queryFn: async () => {
       const page = bootstrap.memory_review ? {} : await loadPage(api, 'memory_review')
-      return reviewQueueSummary(client, reviewRoles({ ...bootstrap, ...page }), SHOWN)
+      const withRoles = { ...bootstrap, ...page }
+      if (!withRoles.memory_review) throw new Error('review_roles_unavailable')
+      return reviewQueueSummary(client, reviewRoles(withRoles), SHOWN)
     },
   })
   if (queue.isPending) return <StateView state="loading" message="Loading the review queue" />
