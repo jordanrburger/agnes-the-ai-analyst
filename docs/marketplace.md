@@ -357,6 +357,18 @@ next successful sync simply serves whatever is now in the clone:
 in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
 bundle onto the **same entity** rather than requiring a new one.
 
+- Plugin names, including the `-by-<username>` suffix, must fit within 64
+  characters. Upload and rename refuse longer combined names with HTTP 400
+  `plugin_name_too_long`, before baking or modifying a bundle. The message
+  gives the available original-name length, or explains when the owner's
+  username leaves no room for any name. A stored plugin whose baked name
+  (`synthetic_name`) is already over the limit gets the same 400 on a bundle
+  replacement or a change to `access=everyone`, asking for a rename first.
+  On Postgres, archiving changes only `name`, so an archived plugin keeps its
+  baked name; the DuckDB backend also rewrites `synthetic_name` with the archive
+  marker, which can push it over the limit. Upload and composed-plugin
+  previews report the same problem as a `name` field issue, also when the
+  name conflicts with one of the owner's existing items.
 - The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
   change it is rejected (400 `type_locked`); that really is "publish a new
   entity instead."

@@ -1370,7 +1370,9 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-sources/{source_id}/instructions
 
 `PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
-change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
+change, so grants and the stored `input_schema` survive. An explicit `null`
+for `original_name`, `exposed_name`, `mode`, `mutating` or `enabled` answers `422`;
+leave a field out to keep its value. `agnes admin mcp tool
 update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
 `--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
 records the changed field names (`changed_fields`) and the before/after of

@@ -120,6 +120,25 @@ describe('FormPage — sections', () => {
     expect(screen.getByText('Turn the feature on')).toBeInTheDocument()
   })
 
+  it('names each section’s field by its own label when sections share field names', async () => {
+    const prompt = (id: string, title: string): FormSection => ({
+      id,
+      title,
+      fields: [
+        { kind: 'code', name: 'content', label: `${title} prompt` },
+        { kind: 'text', name: 'path', label: `${title} path` },
+      ],
+      values: { content: `${id} text`, path: `${id}.md` },
+      onSubmit: vi.fn().mockResolvedValue(undefined),
+    })
+    renderPage(props({ sections: () => [prompt('setup', 'Setup'), prompt('install', 'Install')] }))
+    const install = await screen.findByRole('form', { name: 'Install' })
+    expect(within(install).getByLabelText('Install path')).toHaveValue('install.md')
+    expect(
+      await within(install).findByRole('textbox', { name: 'Install prompt' }),
+    ).toHaveTextContent('install text')
+  })
+
   it('submits the edited values and treats them as the new baseline', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn().mockResolvedValue(undefined)

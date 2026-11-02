@@ -6,6 +6,8 @@ import { useWorkflowSession } from '../features/chat/useWorkflowSession'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
+import { StreamSealingContext } from '../features/chat/streamSealing'
+import { useOpenChatEvent } from '../features/chat/useOpenChatEvent'
 
 type ChatSearch = DiscussSearch & {
   preview?: string
@@ -46,8 +48,17 @@ const withoutKeys = (search: ChatSearch, drop: readonly string[]): ChatSearch =>
 
 export const Route = createFileRoute('/chat')({
   validateSearch,
-  component: ChatRoute,
+  component: SealedChatRoute,
 })
+
+function SealedChatRoute() {
+  const { bootstrap } = Route.useRouteContext()
+  return (
+    <StreamSealingContext.Provider value={bootstrap.chat_stream_block_sealing !== false}>
+      <ChatRoute />
+    </StreamSealingContext.Provider>
+  )
+}
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
@@ -72,6 +83,7 @@ function ChatRoute() {
     },
     [channel, thread, navigate],
   )
+  useOpenChatEvent((id) => void navigate({ search: { session: id, ...paneAgent } }))
   if (channel || thread) {
     return (
       <ChannelScreen
