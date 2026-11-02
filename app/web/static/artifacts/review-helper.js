@@ -40,7 +40,7 @@
   var MAX_EXACT = 2000;
   var CTX = 32;
   var ATTR = "data-pub-tid";
-  var RUN_ATTR = "data-pub-run";
+  var RUN_TAG = "pub-run";
   var SCROLL_THROTTLE_MS = 200;
   var SELECTION_DEBOUNCE_MS = 350;
 
@@ -272,7 +272,7 @@
 
   function clearMarks() {
     unwrapAll("mark[" + ATTR + "]");
-    unwrapAll("span[" + RUN_ATTR + "]");
+    unwrapAll(RUN_TAG);
   }
 
   function isRunPiece(node) {
@@ -290,8 +290,7 @@
     while (first.previousSibling && isRunPiece(first.previousSibling)) { first = first.previousSibling; }
     var last = mark;
     while (last.nextSibling && isRunPiece(last.nextSibling)) { last = last.nextSibling; }
-    var run = document.createElement("span");
-    run.setAttribute(RUN_ATTR, "");
+    var run = document.createElement(RUN_TAG);
     parent.insertBefore(run, first);
     var node = first;
     while (node) {

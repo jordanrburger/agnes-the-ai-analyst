@@ -107,7 +107,7 @@ describe('artifact review helper highlights', () => {
     )
     const item = document.querySelector('#i')!
     expect(item.childNodes).toHaveLength(1)
-    expect(item.firstElementChild!.matches('span[data-pub-run]')).toBe(true)
+    expect(item.firstElementChild!.matches('pub-run')).toBe(true)
     expect(item.querySelectorAll('mark[data-pub-tid]')).toHaveLength(2)
     expect(item.textContent).toBe('Every system connected: ERP, CRM and banks')
 
