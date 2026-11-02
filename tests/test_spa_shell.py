@@ -1153,6 +1153,33 @@ def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
     )
 
 
+@pytest.mark.parametrize(
+    "path, template",
+    [("/me/later/42", "/me/later/{item_id}"), ("/no/such/page", "/{full_path:path}")],
+)
+def test_catch_all_labels_a_page_load_by_its_page_route(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, template: str
+) -> None:
+    from app.observability.metrics import path_template_of
+
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    later = spa.SpaRoute(path="/me/later/{item_id}", spa=True, title="Later", chrome="app", admin=False)
+    monkeypatch.setattr(spa, "SPA_ROUTES", [*ROUTES, later])
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: True)
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
+    labels: list[str] = []
+
+    @client.app.middleware("http")
+    async def record(request, call_next):
+        response = await call_next(request)
+        labels.append(path_template_of(request.scope))
+        return response
+
+    client.get(path, headers={"accept": "text/html"})
+    assert labels == [template]
+
+
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
     r = shell_app.get("/admin/gated", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/"
