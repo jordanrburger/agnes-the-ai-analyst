@@ -1,6 +1,6 @@
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
-import type { ArtifactDetail, ShareUser } from './api'
+import type { ArtifactDetail } from './api'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
@@ -55,16 +55,10 @@ export function groupAudience(group: {
   return `${group.members} ${group.members === 1 ? 'member' : 'members'}`
 }
 
-export interface Person {
-  email: string
-  name: string
-  level: string
-}
-
-export const peopleBody = (people: readonly Person[]): ShareUser[] =>
-  people.map((p) => ({ email: p.email, level: p.level }))
-
-export function addPersonProblem(people: readonly Person[], email: string): string | null {
+export function addPersonProblem(
+  people: readonly { email: string }[],
+  email: string,
+): string | null {
   return people.some((p) => p.email.toLowerCase() === email.toLowerCase())
     ? `${email} already has access to this artifact.`
     : null
@@ -120,11 +114,4 @@ export function passwordProblem(
 ): string | null {
   if (reach !== 'public' || !requirePassword) return null
   return typed.trim() || stored ? null : 'Enter a password, or untick Require a password.'
-}
-
-export function refusalText(code: string | undefined, message: string, email?: string): string {
-  if (code === 'group_not_shareable')
-    return 'You can only share with groups you belong to. Remove that group, or ask an admin to share it.'
-  if (code === 'unknown_user' && email) return `No Agnes account for ${email}.`
-  return message
 }

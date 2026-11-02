@@ -322,7 +322,8 @@ function WatchForm({
         <Button
           type="button"
           variant="primary"
-          disabled={busy || !channels || (!showAdvanced && !plan)}
+          disabled={busy || (!!channels && !showAdvanced && !plan)}
+          disabledReason={channels ? undefined : 'Waiting for your channels to load.'}
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
           {quick ? (busy ? 'Watching…' : 'Watch') : 'Watch this artifact'}

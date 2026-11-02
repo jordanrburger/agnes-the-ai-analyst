@@ -1,4 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
+import {
+  collectionPath,
+  collectionViewHints,
+  readerVersion,
+} from '../../../features/artifact-detail/model'
 import { DetailPage, ViewerPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import {
@@ -10,6 +15,25 @@ import { useArtifactViewer } from '../../../features/artifact-viewer/useArtifact
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
+    ...(() => {
+      const path = collectionPath(raw.collection, raw.collection_path)
+      return path.length
+        ? {
+            collection: path.at(-1),
+            ...(typeof raw.collection_path === 'string' ? { collection_path: path.join(',') } : {}),
+            ...collectionViewHints(raw),
+          }
+        : {}
+    })(),
+    ...(readerVersion(raw.version) ? { version: readerVersion(raw.version) } : {}),
+    ...(typeof raw.page === 'string' &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(raw.page) &&
+    readerVersion(raw.page_version)
+      ? { page_version: readerVersion(raw.page_version) }
+      : {}),
+    ...(typeof raw.page === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(raw.page)
+      ? { page: raw.page }
+      : {}),
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
     ...(raw.edit === 1 || raw.edit === '1' || raw.edit === true ? { edit: true } : {}),
   }),

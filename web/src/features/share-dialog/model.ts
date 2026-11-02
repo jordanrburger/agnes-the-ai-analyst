@@ -41,6 +41,14 @@ export interface OpenRequest {
   linkUrl?: string | null
   publicLinks?: boolean
   instanceName?: string | null
+  editPeople?: boolean
+}
+
+export interface SharePerson {
+  id: string
+  email: string
+  name: string
+  level: string
 }
 
 export interface Model {
@@ -54,7 +62,9 @@ export interface Model {
   declined: DeclinedShare[]
   locked: { id: string; name: string }[]
   levelsAtOpen: Record<string, string>
-  people: { id: string; name: string; level: string }[]
+  editPeople: boolean
+  people: SharePerson[]
+  peopleAtOpen: SharePerson[]
   audience: string | null
   removed: Record<string, true>
   cleared: Record<string, true>
@@ -87,6 +97,12 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     (ids ?? []).filter((g) => shareable.has(g) && !lockedIds.has(g))
   const agent = opts.resourceType === 'agent' || !!opts.usable
   const artifact = opts.resourceType === 'artifact'
+  const people = (state.users ?? []).map((u) => ({
+    id: u.user_id,
+    email: u.email ?? '',
+    name: u.name || u.email || u.user_id,
+    level: u.level || 'read',
+  }))
   return {
     agent,
     approval: !!opts.approvalRequired,
@@ -100,11 +116,9 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
     levelsAtOpen: { ...state.levels },
-    people: (state.users ?? []).map((u) => ({
-      id: u.user_id,
-      name: u.name || u.email || u.user_id,
-      level: u.level || 'read',
-    })),
+    editPeople: artifact && !!opts.editPeople,
+    people,
+    peopleAtOpen: people,
     audience: artifact ? (state.audience ?? null) : null,
     removed: {},
     cleared: {},
@@ -262,7 +276,7 @@ export function buildRows(m: Model, describeTime: (iso: string) => string = (iso
       }),
     )
   }
-  for (const p of m.people) {
+  for (const p of m.editPeople ? [] : m.people) {
     rows.push(
       row({
         id: `user:${p.id}`,
@@ -298,6 +312,9 @@ export interface Changes {
   withdraws: number
   levels: number
   clears: number
+  peopleAdded: number
+  peopleRemoved: number
+  peopleLevels: number
 }
 
 export function changes(m: Model): Changes {
@@ -316,7 +333,46 @@ export function changes(m: Model): Changes {
     withdraws: withdrawn.length,
     levels: levelChanges.length,
     clears: clearedDeclines(m).length,
+    ...peopleChanges(m),
   }
+}
+
+export function peopleChanges(
+  m: Model,
+): Pick<Changes, 'peopleAdded' | 'peopleRemoved' | 'peopleLevels'> {
+  const before = new Map(m.peopleAtOpen.map((p) => [p.id, p.level]))
+  const now = new Set(m.people.map((p) => p.id))
+  return {
+    peopleAdded: m.people.filter((p) => !before.has(p.id)).length,
+    peopleRemoved: m.peopleAtOpen.filter((p) => !now.has(p.id)).length,
+    peopleLevels: m.people.filter((p) => before.has(p.id) && before.get(p.id) !== p.level).length,
+  }
+}
+
+export function peopleDirty(m: Model): boolean {
+  const c = peopleChanges(m)
+  return c.peopleAdded + c.peopleRemoved + c.peopleLevels > 0
+}
+
+export function groupsDirty(m: Model): boolean {
+  const c = changes(m)
+  return c.asks + c.gives + c.removes + c.withdraws + c.levels > 0
+}
+
+export function peopleBody(m: Model): { email: string; level: string }[] | null {
+  return peopleDirty(m) ? m.people.map((p) => ({ email: p.email, level: p.level })) : null
+}
+
+export function addPerson(m: Model, person: SharePerson): Model {
+  return m.people.some((p) => p.id === person.id) ? m : { ...m, people: [...m.people, person] }
+}
+
+export function setPersonLevel(m: Model, id: string, level: string): Model {
+  return { ...m, people: m.people.map((p) => (p.id === id ? { ...p, level } : p)) }
+}
+
+export function removePerson(m: Model, id: string): Model {
+  return { ...m, people: m.people.filter((p) => p.id !== id) }
 }
 
 export function clearedDeclines(m: Model): string[] {
@@ -324,8 +380,7 @@ export function clearedDeclines(m: Model): string[] {
 }
 
 export function needsSharingSave(m: Model): boolean {
-  const c = changes(m)
-  return c.asks + c.gives + c.removes + c.withdraws + c.levels > 0
+  return groupsDirty(m) || peopleDirty(m)
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -360,8 +415,10 @@ export function audienceWords(m: Model, ids: string[]): string {
 export function audienceCount(m: Model): string {
   const shared = [...m.granted.filter((g) => !m.removed[g]), ...m.locked.map((g) => g.id)]
   const waiting = m.pending.filter((g) => !m.removed[g])
+  const people = m.editPeople ? m.people.length : 0
   return [
     shared.length ? audienceWords(m, shared) : null,
+    people ? plural(people, 'person', 'people') : null,
     waiting.length ? `${audienceWords(m, waiting)} ${SHARING_PENDING.toLowerCase()}` : null,
   ]
     .filter(Boolean)
@@ -377,12 +434,16 @@ export function changeSummary(m: Model): Summary {
   if (c.removes) parts.push(`removes ${plural(c.removes, 'group', 'groups')}`)
   if (c.withdraws) parts.push(`withdraws ${plural(c.withdraws, 'request', 'requests')}`)
   if (c.levels) parts.push(`changes access for ${plural(c.levels, 'group', 'groups')}`)
+  if (c.peopleAdded) parts.push(`adds ${plural(c.peopleAdded, 'person', 'people')}`)
+  if (c.peopleRemoved) parts.push(`removes ${plural(c.peopleRemoved, 'person', 'people')}`)
+  if (c.peopleLevels)
+    parts.push(`changes the role of ${plural(c.peopleLevels, 'person', 'people')}`)
   if (c.clears) parts.push(`clears ${plural(c.clears, 'decline', 'declines')}`)
   const dirty = parts.length > 0
   let text = dirty ? `Saving ${joinNames(parts)}.` : 'No changes yet.'
   if (c.asks) text += " You'll get a notification when an admin decides."
   else if (
-    c.removes &&
+    (c.removes || c.peopleRemoved) &&
     !desiredGroupIds(m).length &&
     !m.locked.length &&
     !m.people.length &&
@@ -467,6 +528,8 @@ export function friendlySaveError(status: number, detail: unknown): string {
           typeof (detail as { error?: unknown }).error === 'string'
         ? (detail as { error: string }).error
         : ''
+  if (code === 'unknown_user')
+    return peopleSaveError(detail) ?? "Sharing couldn't be saved. Try again."
   if (code === 'group_not_shareable') return "You can only share with groups you're in."
   if (code === 'agent_not_ready')
     return 'Mark this agent ready before you share it with anyone new.'
@@ -474,6 +537,15 @@ export function friendlySaveError(status: number, detail: unknown): string {
   if (status === 409 && typeof detail === 'string' && /\s/.test(detail) && /[a-z]/i.test(detail))
     return detail
   return "Sharing couldn't be saved. Try again."
+}
+
+export function peopleSaveError(detail: unknown): string | null {
+  if (!detail || typeof detail !== 'object') return null
+  const { error, email } = detail as { error?: unknown; email?: unknown }
+  if (error !== 'unknown_user') return null
+  return typeof email === 'string' && email
+    ? `No Agnes account for ${email}.`
+    : 'No Agnes account for that person.'
 }
 
 export function savedToast(
@@ -489,7 +561,9 @@ export function savedToast(
     if (queued) return `Share requested. ${SHARING_PENDING}.`
     if (withdrawn.length && !added.length && !removed.length)
       return withdrawn.length === 1 ? 'Share request withdrawn' : 'Share requests withdrawn'
-    return state.visibility === 'private' ? 'Sharing turned off' : 'Sharing updated'
+    return state.visibility === 'private' && !state.users?.length
+      ? 'Sharing turned off'
+      : 'Sharing updated'
   }
   if (queued) {
     const queuedIds = state.pending_group_ids?.length

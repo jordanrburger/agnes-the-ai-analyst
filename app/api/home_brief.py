@@ -114,13 +114,13 @@ class DayBrief(BaseModel):
 
 def _extractor() -> Any:
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("home", purpose="home_day_brief", ai_config=ai_config)
 
 
 def _rate_limit(uid: str) -> None:

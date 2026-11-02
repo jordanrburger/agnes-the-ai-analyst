@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from src.issue_responders import active_rubric, live_targets, responds_to
+from src.issue_triage import (
+    DEFAULT_RESPONDER_NAME,
+    MOVE_FAILED,
+    MOVE_REASSIGN,
+    MOVE_TRIAGE,
+    MOVE_UNSURE,
+    REFUSED_DECLINED,
+    REFUSED_RESTRICTED,
+    REFUSED_TRACKER_UNAVAILABLE,
+    REFUSED_WITHDRAW_PENDING,
+    REFUSED_WITHDRAWN,
+    SUPPORT_MOVES,
+    Responder,
+    Rubric,
+    load_rubric,
+    relink_on,
+    resolve_responder,
+    triage_on,
+    withdraw_on,
+)
+from src.models.issue_triage import DEFAULT_RESPONDER_ID
+
+logger = logging.getLogger(__name__)
+
+TRIAGE_MOVES = (MOVE_TRIAGE, MOVE_UNSURE, MOVE_FAILED)
+TRIAGE_CONTEXT_KEYS = ("triage_responder", "passed_on_by", "passed_on_at", "reported_at")
+
+KIND = "issue_responder"
+TARGET_TYPE = "issue_report"
+RESOLVED = "Resolved"
+MOVED_ON = "Assigned to another responder"
+SWITCHED_OFF = "Responder queues are off"
+
+
+def event_key(issue_id: str, version: int) -> str:
+    return f"{KIND}:{issue_id}:{version}"
+
+
+def responder_ref(responder: Responder) -> dict[str, str]:
+    return {"id": responder.id, "name": responder.name, "kind": responder.kind}
+
+
+def tracker_refusal(row: Mapping[str, Any]) -> str | None:
+    from app import support_config
+    from src.issue_privacy import withheld_from_sinks
+
+    if withheld_from_sinks(row):
+        return REFUSED_RESTRICTED
+    from src.repositories import issue_triage_repo
+
+    released = issue_triage_repo().latest_release(str(row["id"]))
+    if released is not None:
+        if not relink_on():
+            return REFUSED_WITHDRAWN if released["cause"] == "withdraw" else REFUSED_DECLINED
+        if released["cause"] == "withdraw" and not (released["withdraw_answered_at"] or released["withdraw_error"]):
+            return REFUSED_WITHDRAW_PENDING
+    cutover = support_config.cutover_at()
+    if not support_config.outbound_can_reach_tracker() or cutover is None or row["created_at"] < cutover:
+        return REFUSED_TRACKER_UNAVAILABLE
+    return None
+
+
+def reassign_choices(
+    rubric: Rubric, row: Mapping[str, Any], current_id: str | None, *, retry_tracker: bool = False
+) -> list[Responder]:
+    tracker_ok = tracker_refusal(row) is None
+    return [
+        r
+        for r in live_targets(rubric)
+        if (r.id != current_id or (retry_tracker and r.kind == "support_tracker"))
+        and (r.kind != "support_tracker" or tracker_ok)
+    ]
+
+
+def _withdrawal_view(withdrawal: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if withdrawal is None:
+        return None
+    if withdrawal.get("withdraw_answered_at") is not None:
+        state = "answered"
+    elif withdrawal.get("withdraw_error"):
+        state = "refused"
+    else:
+        state = "sending"
+    return {
+        "key": withdrawal["external_key"],
+        "state": state,
+        "outcome": withdrawal.get("withdraw_outcome"),
+        "error": withdrawal.get("withdraw_error"),
+        "released_at": withdrawal["released_at"],
+        "answered_at": withdrawal.get("withdraw_answered_at"),
+    }
+
+
+def _relink_view(relink: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if relink is None:
+        return None
+    if relink.get("answered_at") is not None:
+        state = "answered"
+    elif relink.get("error"):
+        state = "refused"
+    else:
+        state = "sending"
+    return {
+        "from_key": relink["from_key"],
+        "state": state,
+        "answered_key": relink.get("answered_key"),
+        "error": relink.get("error"),
+        "relinked_at": relink["relinked_at"],
+        "answered_at": relink.get("answered_at"),
+    }
+
+
+def responder_name(rubric: Rubric, responder_id: str) -> str:
+    if responder_id == DEFAULT_RESPONDER_ID:
+        return DEFAULT_RESPONDER_NAME
+    named = rubric.responder(responder_id)
+    return named.name if named else responder_id
+
+
+def _name_of(rubric: Rubric, responder_id: str | None) -> str | None:
+    return None if responder_id is None else responder_name(rubric, responder_id)
+
+
+def _utc(value: datetime) -> str:
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
+
+
+def _person_name(user_id: str) -> str | None:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    user = users_repo().get_by_id(user_id)
+    name = str((user or {}).get("name") or "").strip()
+    return name if is_person(user) and name and "@" not in name else None
+
+
+def triage_context(row: Mapping[str, Any]) -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        moves = issue_triage_repo().list_moves(str(row["id"]))
+    except RequiresPostgresBackend:
+        return {}
+    if not moves or not triage_on():
+        return {}
+    rubric = load_rubric()
+    out: dict[str, str] = {}
+    first = next((m for m in moves if m["move"] in TRIAGE_MOVES), None)
+    picked = _name_of(rubric, first["to_responder_id"]) if first else None
+    if picked:
+        out["triage_responder"] = picked
+    last = moves[-1]
+    if last["move"] == MOVE_REASSIGN and last["to_responder_kind"] == "support_tracker" and last.get("actor_id"):
+        by = _person_name(str(last["actor_id"]))
+        if by:
+            out["passed_on_by"] = by
+            out["passed_on_at"] = _utc(last["created_at"])
+            out["reported_at"] = _utc(row["created_at"])
+    return out
+
+
+def _emails(user_ids: set[str]) -> dict[str, str]:
+    if not user_ids:
+        return {}
+    from src.repositories import users_repo
+
+    return {uid: email for uid, email in users_repo().get_by_ids(sorted(user_ids)).items() if email}
+
+
+def _actor(move: Mapping[str, Any], emails: Mapping[str, str]) -> dict[str, str | None]:
+    if move.get("actor_id"):
+        email = emails.get(str(move["actor_id"]))
+        return {"actor": email, "actor_source": "agnes" if email else None}
+    if move.get("actor_name"):
+        return {"actor": move["actor_name"], "actor_source": "support_tracker"}
+    return {"actor": None, "actor_source": None}
+
+
+def _move_view(rubric: Rubric, move: Mapping[str, Any], actors: Mapping[str, str]) -> dict[str, Any]:
+    return {
+        "move": move["move"],
+        "from_name": _name_of(rubric, move.get("from_responder_id")),
+        "to_name": _name_of(rubric, move["to_responder_id"]),
+        "to_kind": move["to_responder_kind"],
+        "confidence": move.get("confidence"),
+        "reason": move.get("reason"),
+        **_actor(move, actors),
+        "from_support": move["move"] in SUPPORT_MOVES,
+        "related_number": move.get("related_number"),
+        "created_at": move["created_at"],
+    }
+
+
+def history_moves(rubric: Rubric, moves: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
+    return [
+        {
+            **_move_view(rubric, m, actors),
+            "id": m["id"],
+            "report_id": m["issue_id"],
+            "number": m["number"],
+            "title": m["title"],
+            "from_id": m.get("from_responder_id"),
+            "to_id": m["to_responder_id"],
+        }
+        for m in moves
+    ]
+
+
+def _marks_duplicate(
+    repo: Any,
+    row: Mapping[str, Any],
+    triage: Mapping[str, Any],
+    relink: Mapping[str, Any] | None,
+) -> bool:
+    from src.issue_duplicates import duplicates_on
+
+    if row.get("status") == "resolved" or triage.get("state") == "waiting" or not duplicates_on():
+        return False
+    if relink is not None and relink["state"] == "sending":
+        return False
+    key = row.get("external_key")
+    if not key or (triage.get("responder_kind") == "support_tracker" and withdraw_on()):
+        return True
+    return bool(repo.key_released(str(row["id"]), str(key)))
+
+
+def staff_view(row: Mapping[str, Any], user: Any, *, is_admin: bool) -> dict[str, Any] | None:
+    rubric = active_rubric()
+    if rubric is None:
+        return None
+    from src.repositories import issue_triage_repo
+
+    repo = issue_triage_repo()
+    triage = repo.get(str(row["id"]))
+    if triage is None or not (is_admin or responds_to(user, triage, rubric)):
+        return None
+    moves = repo.list_moves(str(row["id"]))
+    actors = _emails({str(m["actor_id"]) for m in moves if m.get("actor_id")})
+    responder = resolve_responder(rubric, triage["responder_id"]) if triage.get("responder_id") else None
+    withdrawal = repo.withdrawal(str(row["id"]))
+    withdraws = (
+        bool(row.get("external_key"))
+        and triage.get("responder_kind") == "support_tracker"
+        and withdrawal is None
+        and withdraw_on()
+    )
+    relink = _relink_view(repo.relink(str(row["id"])))
+    refused = relink is not None and relink["state"] == "refused" and relink_on()
+    reassign_to = reassign_choices(rubric, row, triage.get("responder_id"), retry_tracker=refused)
+    relinks = (
+        any(r.kind == "support_tracker" for r in reassign_to)
+        and relink_on()
+        and (repo.latest_release(str(row["id"])) is not None or refused)
+    )
+    return {
+        "marks_duplicate": _marks_duplicate(repo, row, triage, relink),
+        "state": triage["state"],
+        "version": int(triage["version"]),
+        "responder": responder_ref(responder) if responder else None,
+        "moves": [_move_view(rubric, m, actors) for m in moves],
+        "reassign_to": [responder_ref(r) for r in reassign_to],
+        "withdraws": withdraws,
+        "withdrawal": _withdrawal_view(withdrawal),
+        "relinks": relinks,
+        "relink": relink,
+    }
+
+
+def _members_who_see(group_id: str | None, row: Mapping[str, Any]) -> list[str]:
+    if not group_id:
+        return []
+    from app.auth.super_admin import holds_right
+    from app.resource_types import ResourceType
+    from src.issue_privacy import issue_right
+    from src.repositories import user_group_members_repo
+    from src.service_accounts import is_person
+
+    right = issue_right(row)
+    from app.notifications import admin_recipients
+
+    admins = {str(r["id"]) for r in admin_recipients()}
+    out: list[str] = []
+    for member in user_group_members_repo().list_members_for_group(group_id):
+        member_id = str(member["id"])
+        if member.get("active") is False or not is_person(member) or member_id in admins:
+            continue
+        if right is not None and not holds_right(member_id, ResourceType(right)):
+            continue
+        out.append(member_id)
+    return out
+
+
+def _payload(row: Mapping[str, Any], responder: Responder, version: int) -> dict[str, Any]:
+    return {
+        "kind": KIND,
+        "event_key": event_key(str(row["id"]), version),
+        "title": f"Report #{row['number']} is assigned to {responder.name}"[:200],
+        "body": "Reply to it, resolve it, or reassign it.",
+        "url": f"/me/issues?scope=assigned&report={row['id']}",
+        "target_type": TARGET_TYPE,
+        "target_id": str(row["id"]),
+    }
+
+
+def close_items(issue_id: str, resolution: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications(KIND, TARGET_TYPE, issue_id, resolution)
+
+
+def reconcile_items() -> None:
+    from app.notifications import resolve_target_notifications
+
+    if active_rubric() is None:
+        resolve_target_notifications(KIND, TARGET_TYPE, None, SWITCHED_OFF)
+        return
+    from src.repositories import issue_triage_repo
+
+    issue_triage_repo().reopen_items_closed_while_off(kind=KIND, resolution=SWITCHED_OFF)
+
+
+def announce_assignment(row: Mapping[str, Any], responder: Responder, version: int) -> None:
+    try:
+        close_items(str(row["id"]), MOVED_ON)
+        if responder.kind != "group" or active_rubric() is None:
+            return
+        from app.notifications import publish_notification
+
+        payload = _payload(row, responder, version)
+        for member_id in _members_who_see(responder.group_id, row):
+            publish_notification(member_id, payload)
+    except Exception:
+        logger.warning("issue %s: could not tell its responder group it was assigned", row.get("id"), exc_info=True)

@@ -432,7 +432,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D51: How is the web app served once every page is React?
 
-**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff`, the Artifacts reader host (D65) and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
 **Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
 **Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
 
@@ -514,25 +514,32 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** It is not ported. Its connect and CLI setup moved to the **Set up your tools** section of React `/home` (hash tabs `#connect` and `#cli`, per-tool connector guides, the login token, the install script, the macOS app), its prose lives in `app/user_docs`, and `/how-it-works` answers 302 to `/home` (the browser keeps the fragment; a known `?tool=` carries over). The onboarding step it ticked on arrival is `POST /api/me/journey/use-anywhere`, called from `/home`. The Help menu's "How {brand} works" opens the getting-started guide.
 **Why:** `/home` already owned the connect and install flow, so a bespoke port would have kept a second copy of it.
 **Source:** TEAG-1033 (product owner call, 2026-10-29), keboola/agnes-the-ai-analyst#3132
-### D65: What sits on top of a record shown on the whole screen?
+
+### D65: Is the Artifacts reader host part of the React rewrite?
+
+**Answer:** No. The reader host (`artifacts.<host>`, `app/api/artifacts_reader.py`) stays a server-rendered surface: its chrome pages are the self-contained documents built in `app/artifacts/pages.py` (sign-in, error, sign-out, collection index, unlock, embed gate, version history, Check the numbers, review, respond, visual diff, design systems), and the scripts it injects into an author's document (`app/web/static/artifacts/*.js`: reader menu, status bar, present, live data) stay vanilla. It is not a Jinja surface, so it does not block retiring the Jinja layer (TEAG-499), and the static files it loads (`artifacts/when.js`, D59) survive that cleanup. When a reader page needs React, it is an island on the existing paved path, the collection map (`app/artifacts/collection_map_reader.py`, built by Vite and served from `/static/spa/` on that host), never a second SPA entry with its own router. Porting the reader chrome is a separate Artifacts project, decided after the main-host artifact viewer (keboola/agnes-the-ai-analyst#5319) settles which reader pages it replaces.
+**Why:** The reader host never sees the app's session (its own `pub_session` cookie is minted by the handoff), has no rail and no theme cookie, and puts a strict per-document CSP on an origin shared with author content; the SPA shell, the bootstrap and the client router assume the app's session, rail and theme. The rewrite's acceptance is that no page is served by a Jinja template, which the reader host already meets.
+**Source:** TEAG-493, TEAG-499 (product owner call, 2026-11-02), `app/artifacts/pages.py`, keboola/agnes-the-ai-analyst#3132
+
+### D66: What sits on top of a record shown on the whole screen?
 
 **Answer:** `RecordBar`, compact: 48px tall, Back as a chevron, the record's mark at 20px, its title at body size, its marks (status, a version picker), then at most one quiet secondary action (`AskAgnesButton`), quiet tools (`icon-sm`, 16px icons, or a labelled Edit), ONE panel toggle, the one primary action at `small`, and a quiet ⋯ last, the order Notion, Google Docs and Figma use. The side panel's own tabs pick what it shows; a bar never carries one icon per tab. `ViewerPage` draws it today. The inbox pane (`notifications/InboxPane.tsx`) and the agent conversation header (`agent-conversation/ConversationHeader.tsx`) still have their own bars and move onto `RecordBar` in their own PRs; a new full-screen record page uses `RecordBar` from the start.
 **Why:** The artifact viewer's first bar used 40px buttons, a filled ⋯ and four panel icons that repeated the panel's tabs, so next to the redesigned pages it read as a toolbar; the inbox and the agent conversation had each built their own slim bar at a different height.
 **Source:** `web/src/patterns/RecordBar.tsx`, `Patterns/RecordBar` story; artifact viewer UI audit, product owner (2026-10-23)
 
-### D66: How does a setting in a panel or sheet save?
+### D67: How does a setting in a panel or sheet save?
 
 **Answer:** The moment it changes. A setting is a `SettingRow` (label, one line on what it does, the control at its end or under it); a switch or select saves on change, a text field when it loses focus, each with a toast, and a failure puts the old value back and says why. A panel or sheet of settings has no Save button, no draft and no "unsaved changes" warning. A multi-field form that only makes sense as a whole (a new webhook, a transfer) stays an explicit action with its own button. Admin configuration (`SettingsArea`, `/admin/server-config`) is the exception: there a change can restart services or affect every user, so it stays a reviewed draft with one save, drawn with its own `ConfigRow`; `SettingRow` is for a record's settings in a panel or sheet.
 **Why:** The artifact settings sheet mixed a draft saved by one Save with controls that applied at once, and its footer had to explain which was which; flagship products apply a setting where it is changed.
 **Source:** `web/src/patterns/SettingRow.tsx`, `Patterns/SettingRow` story; product owner (2026-10-23)
 
-### D67: How is a list inside a side panel narrowed?
+### D68: How is a list inside a side panel narrowed?
 
 **Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs. One exception: a list whose only narrowing is a single view with a default (comments: Open, Resolved, Dismissed, All) shows that view as one quiet `Open ▾` menu at the top of the list, with no chips.
 **Why:** The artifact viewer stacked two pill controls (the panel tabs and the comment status), which the new look draws as two goo tracks one above the other; the agent Runs list already narrowed its list this way.
 **Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`; the comments view menu: artifact viewer side panel review, product owner (2026-11-02)
 
-### D68: How is a comment shown in a panel?
+### D69: How is a comment shown in a panel?
 
 **Answer:** `CommentThread`. Who wrote it and when lead, at 13px with a 20px avatar. The quoted passage sits under them as a quiet two-line quote with a warm rule, and is a button that shows the passage in the page when the page can. The comment itself is the main text at 14px in full contrast, then its replies indented with 16px avatars. Reply and Resolve are visible quiet buttons on every open thread; rarer actions (another version, dismiss, incorporate, open on the page) stay in its ⋯. The selected thread sits on a tinted surface and its passage stays highlighted in the page while it is selected; commented passages are a soft fill, reachable by keyboard. A panel shows the status filter only once something is resolved or dismissed.
 **Why:** The artifact viewer drew comments as list rows: the quote as a bold title, the comment as an 11px grey note, no reply, and resolve two clicks deep in ⋯. Readers could not tell what was said or act on it.

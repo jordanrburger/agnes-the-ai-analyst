@@ -483,6 +483,8 @@ def _distinct_sample(spec: dict):
         if opt.get("enum"):
             enum = [e for e in opt["enum"] if e != spec.get("default")]
             return enum[-1]
+    if isinstance(spec.get("default"), bool) and any(opt.get("type") == "boolean" for opt in options):
+        return not spec["default"]
     return _sample(spec)
 
 

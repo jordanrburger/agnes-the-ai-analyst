@@ -8,6 +8,7 @@ import { toast } from '../../patterns/toast'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   addGroup,
+  addPerson,
   applyAct,
   audienceCount,
   availableGroups,
@@ -17,17 +18,23 @@ import {
   desiredGroupIds,
   friendlySaveError,
   groupName,
+  groupsDirty,
   needsMarkReady,
   needsSharingSave,
   newModel,
   noteLines,
   notReadyToPublish,
+  peopleBody,
+  peopleSaveError,
+  removePerson,
   savedToast,
+  setPersonLevel,
   type Act,
   type Model,
   type OpenRequest,
   type Row,
   type ShareGroup,
+  type SharePerson,
   type ShareState,
   type Tone,
 } from './model'
@@ -42,7 +49,7 @@ import {
   withAudience,
 } from './ArtifactAccess'
 import {
-  addPerson,
+  addPerson as addPersonHit,
   peopleChanged,
   missingEmail,
   peopleOf,
@@ -89,6 +96,13 @@ export interface SavedResult {
   queued: boolean
 }
 
+export interface PeopleEditor {
+  people: SharePerson[]
+  add: (person: SharePerson) => void
+  setLevel: (id: string, level: string) => void
+  remove: (id: string) => void
+}
+
 export interface ShareDialogProps {
   api: ApiClient
   request: OpenRequest
@@ -96,7 +110,7 @@ export interface ShareDialogProps {
   onSaved: (result: SavedResult) => void
   onDeclinesSeen: () => void
   onMarkedReady?: () => void
-  extra?: ReactNode
+  extra?: ReactNode | ((people: PeopleEditor) => ReactNode)
   extraDirty?: boolean
 }
 
@@ -135,7 +149,7 @@ export function ShareDialog({
   })
 
   const [model, setModel] = useState<Model | null>(null)
-  const artifactMode = type === 'artifact'
+  const artifactMode = type === 'artifact' && !request.editPeople
   const [peopleAtOpen, setPeopleAtOpen] = useState<Person[]>([])
   const [people, setPeople] = useState<Person[]>([])
   const [reachAtOpen, setReachAtOpen] = useState<Reach>('groups')
@@ -311,6 +325,8 @@ export function ShareDialog({
       return
     }
     const ids = desiredGroupIds(model)
+    const users = model.editPeople ? peopleBody(model) : null
+    const sendGroups = !users || groupsDirty(model)
     const levels =
       model.levelOptions.length > 0
         ? Object.fromEntries(
@@ -354,9 +370,10 @@ export function ShareDialog({
       } = await api.PUT('/api/sharing/{resource_type}/{resource_id}', {
         params: { path: { resource_type: type, resource_id: id } },
         body: {
-          group_ids: ids,
+          ...(sendGroups ? { group_ids: ids } : {}),
           confirm_broad_share: confirmBroadShare,
-          ...(levels ? { levels } : {}),
+          ...(sendGroups && levels ? { levels } : {}),
+          ...(users ? { users } : {}),
           ...(peopleDirty
             ? { users: people.map((p) => ({ email: p.email, level: p.level })) }
             : {}),
@@ -380,7 +397,7 @@ export function ShareDialog({
         setError(
           model.agent
             ? friendlySaveError(res.status, data.detail)
-            : "Sharing couldn't be saved. Try again.",
+            : (peopleSaveError(data.detail) ?? "Sharing couldn't be saved. Try again."),
         )
         return
       }
@@ -426,6 +443,12 @@ export function ShareDialog({
   const count = model ? audienceCount(model) : ''
   const verb = model?.agent ? 'use' : 'see'
   const lines = noteLines({ ...request, draft: request.draft && !readied })
+  const editor: PeopleEditor = {
+    people: model?.people ?? [],
+    add: (person) => setModel((m) => (m ? addPerson(m, person) : m)),
+    setLevel: (personId, level) => setModel((m) => (m ? setPersonLevel(m, personId, level) : m)),
+    remove: (personId) => setModel((m) => (m ? removePerson(m, personId) : m)),
+  }
 
   return (
     <>
@@ -505,7 +528,7 @@ export function ShareDialog({
                     query={query}
                     onQueryChange={setQuery}
                     onPickGroup={(g) => setModel((m) => (m ? addGroup(m, g.id) : m))}
-                    onPickPerson={(hit) => setPeople((list) => addPerson(list, hit))}
+                    onPickPerson={(hit) => setPeople((list) => addPersonHit(list, hit))}
                   />
                 ) : (
                   <>
@@ -582,6 +605,7 @@ export function ShareDialog({
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
                   {rows.length === 0 &&
+                    !(model.editPeople && model.people.length > 0) &&
                     !(artifactMode && (people.length > 0 || reach !== 'groups')) && (
                       <li
                         className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
@@ -626,7 +650,7 @@ export function ShareDialog({
                   </div>
                 )}
                 {artifactMode && <OpenedBy api={api} artifactId={id} />}
-                {extra}
+                {typeof extra === 'function' ? extra(editor) : extra}
               </div>
             )}
             {notReady && (
@@ -678,7 +702,8 @@ export function ShareDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={!summary?.dirty || busy}
+              disabled={busy}
+              disabledReason={summary?.dirty ? undefined : 'Nothing to save yet.'}
               onClick={() => void save()}
             >
               {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}

@@ -1,0 +1,2 @@
+### Internal
+- Moved the data-sources and tables-overview helpers (source inventory and pipelines, connected sources, connection names, the BigQuery/Keboola credential checks, the sync-cycle display, table delivery and the pending semantic-draft count) from `app/web/router.py` to `app/web/source_state.py`; `app/api/admin.py`, `app/api/server_config_overview.py` and `app/services/admin_tables_overview.py` now import them from there.

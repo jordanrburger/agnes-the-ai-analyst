@@ -4,8 +4,6 @@
     "state": "flipped"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "semantic-object"
   }
 }

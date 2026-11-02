@@ -29,7 +29,7 @@ def _service() -> Any:
 router = APIRouter(
     prefix="/api/admin/content-systems",
     tags=["content-systems"],
-    dependencies=[Depends(require_artifacts_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_artifacts_enabled)],
 )
 
 

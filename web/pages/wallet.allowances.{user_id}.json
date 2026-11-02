@@ -9,7 +9,6 @@
     "chrome": "app",
     "access": "wallet",
     "admin": false,
-    "entity": "wallet_person",
-    "legacy": false
+    "entity": "wallet_person"
   }
 }

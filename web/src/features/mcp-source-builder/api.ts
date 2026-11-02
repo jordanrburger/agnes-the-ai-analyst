@@ -22,13 +22,44 @@ export function mcpSourceBuilderApi(api: ApiClient) {
         enabled: tool.read_only === true,
       }))
     },
-    setMemberAccess: (source_id: string, group_ids: string[]) =>
+    source: (source_id: string) =>
+      unwrap(api.GET('/api/admin/mcp-sources/{source_id}', { params: { path: { source_id } } })),
+    memberAccess: (source_id: string) =>
+      unwrap(
+        api.GET('/api/admin/mcp-sources/{source_id}/member-access', {
+          params: { path: { source_id } },
+        }),
+      ),
+    setMemberAccess: (source_id: string, group_ids: string[], allow_writes = false) =>
       unwrap(
         api.PUT('/api/admin/mcp-sources/{source_id}/member-access', {
           params: { path: { source_id } },
-          body: { group_ids, allow_writes: false },
+          body: { group_ids, allow_writes },
         }),
       ),
+    setToolEnabled: async (tool_id: string, enabled: boolean): Promise<void> => {
+      try {
+        await unwrap(
+          api.PUT('/api/admin/mcp-tools/{tool_id}', {
+            params: { path: { tool_id } },
+            body: { enabled },
+          }),
+        )
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
+    },
+    revokeGroup: async (source_id: string, group_id: string): Promise<void> => {
+      try {
+        await unwrap(
+          api.DELETE('/api/admin/mcp-sources/{source_id}/grants/{group_id}', {
+            params: { path: { source_id, group_id } },
+          }),
+        )
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
+    },
     clearMemberAccess: (source_id: string) =>
       unwrap(
         api.DELETE('/api/admin/mcp-sources/{source_id}/member-access', {

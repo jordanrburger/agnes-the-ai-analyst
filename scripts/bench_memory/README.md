@@ -286,7 +286,7 @@ scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --u
 Notes:
 - `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
   `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
-  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-4-5`. The report names the
+  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-5-5`. The report names the
   models the relay and end-to-end sessions actually used, read back from their `llm_calls` rows when it is written
   (the provider-reported model; the broker flushes those rows every 30 seconds). Memory-check sessions are not read
   back. Runs before 2026-10-12 left it unset,
@@ -337,14 +337,15 @@ scripts/bench_memory/stack.sh reset
 
 What one run does, every write through the instance's HTTP API:
 
-1. **Provisions the company:** the twelve people, a reviewer, the four groups, the memory domains (one per group
+1. **Sets the policy** through `POST /api/admin/server-config`: session analysis on for the analyst corpus,
+   `corporate_memory_v2` on, and the approval policy. It does this before the fresh-instance check, because
+   `/api/memory/*` answers 409 while corporate memory is off.
+2. **Provisions the company:** the twelve people, a reviewer, the four groups, the memory domains (one per group
    plus `company`) granted to their groups, a curator group holding `memory_domain_curation` on every domain, the
    Decision Rights `company.yaml` names under `decision_rights` (each team decides for its own domain, Finance for
    `company`), so an owner's own correction of a contradiction can apply under `auto`, and one
    data package per dataset, granted to the groups `company.yaml` says read it. The datasets are generated
    deterministically from `data_seed` and uploaded as CSV files to a collection, which registers them as tables.
-2. **Sets the policy** through `POST /api/admin/server-config`: session analysis on for the analyst corpus,
-   `corporate_memory_v2` on, and the approval policy.
 3. **Seeds:** uploads the seed conversations, drains session analysis, runs the improvement agent and approves the
    proposals that state the seed lessons, under every policy.
 4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
@@ -406,7 +407,8 @@ run directory whose answers predate this is refused. `--baselines-from` reuses o
 answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
 `claude-opus-4-6`.
 
-Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
+Every run needs a fresh instance: after setting the policy, the runner refuses an instance that already holds memory
+items or proposals, leaving that policy in place.
 `stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
 admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
 at the epoch it stopped in. `--report-only` rewrites the report from the run directory.

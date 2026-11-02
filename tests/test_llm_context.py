@@ -72,6 +72,7 @@ def test_workload_vocabulary_is_the_spec_list():
         {
             "chat",
             "agent_api",
+            "agent_review",
             "builder",
             "extraction",
             "corporate_memory",
@@ -90,5 +91,7 @@ def test_workload_vocabulary_is_the_spec_list():
             "wallet",
             "personal_agent",
             "issue_triage",
+            "home",
+            "voice_summary",
         }
     )

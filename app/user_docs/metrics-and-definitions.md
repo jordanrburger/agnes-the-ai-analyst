@@ -99,6 +99,8 @@ An admin works the queue under **Certification requests** in the metric catalog,
 
 Open [New semantic model](/semantic-layer/new) to build a model with the agent. Describe what the model should answer and the agent fills in a draft beside the conversation: the datasets it reads and the metrics it defines. You can edit the draft by hand at any point, and nothing is saved until you press the button in the page header.
 
+A model cannot be named `new`, because [New semantic model](/semantic-layer/new) is the page for building one; saving a model with that name is refused, so give it another name.
+
 - **Admins publish.** **Publish** makes the model live at once. Right after it is published, **Link to a Data Package** attaches the model to a package, so everyone who gets that package also gets the model's definitions.
 - **Everyone else submits for review.** **Submit for review** files the model in the review queue, and an admin publishes it. When the review queue is turned off on your instance, the page says so and you can ask an admin to author the model for you.
 

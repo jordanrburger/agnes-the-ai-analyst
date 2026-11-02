@@ -9,6 +9,8 @@ AUTO_ACTIONS = frozenset({"create", "update"})
 OWNER_ACTIONS = frozenset({"resolve_conflict", "update"})
 SCOPE_KEEPING_ACTIONS = frozenset({"update", "resolve_conflict"})
 ORG_WIDE_HINT = "org-wide"
+TEAM_HINT = "team"
+AUTO_AUDIENCE_HINTS = frozenset({ORG_WIDE_HINT, TEAM_HINT})
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 CONFLICT_AWARE_KEY = "conflict_aware"
 ALREADY_KNOWN_ACTIONS = frozenset({"create"})
@@ -46,6 +48,18 @@ def _owner_resolves(proposal: dict[str, Any], payload: dict[str, Any], config: d
         and len(payload.get("domain_ids") or []) == 1
         and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
     )
+
+
+def _auto_hint(payload: dict[str, Any], config: dict[str, Any]) -> bool:
+    hint = payload.get("audience_hint")
+    if hint is None:
+        return True
+    allowed = config.get("auto_audience_hints") or (ORG_WIDE_HINT,)
+    return hint in AUTO_AUDIENCE_HINTS and hint in allowed
+
+
+def may_auto_apply(config: dict[str, Any] | None) -> bool:
+    return bool(config and (config.get("approval_policy") == "auto" or config.get("trust_upstream_approval")))
 
 
 def _contradicts(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
@@ -110,7 +124,7 @@ def policy_decision(
         return "review"
     if payload.get("conflict_item_ids"):
         return "review"
-    if payload.get("audience_hint") not in (None, ORG_WIDE_HINT):
+    if not _auto_hint(payload, config):
         return "review"
     return "auto"
 
@@ -134,6 +148,6 @@ def already_known(proposal: dict[str, Any], config: dict[str, Any] | None, evalu
     if not evaluation or (evaluation.get("status"), evaluation.get("reason")) != ("unverified", "no_lift"):
         return False
     baseline, candidate = evaluation.get("baseline_rate"), evaluation.get("candidate_rate")
-    if baseline is None or candidate is None:
+    if baseline is None or got_worse(float(baseline), ALREADY_KNOWN_BAR):
         return False
-    return not got_worse(float(baseline), ALREADY_KNOWN_BAR) and not got_worse(float(baseline), float(candidate))
+    return candidate is None or not got_worse(float(baseline), float(candidate))

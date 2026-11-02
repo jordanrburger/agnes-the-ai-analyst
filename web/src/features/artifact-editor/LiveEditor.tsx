@@ -720,7 +720,6 @@ export function LiveEditor({
   if (refusal) {
     return <RefusedView copy={copy} reason={refusal} />
   }
-  const editable = ready && !conflict
 
   return (
     <div
@@ -775,7 +774,13 @@ export function LiveEditor({
           <Toolbar
             editor={editor}
             mode={mode}
-            disabled={!editable}
+            lockedReason={
+              !ready
+                ? 'The editor is still loading.'
+                : conflict
+                  ? 'Someone else changed this page. Resolve the conflict first.'
+                  : undefined
+            }
             onLink={() => setDialog('link')}
             onImage={() => setDialog('image')}
           />

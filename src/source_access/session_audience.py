@@ -46,6 +46,12 @@ def _audit_claimed(user_id: str, newly: list[str], reason: str | None) -> None:
         )
 
 
+def _scrub_shadow_runs(session_ids: list[str]) -> None:
+    from src.repositories import agent_run_shadows_repo
+
+    agent_run_shadows_repo().scrub_private(session_ids)
+
+
 def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     if not session_id:
         return
@@ -61,6 +67,7 @@ def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     if newly is None:
         raise SourceAccessRefusal("session_not_private", user_id=person.user_id, session_id=session_id)
     _audit_claimed(person.user_id, newly, None)
+    _scrub_shadow_runs([session_id, *newly])
 
 
 def repository_origins() -> list[str]:
@@ -93,6 +100,7 @@ def claim_private_for_repository(session_id: str, user_id: str) -> None:
             session_id=session_id,
         )
     _audit_claimed(user_id, newly, "knowledge_repository")
+    _scrub_shadow_runs([session_id, *newly])
 
 
 def may_read_repository(session_id: str, user_id: str) -> bool:
@@ -231,3 +239,4 @@ def mark_repository_touched(session_ids: list[str]) -> None:
 
     if use_pg():
         chat_session_repo().mark_repository_touched(wanted)
+        _scrub_shadow_runs(wanted)

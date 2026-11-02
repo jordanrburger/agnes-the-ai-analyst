@@ -173,6 +173,24 @@ def test_a_missing_schedule_is_one_alert_and_a_connection_crawled_by_hand_is_nev
     assert env.row(watch.connection_event_key("manual")) is None
 
 
+def test_a_connection_the_content_sync_keeps_current_is_never_overdue(env, monkeypatch):
+    managed: set[str] = set()
+    monkeypatch.setattr(
+        "connectors.sharepoint.access.gates.all_drives_content_managed", lambda row: row["id"] in managed
+    )
+    env.connection("document", crawl=24 * 20)
+    env.connection("late", crawl=30)
+    assert sorted(watch.run_sharepoint_crawl_watch()["overdue"]) == ["document", "late"]
+
+    managed.add("document")
+    report = watch.run_sharepoint_crawl_watch()
+
+    assert report["overdue"] == ["late"]
+    resolved = env.row(watch.connection_event_key("document"))
+    assert resolved["resolved_at"] is not None
+    assert resolved["resolution"] == "No longer crawled on a schedule"
+
+
 def _schedule_row_after_a_run(env):
     from src.repositories import source_connections_repo
 

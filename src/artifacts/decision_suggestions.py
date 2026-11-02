@@ -200,7 +200,7 @@ def suggest_decisions(svc: Any, *, actor: dict, artifact_id: str, number: int, t
     svc.decisions.require_editor(actor, artifact_id)
     version = svc._require_version(artifact_id, number, servable=True)
     try:
-        extractor = summaries._extractor()
+        extractor = summaries._extractor("artifact_decision_suggest")
     except ValueError as exc:
         raise SuggestionUnavailable(
             409, "llm_not_configured", "No server-side model is configured — an admin sets one in the AI config."

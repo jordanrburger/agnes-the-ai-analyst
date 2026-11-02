@@ -3,9 +3,16 @@ import { useEffect } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
 import { SectionTabs } from '../../../patterns'
 import { AccessByGroup } from '../../../features/admin-access/AccessByGroup'
+import { BUILD_APPS } from '../../../features/admin-access/BuildApps'
 
 type Dialog = 'new' | 'edit' | 'grant'
-type AccessSearch = { open?: string; q?: string; dialog?: Dialog; elsewhere?: boolean }
+type AccessSearch = {
+  open?: string
+  q?: string
+  dialog?: Dialog
+  capability?: string
+  elsewhere?: boolean
+}
 
 const DIALOGS = new Set<string>(['new', 'edit', 'grant'])
 
@@ -23,6 +30,7 @@ function validateSearch(raw: Record<string, unknown>): AccessSearch {
     open: text(raw.open) ?? text(raw.group),
     q: text(raw.q),
     dialog: dialog && DIALOGS.has(dialog) ? (dialog as Dialog) : undefined,
+    capability: text(raw.capability) === BUILD_APPS ? BUILD_APPS : undefined,
   }
 }
 
@@ -45,6 +53,7 @@ function AccessRoute() {
       open={search.open}
       term={search.q ?? ''}
       dialog={search.dialog}
+      buildApps={search.capability === BUILD_APPS}
       onSearch={(next, push) =>
         void navigate({
           search: (prev) => validateSearch({ ...prev, ...next }),

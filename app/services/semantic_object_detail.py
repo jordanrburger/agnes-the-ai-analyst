@@ -113,9 +113,9 @@ def build_semantic_object_detail(
     user: dict,
     conn: duckdb.DuckDBPyConnection,
 ) -> SemanticObjectDetail:
-    from app.web.router import _readable_model_for_link, _registry_href_for_metric
+    from app.web.route_helpers import readable_model_for_link, registry_href_for_metric
 
-    row = _readable_model_for_link(slug, model_id, user, conn)
+    row = readable_model_for_link(slug, model_id, user, conn)
     if row is None:
         raise SemanticObjectNotFound(f"Semantic model '{slug}' not found")
 
@@ -140,7 +140,7 @@ def build_semantic_object_detail(
 
     registry_href = None
     if object_type == "metric":
-        registry_href = _registry_href_for_metric(row, _text(obj.get("name")) or object_name, user, conn)
+        registry_href = registry_href_for_metric(row, _text(obj.get("name")) or object_name, user, conn)
 
     dataset = metric = relationship = constraint = glossary = None
     if object_type == "dataset":

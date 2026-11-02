@@ -187,9 +187,11 @@ class ArtifactEditEntry(_Out):
     )
 
 
-class ArtifactSystemLink(_Out):
+class ArtifactHeadSystem(_Out):
     label: str
-    href: str | None = None
+    href: str | None = Field(
+        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
+    )
 
 
 class ArtifactViewerSharing(_Out):
@@ -228,10 +230,10 @@ class ArtifactViewerContext(_Out):
     sharing: ArtifactViewerSharing | None = Field(
         default=None, description="Who can open it, for the bar's sharing mark; null when it could not be read."
     )
-    content_system: ArtifactSystemLink | None = Field(
+    content_system: ArtifactHeadSystem | None = Field(
         default=None, description="The content system the current version was written with, when it names one."
     )
-    design_system: ArtifactSystemLink | None = Field(
+    design_system: ArtifactHeadSystem | None = Field(
         default=None, description="The design system the current version was styled with, when it names one."
     )
 
@@ -1340,7 +1342,50 @@ class ArtifactKnowledgeAsOf(_Out):
     generated_at: str
 
 
+class ArtifactKnowledgePage(_Out):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
+    id: str
+    title: str
+    head_version: int | None = None
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgePages(_Out):
+    total: int
+    data: list[ArtifactKnowledgePage]
+
+
+class ArtifactKnowledgeCollectionMember(_Out):
+    group_label: str | None = None
+    url: str | None = None
+    id: str
+    title: str
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgeCollection(_Out):
+    navigation_enabled: bool | None = None
+    index_error: Literal["collection_index_too_large"] | None = Field(
+        default=None,
+        description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+    )
+    home_mode: Literal["authored", "index"] | None = None
+    index_layout: Literal["cards", "compact", "list"] | None = None
+    revision: int | None = None
+    index_mcp: str | None = None
+    index_cli: str | None = None
+    next_offset: int | None = None
+    is_collection: bool
+    partial: bool
+    members: list[ArtifactKnowledgeCollectionMember]
+
+
 class ArtifactKnowledgeResponse(_Out):
+    pages: ArtifactKnowledgePages
+    collection: ArtifactKnowledgeCollection
     artifact: ArtifactKnowledgeArtifact
     outline: ArtifactKnowledgeOutline
     decisions: ArtifactKnowledgeDecisions
@@ -1391,6 +1436,12 @@ class ArtifactSharedGroup(_Out):
     members: int | None = None
 
 
+class ArtifactSharedPerson(_Out):
+    user_id: str
+    name: str
+    level: str
+
+
 class ArtifactCadenceChoice(_Out):
     seconds: int
     label: str
@@ -1416,6 +1467,10 @@ class ArtifactAskContext(_Out):
 
 
 class ArtifactPageContext(_Out):
+    collection_reader_enabled: bool = False
+    knowledge_spaces_enabled: bool = False
+    is_collection: bool = False
+    has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool
     is_page_admin: bool
@@ -1444,3 +1499,13 @@ class ArtifactPageContext(_Out):
     reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
     data_panel: ArtifactDataPanel | None = None
     shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
+    shared_people: list[ArtifactSharedPerson] = Field(
+        default_factory=list, description="Direct (per-person) grants; named to the owner or an admin only."
+    )
+    shared_people_count: int = Field(default=0, description="How many people the artifact is shared with directly.")
+    head_content_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The content system the head version was written with; null when it has none."
+    )
+    head_design_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The design system the head version was written with; null when it has none."
+    )

@@ -27,15 +27,6 @@ from app.instance_config import get_instance_copyright
 TEMPLATES = Path("app/web/templates")
 
 # Every chrome that renders a footer. Each must go through the partial.
-FOOTER_CHROMES = [
-    "base.html",
-    "base_ds.html",
-    "base_index.html",
-    # dashboard.html was here until Wave 0 (2026-08): /dashboard became an
-    # unconditional redirect into chat's pre-conversation state, so the
-    # template lost its only renderer and was deleted with it.
-    "chat.html",
-]
 
 
 @pytest.fixture
@@ -158,8 +149,6 @@ class TestRenderedFooter:
         assert resp.status_code == 200
         assert "data-agnes-build" in resp.text
         assert "/api/version" in resp.text
-
-
 
 
 class TestPrivacyLink:

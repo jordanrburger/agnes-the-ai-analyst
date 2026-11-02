@@ -67,6 +67,9 @@ export interface QueryTelemetry {
 export interface LlmGroup {
   key?: string | null
   calls?: number | null
+  failed_calls?: number | null
+  incomplete_calls?: number | null
+  error_types?: string[] | null
   input_tokens?: number | null
   output_tokens?: number | null
   cache_read_tokens?: number | null
@@ -77,7 +80,12 @@ export interface LlmGroup {
 }
 
 export interface LlmCost {
-  totals: { cost_usd?: number | null; calls?: number | null }
+  totals: {
+    cost_usd?: number | null
+    calls?: number | null
+    failed_calls?: number | null
+    incomplete_calls?: number | null
+  }
   groups: LlmGroup[]
 }
 

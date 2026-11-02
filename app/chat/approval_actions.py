@@ -1452,9 +1452,155 @@ def _workflow_update(ctx: _Ctx) -> None:
         ctx.fact("More changes", _bounded(f"and {outcome.omitted} more not listed here: {outcome.omitted_summary}"))
 
 
+def _page_target(ctx: _Ctx, action: str) -> None:
+    _resolve(ctx)
+    ctx.strong(action)
+    ctx.text(" in ")
+    ctx.target()
+    page_id = ctx.get("page_id")
+    ctx.fact("Page", "Homepage" if page_id == "home" else _str(page_id))
+
+
+def _page_content(ctx: _Ctx) -> None:
+    ctx.fact("Page title", _str(ctx.get("title")))
+    markdown, html, source = ctx.get("markdown"), ctx.get("html"), ctx.get("markdown_source")
+    if isinstance(html, str) and html.strip():
+        ctx.body = _excerpt(html, "html", "The page content")
+    if isinstance(source, str) and source.strip():
+        ctx.fact("Markdown companion", source[:1000])
+    if isinstance(markdown, str) and markdown.strip() and html is None and source is None:
+        ctx.body = _excerpt(markdown, "markdown", "The page content")
+    elif not (
+        markdown is None and isinstance(html, str) and html.strip() and isinstance(source, str) and source.strip()
+    ):
+        ctx.refuse("supply Markdown or HTML with a meaningful Markdown companion")
+
+
+def _page_create(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("create a page")
+    ctx.text(" in ")
+    ctx.target()
+    _page_content(ctx)
+    ctx.note("The page shares its parent artifact's access permissions and has its own version history.")
+
+
+def _page_publish(ctx: _Ctx) -> None:
+    _page_target(ctx, "publish a new page version")
+    _page_content(ctx)
+    base = _int(ctx.get("base_version"))
+    ctx.fact("Based on page version", str(base) if base is not None else None)
+    ctx.fact("Version note", _str(ctx.get("note")))
+    ctx.note("A stale base version is refused so a newer page revision is not overwritten.")
+
+
+def _page_trash(ctx: _Ctx) -> None:
+    _page_target(ctx, "move a page to the trash")
+    ctx.note(
+        "The page can be restored with the same identity and version history. The homepage cannot be removed here."
+    )
+
+
+def _page_restore(ctx: _Ctx) -> None:
+    _page_target(ctx, "restore a page")
+    ctx.note("The page returns with its existing identity and version history.")
+
+
+def _collection_set(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    enabled = ctx.get("enabled")
+    if enabled is None:
+        enabled = True
+    ctx.strong("enable Artifact Collection status" if enabled is True else "disable Artifact Collection status")
+    ctx.text(" for ")
+    ctx.target()
+    ctx.fact("Artifact Collection", _on_off(enabled) or _raw(enabled))
+    ctx.note("The homepage keeps its content and sharing. Disabling requires an empty collection.")
+
+
+def _collection_curate(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("curate the Artifact Collection")
+    ctx.text(" ")
+    ctx.target()
+    ctx.fact("Home Page mode", _str(ctx.get("home_mode")))
+    ctx.fact("Index layout", _str(ctx.get("index_layout")))
+    if ctx.get("navigation_enabled") is not None:
+        ctx.fact("Navigation header", "enabled" if ctx.get("navigation_enabled") else "disabled")
+    if ctx.get("map_initially_open") is not None:
+        ctx.fact("Collection map on arrival", "open" if ctx.get("map_initially_open") else "closed")
+    ctx.fact("Base revision", _raw(ctx.get("base_revision")))
+    ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
+    members = ctx.get("members")
+    if isinstance(members, list):
+        labels = [
+            f"{_other_artifact_label(ctx, row.get('id'))} ({row.get('group_label') or 'ungrouped'})"
+            for row in members[:20]
+            if isinstance(row, dict)
+        ]
+        ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty collection")
+        if len(members) > 20:
+            ctx.note("Only the first 20 submitted members are shown; inspect Technical details for the complete order.")
+    ctx.note(
+        "Replaces the complete order and groups atomically. Independent sharing and authored document history stay unchanged."
+    )
+
+
+def _collection_member_add(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("add or reposition an artifact")
+    ctx.text(" in the Artifact Collection ")
+    ctx.target()
+    ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
+    position = _int(ctx.get("position"))
+    ctx.fact(
+        "Position",
+        str(position) if position is not None else "Append a new member; preserve an existing member's position",
+    )
+    ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
+
+
+def _collection_member_remove(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("remove a member")
+    ctx.text(" from the Artifact Collection ")
+    ctx.target()
+    ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
+    ctx.note("Only membership is removed. The member artifact and its sharing remain unchanged.")
+
+
+def _agent_content_grant(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("allow an agent to edit content")
+    ctx.text(" in ")
+    ctx.target()
+    ctx.fact("Agent ID", _str(ctx.get("agent_id")))
+    ctx.note("Only the human artifact owner can grant this. The agent still needs ordinary read access.")
+    ctx.note("This permits content edits, not sharing, settings or granting access to others.")
+
+
+def _agent_content_revoke(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("revoke an agent's content editing grant")
+    ctx.text(" for ")
+    ctx.target()
+    ctx.fact("Agent ID", _str(ctx.get("agent_id")))
+    ctx.note("Only the human artifact owner can revoke this grant. Ordinary read access is unchanged.")
+
+
 ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "decision_request_file": ("Draft a decision request", _decision_request_file),
     "workflow_update": ("Save a new workflow version", _workflow_update),
+    "artifact_page_create": ("Create an artifact page", _page_create),
+    "artifact_page_publish": ("Publish a page version", _page_publish),
+    "artifact_page_trash": ("Move a page to the trash", _page_trash),
+    "artifact_page_restore": ("Restore a page", _page_restore),
+    "artifact_collection_curate": ("Curate an Artifact Collection", _collection_curate),
+    "artifact_collection_set": ("Change Artifact Collection status", _collection_set),
+    "artifact_collection_member_add": ("Add or reposition a collection member", _collection_member_add),
+    "artifact_collection_member_remove": ("Remove a collection member", _collection_member_remove),
+    "artifact_agent_content_grant": ("Grant agent content editing", _agent_content_grant),
+    "artifact_agent_content_revoke": ("Revoke agent content editing", _agent_content_revoke),
     "artifact_share": ("Share an artifact", _share),
     "artifact_unshare": ("Stop sharing an artifact", _unshare),
     "artifact_password": ("Set a link password", _password),

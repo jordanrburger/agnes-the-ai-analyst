@@ -45,6 +45,7 @@ export type LevelImpact = NodeImpact & { level: NodeLevel }
 export type TopicFinding = Schemas['TopicFinding']
 export type TopicFindings = Schemas['TopicFindings']
 export type ProposalTopicFinding = Schemas['MemoryProposalTopicFindingOut']
+export type SkillProposal = Schemas['SkillProposalOut']
 
 export type ProposalListParams = NonNullable<
   operations['list_memory_proposals_api_memory_proposals_get']['parameters']['query']

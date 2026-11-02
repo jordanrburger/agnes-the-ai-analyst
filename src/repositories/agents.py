@@ -29,6 +29,7 @@ _UPDATABLE = frozenset(
         "memory_write_mode",
         "graph_mode",
         "runtime",
+        "run_review",
         # v110 paper-theme agent-builder superset (knowledge/plugins/surfaces
         # are JSON text the caller encodes).
         "role",
@@ -61,6 +62,11 @@ def _refuse_graph_mode(graph_mode: str) -> None:
 def _refuse_runtime(runtime: str) -> None:
     if runtime != "sandbox":
         raise RequiresPostgresBackend("agents.runtime")
+
+
+def _refuse_run_review(run_review: str) -> None:
+    if run_review != "off":
+        raise RequiresPostgresBackend("agents.run_review")
 
 
 class AgentsRepository:
@@ -97,6 +103,7 @@ class AgentsRepository:
         is_default: bool = False,
         graph_mode: str = "all",
         runtime: str = "sandbox",
+        run_review: str = "off",
         # v110 paper-theme agent-builder superset. knowledge/plugins/surfaces
         # are opaque JSON text the caller encodes; None falls back to the
         # column DEFAULT.
@@ -111,6 +118,7 @@ class AgentsRepository:
     ) -> None:
         _refuse_graph_mode(graph_mode)
         _refuse_runtime(runtime)
+        _refuse_run_review(run_review)
         now = datetime.now(timezone.utc)
         self.conn.execute(
             """INSERT INTO agents
@@ -288,6 +296,8 @@ class AgentsRepository:
             _refuse_graph_mode(fields.pop("graph_mode"))
         if "runtime" in fields:
             _refuse_runtime(fields.pop("runtime"))
+        if "run_review" in fields:
+            _refuse_run_review(fields.pop("run_review"))
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")

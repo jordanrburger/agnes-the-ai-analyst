@@ -8,7 +8,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_get, api_post
-from cli.lib.user_input import read_user_text_or_stdin
+from cli.lib.user_input import read_user_text_or_stdin, unreadable
 
 workflow_app = typer.Typer(help="Write, check and read workflows.", no_args_is_help=True)
 
@@ -16,7 +16,10 @@ _FILE = typer.Argument(..., metavar="FILE", help="A workflow as YAML or JSON; - 
 
 
 def _read(file: str) -> str:
-    return read_user_text_or_stdin(file)
+    try:
+        return read_user_text_or_stdin(file)
+    except OSError as exc:
+        unreadable(file, exc)
 
 
 def _body(file: str) -> dict[str, Any]:
@@ -115,7 +118,11 @@ def workflow_import_bpmn(
         _fail(resp)
     body = resp.json()
     if draft_out and body.get("yaml"):
-        Path(draft_out).write_text(body["yaml"], encoding="utf-8")
+        try:
+            Path(draft_out).write_text(body["yaml"], encoding="utf-8")
+        except OSError as exc:
+            typer.echo(f"Error: cannot write {draft_out}: {exc.strerror or exc}", err=True)
+            raise typer.Exit(1) from None
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         return

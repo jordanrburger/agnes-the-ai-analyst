@@ -676,6 +676,14 @@ def _legacy_agent_core(job: dict) -> bool:
     return legacy_core_applies(job)
 
 
+def _stored_result(job: dict | None, result: Any) -> Any:
+    if job is None or job.get("kind") != "agent_response" or not isinstance(result, dict):
+        return result
+    from app.chat.agent_jobs import without_run_report
+
+    return without_run_report(job, result)
+
+
 def _finalize_legacy_agent_response(job: dict, lease_token: str, status: str, **kwargs) -> str:
     from app.chat.agent_run_cancel import finalize_legacy
     from app.chat.agent_run_close import notify_after_run_close
@@ -915,7 +923,7 @@ async def _run_one(
                 job["id"],
                 worker_id,
                 lease_token,
-                handler_result,
+                _stored_result(job, handler_result),
             )
             if mutated:
                 # `complete()` returns `False` for the same stale-lease
@@ -933,8 +941,11 @@ async def _run_one(
             if not handed_off:
                 obs_metrics.end_job_running(job["kind"], kind.lane)
                 hb_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                try:
                     await hb_task
+                except asyncio.CancelledError:
+                    if (current := asyncio.current_task()) is not None and current.cancelling():
+                        raise
     finally:
         # Safe to reset unconditionally, including when handed off: the
         # handler future already copied its own context at creation time
@@ -1107,6 +1118,10 @@ async def _reconcile_reaped_agent_run(job_id: str) -> None:
         await to_thread_drain_on_cancel(reconcile_job, job_id)
     except Exception:
         logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
+
+
+async def _in_flight_job(job_id: str) -> dict | None:
+    return await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
 
 
 async def _in_flight_legacy_job(job_id: str) -> dict | None:
@@ -1306,7 +1321,10 @@ async def _drain_in_flight(
                         job_id,
                         entry.worker_id,
                         entry.lease_token,
-                        handler_result,
+                        _stored_result(
+                            await _in_flight_job(job_id) if entry.kind_name == "agent_response" else None,
+                            handler_result,
+                        ),
                     )
                     if entry.kind_name == "agent_response" and mutated:
                         await _notify_in_flight_agent_response(job_id, "completed")

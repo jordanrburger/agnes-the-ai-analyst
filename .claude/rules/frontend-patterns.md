@@ -56,10 +56,14 @@ options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
 `onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
-`removable` gives each row a Remove button and drops removed rows from the
+`rowActions={{ quick?, menu, label? }}` adds independent quiet open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
-fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. Pass `search` (`value`,
+`onChange`, `searchText(row, values)`) when the editable collection can exceed six
+rows. Filtering hides rows without changing their edits, dirty state,
+whole-draft validation or submission. No matches offers Clear search; never
+filter the `rows` prop to implement search, because replacing it resets edits. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
 and renders `BulkBar` from the barrel with the chosen count and actions. A `FormPage` section inside
 another archetype (a settings form in a `DetailPage` section body) comes from
@@ -130,6 +134,8 @@ the server (a paginated one) passes `server: true` instead of `searchText` and
 the pattern renders the box without filtering. Every list needs a `search`
 unless `web/ux-exemptions.json` exempts its file
 (`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
+ResourcePicker server search may return `{ items, total, nextOffset }` for paginated results; the shared picker keeps selections while loading further pages and shows a Load more action. Existing array-returning searches remain supported. Never discard continuation metadata from a bounded resource search.
 
 ## Buttons: one style per job
 

@@ -1,7 +1,8 @@
 import { Badge, Select, Skeleton } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { Fragment, useRef, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
+import { useFooterSlot } from './useFooterSlot'
 
 export interface SideNavItem {
   id: string
@@ -102,17 +103,7 @@ export interface SideNavPageProps {
 
 export function SideNavPage({ nav, children }: SideNavPageProps) {
   const footerSlot = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const footer = document.querySelector('footer.site-footer:not(.rail-help-foot)')
-    const slot = footerSlot.current
-    if (!footer || !slot || slot.contains(footer)) return
-    const home = footer.parentNode
-    const next = footer.nextSibling
-    slot.appendChild(footer)
-    return () => {
-      if (home?.isConnected) home.insertBefore(footer, next?.parentNode === home ? next : null)
-    }
-  }, [])
+  useFooterSlot(footerSlot)
   return (
     <div className="sidenav-page">
       <aside className="sidenav-page__nav">{nav}</aside>

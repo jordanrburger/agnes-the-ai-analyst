@@ -30,7 +30,7 @@ from app.auth.pat_resolver import TELEMETRY_SCOPE
 from app.auth.dependencies import require_session_token
 from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
-from src.repositories import RequiresPostgresBackend, use_pg, users_repo
+from src.repositories import RequiresPostgresBackend, use_pg, user_groups_repo, users_repo
 from src.service_accounts import is_service_account
 
 # Same shape as agents_admin.py's _SLUG_RE — lowercase, digits, hyphens.
@@ -233,6 +233,23 @@ class ArtifactAudienceResponse(BaseModel):
     group_ids: list[str] | None = None
 
 
+def _refuse_unknown_groups(group_ids: list[str]) -> None:
+    groups = user_groups_repo()
+    unknown = [gid for gid in dict.fromkeys(group_ids) if not groups.get(gid)]
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "unknown_group",
+                "message": (
+                    f"No group has the id {', '.join(repr(gid) for gid in unknown)}. "
+                    "group_ids takes each group's id, not its name. Nothing was changed."
+                ),
+                "group_ids": unknown,
+            },
+        )
+
+
 @router.put("/{service_account_id}/artifact-audience", response_model=ArtifactAudienceResponse)
 async def set_service_account_artifact_audience(
     service_account_id: str,
@@ -243,6 +260,7 @@ async def set_service_account_artifact_audience(
     (Task 4, spec §2.1/§2.3) — what an artifact's ``shared`` data-mode
     setting and the sharing API's audience rule both check against."""
     account = _get_service_account_or_404(service_account_id)
+    _refuse_unknown_groups(payload.group_ids or [])
     users_repo().set_artifact_audience(account["id"], payload.group_ids)
     log_safe(
         user_id=admin["id"],

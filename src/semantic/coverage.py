@@ -352,6 +352,41 @@ def _glossary_status(term_count: int) -> dict[str, Any]:
 # tag-backed domains (skill / agent / knowledge base)
 # ---------------------------------------------------------------------------
 
+def _live_agent(agent_id: str) -> bool:
+    from src.repositories import agents_repo
+
+    row = agents_repo().get_by_id(agent_id, include_managed=True)
+    return bool(row) and not row.get("deleted_at") and row.get("status") != "scratch"
+
+
+def _live_memory_domain(domain_id: str) -> bool:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().get(domain_id) is not None
+
+
+def _live_marketplace_plugin(plugin_path: str) -> bool:
+    from src.repositories import marketplace_plugins_repo
+
+    marketplace_id, _, name = plugin_path.partition("/")
+    if not marketplace_id or not name:
+        return False
+    row = marketplace_plugins_repo().get(marketplace_id, name)
+    return bool(row) and not row.get("admin_disabled")
+
+
+_TAG_RESOURCE_EXISTS = {
+    "marketplace_plugin": _live_marketplace_plugin,
+    "agent": _live_agent,
+    "memory_domain": _live_memory_domain,
+}
+
+
+def tag_resource_exists(resource_type: str, resource_id: str) -> bool:
+    exists = _TAG_RESOURCE_EXISTS.get(resource_type)
+    return exists is not None and exists(resource_id)
+
+
 _TAG_DOMAIN_LABELS = {
     "skill": ("skill", "Tag a skill"),
     "agent": ("agent", "Tag an agent"),
@@ -404,6 +439,13 @@ def compute_cross_domain_coverage(source_id: str | None = None) -> dict[str, Any
     )
 
     tags_repo = resource_source_tags_repo()
+    live_by_tag: dict[tuple[str, str], bool] = {}
+
+    def _tag_is_live(tag: dict[str, Any]) -> bool:
+        key = (tag.get("resource_type") or "", tag.get("resource_id") or "")
+        if key not in live_by_tag:
+            live_by_tag[key] = tag_resource_exists(*key)
+        return live_by_tag[key]
 
     connections = source_connections_repo().list()
     tables = table_registry_repo().list_all()
@@ -463,7 +505,7 @@ def compute_cross_domain_coverage(source_id: str | None = None) -> dict[str, Any
     sources: list[dict[str, Any]] = []
     for conn in connections:
         conn_id = conn["id"]
-        tags = tags_repo.list_for_source(conn_id)
+        tags = [t for t in tags_repo.list_for_source(conn_id) if _tag_is_live(t)]
         glossary_refs = [conn_id, *source_ids_by_connection.get(conn_id, [])]
         sources.append(
             {

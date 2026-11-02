@@ -18,21 +18,8 @@ def studio_on(monkeypatch):
     monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
 
 
-DOMAINS = ["data-package", "mcp", "marketplace", "corporate-memory"]
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.mark.parametrize("domain", DOMAINS)
-def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
-    c = seeded_app["client"]
-    resp = c.get(f"/_legacy/admin/studio/{domain}", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "Submit for approval" in body  # non-admin sees the suggestion action
 
 
 @pytest.mark.parametrize(
@@ -98,29 +85,6 @@ def test_agent_domain_registered_as_direct_submit():
     assert [f.key for f in spec.fields] == ["name", "description", "category", "skill_md"]
 
 
-def test_agent_studio_renders_publish_for_non_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio/agent", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "submitDirect: true" in body
-    assert ">Publish<" in body
-    assert "Submit for approval" not in body
-
-
-def test_skill_studio_renders_publish_for_non_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio/skill", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert "isAdmin: false" in body
-    assert "submitDirect: true" in body
-    assert ">Publish<" in body  # direct-submit domains publish, not suggest
-    assert "Submit for approval" not in body
-    assert "store" in body.lower()  # footer explains the store review pipeline
-
-
 def test_global_toast_is_announced_and_dismissable(seeded_app):
     """The shared toast primitive (window.appToast) is the builder's receipt
     channel, so it has to be one: announced to a screen reader, dismissable by
@@ -141,13 +105,6 @@ def test_global_toast_is_announced_and_dismissable(seeded_app):
     assert ".toast-x {" in css
     assert ".toast-msg {" in css
     assert "@media (prefers-reduced-motion: reduce)" in css.split(".toast-container {")[1]
-
-
-def test_existing_domains_keep_suggestion_flow(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/_legacy/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
-    assert "submitDirect: false" in resp.text
-    assert "Submit for approval" in resp.text
 
 
 def test_studio_is_reachable_from_the_admin_nav(seeded_app):
@@ -195,32 +152,3 @@ def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):
     resp = c.get(page, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert '"href": "/admin/studio"' not in resp.text
-
-
-class TestStudioSelectFieldDropdown:
-    """Custom design-system dropdown on the "mcp" domain's Transport select
-    (#1055). `#studio-f-transport` stays a real `<select>` in the DOM
-    (studio.js's collectPayload() reads its `.value` unchanged) with a
-    `ds.dropdown()` custom button+menu alongside it. Visibility between the
-    two is a CSS theme decision (paper-skin.css), not a template one.
-    """
-
-    def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/_legacy/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        assert "js/components/ds_dropdown.js" in resp.text
-
-    def test_domains_without_a_select_field_render_unaffected(self, seeded_app):
-        """data-package / marketplace / corporate-memory have no select-type
-        field — no dropdown markup should appear on those pages."""
-        for domain in ("data-package", "marketplace", "corporate-memory"):
-            resp = seeded_app["client"].get(
-                f"/_legacy/admin/studio/{domain}",
-                headers=_auth(seeded_app["admin_token"]),
-            )
-            assert resp.status_code == 200
-            assert "ds-dropdown-native" not in resp.text
-            assert "ds-dropdown-target" not in resp.text

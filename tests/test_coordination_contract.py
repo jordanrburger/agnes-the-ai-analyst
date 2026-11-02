@@ -177,6 +177,15 @@ class TestIncr:
         assert backend.incr("c7", ttl_s=60) == 1
         assert backend.incr("c7", ttl_s=60) == 2
 
+    def test_incr_existing_never_creates_the_key(self, backend, advance_clock):
+        assert backend.incr_existing("c8", amount=5) is None
+        assert backend.kv_get("c8") is None
+        backend.kv_set("c8", "100", ttl_s=60)
+        assert backend.incr_existing("c8", amount=5) == 105
+        advance_clock(61)
+        assert backend.incr_existing("c8", amount=5) is None
+        assert backend.kv_get("c8") is None
+
 
 class TestLease:
     def test_acquire_is_exclusive(self, backend):

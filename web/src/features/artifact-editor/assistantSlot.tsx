@@ -132,7 +132,8 @@ export function AskAgnesAboutComment({
         type="button"
         variant="invisible"
         size="small"
-        disabled={busy || needsSelection}
+        disabled={busy}
+        disabledReason={needsSelection ? SELECT_FIRST : undefined}
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >

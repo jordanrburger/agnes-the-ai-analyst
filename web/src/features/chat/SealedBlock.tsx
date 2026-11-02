@@ -1,4 +1,5 @@
-import { Markdown, type StreamingCaretMoment } from '@keboola/design'
+import { type StreamingCaretMoment } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { memo } from 'react'
 
 export const SealedBlock = memo(

@@ -320,6 +320,7 @@ export function ContentSystemDetails({
         <StateView state="loading" message="Loading details…" />
       ) : (
         <FitGuide
+          labelAs="h3"
           fits={row.when_to_use ? [withLinks(row.when_to_use, known, onSelect)] : []}
           misfits={
             payload.when_not_to_use ? [withLinks(payload.when_not_to_use, known, onSelect)] : []

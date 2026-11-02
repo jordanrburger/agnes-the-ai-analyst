@@ -674,6 +674,13 @@ def test_page_context_describes_the_detail_page(client: TestClient, auth_headers
     assert {c["seconds"] for c in body["data_panel"]["cadence_choices"]} >= {3600, 86400}
 
 
+def test_page_context_lists_people_shared_directly(client: TestClient, auth_headers, created_pub, fake_repo):
+    fake_repo.set_user_grant(created_pub["id"], "u-ana", "ana@x.io", "Ana", "contribute")
+    body = client.get(f"/api/artifacts/{created_pub['id']}/page-context", headers=auth_headers).json()
+    assert body["shared_people"] == [{"user_id": "u-ana", "name": "Ana", "level": "contribute"}]
+    assert body["shared_people_count"] == 1
+
+
 def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
     r = client.post(
         "/api/artifacts",
@@ -1449,10 +1456,12 @@ def test_viewer_context_names_the_systems_and_checkable_numbers(
 ):
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
     monkeypatch.setattr(
-        "app.artifacts.system_refs.content_system_link",
-        lambda ref, user: ("Board voice v2", "/artifacts/content-systems/x@2"),
+        "app.artifacts.page_context._head_content_system",
+        lambda ref, user: {"label": "Board voice v2", "href": "/artifacts/content-systems/x@2"},
     )
-    monkeypatch.setattr("app.artifacts.system_refs.design_system_link", lambda ref, state: ("Brand v3", None))
+    monkeypatch.setattr(
+        "app.artifacts.page_context._head_design_system", lambda ref, state: {"label": "Brand v3", "href": None}
+    )
     monkeypatch.setattr("app.api.artifacts_reader.verifiable_numbers_capability", lambda pub, signed_in: True)
     viewer = client.get(f"/api/artifacts/{created_pub['id']}?include=viewer", headers=auth_headers).json()["viewer"]
     assert viewer["numbers"] is True
@@ -1465,13 +1474,13 @@ def test_viewer_sharing_says_private_until_someone_else_has_access(
 ):
     monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
     url = f"/api/artifacts/{created_pub['id']}?include=viewer"
-    monkeypatch.setattr("app.web.router._artifact_shared_with", lambda repo, artifact_id: [])
+    monkeypatch.setattr("app.web.artifact_page_state.artifact_shared_with", lambda repo, artifact_id: [])
     monkeypatch.setattr(
         "src.repositories.artifacts_repo", lambda: type("R", (), {"user_grants_for": lambda self, i: []})()
     )
     assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"]["level"] == "private"
     monkeypatch.setattr(
-        "app.web.router._artifact_shared_with",
+        "app.web.artifact_page_state.artifact_shared_with",
         lambda repo, artifact_id: [{"id": "g1", "name": "Finance", "level": "read", "is_everyone": False}],
     )
     assert client.get(url, headers=auth_headers).json()["viewer"]["sharing"] == {

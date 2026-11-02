@@ -97,14 +97,14 @@ export function ToggleButton({
   onLabel,
   offLabel,
   name,
-  disabled,
+  disabledReason,
   onClick,
 }: {
   on: boolean
   onLabel: string
   offLabel: string
   name: string
-  disabled?: boolean
+  disabledReason?: string
   onClick: () => void
 }) {
   return (
@@ -113,7 +113,7 @@ export function ToggleButton({
       size="small"
       aria-pressed={on}
       aria-label={`${on ? onLabel : offLabel}: ${name}`}
-      disabled={disabled}
+      disabledReason={disabledReason}
       onClick={onClick}
     >
       {on ? onLabel : offLabel}

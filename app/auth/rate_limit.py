@@ -6,16 +6,6 @@ Why: every auth endpoint was unthrottled before this module — `grep -r
 and ``/auth/email/send-link`` open to SMTP/SendGrid email-bombing
 (attacker loops with random recipients and burns through quota).
 
-How: slowapi installs a starlette middleware that rejects with 429 when
-the per-route ``@limiter.limit("N/period")`` decorator is exceeded. The
-key is the client IP, derived via ``app.auth.client_ip.trusted_client_ip``
-— which trusts only the ``AGNES_TRUSTED_PROXY_HOPS`` (default 1) RIGHTMOST
-X-Forwarded-For hops, not the fully client-controllable leftmost hop
-(security audit F9). Keying on the leftmost hop let an attacker rotate a
-fresh bucket per request and defeat the throttle; do not revert to
-``xff.split(",")[0]``. The shipped Caddyfile also overwrites
-X-Forwarded-For with the real peer as defense in depth.
-
 Operator override: set ``AGNES_AUTH_RATELIMIT_ENABLED=0`` and restart
 the process (no image rebuild needed — flip the env in the compose
 ``.env`` / systemd unit and bounce the container). The value is read at
@@ -58,7 +48,6 @@ import os
 
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware as _SlowAPIMiddleware
 from slowapi.util import get_remote_address
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -136,27 +125,8 @@ async def _rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded)
     )
 
 
-class SlowAPIMiddleware(_SlowAPIMiddleware):
-    """SlowAPIMiddleware that bypasses BaseHTTPMiddleware buffering for SSE paths.
-
-    BaseHTTPMiddleware buffers the full response body, which breaks SSE
-    streaming (Python 3.13 raises AssertionError on the second
-    http.response.start). Bypass every SSE path (MCP, broker LLM proxy) so
-    streamed responses pass through untouched.
-    """
-
-    async def __call__(self, scope, receive, send) -> None:
-        from app.middleware import SSE_BYPASS_PREFIXES
-
-        if scope.get("type") == "http" and scope.get("path", "").startswith(SSE_BYPASS_PREFIXES):
-            await self.app(scope, receive, send)
-            return
-        await super().__call__(scope, receive, send)
-
-
 __all__ = [
     "limiter",
     "RateLimitExceeded",
-    "SlowAPIMiddleware",
     "_rate_limit_exceeded_handler",
 ]

@@ -19,6 +19,7 @@ export type AdminSignal = components['schemas']['DashboardSignal']
 export type DayFeed = components['schemas']['DayFeed']
 export type DayFeedKind = 'meetings' | 'tasks'
 export type DayBrief = components['schemas']['DayBrief']
+export type IssueDetail = components['schemas']['LinearIssueDetail']
 export type BriefRequest = components['schemas']['BriefRequest']
 
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
@@ -111,6 +112,10 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
             query: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, fresh },
           },
         }),
+      ),
+    issue: (key: string, fresh = false): Promise<IssueDetail> =>
+      unwrap(
+        api.GET('/api/me/home/day/tasks/{key}', { params: { path: { key }, query: { fresh } } }),
       ),
     brief: (body: Omit<BriefRequest, 'tz'>): Promise<DayBrief> =>
       unwrap(

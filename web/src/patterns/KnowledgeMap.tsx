@@ -70,6 +70,8 @@ export interface KnowledgeMapProps extends MapData {
   collapsed?: boolean
   onCollapsedChange?: (collapsed: boolean) => void
   onExplore?: () => void
+  rings?: boolean
+  legend?: boolean
 }
 
 export interface KnowledgeMapPanel {
@@ -233,6 +235,94 @@ function squashForce(aspect: number) {
   )
 }
 
+const RINGS_FIT_ZOOM = 1.3
+const LABEL_ROOM = { x: 72, y: 20 }
+const FIT_PADDING = 28
+
+export interface RingPoint {
+  x: number
+  y: number
+}
+
+export function ringLayout(
+  nodes: readonly KnowledgeMapNode[],
+  groups: readonly KnowledgeMapGroup[],
+  spacing: number,
+  aspect = 1,
+): Map<string, RingPoint> {
+  const stretch = Math.min(2, Math.max(1, aspect))
+  const order = (group: string) => {
+    const at = groups.findIndex((g) => g.key === group)
+    return at < 0 ? groups.length : at
+  }
+  const rings = new Map<number, KnowledgeMapNode[]>()
+  for (const node of nodes) {
+    const key = order(node.group)
+    rings.set(key, [...(rings.get(key) ?? []), node])
+  }
+  const out = new Map<string, RingPoint>()
+  let radius = 0
+  ;[...rings.keys()]
+    .sort((a, b) => a - b)
+    .forEach((key, index) => {
+      const members = rings.get(key) ?? []
+      if (index === 0 && members.length === 1) {
+        out.set(members[0]!.id, { x: 0, y: 0 })
+        return
+      }
+      radius = Math.max(radius + spacing * 1.5, (members.length * spacing) / (2 * Math.PI))
+      const offset = index % 2 === 0 ? 0 : Math.PI / Math.max(1, members.length)
+      members.forEach((node, at) => {
+        const angle = offset - Math.PI / 2 + (2 * Math.PI * at) / members.length
+        out.set(node.id, { x: stretch * radius * Math.cos(angle), y: radius * Math.sin(angle) })
+      })
+    })
+  return out
+}
+
+const ringStretch = (width: number, height: number) => {
+  const across = width - 2 * (FIT_PADDING + LABEL_ROOM.x)
+  const down = height - 2 * FIT_PADDING - LABEL_ROOM.y
+  return across > 0 && down > 0 ? Math.round((across / down) * 4) / 4 : 1
+}
+
+function fitView(
+  methods: MapMethods,
+  width: number,
+  height: number,
+  ms: number,
+  rings: boolean,
+): void {
+  if (!rings) {
+    methods.zoomToFit(ms, FIT_PADDING)
+    return
+  }
+  const box = methods.getGraphBbox()
+  const zoom = Math.min(
+    RINGS_FIT_ZOOM,
+    (width - 2 * (FIT_PADDING + LABEL_ROOM.x)) / Math.max(1, box.x[1] - box.x[0]),
+    (height - 2 * FIT_PADDING - LABEL_ROOM.y) / Math.max(1, box.y[1] - box.y[0]),
+  )
+  methods.centerAt(
+    (box.x[0] + box.x[1]) / 2,
+    (box.y[0] + box.y[1]) / 2 + LABEL_ROOM.y / 2 / zoom,
+    ms,
+  )
+  methods.zoom(zoom, ms)
+}
+
+type Box = [number, number, number, number]
+
+export const boxesOverlap = (a: Box, b: Box) =>
+  a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+
+const nodeBox = (node: MapNode, r: number, pad: number): Box => [
+  (node.x ?? 0) - r - pad,
+  (node.y ?? 0) - r - pad,
+  2 * (r + pad),
+  2 * (r + pad),
+]
+
 const endId = (end: unknown): string =>
   typeof end === 'object' && end !== null ? String((end as { id?: unknown }).id) : String(end)
 
@@ -296,6 +386,7 @@ interface CanvasProps extends MapData {
   failed?: string
   spotlight?: ReadonlySet<string> | null
   command?: KnowledgeMapCommand | null
+  rings?: boolean
 }
 
 function MapCanvas({
@@ -313,6 +404,7 @@ function MapCanvas({
   failed,
   spotlight = null,
   command = null,
+  rings = false,
 }: CanvasProps) {
   const env = useMotionEnv()
   const still = env.reduced || !env.look
@@ -347,14 +439,20 @@ function MapCanvas({
     return () => observer.disconnect()
   }, [env.dark, env.look])
 
+  const ringSpacing = width > 0 && width < 520 ? 60 : 90
+  const ringAspect = ringStretch(width, shownHeight)
   const data = useMemo(() => {
     fitted.current = false
     shaped.current = false
+    const placed = rings ? ringLayout(nodes, groups, ringSpacing, ringAspect) : null
     return {
-      nodes: nodes.map((n) => ({ ...n })) as MapNode[],
+      nodes: nodes.map((n) => {
+        const at = placed?.get(n.id)
+        return at ? { ...n, x: at.x, y: at.y, fx: at.x, fy: at.y } : { ...n }
+      }) as MapNode[],
       links: links.map((l) => ({ ...l })) as MapLink[],
     }
-  }, [nodes, links])
+  }, [nodes, links, rings, groups, ringSpacing, ringAspect])
 
   const shown = useMemo(() => {
     if (hidden.size === 0) return data
@@ -382,6 +480,7 @@ function MapCanvas({
     [nodes],
   )
   const labelled = useMemo(() => {
+    if (rings) return new Set(ranked.map((node) => node.id))
     const perGroup = new Map<string, number>()
     const out = new Set<string>()
     for (const node of ranked) {
@@ -391,7 +490,7 @@ function MapCanvas({
       out.add(node.id)
     }
     return out
-  }, [ranked])
+  }, [ranked, rings])
   const maxWeight = ranked[0]?.weight ?? 1
 
   const focusId = hover ?? selectedId
@@ -422,19 +521,19 @@ function MapCanvas({
           graph.current.d3Force('squash', squashForce(width / shownHeight))
           if (!still) graph.current.d3ReheatSimulation()
         }
-        graph.current.zoomToFit(0, 28)
+        fitView(graph.current, width, shownHeight, 0, rings)
         window.clearInterval(timer)
       } else if (tries > 40) window.clearInterval(timer)
     }, 100)
     return () => window.clearInterval(timer)
-  }, [width, shownHeight, data, still, space])
+  }, [width, shownHeight, data, still, space, rings])
 
   useEffect(() => {
     if (space || !command || !graph.current) return
     const methods = graph.current
-    if (command.kind === 'fit') methods.zoomToFit(still ? 0 : 400, 28)
+    if (command.kind === 'fit') fitView(methods, width, shownHeight, still ? 0 : 400, rings)
     else methods.zoom(methods.zoom() * (command.kind === 'in' ? 1.4 : 1 / 1.4), still ? 0 : 250)
-  }, [command, space, still])
+  }, [command, space, still, width, shownHeight, rings])
 
   useEffect(() => {
     if (space || !selectedId || !graph.current) return
@@ -478,7 +577,7 @@ function MapCanvas({
       const order = [...shown.nodes].sort(
         (a, b) => rank(a) - rank(b) || (b.weight ?? 0) - (a.weight ?? 0),
       )
-      const placed: [number, number, number, number][] = []
+      const placed: Box[] = []
       const pad = 3 / scale
       ctx.textAlign = 'center'
       ctx.textBaseline = 'top'
@@ -494,16 +593,13 @@ function MapCanvas({
         const w = ctx.measureText(text).width
         const x = node.x ?? 0
         const y = (node.y ?? 0) + radius(node) + pad
-        const box: [number, number, number, number] = [
-          x - w / 2 - pad,
-          y - pad,
-          w + 2 * pad,
-          fontSize + 2 * pad,
-        ]
-        const clash = placed.some(
-          ([bx, by, bw, bh]) =>
-            box[0] < bx + bw && bx < box[0] + box[2] && box[1] < by + bh && by < box[1] + box[3],
-        )
+        const box: Box = [x - w / 2 - pad, y - pad, w + 2 * pad, fontSize + 2 * pad]
+        const clash =
+          placed.some((other) => boxesOverlap(box, other)) ||
+          (rings &&
+            shown.nodes.some(
+              (other) => other !== node && boxesOverlap(box, nodeBox(other, radius(other), pad)),
+            ))
         if (clash && !chosen) continue
         placed.push(box)
         ctx.lineWidth = 3 / scale
@@ -513,7 +609,7 @@ function MapCanvas({
         ctx.fillText(text, x, y)
       }
     },
-    [shown.nodes, selectedId, hover, focus, labelled, ink, radius],
+    [shown.nodes, selectedId, hover, focus, labelled, ink, radius, rings],
   )
 
   const paintArea = useCallback(
@@ -613,7 +709,8 @@ function MapCanvas({
                 }
                 if (fitted.current) return
                 fitted.current = true
-                graph.current?.zoomToFit(still ? 0 : 600, 28)
+                if (graph.current)
+                  fitView(graph.current, width, shownHeight, still ? 0 : 600, rings)
               }}
             />
           </Suspense>
@@ -636,6 +733,7 @@ function MapCanvas({
 
 function Legend({
   groups,
+  palette = groups,
   hidden,
   onToggle,
   onOnly,
@@ -643,6 +741,7 @@ function Legend({
   floating = false,
 }: {
   groups: readonly KnowledgeMapGroup[]
+  palette?: readonly KnowledgeMapGroup[]
   hidden: ReadonlySet<string>
   onToggle: (key: string) => void
   onOnly?: (key: string) => void
@@ -673,7 +772,7 @@ function Legend({
                   className="knowledge-map__dot"
                   style={
                     {
-                      '--knowledge-map-dot': knowledgeMapColor(groups, group.key, env.dark),
+                      '--knowledge-map-dot': knowledgeMapColor(palette, group.key, env.dark),
                     } as CSSProperties
                   }
                   aria-hidden="true"
@@ -730,8 +829,11 @@ export function KnowledgeMap({
   collapsed = false,
   onCollapsedChange,
   onExplore,
+  rings = false,
+  legend: showLegend = false,
 }: KnowledgeMapProps) {
-  const legend = useHiddenGroups(groups)
+  const listed = useMemo(() => groups.filter((group) => group.count !== 0), [groups])
+  const legend = useHiddenGroups(listed)
   const canvas = (
     <MapCanvas
       label={label}
@@ -745,9 +847,26 @@ export function KnowledgeMap({
       hidden={legend.hidden}
       loading={loading}
       failed={failed}
+      rings={rings}
     />
   )
-  if (bare) return <div className="knowledge-map knowledge-map--bare">{canvas}</div>
+  const key = (
+    <Legend
+      groups={listed}
+      palette={groups}
+      hidden={legend.hidden}
+      onToggle={legend.toggle}
+      onOnly={legend.only}
+      onReset={legend.reset}
+    />
+  )
+  if (bare)
+    return (
+      <div className="knowledge-map knowledge-map--bare">
+        {canvas}
+        {showLegend && key}
+      </div>
+    )
   return (
     <section
       className="knowledge-map"
@@ -785,13 +904,7 @@ export function KnowledgeMap({
       {!collapsed && (
         <>
           {canvas}
-          <Legend
-            groups={groups}
-            hidden={legend.hidden}
-            onToggle={legend.toggle}
-            onOnly={legend.only}
-            onReset={legend.reset}
-          />
+          {key}
         </>
       )}
     </section>

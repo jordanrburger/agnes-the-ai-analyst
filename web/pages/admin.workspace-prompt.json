@@ -1,8 +1,6 @@
 {
   "path": "/admin/workspace-prompt",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
     "redirectOnly": true
   }

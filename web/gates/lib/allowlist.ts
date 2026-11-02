@@ -20,8 +20,6 @@ export interface ViolationKey {
   target: string
   help: string
   impact: string
-  /** The offending element's own markup, as axe captured it. See `nodeSignature`. */
-  html: string
 }
 
 export function loadAllowlist(): Allowlist {
@@ -56,7 +54,6 @@ export function violationKeys(results: AxeResults): ViolationKey[] {
         target,
         help: v.help,
         impact: v.impact ?? 'unknown',
-        html: node.html,
       })
     }
   }
@@ -80,21 +77,6 @@ export function sameRuleCounts(a: { id: string }[], b: { id: string }[]): boolea
   const right = countByRule(b)
   const ids = new Set([...Object.keys(left), ...Object.keys(right)])
   return [...ids].every((id) => left[id] === right[id])
-}
-
-/** A violation identified by its RULE and the offending element's own markup, whitespace
- *  normalised — what survives being mounted somewhere else.
- *
- *  An axe target is a CSS selector, and the React shell mounts the page inside `#agnes-spa`, so
- *  selectors move wholesale between a page and its `/_legacy` twin while the element carrying the
- *  violation — a button with no accessible name, an input with no label — is the same element
- *  written the same way. That makes this the identity a twin comparison can use where a selector
- *  would report the move and a rule count would miss a swap. */
-export function nodeSignature(v: { id: string; html: string }): string {
-  return `${v.id}::${v.html
-    .replace(/\s+/g, ' ')
-    .replace(/\b\d+[smhd] ago\b/g, '# ago')
-    .trim()}`
 }
 
 export const RECORDED_REASON =

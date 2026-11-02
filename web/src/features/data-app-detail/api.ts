@@ -23,6 +23,7 @@ import type {
   DataAppUsage,
   QueryCostPeriod,
 } from './types'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 interface LooseGet {
   GET: (
@@ -41,7 +42,7 @@ async function readBody(response: Response): Promise<unknown> {
 
 async function putRawFile(slug: string, path: string, file: File): Promise<DataAppFilePutResult> {
   const url = `/api/data-apps/${encodeURIComponent(slug)}/files/${encodeURIComponent(path)}`
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'PUT',
     credentials: 'include',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },

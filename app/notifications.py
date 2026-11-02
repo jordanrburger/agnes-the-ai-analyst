@@ -63,6 +63,7 @@ _REASONS: dict[str, str] = {
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "issue_participant": "You take part in this report",
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
@@ -92,6 +93,7 @@ _REASONS: dict[str, str] = {
     "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory domain",
     "memory_curator_role": "Your group was given curation of this memory domain",
+    "issue_responder": "Your group responds to this report",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -112,6 +114,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "decision_request_draft",
         "metric_owner",
         "memory_curator",
+        "issue_responder",
         "semantic_sync_prune_skipped",
     }
 )
