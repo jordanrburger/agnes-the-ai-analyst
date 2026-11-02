@@ -8,12 +8,9 @@
     "title": "Wallet",
     "chrome": "app",
     "access": "wallet",
-    "admin": false,
-    "legacy": false
+    "admin": false
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "waitFor": "body:not(:has([data-state-kind=\"loading\"]))"
   }
 }

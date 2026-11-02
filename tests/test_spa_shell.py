@@ -82,7 +82,6 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
-        ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
         ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
         ({"path": "/x", "spa": True, "full_width": "yes"}, "full_width must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
@@ -181,14 +180,6 @@ def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, o
     r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)
     assert r.status_code == 308
     assert r.headers["location"] == "/artifacts?view=mine&keyword=pricing"
-
-
-def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
-    p = tmp_path / "r.json"
-    p.write_text(json.dumps({"routes": [{"path": "/a", "spa": True}, {"path": "/b", "spa": True, "legacy": False}]}))
-    by_path = {r.path: r for r in spa.parse_spa_routes(json.loads(p.read_text()))}
-    assert by_path["/a"].legacy is True
-    assert by_path["/b"].legacy is False
 
 
 def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:

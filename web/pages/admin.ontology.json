@@ -7,11 +7,7 @@
     "spa": true,
     "title": "Ontology builder",
     "chrome": "admin",
-    "admin": true,
-    "legacy": false
+    "admin": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

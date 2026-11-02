@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "sheet": true,
     "title": "Recipe",
     "chrome": "app",
@@ -14,8 +13,6 @@
     "detail_back": "recipe"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "recipe"
   }
 }

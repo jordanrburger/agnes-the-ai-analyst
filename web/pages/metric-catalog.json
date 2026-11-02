@@ -5,14 +5,10 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Metrics",
     "chrome": "app",
     "guard": "metric_governance",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

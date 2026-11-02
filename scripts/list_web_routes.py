@@ -18,10 +18,6 @@ Key responsibilities:
   are listed because their decorator declares HTML, but they render nothing, and each is
   skipped in the manifest for that reason. ``--write`` records the fact as ``redirectOnly``
   so the skip's premise stops being unfalsifiable prose.
-- ``--write``: merge those paths into the ``gate`` record of each ``web/pages/*.json``
-  fragment (settings in ``web/gates/config.json``), keeping each
-  surviving page's tuning (``maxDiffRatio``, ``masks``, ``skip``, ``skipParity``, ``reason``,
-  ``settleMs``, ``waitFor``, ``seed``) and dropping pages that no longer exist.
 - Default mode: report drift and exit 1 so a stale manifest is a visible
   failure, never a silently un-gated page.
 
@@ -29,8 +25,6 @@ Design constraints:
 - Filters on the endpoint's module prefix, not on router tags: the data-apps
   web router and the SPA shell router (``app/web/spa.py``, a later plan) are
   ``app.web.*`` too and must be gated the same way.
-- ``/_legacy/`` mirrors are excluded — they are the *reference* side of the
-  legacy comparison, not pages of their own.
 - A ``DefaultPlaceholder`` wraps ``response_class`` when the route did not set
   one; unwrap via ``.value`` before the ``issubclass`` check.
 - Same env bootstrap as ``scripts/generate_openapi.py`` so the app builds
@@ -52,11 +46,8 @@ sys.path.insert(0, str(REPO_ROOT))
 os.environ.setdefault("TESTING", "1")
 os.environ.setdefault("JWT_SECRET_KEY", "pages-manifest-generation-key-32-chars-min!!")
 
-DEFAULT_MAX_DIFF_RATIO = 0.001
 DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
-DEFAULT_GLOBAL_MASKS = ["#toast-stack"]
 WEB_MODULE_PREFIX = "app.web."
-EXCLUDED_PREFIXES = ("/_legacy/",)
 
 
 def html_page_paths(app: Any) -> list[str]:
@@ -68,7 +59,7 @@ def html_page_paths(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -93,7 +84,7 @@ def html_param_page_paths(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" not in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" not in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -167,7 +158,7 @@ def undeclared_html_routes(app: Any) -> list[str]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
-        if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+        if "{" in route.path:
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -219,7 +210,7 @@ def redirect_only_paths(app: Any) -> list[str]:
 
 
 def _default_entry(path: str) -> dict[str, Any]:
-    return {"path": path, "maxDiffRatio": DEFAULT_MAX_DIFF_RATIO, "masks": []}
+    return {"path": path}
 
 
 def merged_manifest(
@@ -259,7 +250,6 @@ def merged_manifest(
             pages.append(dict(entry))
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
-        "globalMasks": current.get("globalMasks", DEFAULT_GLOBAL_MASKS),
         "pages": pages,
     }
 
