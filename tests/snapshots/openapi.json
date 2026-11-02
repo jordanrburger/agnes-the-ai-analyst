@@ -75533,6 +75533,12 @@
             ],
             "title": "Interval Hours"
           },
+          "project_id": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Project Id",
+            "type": "string"
+          },
           "token": {
             "maxLength": 512,
             "minLength": 1,
@@ -75680,6 +75686,17 @@
             "title": "Paused",
             "type": "boolean"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
           "provisioned_at": {
             "anyOf": [
               {
@@ -75726,6 +75743,7 @@
           "provisioned_at",
           "endpoint_host",
           "bucket",
+          "project_id",
           "instance",
           "token_set",
           "include_recent",
@@ -139129,7 +139147,7 @@
     },
     "/api/admin/ops-export/setup": {
       "post": {
-        "description": "Configure the export by hand, once: write the destination settings and\nthe Storage token, mark the instance provisioned and queue the first run.\nAn explicit `ops_export.enabled: false` is never overwritten (`409\nopted_out`), and a provisioned instance refuses it (`409\nalready_provisioned`): the destination is then changed only by the\noperator's provisioning call.",
+        "description": "Configure the export by hand, once: write the destination settings and\nthe Storage token, mark the instance provisioned and queue the first run.\nAn explicit `ops_export.enabled: false` is never overwritten (`409\nopted_out`), and a provisioned instance refuses it (`409\nalready_provisioned`): the destination is then changed only by the\noperator's provisioning call. A Keboola personal access token\n(`kbc_pat_...`) needs `project_id` (`422 project_id_required`).",
         "operationId": "setup_ops_export_api_admin_ops_export_setup_post",
         "parameters": [
           {

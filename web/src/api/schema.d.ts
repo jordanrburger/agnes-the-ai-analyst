@@ -5265,7 +5265,8 @@ export interface paths {
          *     An explicit `ops_export.enabled: false` is never overwritten (`409
          *     opted_out`), and a provisioned instance refuses it (`409
          *     already_provisioned`): the destination is then changed only by the
-         *     operator's provisioning call.
+         *     operator's provisioning call. A Keboola personal access token
+         *     (`kbc_pat_...`) needs `project_id` (`422 project_id_required`).
          */
         post: operations["setup_ops_export_api_admin_ops_export_setup_post"];
         delete?: never;
@@ -61348,6 +61349,11 @@ export interface components {
             instance_slug: string;
             /** Interval Hours */
             interval_hours?: number | null;
+            /**
+             * Project Id
+             * @default
+             */
+            project_id: string;
             /** Token */
             token: string;
         };
@@ -61385,6 +61391,8 @@ export interface components {
             next_due_at: string | null;
             /** Paused */
             paused: boolean;
+            /** Project Id */
+            project_id: string | null;
             /** Provisioned At */
             provisioned_at: string | null;
             /**

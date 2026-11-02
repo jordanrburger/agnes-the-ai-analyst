@@ -5029,6 +5029,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "provisioning and fixed afterwards; the export refuses to run when it no longer matches."
             ),
         },
+        "project_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The Storage project id (digits only): the numeric id of the Keboola project that holds the bucket. Required when the "
+                "Storage token is a personal access token (`kbc_pat_...`); empty for a bucket-scoped token. "
+                "Set by provisioning and fixed afterwards."
+            ),
+        },
         "interval_hours": {
             "kind": "int",
             "default": 24,

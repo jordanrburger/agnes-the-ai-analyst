@@ -1564,6 +1564,10 @@ _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
 _Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
 
+**Storage Project ID**:
+The numeric id of the Keboola project that holds the Ops Export bucket (`ops_export.project_id`, `agnes admin ops-export setup --project-id`). It is required when the Storage token is a personal access token (`kbc_pat_...`), which is sent as a Bearer token together with this id, and unused for a bucket-scoped token. Fixed once the export is provisioned.
+_Avoid_: Keboola project id, tenant id, project name
+
 **Export Status**:
 The last table of every Ops Export run: one row per table that run exported, with whether it went through, how many rows it sent and when it last succeeded. It lets the reader of the bucket tell a table with nothing new to send from one that failed, and never counts as a table of operating data.
 _Avoid_: health check, heartbeat (that is the instance's own health report)
