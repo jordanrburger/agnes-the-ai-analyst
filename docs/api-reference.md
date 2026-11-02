@@ -2498,7 +2498,8 @@ call: the fast path for splitting one large SharePoint site across several
 connections, each with its own crawl and facts jobs, so they run in
 parallel. Body `{"paths": [...], "drive_id"?}`; each path is resolved to a
 Graph drive item (`/drives/{drive_id}/root:/{path}`) and written as a scope
-with the same defaults a single manual confirm gets
+(the path `/` adds the whole library: a drive scope whose `source_scope_id` is the
+`drive_id`) with the same defaults a single manual confirm gets
 (`access_mode="manual"`, `include_excluded_subtrees=false` — #2032's
 round-trip contract). `drive_id` is required unless the connection already
 has a scope with one set (reused from the first match) — `400
@@ -4969,6 +4970,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/shared
 - /api/issues/{issue_id}/participants
 - /api/issues/{issue_id}/participants/{participant}
+- /api/issues/{issue_id}/participant-search
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5276,7 +5278,16 @@ responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
 `issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
-switch is on. Audited `issue.participant_added` and `issue.participant_removed`.
+switch is on. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+behind the web picker, for who may add people to the report (`403
+cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
+`limit` default and cap 10, 30 people searches a minute per user
+(`429 rate_limited`), with a person's own credential (`403
+principal_not_supported` for an agent or a shared session), answering
+`{data: [{user_id, email, name}]}` of active users, leaving out the caller, the
+reporter and anyone who cannot see the report. It works whether artifacts are
+on or off. Audited `issue.participant_search`, `issue.participant_added` and
+`issue.participant_removed`.
 CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
 `issue_participant_remove`, hidden from `tools/list` while the switch is off.
@@ -6078,11 +6089,11 @@ Every instance records what people and agents do (metadata only, never content) 
 
 Once a day an instance computes the operating aggregates behind the `agnes_ops_*` views (and, unless `ops_export.include_recent` is off, the most recent rows with opaque ids) and writes them to one Keboola Storage bucket, every row tagged with the instance's name. Postgres-only: on an instance still on the DuckDB app-state backend every route below answers the typed `501 requires_postgres_backend`. Admin routes (`app/api/admin_ops_export.py`) are `require_admin`. The export is the `ops_export` switch plus the `ops_export` section of `/admin/server-config`; the Storage token is the vault row `ops_export/token`, set below.
 
-- /api/admin/ops-export/status — `GET` → `{enabled, state, provisioned_at, endpoint_host, bucket, instance, token_set, include_recent, interval_hours, window_days, last_attempt_at, last_success_at, last_error_class, consecutive_failures, paused, next_due_at, tables}`. `state` is `disabled`, `not_configured`, `pending`, `ok`, `failing` or `paused` (five failed runs in a row; one probe every 12 hours continues). `tables` maps each table to `{status: ok|failed|missing|skipped, last_success_at, rows, step, error_class, http_status}`; the host only, never the token or a URL path. Audited `ops_export.status.read`. CLI `agnes admin ops-export status`.
+- /api/admin/ops-export/status — `GET` → `{enabled, state, provisioned_at, endpoint_host, bucket, project_id, instance, token_set, include_recent, interval_hours, window_days, last_attempt_at, last_success_at, last_error_class, consecutive_failures, paused, next_due_at, tables}`. `state` is `disabled`, `not_configured`, `pending`, `ok`, `failing` or `paused` (five failed runs in a row; one probe every 12 hours continues). `tables` maps each table to `{status: ok|failed|missing|skipped, last_success_at, rows, step, error_class, http_status}`; the host only, never the token or a URL path. Audited `ops_export.status.read`. CLI `agnes admin ops-export status`.
 - /api/admin/ops-export/runs — `POST ?days=` (1 to 90) → `202 {job_id}`: queues the `ops-export` job ignoring the schedule; `days` widens the window re-sent for the daily tables and the recent rows. Audited `ops_export.run_requested`. CLI `agnes admin ops-export run`.
-- /api/admin/ops-export/setup — `POST {endpoint, bucket, instance_slug, token, interval_hours?}` → `{enabled_by_provision, job_id, status}`: the by-hand twin of the operator's provisioning call, usable once: an instance that is already provisioned answers `409 already_provisioned`, because the destination is then changed only by the operator's provisioning call (`ops_export.endpoint`, `bucket` and `instance_slug` patches through `POST /api/admin/server-config` answer `409 ops_export_destination_locked`, and the export refuses to run, logging `ops_export_push_failed` with `reason=slug_mismatch`, when the overlay's `instance_slug` no longer equals the one recorded at provisioning). `endpoint` must be `https://connection.<stack>` on a `keboola.com` or `keboola.cloud` host (`422 endpoint_refused`), `bucket` looks like `in.c-<name>` (`422 invalid_bucket`), `instance_slug` is lower-case letters, digits and hyphens (`422 invalid_instance_slug`). Writes the three settings and the vault token, marks the instance provisioned, queues the first run, and sets `ops_export.enabled: true` only when the instance never stated a value: an explicit `false` answers `409 opted_out` and nothing is written. `409 vault_key_not_configured` when the vault has no key. The token is never returned or audited. Audited `ops_export.setup`. CLI `agnes admin ops-export setup`.
-- /api/admin/ops-export/token — the Storage token, a write-only vault secret (`ops_export/token`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `409 vault_key_not_configured`), `DELETE` → `204` and writes `ops_export.enabled: false`, the durable opt-out that no provisioning overwrites. Never returned or audited (`ops_export.token.read|set|clear`). CLI `agnes admin ops-export token set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
-- /auth/ops-export/provision — `POST {endpoint, bucket, instance_slug, token, interval_hours?}` with the header `X-Bootstrap-Token: <the instance's AGNES_BOOTSTRAP_TOKEN>` (at least 32 characters, compared in constant time; 3 per minute) → `200 {enabled_by_provision, job_id, status}`, the same body and effect as `/setup`. No account, session or PAT is created. Gates in order: `501 requires_postgres_backend`, `403 forbidden` (missing, short or wrong bootstrap token), `422 endpoint_refused|invalid_bucket|invalid_instance_slug`, `409 opted_out`, `409 vault_key_not_configured`. A repeated call re-provisions (rotation, or re-pointing the destination) and returns the current status. The opt-out check, the vault write and the overlay write happen under the overlay write lock, so a concurrent admin save of `enabled: false` is never lost and a refused call changes nothing. Concurrent runs are refused by a durable claim on the state row (`running`), renewed before every Storage step; a run that loses it aborts with `claim_lost`, and one that finds the switch off or the token cleared before a table stops with `ops_export_disabled`. Audited `ops_export.provisioned`.
+- /api/admin/ops-export/setup — `POST {endpoint, bucket, instance_slug, project_id?, token, interval_hours?}` → `{enabled_by_provision, job_id, status}`: the by-hand twin of the operator's provisioning call, usable once: an instance that is already provisioned answers `409 already_provisioned`, because the destination is then changed only by the operator's provisioning call (`ops_export.endpoint`, `bucket`, `instance_slug` and `project_id` patches through `POST /api/admin/server-config` answer `409 ops_export_destination_locked`, and the export refuses to run, logging `ops_export_push_failed` with `reason=slug_mismatch`, when the overlay's `instance_slug` no longer equals the one recorded at provisioning). `endpoint` must be `https://connection.<stack>` on a `keboola.com` or `keboola.cloud` host (`422 endpoint_refused`), `bucket` looks like `in.c-<name>` (`422 invalid_bucket`), `instance_slug` is lower-case letters, digits and hyphens (`422 invalid_instance_slug`), `project_id` is the Storage project id, digits only (`422 invalid_project_id`) and is required when `token` starts with `kbc_pat_` (a personal access token, sent as `Authorization: Bearer` plus `X-KBC-ProjectId`; `422 project_id_required`). Writes the four settings and the vault token, marks the instance provisioned, queues the first run, and sets `ops_export.enabled: true` only when the instance never stated a value: an explicit `false` answers `409 opted_out` and nothing is written. `409 vault_key_not_configured` when the vault has no key. The token is never returned or audited. Audited `ops_export.setup`. CLI `agnes admin ops-export setup`.
+- /api/admin/ops-export/token — the Storage token, a write-only vault secret (`ops_export/token`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422 project_id_required` for a `kbc_pat_` token while `ops_export.project_id` is unset, `409 vault_key_not_configured`), `DELETE` → `204` and writes `ops_export.enabled: false`, the durable opt-out that no provisioning overwrites. Never returned or audited (`ops_export.token.read|set|clear`). CLI `agnes admin ops-export token set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
+- /auth/ops-export/provision — `POST {endpoint, bucket, instance_slug, project_id?, token, interval_hours?}` with the header `X-Bootstrap-Token: <the instance's AGNES_BOOTSTRAP_TOKEN>` (at least 32 characters, compared in constant time; 3 per minute) → `200 {enabled_by_provision, job_id, status}`, the same body and effect as `/setup`. No account, session or PAT is created. Gates in order: `501 requires_postgres_backend`, `403 forbidden` (missing, short or wrong bootstrap token), `422 endpoint_refused|invalid_bucket|invalid_instance_slug|invalid_project_id|project_id_required`, `409 opted_out`, `409 vault_key_not_configured`. A repeated call re-provisions (rotation, or re-pointing the destination) and returns the current status. The opt-out check, the vault write and the overlay write happen under the overlay write lock, so a concurrent admin save of `enabled: false` is never lost and a refused call changes nothing. Concurrent runs are refused by a durable claim on the state row (`running`), renewed before every Storage step; a run that loses it aborts with `claim_lost`, and one that finds the switch off or the token cleared before a table stops with `ops_export_disabled`. Audited `ops_export.provisioned`.
 
 ### `/api/artifact-starters` — Artifact starters
 
@@ -11778,6 +11789,36 @@ Delivery and lifecycle, shared by the routes above and `POST /api/v1/agent-posts
 - /api/v1/agents/{agent_id}/tasks
 - /api/v1/agent-tasks/{task_id}/cancel
 - /api/v1/agent-tasks/{task_id}/retry
+
+### `/api/v1/agent-tasks/wait` — pause a task until a later time
+
+`POST /api/v1/agent-tasks/wait` — `{until, note?}` → `200 {task_id, state, until, until_local, timezone, note, replayed, message}`. Pauses the task the calling unattended run holds until `until`: an ISO time (a naive one is read in the owner's time zone), a relative value (`2h`, `3d`), a clock time (`tomorrow 09:00`) or a weekday (`monday 09:00`), at most `autonomous_agent.task_wait_max_days` ahead. `note` is kept for the run that continues the task. The run then yields. Needs `chief_of_staff` (`404 chief_of_staff_disabled`) and `autonomous_agent` (`409 autonomous_agent_disabled`). Errors: `409 wait_requires_task`, `409 task_already_delivered`, `409 task_not_running`, `403 agent_paused`, `422 until_required|until_invalid|until_in_past|until_too_far`. MCP `task_wait`.
+
+### `/api/v1/me/chief-of-staff` — your Chief of Staff
+
+Behind the `chief_of_staff` switch (`404 chief_of_staff_disabled` while off). Self-service: the caller's own Chief of Staff, with the session or the token `agnes auth login` stores; refused from a chat or agent sandbox (`403 sandbox_credential_not_allowed`) and to an MCP connector token (`403 connector_credential_not_allowed`). `409 chief_of_staff_not_available` for a service account or a person outside the personal agent audience.
+
+- `GET /api/v1/me/chief-of-staff` → `200 {id, slug, name, about, instructions}`. Makes it on first use, or upgrades the caller's artifact agent into it. CLI `agnes cos show`.
+- `PUT /api/v1/me/chief-of-staff/about` — `{about}` → the same shape. Replaces the About section it reads at the start of every conversation. Audited as `chief_of_staff.about.update`. CLI `agnes cos about`.
+- `GET /api/v1/me/chief-of-staff/memories?status=` and `POST /api/v1/me/chief-of-staff/memories` — `{content}`: its memory notebook, as `/api/v1/agents/{agent_id}/memories`. CLI `agnes cos memories`, `agnes cos remember`.
+- `GET /api/v1/me/chief-of-staff/rules` and `POST /api/v1/me/chief-of-staff/rules` — `{text}`: the caller's standing instructions for it (`409 standing_instructions_disabled`). CLI `agnes cos rules`, `agnes cos rule`.
+
+### `/api/v1/own-schedules` — an agent's own routines
+
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`); the agent comes from the session. `PUT` and `DELETE` refuse an unattended run (`409 own_setup_requires_live_chat`). A `PUT` that collides with another change to that routine answers `409 own_settings_conflict`. Clock times are read in the owner's time zone (or `timezone`) and stored in UTC.
+
+- `GET /api/v1/own-schedules` → `200 {timezone, data}`: each routine with `schedule_local`. MCP `my_schedules_list`.
+- `PUT /api/v1/own-schedules/{name}` — `{schedule, prompt, enabled?, timezone?}`: creates or replaces one routine. `400 invalid_schedule`. MCP `my_schedule_set`.
+- `DELETE /api/v1/own-schedules/{name}`: deletes one routine. MCP `my_schedule_delete`.
+- `POST /api/v1/own-schedules/{name}/runs` — `{goal?}` → `202`: with a goal, makes the routine paused with that goal as its prompt and starts it now as the owner; without one, runs the routine as it is. Also needs `autonomous_agent`. `409 own_run_inside_unattended_run`, `409 own_run_name_taken`, `409 run_in_progress`. Audited as `agent_schedules.self_run`. MCP `my_task_start`.
+
+### `/api/v1/own-settings` — an agent's own setup
+
+Behind the `chief_of_staff` switch. Only from a live session of the agent's owner (`403 own_settings_owner_only`, `409 own_settings_require_agent_session`). `PATCH` and `undo` refuse an unattended run (`409 own_setup_requires_live_chat`). Simultaneous writes interleave, the last writer winning per field; when one collides with another change to the routines it answers `409 own_settings_conflict` and leaves the setup as it was. Read it again and retry.
+
+- `GET /api/v1/own-settings` → `200 {agent_id, name, instructions, tone, priorities, timezone, schedules, connections, person_connections, standing_instructions, previous_version}`. MCP `my_settings_get`.
+- `PATCH /api/v1/own-settings` — any of `{instructions, tone, priorities, schedules, timezone}`; `null` clears `instructions`, `tone` or `priorities`. Keeps the previous version for undo. `400 nothing_to_change`, `400 invalid_*`. Audited as `agent.self_setup.update`. MCP `my_settings_update`.
+- `POST /api/v1/own-settings/undo`: restores the kept previous version. `404 own_settings_no_previous_version`. Audited as `agent.self_setup.undo`. MCP `my_settings_undo`.
 
 ### `/api/v1/agent-questions` — questions an agent asks a person
 

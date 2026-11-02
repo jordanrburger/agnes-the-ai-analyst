@@ -1,0 +1,2 @@
+### Internal
+- Release regression tooling under `scripts/rc/`: `apply_profile.py --json --check`, an instance fingerprint (`fingerprint.py`) with a compare that ignores keys a release does not know, `scan_secrets.py --redact-in-place` (covers junit attributes and CDATA), the `tests/remote/shards.yaml` shard definition with `scripts/rc/shards.py check`, and `semaphore.py verdict` which classifies a staged run into GREEN, AMBER, RED or "no verdict". The existing RC acceptance workflows keep using the old commands unchanged.

@@ -684,6 +684,14 @@ def sharepoint_pipeline_cell(
     except Exception as e:
         logger.debug("sharepoint pipeline cell: last crawl unavailable for %s: %s", conn.get("id"), e)
 
+    cell["content_sync"] = None
+    try:
+        from connectors.sharepoint.access.gates import content_sync
+
+        cell["content_sync"] = content_sync(conn)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("sharepoint pipeline cell: content sync unavailable for %s: %s", conn.get("id"), e)
+
     cell["graph"] = None
 
     last_run = None

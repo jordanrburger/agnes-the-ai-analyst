@@ -1280,6 +1280,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         "question_reminder_working_days",
         "question_expiry_working_days",
         "max_questions_per_task",
+        "task_wait_max_days",
     ):
         rules[("autonomous_agent", key)] = (int, 1, None)
     for key, (_default, lo, hi) in SESSION_ANALYSIS_CLUSTERING_BOUNDS.items():
@@ -3453,6 +3454,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "telemetry",
     "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
@@ -3763,6 +3765,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "telemetry": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -4939,6 +4942,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 3,
             "hint": "Most questions an agent may ask about one task. Read on every call.",
         },
+        "task_wait_max_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Most days ahead an agent may pause its own task with task_wait. Read on every call.",
+        },
     },
     "chat_channels": {
         "max_members": {
@@ -5027,6 +5035,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The name every exported row carries: lower-case letters, digits and hyphens. Set by "
                 "provisioning and fixed afterwards; the export refuses to run when it no longer matches."
+            ),
+        },
+        "project_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The Storage project id (digits only): the numeric id of the Keboola project that holds the bucket. Required when the "
+                "Storage token is a personal access token (`kbc_pat_...`); empty for a bucket-scoped token. "
+                "Set by provisioning and fixed afterwards."
             ),
         },
         "interval_hours": {
@@ -5437,6 +5454,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "artifact uses. Only a daily time is accepted. A check counts as overdue after 26 hours, "
                 "so moving the time later can leave a check overdue until the sweep next runs. Read on "
                 "every scheduler reconcile (about a minute), no restart."
+            ),
+        },
+    },
+    "telemetry": {
+        "export_statement_timeout_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Bound in seconds on each database statement of the telemetry export: the "
+                "scan and sort, then each later fetch. A read over it answers 504. "
+                "0 = no bound. Read on every export, so a save applies without a restart."
             ),
         },
     },
@@ -7376,6 +7404,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
                 "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
                 "once every API process and worker runs a release that carries it."
+            ),
+        },
+        "chief_of_staff_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "chief_of_staff_enabled", False),
+            "hint": (
+                "Chief of Staff: every person in the personal agent audience gets one personal agent, bound to "
+                "them, that they land on after sign-in and that answers agnes ask without an agent name. OFF "
+                "makes none and answers 404 chief_of_staff_disabled on its routes. Postgres only."
             ),
         },
         "agent_conversations_enabled": {
@@ -21172,11 +21209,17 @@ class SourceLastRun(BaseModel):
     source_urls_rejected: list[RejectionRow] = []
 
 
+class SourceContentSync(BaseModel):
+    synced_at: str | None = None
+    drives: int = 0
+
+
 class SourceFileCell(BaseModel):
     """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
 
     certificate_status: str | None
     crawl_status: str | None
+    content_sync: SourceContentSync | None = None
     collections_no_group: int
     collections_total: int = 0
     groups_matched: int = 0
@@ -21291,6 +21334,7 @@ def _file_source_cell(cell: dict) -> SourceFileCell:
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
+        content_sync=SourceContentSync(**cell["content_sync"]) if cell.get("content_sync") else None,
         collections_no_group=identity.get("collections_no_group") or 0,
         collections_total=identity.get("collections_total") or 0,
         groups_matched=identity.get("groups_matched") or 0,
