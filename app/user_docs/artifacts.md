@@ -230,7 +230,10 @@ goes away when you publish or discard the working copy.
   draws a diagram (a selected heading is drawn from, not rewritten). New text shows where it
   will go, for example "after the paragraph you were in" or "at the end of the document";
   **Accept** adds it as one step and **Undo** removes it, and it needs fresh text if you edit
-  that paragraph meanwhile. Your message, the selected text and the whole document as text
+  that paragraph meanwhile. Asking about text that is already written ("explain this
+  paragraph", "what does the table say?") gets an answer in the chat; asking to explain, describe or
+  write up a topic that is not written yet, including one that only a heading names, adds text to the
+  document, and nothing is added until you accept it. Your message, the selected text and the whole document as text
   are sent to the AI model your administrator configured, and the request counts against the same daily limit. The
   document is sent block by block as Markdown, so the model also sees the addresses of your links
   and images (before this change they were left out; if an address carries a secret such as a

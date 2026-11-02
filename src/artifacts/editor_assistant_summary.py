@@ -100,7 +100,7 @@ def _parse(result: Any, *, known: set[str], person: str, slides: bool) -> tuple[
     reply = result.get("reply")
     if not isinstance(reply, str):
         raise ProposalRejected("the model did not answer in the expected shape")
-    reply = reply.strip()[: core.MAX_REPLY_CHARS]
+    reply = core.clip_reply(reply)
     summary = validate_summary(result.get("summary"), known=known, person=person, slides=slides)
     if not summary and not reply:
         raise ProposalRejected("the model returned no answer")

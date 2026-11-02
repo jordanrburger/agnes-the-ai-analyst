@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,6 +35,7 @@ MAX_SELECTION_CHARS = 6000
 MAX_CONTEXT_CHARS = 3000
 MAX_MESSAGE_CHARS = 500
 MAX_REPLY_CHARS = 600
+_SENTENCE_END = re.compile(r"[.!?](?=\s)")
 MAX_COMMENT_CHARS = 2000
 MAX_QUOTE_CHARS = 2000
 MAX_PROPOSAL_CHARS = 20000
@@ -200,6 +202,38 @@ def _authorize(svc: Any, user_id: str, working_copy_id: str, *, operate: bool = 
     return svc.operable(user, row) if operate else row
 
 
+def _joins_cluster(char: str, leading: bool = False) -> bool:
+    if char == "\u200d":
+        return True
+    if leading:
+        return False
+    code = ord(char)
+    return (
+        0xFE00 <= code <= 0xFE0F
+        or 0x1F3FB <= code <= 0x1F3FF
+        or unicodedata.category(char) in ("Mn", "Me", "Mc")
+    )
+
+
+def clip_reply(text: str, limit: int | None = None) -> str:
+    limit = MAX_REPLY_CHARS if limit is None else limit
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    ends = [match.end() for match in _SENTENCE_END.finditer(head)]
+    if ends and ends[-1] >= limit * 3 // 4:
+        return head[: ends[-1]].rstrip() + "…"
+    if not text[limit - 1].isspace():
+        cut = max(head.rfind(" "), head.rfind("\n"), head.rfind("\t"))
+        if cut > 0:
+            head = head[:cut]
+        else:
+            while head and (_joins_cluster(text[len(head)]) or _joins_cluster(head[-1], leading=True)):
+                head = head[:-1]
+    return head.rstrip() + "…"
+
+
 def _check_history(history: list[dict] | None) -> list[dict]:
     turns = list(history or [])
     if len(turns) > MAX_HISTORY_TURNS:
@@ -292,7 +326,7 @@ def _parse_result(result: Any, *, needs_proposal: bool) -> tuple[str, str]:
     reply, markdown = result.get("reply"), result.get("markdown")
     if not isinstance(reply, str) or not isinstance(markdown, str):
         raise ProposalRejected("the model did not answer in the expected shape")
-    reply = reply.strip()[:MAX_REPLY_CHARS]
+    reply = clip_reply(reply)
     markdown = markdown.replace("\r\n", "\n").strip("\n")
     if len(markdown) > MAX_PROPOSAL_CHARS:
         raise ProposalRejected("the proposal is longer than the assistant may return")
