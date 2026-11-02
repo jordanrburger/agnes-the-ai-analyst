@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
+import { waitFor } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
 import { IDENTITY_CHANNEL, watchIdentity } from './identityChange'
 
 const cached = (client: QueryClient, id: string) => {
@@ -13,7 +14,7 @@ describe('an identity change in another tab', () => {
     const stop = watchIdentity(client, () => 'agnes_ident=alice')
     const other = new BroadcastChannel(IDENTITY_CHANNEL)
     other.postMessage({ type: 'changed' })
-    await vi.waitFor(() => expect(client.getQueryData(['chat', 'history', 'Y'])).toBeUndefined())
+    await waitFor(() => expect(client.getQueryData(['chat', 'history', 'Y'])).toBeUndefined())
     other.close()
     stop()
   })
