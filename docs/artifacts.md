@@ -6280,12 +6280,17 @@ binary archive.
   artifacts (never recreated as edges); `projections[]` lists every generated
   reading file with its sha256; `excluded` is the fixed list of everything
   deliberately not carried (sharing, links, passwords, webhooks, live-data
-  settings, actions, expiry and collection membership).
+  settings, actions and expiry). `links[]` also names the collections this
+  artifact belongs to (`collection_member_of`) and, for a collection, its members
+  (`collection_member`), as informational external references that an import
+  never recreates and lists in its report.
 - **Two scopes, one format.** `scope=history` (the default) carries every retained
   revision of every Page including trashed ones, and every comment, reply and
   decision. `scope=current` carries only each Page's displayed revision (no trash)
   with every comment and decision; a comment or decision that points at a revision
-  that is not there is exported with a `null` revision and listed in `omissions`.
+  that is not there keeps its original revision number and is listed in `omissions`
+  (`unavailable_reference:comment_version|comment_addressed_in|decision_version:<id>:<n>`);
+  the reader accepts a target the archive does not hold only when it is listed there.
   A `current` archive imports too, and is never `complete`.
 - **Gaps are declared.** A reference to something the archive does not hold (a
   base revision or comment revision that was deleted, a head that is gone, an
@@ -6345,7 +6350,12 @@ binary archive.
   file is refused as `422 edited_projection` listing the paths (the import
   restores from the history, so an edit would be lost; re-export or remove the
   edits), which stays distinct from `archive_invalid` for corrupted history. A
-  schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
+  vault zipped again by hand still imports while nothing was edited: the
+  reader ignores directory entries and OS junk (`__MACOSX/`, `.DS_Store`,
+  `Thumbs.db`, `desktop.ini`), strips one wrapper folder, compares names in NFC
+  and reads a name without the UTF-8 flag as UTF-8 when it is valid UTF-8; entry
+  names come from the raw ZIP name, so a NUL byte cannot hide a different file.
+  A schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
   source instance"); schema 1 files stay valid downloads but are not imported. The manifest must be strict JSON
   (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
   levels deep, `schema` an integer). NUL bytes inside stored documents are
@@ -6367,9 +6377,15 @@ only.
 
 - **Replayed from the history.** The importer reads only `.agnes/` (the reading
   files are checked for edits, then ignored): `home` revisions become the main
-  versions and `ap_...` pages become Pages. A comment whose target is another page
-  than `home` is not imported and is listed in the report (`dropped_references`,
-  `unsupported_comment_target:<id>:<page>`) until page comments exist.
+  versions and `ap_...` pages become Pages. Content this version cannot hold yet
+  (comments or decisions on a Page other than `home`, Page revisions with queries,
+  a cover, system references or no Markdown) is refused before anything is written
+  as `422 unsupported_content` naming the items; the exporter never produces it. A
+  comment or decision whose target revision the archive lists as unavailable is
+  stored without that revision (version 0 for a comment) and listed in the report
+  (`unavailable_targets`, with the original revision number). Imported history is
+  bounded by the archive limits and a fixed ceiling of 9999 revisions, not by the
+  destination's `max_live_versions`, which only limits new publishes.
 - **Checked before anything is stored.** `validate_archive` plus an import-specific
   pass (NUL characters, unpaired surrogates, titles, notes, summaries, comment,
   reply and decision text and limits, selectors, statuses, version counts against
@@ -6381,7 +6397,9 @@ only.
   completed, `202` while it runs), whatever happened to the first response. A different
   file carrying an export id this person already imported answers `409 import_conflict`
   unless `?as_copy=true`, which needs an `Idempotency-Key` header and dedupes retries by
-  that key instead of by digest. One import per person at a time, and at most
+  that key instead of by digest; reusing a key for a different file answers
+  `409 idempotency_key_reused`. The upload is validated (schema, archive, content) before
+  any lookup or cleanup, so a refused file never touches an earlier operation. One import per person at a time, and at most
   `artifacts.limits.max_concurrent_imports` (default 4) on the instance (`429`).
 - **Invisible until complete.** The new row carries `import_state = importing` and the
   visibility barrier hides it everywhere. The upload is spooled to the object store at
@@ -6414,7 +6432,9 @@ only.
 - **Live data stays off.** `data_mode` is `none`. The original `queries.json` is kept as
   inert evidence (`imported_queries_key`) and never becomes an executable manifest,
   whether or not it would validate here; the report lists every version's queries as kept but
-  inactive (all of them, however many versions have queries). The owner runs them by publishing a new version that carries them, which goes through
+  inactive (all of them, however many versions have queries, up to 2000). Every report
+  list carries `<name>_total` and `<name>_more`, lists are cut to at most 100 entries, and the
+  whole report has a 256 KiB budget. The owner runs them by publishing a new version that carries them, which goes through
   the normal publish checks and approvals. No snapshots, data identity or actions are created.
 - **Design, content and writing-style systems** are attached only when the importer can
   resolve the same reference here and, when the archive names one, the digest matches;

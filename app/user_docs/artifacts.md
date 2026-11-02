@@ -909,7 +909,9 @@ your instance has knowledge spaces turned on.
 The reading files are copies: the import restores from the hidden `.agnes`
 folder, never from them. If you edit, delete, rename or add a file next to
 `Home.md` and import the ZIP again, the import is refused and names the files,
-because your edits would be lost; export again or put the files back. Links
+because your edits would be lost; export again or put the files back. Zipping the
+folder again with your system's zip tool is fine as long as nothing inside was
+edited. Links
 inside the pages are not rewritten. Archives made before this format existed
 (schema 1) are not imported: export the artifact again from the instance that
 holds it.
