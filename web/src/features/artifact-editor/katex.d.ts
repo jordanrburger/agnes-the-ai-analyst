@@ -10,6 +10,7 @@ declare module 'katex' {
   }
   const katex: {
     render(tex: string, element: HTMLElement, options?: KatexOptions): void
+    renderToString(tex: string, options?: KatexOptions): string
   }
   export default katex
 }

@@ -1,4 +1,4 @@
-import { leafTextOf } from '../mathNodes'
+import { MATH_NODES, leafTextOf } from '../mathNodes'
 import { Extension, type Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -64,6 +64,7 @@ export function blockType(node: PmNode): SlideBlockType {
 }
 
 function plainText(node: PmNode): string {
+  if (MATH_NODES.has(node.type.name)) return String(node.attrs.raw ?? '')
   return node.textBetween(0, node.content.size, ' ', leafTextOf).replace(/\s+/g, ' ').trim()
 }
 

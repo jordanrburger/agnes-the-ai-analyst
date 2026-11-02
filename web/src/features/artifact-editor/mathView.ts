@@ -25,3 +25,15 @@ export function renderMath(target: HTMLElement, raw: string): boolean {
     return false
   }
 }
+
+export function texProblem(raw: string): string | null {
+  const { tex, display } = texOf(raw)
+  if (!tex) return null
+  try {
+    katex.renderToString(tex, { ...OPTIONS, throwOnError: true, displayMode: display })
+    return null
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    return message.replace(/^KaTeX parse error:\s*/, '')
+  }
+}

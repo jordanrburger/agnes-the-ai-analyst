@@ -17,8 +17,24 @@ export interface MathSpan {
 export const MAX_FORMULA_CHARS = 4000
 
 const WHITESPACE = /[\t\n\v\f\r    -   　]/
-const DIGIT = /[\p{Nd}²³¹]/u
+const DIGIT =
+  /[\p{Nd}²³¹፩-፱᧚⁰⁴-⁹₀-₉①-⑨⑴-⑼⒈-⒐⓪⓵-⓽⓿❶-❾➀-➈➊-➒\u{10A40}-\u{10A43}\u{10E60}-\u{10E68}\u{11052}-\u{1105A}\u{1F100}-\u{1F10A}]/u
 const UNIT_PREFIX = /^(?:[ \t]*(?:>[ \t]?)*)(?:#{1,6}[ \t]+|(?:[-*+]|\d+[.)])[ \t]+)?/
+
+function codePointBefore(s: string, i: number): string {
+  if (i <= 0) return ''
+  const low = s.charCodeAt(i - 1)
+  if (low >= 0xdc00 && low <= 0xdfff && i >= 2) {
+    const high = s.charCodeAt(i - 2)
+    if (high >= 0xd800 && high <= 0xdbff) return s.slice(i - 2, i)
+  }
+  return s[i - 1] ?? ''
+}
+
+function codePointAt(s: string, i: number): string {
+  const point = s.codePointAt(i)
+  return point === undefined ? '' : String.fromCodePoint(point)
+}
 
 function escapedAt(s: string, pos: number): boolean {
   let backslashes = 0
@@ -27,8 +43,8 @@ function escapedAt(s: string, pos: number): boolean {
 }
 
 function dollarMath(s: string, i: number, prev: string): MathMatch | null {
-  const next = s[i + 1]
-  if (next === undefined || WHITESPACE.test(next)) return null
+  const next = codePointAt(s, i + 1)
+  if (next === '' || WHITESPACE.test(next)) return null
   if (prev !== '' && DIGIT.test(prev)) return null
   if (escapedAt(s, i)) return null
   const double = next === '$'
@@ -52,19 +68,18 @@ function dollarMath(s: string, i: number, prev: string): MathMatch | null {
       end = at
     }
   }
-  const before = s[end - 1]
-  if (before === undefined || WHITESPACE.test(before)) return null
-  const after = s[end + 1]
-  if (after !== undefined && DIGIT.test(after)) return null
+  if (WHITESPACE.test(codePointBefore(s, end))) return null
+  const after = codePointAt(s, end + 1)
+  if (after !== '' && DIGIT.test(after)) return null
   const text = double ? s.slice(i + 2, end - 1) : s.slice(i + 1, end)
   if (!text) return null
   return { end: end + 1, display: double }
 }
 
-function parenMath(s: string, i: number, close: string, display: boolean): MathMatch | null {
+function bracketMath(s: string, i: number, close: string, display: boolean): MathMatch | null {
   if (escapedAt(s, i)) return null
   const at = s.indexOf(close, i + 2)
-  if (at < 0 || at === i + 2) return null
+  if (at < 0 || s.slice(i + 2, at).trim() === '') return null
   return { end: at + 2, display }
 }
 
@@ -73,8 +88,8 @@ export function matchInlineMath(s: string, i: number, prev: string): MathMatch |
   if (c === '$') return dollarMath(s, i, prev)
   if (c !== '\\') return null
   const n = s[i + 1]
-  if (n === '(') return parenMath(s, i, '\\)', false)
-  if (n === '[') return parenMath(s, i, '\\]', true)
+  if (n === '(') return bracketMath(s, i, '\\)', false)
+  if (n === '[') return bracketMath(s, i, '\\]', true)
   return null
 }
 
@@ -84,32 +99,149 @@ function indentWidth(lead: string): number {
   return width
 }
 
+function consumedOf(lines: string[], last: number): string {
+  return lines.slice(0, last + 1).join('\n') + (last + 1 < lines.length ? '\n' : '')
+}
+
 export function matchBlockMath(src: string): BlockMath | null {
   const lines = src.split('\n')
   const first = lines[0] ?? ''
   const lead = /^[ \t]*/.exec(first)?.[0] ?? ''
   if (indentWidth(lead) >= 4 || !first.startsWith('$$', lead.length)) return null
   const head = first.slice(lead.length).trim()
-  let closing = -1
-  let last = head
   if (head.length > 3 && head.endsWith('$$')) {
-    closing = 0
+    return { raw: first.trimEnd(), consumed: consumedOf(lines, 0) }
+  }
+  for (let at = 1; at < lines.length; at += 1) {
+    const text = (lines[at] ?? '').trim()
+    if (text.endsWith('$$')) {
+      const raw = [...lines.slice(0, at), (lines[at] ?? '').trimEnd()].join('\n')
+      return { raw, consumed: consumedOf(lines, at) }
+    }
+    if (text === '') return null
+  }
+  return null
+}
+
+export function matchBracketBlock(src: string): BlockMath | null {
+  const lines = src.split('\n')
+  const first = lines[0] ?? ''
+  const lead = /^[ \t]*/.exec(first)?.[0] ?? ''
+  if (indentWidth(lead) >= 4 || !first.startsWith('\\[', lead.length)) return null
+  const parts: string[] = []
+  const rest = first.slice(lead.length + 2)
+  let last = -1
+  let tail = ''
+  const close = rest.indexOf('\\]')
+  if (close >= 0) {
+    parts.push(rest.slice(0, close))
+    tail = rest.slice(close + 2)
+    last = 0
   } else {
+    parts.push(rest)
     for (let at = 1; at < lines.length; at += 1) {
-      const text = (lines[at] ?? '').trim()
-      if (text.endsWith('$$')) {
-        closing = at
-        last = text
+      const text = (lines[at] ?? '').trimStart()
+      if (text === '') return null
+      const closing = text.indexOf('\\]')
+      if (closing >= 0) {
+        parts.push(text.slice(0, closing))
+        tail = text.slice(closing + 2)
+        last = at
         break
       }
-      if (text === '') return null
+      parts.push(text)
     }
   }
-  if (closing < 0) return null
-  const body = lines.slice(1, closing)
-  const raw = closing === 0 ? head : [first.slice(lead.length), ...body, last].join('\n')
-  const consumed = lines.slice(0, closing + 1).join('\n') + (closing + 1 < lines.length ? '\n' : '')
-  return { raw, consumed }
+  if (last < 0 || tail.trim() !== '' || parts.join('\n').trim() === '') return null
+  const body = lines.slice(0, last + 1)
+  const lastLine = body[last] ?? ''
+  const raw = [...body.slice(0, last), lastLine.slice(0, lastLine.length - tail.length)].join('\n')
+  return { raw, consumed: consumedOf(lines, last) }
+}
+
+export function matchBlock(src: string): BlockMath | null {
+  return matchBlockMath(src) ?? matchBracketBlock(src)
+}
+
+export function bracketBlockStart(src: string): number {
+  let at = src.indexOf('\n')
+  while (at >= 0) {
+    const rest = src.slice(at + 1)
+    if (/^[ \t]*\\\[/.test(rest) && matchBracketBlock(rest)) return at
+    at = src.indexOf('\n', at + 1)
+  }
+  return -1
+}
+
+export function codeSpans(text: string): [number, number][] {
+  const runs: [number, number][] = []
+  let i = 0
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i += 1
+      continue
+    }
+    let j = i
+    while (text[j] === '`') j += 1
+    runs.push([i, j - i])
+    i = j
+  }
+  const byLength = new Map<number, number[]>()
+  runs.forEach(([, length], index) => {
+    const same = byLength.get(length)
+    if (same) same.push(index)
+    else byLength.set(length, [index])
+  })
+  const cursor = new Map<number, number>()
+  const spans: [number, number][] = []
+  let k = 0
+  while (k < runs.length) {
+    const [start, length] = runs[k] as [number, number]
+    const same = byLength.get(length) as number[]
+    let at = cursor.get(length) ?? 0
+    while (at < same.length && (same[at] as number) <= k) at += 1
+    cursor.set(length, at)
+    if (at >= same.length) {
+      k += 1
+      continue
+    }
+    const closer = same[at] as number
+    spans.push([start, (runs[closer] as [number, number])[0] + length])
+    k = closer + 1
+  }
+  return spans
+}
+
+const LINK_DESTINATION =
+  /\]\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
+const INLINE_HTML =
+  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>/g
+
+function labelStart(unit: string, close: number): number {
+  let depth = 0
+  for (let at = close - 1; at >= 0; at -= 1) {
+    if (escapedAt(unit, at)) continue
+    if (unit[at] === ']') depth += 1
+    else if (unit[at] === '[') {
+      if (depth === 0) return at
+      depth -= 1
+    }
+  }
+  return -1
+}
+
+function opaqueInline(unit: string): [number, number][] {
+  const ranges: [number, number][] = []
+  for (const found of unit.matchAll(LINK_DESTINATION)) {
+    const open = labelStart(unit, found.index)
+    if (open < 0) continue
+    ranges.push([found.index + 1, found.index + found[0].length])
+    if (unit[open - 1] === '!') ranges.push([open, found.index])
+  }
+  for (const tag of unit.matchAll(INLINE_HTML)) {
+    ranges.push([tag.index, tag.index + tag[0].length])
+  }
+  return ranges
 }
 
 export function mathSpans(
@@ -124,13 +256,13 @@ export function mathSpans(
   while (i < unit.length) {
     while (range < ranges.length && (ranges[range]?.[1] ?? 0) <= i) range += 1
     const current = ranges[range]
-    if (current && current[0] === i) {
+    if (current && current[0] <= i) {
       i = current[1]
       continue
     }
     const c = unit[i]
     if (c === '$' || c === '\\') {
-      const prev = i > prefix ? (unit[i - 1] ?? '') : unit.slice(-1)
+      const prev = i > prefix ? codePointBefore(unit, i) : ''
       const match = matchInlineMath(unit, i, prev)
       if (match) {
         spans.push({ from: i, to: match.end, display: match.display })
@@ -143,14 +275,46 @@ export function mathSpans(
   return spans
 }
 
-export function formulaProblem(raw: string, insideTable: boolean): string | null {
+export function inlineMathSpans(unit: string): MathSpan[] {
+  const code = codeSpans(unit)
+  return mathSpans(unit, [...code, ...opaqueInline(unit)])
+}
+
+export const SENTINELS = ['\u2042', '\u2051', '\u204E', '\u2055']
+
+export function maskMath(unit: string, register: (raw: string) => number): string | null {
+  if (!unit.includes('$') && !unit.includes('\\')) return null
+  const mark = SENTINELS.find((candidate) => !unit.includes(candidate))
+  if (!mark) return null
+  const spans = inlineMathSpans(unit)
+  if (spans.length === 0) return null
+  let text = ''
+  let last = 0
+  for (const span of spans) {
+    text += `${unit.slice(last, span.from)}${mark}${register(unit.slice(span.from, span.to))}${mark}`
+    last = span.to
+  }
+  return text + unit.slice(last)
+}
+
+function kindProblem(raw: string, block: boolean): string | null {
+  const whole = matchBlock(raw)
+  if (block) {
+    if (whole && whole.raw === raw) return null
+    return 'Write a display formula between $$ ... $$ or \\[ ... \\].'
+  }
+  const inline = matchInlineMath(raw, 0, '')
+  if (inline && inline.end === raw.length && !inline.display) return null
+  return 'This is not a formula that fits inside a sentence. Write it between $ ... $ or \\( ... \\).'
+}
+
+export function formulaProblem(raw: string, insideTable: boolean, block: boolean): string | null {
   if (!raw.trim()) return 'Write the formula first.'
   if (raw.length > MAX_FORMULA_CHARS) return `Keep a formula under ${MAX_FORMULA_CHARS} characters.`
   if (/\n[ \t]*\n/.test(raw)) return 'A formula cannot contain an empty line.'
   if (insideTable && raw.includes('|'))
     return 'A table cell cannot hold a bar. Write \\mid or \\vert instead.'
-  const inline = matchInlineMath(raw, 0, '')
-  if ((!inline || inline.end !== raw.length) && matchBlockMath(raw)?.raw !== raw)
+  if (kindProblem(raw, block))
     return 'The formula has a stray dollar sign. Write \\$ for a dollar sign inside it.'
   return null
 }
@@ -175,8 +339,6 @@ export function texOf(raw: string): { tex: string; display: boolean } {
 export function normalizeFormula(input: string, block: boolean): string {
   const trimmed = input.trim()
   if (!trimmed) return ''
-  const inline = matchInlineMath(trimmed, 0, '')
-  if (inline && inline.end === trimmed.length) return trimmed
-  if (matchBlockMath(trimmed)?.raw === trimmed) return trimmed
-  return delimited(trimmed, block)
+  if (!kindProblem(trimmed, block)) return trimmed
+  return delimited(texOf(trimmed).tex, block)
 }

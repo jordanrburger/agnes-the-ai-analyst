@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { collapseBlankRuns, findRefusal, tidyProse } from './guard'
 import {
   formulaProblem,
+  inlineMathSpans,
   matchBlockMath,
+  matchBracketBlock,
   matchInlineMath,
-  mathSpans,
   normalizeFormula,
 } from './math'
+import { hasFormula } from './mathSerialize'
 
 function texts(unit: string): string[] {
-  return mathSpans(unit).map((span) => unit.slice(span.from, span.to))
+  return inlineMathSpans(unit).map((span) => unit.slice(span.from, span.to))
 }
 
 describe('the formula dialect', () => {
@@ -19,34 +21,67 @@ describe('the formula dialect', () => {
     ['\\$x$', []],
     ['$x$2', []],
     ['5$x$', []],
+    ['$x$ costs 5', ['$x$']],
+    ['costs 5$x$', []],
     ['$a $b$', ['$b$']],
     ['$a$$b$', ['$a$', '$b$']],
     ['$$a$ b$$', ['$$a$ b$$']],
     ['\\(x^2\\) and \\[y\\]', ['\\(x^2\\)', '\\[y\\]']],
+    ['\\( \\) and \\[  \\]', []],
     ['\\\\(x\\\\)', []],
     ['$a\\$b$', ['$a\\$b$']],
     ['$a\nb$', ['$a\nb$']],
     ['open $x and no close', []],
+    ['\u2474$x$', []],
+    ['$x$\u{1D7D9}', []],
+    ['\u{1F4A1}$x$', ['$x$']],
+    ['![alt $x$](a.png) $y$', ['$y$']],
+    ['[a](http://e.test/$x$/$y$) $z$', ['$z$']],
+    ['<a href="$x$">$y$</a>', ['$y$']],
   ])('reads %j', (unit, expected) => {
     expect(texts(unit)).toEqual(expected)
   })
 
-  it('reads a display block only at the start of a line', () => {
+  it('reads a display block only at the start of a line and keeps its exact source', () => {
     expect(matchBlockMath('$$\na\n$$\n\ntext')?.raw).toBe('$$\na\n$$')
+    expect(matchBlockMath('$$\n  a\\_b\n  $$')?.raw).toBe('$$\n  a\\_b\n  $$')
+    expect(matchBlockMath('  $$\n  x\n  $$')?.raw).toBe('  $$\n  x\n  $$')
     expect(matchBlockMath('$$a$$ (1)')).toBeNull()
     expect(matchBlockMath('    $$a$$')).toBeNull()
     expect(matchBlockMath('$$\na\n\nb\n$$')).toBeNull()
     expect(matchInlineMath('$$x$$', 0, '')?.display).toBe(true)
   })
 
-  it('wraps bare TeX and checks a formula before it is applied', () => {
+  it('reads a bracket display block like the server', () => {
+    expect(matchBracketBlock('\\[x\\]')?.raw).toBe('\\[x\\]')
+    expect(matchBracketBlock('\\[\n- x\n\\]\nrest')?.raw).toBe('\\[\n- x\n\\]')
+    expect(matchBracketBlock('\\[x\\] and more')).toBeNull()
+    expect(matchBracketBlock('\\[\nx\n\ny\n\\]')).toBeNull()
+    expect(matchBracketBlock('\\[ \\]')).toBeNull()
+    expect(matchBracketBlock('\\[\nx')).toBeNull()
+  })
+
+  it('wraps bare TeX in the chosen kind and checks a formula before it is applied', () => {
     expect(normalizeFormula('x^2', false)).toBe('$x^2$')
     expect(normalizeFormula('x^2', true)).toBe('$$x^2$$')
-    expect(normalizeFormula('\\(x\\)', true)).toBe('\\(x\\)')
-    expect(formulaProblem('$a|b$', true)).not.toBeNull()
-    expect(formulaProblem('$a\\mid b$', true)).toBeNull()
-    expect(formulaProblem('$a\n\nb$', false)).not.toBeNull()
-    expect(formulaProblem('$a$ and $b$', false)).not.toBeNull()
+    expect(normalizeFormula('$x$', true)).toBe('$$x$$')
+    expect(normalizeFormula('$$x$$', false)).toBe('$x$')
+    expect(normalizeFormula('\\(x\\)', false)).toBe('\\(x\\)')
+    expect(normalizeFormula('\\[x\\]', true)).toBe('\\[x\\]')
+    expect(formulaProblem('$a|b$', true, false)).not.toBeNull()
+    expect(formulaProblem('$a\\mid b$', true, false)).toBeNull()
+    expect(formulaProblem('$a\n\nb$', false, false)).not.toBeNull()
+    expect(formulaProblem('$a$ and $b$', false, false)).not.toBeNull()
+    expect(formulaProblem('$x$', false, true)).not.toBeNull()
+    expect(formulaProblem('$$x$$', false, true)).toBeNull()
+  })
+
+  it('finds a multi-line formula under a list or quote prefix, and only exactly', () => {
+    expect(hasFormula('1. item\n\n   $$\n   x\n   $$\n', '$$\nx\n$$')).toBe(true)
+    expect(hasFormula('> $$\n> x\n> $$', '$$\nx\n$$')).toBe(true)
+    expect(hasFormula('$$\nx\n$$', '$$\n  x\n$$')).toBe(false)
+    expect(hasFormula('$$\nx\n  $$', '$$\nx\n$$')).toBe(true)
+    expect(hasFormula('$$\nx\n$$', '$$\nx\n  $$')).toBe(false)
   })
 })
 
@@ -56,6 +91,7 @@ describe('the guards leave formulas alone', () => {
       'Use $a\\_b$ and a_b and $x &amp; y$',
     )
     expect(tidyProse('$$\na\\_b &amp; c\n$$')).toBe('$$\na\\_b &amp; c\n$$')
+    expect(tidyProse('$$\na\\_b\n$$\n2')).toBe('$$\na\\_b\n$$\n2')
     expect(tidyProse('`a &amp; $b$ &amp;` &amp; x')).toBe('`a &amp; $b$ &amp;` & x')
   })
 
@@ -66,6 +102,8 @@ describe('the guards leave formulas alone', () => {
   it('checks only the text outside formulas', () => {
     expect(findRefusal('Sizes $a<b$ and $a<b>c$ hold')).toBeNull()
     expect(findRefusal('$$\na<b>c &copy;\n$$')).toBeNull()
+    expect(findRefusal('$$\na<b>c\n$$\n2')).toBeNull()
+    expect(findRefusal('\\[\na<b>c\n\\]')).toBeNull()
     expect(findRefusal('$a<b>c$ and <b>x</b>')).not.toBeNull()
     expect(findRefusal('$x$ and caf&eacute;')).not.toBeNull()
   })

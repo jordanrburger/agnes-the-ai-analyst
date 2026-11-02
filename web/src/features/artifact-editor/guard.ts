@@ -1,4 +1,4 @@
-import { mathSpans } from './math'
+import { codeSpans, inlineMathSpans } from './math'
 import { consumeAt } from './opaque'
 
 export const REFUSAL_HTML =
@@ -18,45 +18,6 @@ const ENTITY = /&(?!(?:amp|lt|gt);)(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]
 const FOOTNOTE_DEFINITION = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m
 const BLANK = /^[ \t]*$/
 
-function codeSpans(text: string): [number, number][] {
-  const runs: [number, number][] = []
-  let i = 0
-  while (i < text.length) {
-    if (text[i] !== '`') {
-      i += 1
-      continue
-    }
-    let j = i
-    while (text[j] === '`') j += 1
-    runs.push([i, j - i])
-    i = j
-  }
-  const byLength = new Map<number, number[]>()
-  runs.forEach(([, length], index) => {
-    const same = byLength.get(length)
-    if (same) same.push(index)
-    else byLength.set(length, [index])
-  })
-  const cursor = new Map<number, number>()
-  const spans: [number, number][] = []
-  let k = 0
-  while (k < runs.length) {
-    const [start, length] = runs[k] as [number, number]
-    const same = byLength.get(length) as number[]
-    let at = cursor.get(length) ?? 0
-    while (at < same.length && (same[at] as number) <= k) at += 1
-    cursor.set(length, at)
-    if (at >= same.length) {
-      k += 1
-      continue
-    }
-    const closer = same[at] as number
-    spans.push([start, (runs[closer] as [number, number])[0] + length])
-    k = closer + 1
-  }
-  return spans
-}
-
 function mergeRanges(ranges: [number, number][]): [number, number][] {
   const sorted = [...ranges].sort((x, y) => x[0] - y[0])
   const merged: [number, number][] = []
@@ -70,7 +31,7 @@ function mergeRanges(ranges: [number, number][]): [number, number][] {
 
 function protectedRanges(unit: string): [number, number][] {
   const code = codeSpans(unit)
-  const math = mathSpans(unit, code).map((span): [number, number] => [span.from, span.to])
+  const math = inlineMathSpans(unit).map((span): [number, number] => [span.from, span.to])
   return mergeRanges([...code, ...math])
 }
 

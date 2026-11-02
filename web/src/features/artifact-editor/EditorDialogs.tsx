@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { IMAGE_TYPES, prepareImage } from './images'
 import { formulaProblem, normalizeFormula } from './math'
-import { renderMath } from './mathView'
+import { renderMath, texProblem } from './mathView'
 
 const SAFE_LINK = /^(?:https?:|mailto:|tel:|\/|#)/i
 
@@ -181,23 +181,28 @@ export function FormulaDialog({
   const [value, setValue] = useState(initial)
   const [error, setError] = useState<string | undefined>()
   const preview = useRef<HTMLDivElement | null>(null)
+  const block = kind === 'block'
+  const normalized = normalizeFormula(value, block)
+  const typesetting = normalized ? texProblem(normalized) : null
   useEffect(() => {
-    if (preview.current)
-      renderMath(preview.current, normalizeFormula(value, kind === 'block') || '$\\,$')
-  }, [value, kind])
+    if (preview.current) renderMath(preview.current, normalized || '$\\,$')
+  }, [normalized])
   const apply = () => {
-    const raw = normalizeFormula(value, kind === 'block')
-    const problem = formulaProblem(raw, insideTable)
+    if (initial && value === initial) {
+      onClose()
+      return
+    }
+    const problem = formulaProblem(normalized, insideTable, block)
     if (problem) {
       setError(problem)
       return
     }
-    onApply(raw)
+    onApply(normalized)
   }
   return (
     <DialogShell
       open
-      title={kind === 'block' ? 'Display formula' : 'Formula'}
+      title={block ? 'Formula on its own line' : 'Formula in text'}
       body="Write the formula in TeX, for example x^2 + y^2. Dollar signs are added for you."
       onDismiss={onClose}
       initialFocusId="editor-formula-source"
@@ -212,7 +217,7 @@ export function FormulaDialog({
               Remove formula
             </Button>
           )}
-          <Button type="button" variant="primary" onClick={apply}>
+          <Button type="button" variant="primary" disabled={!normalized} onClick={apply}>
             Apply
           </Button>
         </>
@@ -231,7 +236,10 @@ export function FormulaDialog({
           }}
         />
       </FormGroup>
-      <div ref={preview} aria-label="Preview" />
+      <div ref={preview} aria-label="Preview" aria-live="polite" />
+      {typesetting && (
+        <FormGroup.Help role="status">Cannot be typeset yet: {typesetting}</FormGroup.Help>
+      )}
     </DialogShell>
   )
 }

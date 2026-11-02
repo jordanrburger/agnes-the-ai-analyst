@@ -82,6 +82,27 @@ describe('what the editor writes back', () => {
     expect(written).toContain('\\(x\\_1\\)')
   })
 
+  it('keeps the marks around a formula, not only the formula', () => {
+    const opened = open('**$x$** and [$y$](http://e.test)\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const marks: string[][] = []
+    opened.editor.state.doc.descendants((node) => {
+      if (node.type.name === 'mathInline') marks.push(node.marks.map((mark) => mark.type.name))
+      return true
+    })
+    opened.editor.destroy()
+    expect(marks).toEqual([['bold'], ['link']])
+  })
+
+  it('opens an indented code block holding a formula without changing it', () => {
+    const opened = open('    $a$\n')
+    expect('refusal' in opened).toBe(false)
+    if ('editor' in opened) {
+      expect(serializeBody(opened.editor)).not.toContain('\\$')
+      opened.editor.destroy()
+    }
+  })
+
   it('keeps \\mid and \\vert in a table cell', () => {
     const written = save('| m |\n| --- |\n| $a\\mid b$ |\n| $\\vert x \\vert$ |\n')
     expect(written).toContain('$a\\mid b$')

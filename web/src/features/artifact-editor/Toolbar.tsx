@@ -300,13 +300,13 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula
           <DropdownMenu.Item onSelect={onImage}>
             <ImageIcon aria-hidden size={14} /> Image
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => onFormula('inline')}>Formula</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => onFormula('inline')}>Formula (in text)</DropdownMenu.Item>
           <DropdownMenu.Item
             disabled={on.table}
             title={on.table ? 'Not available inside a table.' : undefined}
             onSelect={() => onFormula('block')}
           >
-            Display formula
+            Formula (own line)
           </DropdownMenu.Item>
           <DropdownMenu.Item
             disabled={on.nested}

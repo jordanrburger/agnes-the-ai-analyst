@@ -1,4 +1,4 @@
-import { leafTextOf } from '../mathNodes'
+import { MATH_NODES, leafTextOf } from '../mathNodes'
 import type { Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { parseFigure } from '../diagramSvg'
@@ -61,6 +61,7 @@ export function clip(text: string, limit: number): string {
 }
 
 export function plainOf(node: PmNode): string {
+  if (MATH_NODES.has(node.type.name)) return String(node.attrs.raw ?? '')
   return node.textBetween(0, node.content.size, ' ', leafTextOf)
 }
 

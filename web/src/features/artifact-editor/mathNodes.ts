@@ -1,7 +1,10 @@
 import { Node } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { matchBlockMath, matchInlineMath } from './math'
+import { bracketBlockStart, matchBlock } from './math'
+import { installMathLexing, nextPlaceholderIndex, placeholderAt } from './mathLexer'
 import { renderMath } from './mathView'
+
+installMathLexing()
 
 export type FormulaKind = 'inline' | 'block'
 
@@ -46,12 +49,10 @@ function view(tag: 'span' | 'div', kind: FormulaKind, options: MathOptions) {
     dom.contentEditable = 'false'
     dom.tabIndex = 0
     dom.setAttribute('role', 'button')
-    if (kind === 'block') dom.style.cssText = 'display:block;margin:1em 0;text-align:center'
     const paint = () => {
       const raw = String(current.attrs.raw ?? '')
       renderMath(dom, raw)
-      dom.setAttribute('aria-label', `Formula ${raw}`)
-      dom.style.cursor = editor.isEditable ? 'pointer' : 'default'
+      dom.setAttribute('aria-label', `Edit formula: ${raw}`)
     }
     const open = () => {
       const pos = getPos()
@@ -75,7 +76,10 @@ function view(tag: 'span' | 'div', kind: FormulaKind, options: MathOptions) {
         return true
       },
       ignoreMutation: () => true,
-      stopEvent: (event: Event) => event instanceof KeyboardEvent && event.target === dom,
+      stopEvent: (event: Event) =>
+        event instanceof KeyboardEvent &&
+        event.target === dom &&
+        (event.key === 'Enter' || event.key === ' '),
     }
   }
 }
@@ -86,6 +90,7 @@ export const MathInline = Node.create<MathOptions>({
   inline: true,
   atom: true,
   selectable: true,
+  marks: '_',
 
   addOptions() {
     return {}
@@ -110,14 +115,11 @@ export const MathInline = Node.create<MathOptions>({
   markdownTokenizer: {
     name: 'mathInline',
     level: 'inline',
-    start: (src: string) => src.search(/\$|\\[([]/),
-    tokenize: (src: string, tokens) => {
-      const last = tokens.length > 0 ? tokens[tokens.length - 1] : undefined
-      const prev = (last ? String(last.raw ?? '') : src).slice(-1)
-      const match = matchInlineMath(src, 0, prev)
-      if (!match) return undefined
-      const raw = src.slice(0, match.end)
-      return { type: 'mathInline', raw, text: raw }
+    start: (src: string) => nextPlaceholderIndex(src),
+    tokenize: (src: string) => {
+      const found = placeholderAt(src)
+      if (!found) return undefined
+      return { type: 'mathInline', raw: src.slice(0, found.length), text: found.raw }
     },
   },
 
@@ -162,9 +164,9 @@ export const MathBlock = Node.create<MathOptions>({
   markdownTokenizer: {
     name: 'mathBlock',
     level: 'block',
-    start: () => -1,
+    start: (src: string) => bracketBlockStart(src),
     tokenize: (src: string) => {
-      const found = matchBlockMath(src)
+      const found = matchBlock(src)
       if (!found) return undefined
       return { type: 'mathBlock', raw: found.consumed, text: found.raw }
     },
