@@ -365,6 +365,8 @@ def wait_task(
             if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
                 raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
             arrived = list(arrived_extra or [])
+            if task.get("arrived_note"):
+                arrived.append(str(task["arrived_note"]))
             if arrived:
                 when = now
                 note_text = "\n".join([note_text, *arrived]).strip()[: NOTE_MAX_CHARS * 2]
@@ -893,7 +895,7 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.warning("agent task sweep: settling run %s failed", row["run_id"], exc_info=True)
             bump("errors")
-    from src.agent_exchanges.service import checkin_sweep
+    from src.agent_exchanges.service import checkin_sweep, redeliver_replies
     from src.agent_handoffs.service import deliver_finished
     from src.agent_tasks.questions import sweep_questions
 
@@ -901,6 +903,11 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         counts["exchange_checkins"] = checkin_sweep(when)
     except Exception:
         logger.warning("agent task sweep: exchange check-ins failed", exc_info=True)
+        bump("errors")
+    try:
+        counts["exchange_replies_redelivered"] = redeliver_replies(when)
+    except Exception:
+        logger.warning("agent task sweep: redelivering exchange replies failed", exc_info=True)
         bump("errors")
     try:
         counts["handoffs_delivered"] = deliver_finished(when)

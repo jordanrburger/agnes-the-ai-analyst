@@ -436,7 +436,7 @@ def propose_reply(body: ProposeBody, principal: tuple[str, str, str] = Depends(r
 def wait_on_thread(
     body: ThreadWaitBody, principal: tuple[str, str, str] = Depends(require_posting_session)
 ) -> dict[str, Any]:
-    """Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`); `409 wait_requires_task`, `422 until_*` as for `task_wait`."""
+    """Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`) and able to read it now (`409 channel_sealed`, `channel_scope_not_shared`, `chat_access_denied`); `409 wait_requires_task`, `422 until_*` as for `task_wait`."""
     session_id, caller_user_id, _email = principal
     try:
         return service.thread_wait(

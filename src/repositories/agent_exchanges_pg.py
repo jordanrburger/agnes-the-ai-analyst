@@ -385,7 +385,7 @@ class AgentExchangesPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT role, content FROM (SELECT role, content, created_at, id FROM chat_messages "
+                        "SELECT role, content, created_at FROM (SELECT role, content, created_at, id FROM chat_messages "
                         "WHERE session_id = :s ORDER BY created_at DESC, id DESC LIMIT :n) recent "
                         "ORDER BY created_at, id"
                     ),
@@ -511,6 +511,24 @@ class AgentExchangesPgRepository:
                     "AND expires_at > :now ORDER BY created_at FOR UPDATE SKIP LOCKED"
                 ),
                 {"t": thread_id, "now": now},
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def undelivered_watches_on(conn: Connection, *, now: datetime, limit: int) -> list[dict[str, Any]]:
+        rows = (
+            conn.execute(
+                sa.text(
+                    "SELECT w.id, w.thread_id, w.agent_id, w.owner_user_id, w.task_id, w.after_seq, w.created_at, "
+                    "w.expires_at, w.fired_at FROM agent_thread_watches w "
+                    "JOIN chat_channel_threads t ON t.id = w.thread_id "
+                    "WHERE w.task_id IS NULL AND w.fired_at IS NULL AND w.expires_at > :now "
+                    "AND t.message_seq > w.after_seq ORDER BY w.created_at LIMIT :n FOR UPDATE OF w SKIP LOCKED"
+                ),
+                {"now": now, "n": int(limit)},
             )
             .mappings()
             .all()

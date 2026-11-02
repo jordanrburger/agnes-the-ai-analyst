@@ -284,6 +284,8 @@ def rules_set(
     accept_from: str = typer.Option(None, "--accept-from", help="everyone or listed"),
     allow: list[str] = typer.Option(None, "--allow", help="Who may ask, with --accept-from listed (repeatable)"),
     consult: list[str] = typer.Option(None, "--consult", help="Your agents it may consult (repeatable; none = all)"),
+    clear_allow: bool = typer.Option(False, "--clear-allow", help="Empty the list of who may ask"),
+    clear_consult: bool = typer.Option(False, "--clear-consult", help="Let it consult all your agents again"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Let other people's agents ask yours, or change the terms.
@@ -300,10 +302,10 @@ def rules_set(
         payload["rules"] = rules
     if accept_from is not None:
         payload["accept_from"] = accept_from
-    if allow:
-        payload["allowed_emails"] = list(allow)
-    if consult:
-        payload["consult_agents"] = list(consult)
+    if allow or clear_allow:
+        payload["allowed_emails"] = list(allow or [])
+    if consult or clear_consult:
+        payload["consult_agents"] = list(consult or [])
     resp = api_put("/api/v1/me/agent-exchange-policy", json=payload)
     if resp.status_code != 200:
         _fail(resp)

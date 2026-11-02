@@ -1006,7 +1006,7 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     if refused:
         log_safe(
             action="broker_exchange_answer_write_rejected",
-            params={"tools": [name for _id, name in refused][:10], "session_id": row.get("session_id")},
+            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
             result="denied",
             client_kind="broker",
         )

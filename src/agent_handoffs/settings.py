@@ -12,10 +12,11 @@ DEFAULT_WAIT_HOURS = 12
 
 
 def enabled() -> bool:
+    from app.agent_autonomy import autonomous_agent_enabled
     from app.switches import switch_value
     from src.repositories import use_pg
 
-    return use_pg() and bool(switch_value(SWITCH))
+    return use_pg() and bool(switch_value(SWITCH)) and autonomous_agent_enabled()
 
 
 def _positive_int(value: Any, default: int) -> int:

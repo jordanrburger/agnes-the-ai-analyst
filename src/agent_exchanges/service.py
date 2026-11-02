@@ -365,6 +365,15 @@ def ensure_pair_channel(asker: dict[str, Any], colleague: dict[str, Any], creato
         current = channels.get_channel(existing) or {}
         if str(current.get("name") or "") != name:
             channels.update_channel(existing, name=name, description=A2A_DESCRIPTION)
+        for person in (asker, colleague):
+            if channels.get_member(existing, str(person["id"])) is None:
+                channels.add_member(
+                    existing,
+                    str(person["id"]),
+                    role="owner",
+                    added_by_user_id=str(asker["id"]),
+                    max_members=max(channel_config.max_members(), 2),
+                )
         return existing
     channel = channels.create_channel(
         name=name,
@@ -660,7 +669,9 @@ def colleagues_view(query: str) -> list[dict[str, Any]]:
     out = []
     for user in find_colleagues(query):
         policy = effective_policy(str(user["id"]))
-        out.append({**_person_view(user), "can_be_asked": policy is not None})
+        out.append(
+            {**_person_view(user), "can_be_asked": policy is not None and _agent(policy["agent_id"]) is not None}
+        )
     return out
 
 
@@ -1321,7 +1332,12 @@ def _verbatim_source(row: dict[str, Any], session_id: str, answer: str) -> str |
     target = _norm(answer)
     if not target:
         return None
-    messages = _repo().session_messages(session_id, limit=VERBATIM_LOOKBACK)
+    since = row.get("created_at")
+    messages = [
+        m
+        for m in _repo().session_messages(session_id, limit=VERBATIM_LOOKBACK)
+        if since is None or (m.get("created_at") is not None and m["created_at"] >= since)
+    ]
     proposals = [row.get("draft"), *(row.get("options") or [])]
     owner_said = [m for m in messages if m.get("role") == "user"]
     if any(_norm(p) == target for p in proposals if p) and owner_said and _approves(owner_said[-1].get("content")):
@@ -1352,6 +1368,17 @@ def _finish_task_on(conn: Any, task_id: str, *, now: datetime) -> None:
     )
 
 
+def _channel_read_refusal(channel_id: str, user_id: str) -> str | None:
+    from src.chat_channels import rules
+
+    channels = _channels()
+    channel = channels.get_channel(channel_id)
+    if channel is None:
+        return "channel_not_found"
+    refusal = rules.readable_refusal(channel, user_id, channels.list_scope_items(channel_id))
+    return refusal[0] if refusal else None
+
+
 def thread_wait(
     *, session_id: str, caller_user_id: str, thread_id: str, until: str, note: str, after_seq: int | None = None
 ) -> dict[str, Any]:
@@ -1373,6 +1400,9 @@ def thread_wait(
     member = channels.get_member(thread["channel_id"], owner_id) or {}
     if member.get("left_at") is not None:
         raise TaskRefusal(404, "thread_not_found")
+    refusal = _channel_read_refusal(thread["channel_id"], owner_id)
+    if refusal is not None:
+        raise TaskRefusal(409, refusal)
     seen = int(after_seq) if after_seq is not None and after_seq >= 0 else int(thread["message_seq"])
     arrived = [
         _reply_note(thread, m)
@@ -1421,8 +1451,11 @@ def _quiet(thread_id: str, message: dict[str, Any]) -> None:
         thread = channels.get_thread(thread_id)
         if thread is None or not _repo().is_agent_channel(thread["channel_id"]):
             return
+        seq = int(message["seq"])
         for member_id in channels.active_member_ids(thread["channel_id"]):
-            channels.mark_read(thread_id, member_id, int(message["seq"]))
+            state = channels.read_state(member_id, thread_ids=[thread_id])
+            if state and int(state[0]["read_seq"]) >= seq - 1:
+                channels.mark_read(thread_id, member_id, seq)
     except Exception:
         logger.warning("agent exchange: could not keep thread %s quiet", thread_id, exc_info=True)
 
@@ -1488,7 +1521,7 @@ def fire_watches(
         return 0
     seq = int(message.get("seq") or 0)
     now = _now()
-    deliveries: list[dict[str, Any]] = []
+    delivered: list[dict[str, Any]] = []
     kick = False
     fired = 0
     note = _reply_note(thread, message)
@@ -1500,21 +1533,30 @@ def fire_watches(
                 continue
             if writer_user_id and str(writer_user_id) == str(watch["owner_user_id"]):
                 continue
-            if watch["task_id"]:
-                state = store.append_note_and_resume_on(conn, str(watch["task_id"]), note, now=now)
-                kick = kick or state == "queued"
-            else:
-                deliveries.append(watch)
+            if _watch_refused(thread, watch):
+                continue
+            if not watch["task_id"]:
+                if _deliver_on(conn, watch, thread, message, now=now):
+                    delivered.append(watch)
+                    fired += 1
+                continue
+            state = store.append_note_and_resume_on(conn, str(watch["task_id"]), note, now=now)
+            kick = kick or state == "queued"
             agent_exchanges_pg.AgentExchangesPgRepository.fire_watch_on(conn, watch["id"], now=now)
             fired += 1
-    for watch in deliveries:
-        try:
-            _deliver_to_conversation(watch, thread, message)
-        except Exception:
-            logger.warning("agent exchange: delivering reply to %s failed", watch["owner_user_id"], exc_info=True)
+    for watch in delivered:
+        _notify_reply(watch, thread, message)
     if kick:
         kick_sweep()
     return fired
+
+
+def _watch_refused(thread: dict[str, Any], watch: dict[str, Any]) -> bool:
+    try:
+        return _channel_read_refusal(thread["channel_id"], str(watch["owner_user_id"])) is not None
+    except Exception:
+        logger.warning("agent exchange: could not check who may read thread %s", thread["id"], exc_info=True)
+        return True
 
 
 def _asked_in_thread(thread_id: str, agent_id: str) -> dict[str, Any] | None:
@@ -1553,49 +1595,93 @@ def _blockquote(text: str) -> str:
     return "\n".join(f"> {line}" if line.strip() else ">" for line in text.strip().splitlines())
 
 
-def _deliver_to_conversation(watch: dict[str, Any], thread: dict[str, Any], message: dict[str, Any]) -> None:
-    from app.notifications import clip_text, publish_notification
+def _deliver_on(
+    conn: Any, watch: dict[str, Any], thread: dict[str, Any], message: dict[str, Any], *, now: datetime
+) -> bool:
     from src.agent_tasks import questions
+    from src.repositories import agent_exchanges_pg
 
-    owner = _user(watch["owner_user_id"])
-    if owner is None or not owner.get("email"):
-        return
-    exchange = _asked_in_thread(thread["id"], str(watch["agent_id"])) or {}
-    author = _message_author(message)
-    url = thread_url(thread["channel_id"], thread["id"])
-    lang = person_language(str(watch["owner_user_id"]))
-    content = (
-        texts.t(
-            lang,
-            "reply_delivered",
-            author=questions._quoted(author),
-            question=questions._quoted(prompts.quoted(_short(exchange.get("question") or thread.get("title") or ""))),
-            body=_blockquote(str(message.get("body") or "")),
+    try:
+        with conn.begin_nested():
+            owner = _user(watch["owner_user_id"])
+            if owner is not None and owner.get("email"):
+                exchange = _asked_in_thread(thread["id"], str(watch["agent_id"])) or {}
+                lang = person_language(str(watch["owner_user_id"]))
+                short = _short(exchange.get("question") or thread.get("title") or "")
+                content = (
+                    texts.t(
+                        lang,
+                        "reply_delivered",
+                        author=questions._quoted(_message_author(message)),
+                        question=questions._quoted(prompts.quoted(short)),
+                        body=_blockquote(str(message.get("body") or "")),
+                    )
+                    + "\n\n"
+                    + texts.t(lang, "open_thread", url=thread_url(thread["channel_id"], thread["id"]))
+                )
+                _post_to_owner_on(
+                    conn,
+                    owner=owner,
+                    agent_id=str(watch["agent_id"]),
+                    session_id=exchange.get("asker_session_id"),
+                    content=content,
+                    key=f"exchange_reply:{watch['id']}",
+                )
+            agent_exchanges_pg.AgentExchangesPgRepository.fire_watch_on(conn, watch["id"], now=now)
+    except Exception:
+        logger.warning("agent exchange: delivering reply to %s failed", watch["owner_user_id"], exc_info=True)
+        return False
+    return True
+
+
+def _notify_reply(watch: dict[str, Any], thread: dict[str, Any], message: dict[str, Any]) -> None:
+    from app.notifications import clip_text, publish_notification
+
+    try:
+        publish_notification(
+            str(watch["owner_user_id"]),
+            {
+                "kind": "agent_exchange_reply",
+                "title": clip_text(f"{_message_author(message)} replied to your agent", 200),
+                "body": clip_text(str(message.get("body") or ""), 300),
+                "url": thread_url(thread["channel_id"], thread["id"]),
+                "event_key": f"agent_exchange_reply:{watch['id']}",
+                "target_type": "chat_channel_thread",
+                "target_id": thread["id"],
+            },
         )
-        + "\n\n"
-        + texts.t(lang, "open_thread", url=url)
-    )
+    except Exception:
+        logger.warning("agent exchange: reply notification to %s failed", watch["owner_user_id"], exc_info=True)
+
+
+def redeliver_replies(now: datetime | None = None) -> int:
+    if not settings.enabled():
+        return 0
+    from src.repositories import agent_exchanges_pg
+
+    when = now or _now()
+    channels = _channels()
+    delivered: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
     with _tasks_engine().begin() as conn:
-        _post_to_owner_on(
-            conn,
-            owner=owner,
-            agent_id=str(watch["agent_id"]),
-            session_id=exchange.get("asker_session_id"),
-            content=content,
-            key=f"exchange_reply:{watch['id']}",
-        )
-    publish_notification(
-        str(owner["id"]),
-        {
-            "kind": "agent_exchange_reply",
-            "title": clip_text(f"{author} replied to your agent", 200),
-            "body": clip_text(str(message.get("body") or ""), 300),
-            "url": url,
-            "event_key": f"agent_exchange_reply:{watch['id']}",
-            "target_type": "chat_channel_thread",
-            "target_id": thread["id"],
-        },
-    )
+        rows = agent_exchanges_pg.AgentExchangesPgRepository.undelivered_watches_on(conn, now=when, limit=CHECKIN_BATCH)
+        for watch in rows:
+            thread = channels.get_thread(str(watch["thread_id"]))
+            if thread is None or _watch_refused(thread, watch):
+                continue
+            message = next(
+                (
+                    m
+                    for m in channels.list_messages(thread["id"], after_seq=int(watch["after_seq"]), limit=20)
+                    if str(m.get("agent_id") or "") != str(watch["agent_id"])
+                    and str(m.get("author_user_id") or "") != str(watch["owner_user_id"])
+                ),
+                None,
+            )
+            if message is not None and _deliver_on(conn, watch, thread, message, now=when):
+                delivered.append((watch, thread, message))
+    for watch, thread, message in delivered:
+        _notify_reply(watch, thread, message)
+    return len(delivered)
 
 
 CHECKIN_BATCH = 50

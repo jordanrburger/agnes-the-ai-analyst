@@ -99,12 +99,34 @@ def refused_tool_calls(app: Any, session_id: str | None, body: bytes) -> list[tu
         name = str(call["params"].get("name") or "")
         if name not in allowed:
             refused.append((call.get("id"), name))
+    if refused and isinstance(payload, list):
+        refused_ids = {call_id for call_id, _name in refused}
+        refused.extend(
+            (c["id"], "")
+            for c in calls
+            if isinstance(c, dict) and c.get("id") is not None and c["id"] not in refused_ids
+        )
     return refused
 
 
 def refusal_response(refused: list[tuple[Any, str]]) -> list[dict[str, Any]]:
     out = []
     for call_id, name in refused:
+        if not name:
+            out.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": call_id,
+                    "error": {
+                        "code": -32600,
+                        "message": (
+                            f"{REFUSAL_CODE}: this call came in one batch with a call that changes something, so "
+                            "nothing in the batch ran. Send it again on its own."
+                        ),
+                    },
+                }
+            )
+            continue
         out.append(
             {
                 "jsonrpc": "2.0",

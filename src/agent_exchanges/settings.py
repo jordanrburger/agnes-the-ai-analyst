@@ -16,10 +16,12 @@ APPROVAL_MODES = ("always", "when_needed")
 
 
 def enabled() -> bool:
+    from app.agent_autonomy import autonomous_agent_enabled
     from app.switches import switch_value
+    from src.chat_channels.config import channels_enabled
     from src.repositories import use_pg
 
-    return use_pg() and bool(switch_value(SWITCH))
+    return use_pg() and bool(switch_value(SWITCH)) and autonomous_agent_enabled() and channels_enabled()
 
 
 def _positive_int(value: Any, default: int) -> int:

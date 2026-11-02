@@ -29333,7 +29333,7 @@ export interface paths {
         put?: never;
         /**
          * Wait On Thread
-         * @description Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`); `409 wait_requires_task`, `422 until_*` as for `task_wait`.
+         * @description Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`) and able to read it now (`409 channel_sealed`, `channel_scope_not_shared`, `chat_access_denied`); `409 wait_requires_task`, `422 until_*` as for `task_wait`.
          */
         post: operations["wait_on_thread_api_v1_agent_thread_waits_post"];
         delete?: never;
