@@ -108,6 +108,51 @@ export const KEPT: Kept[] = [
     output: '1. a\n2. b\n   - c\n3. d\n',
   },
   {
+    name: 'inline formulas are kept as written, delimiters included',
+    input: 'Energy $E=mc^2$ and \\(x^2\\) here\n',
+    output: 'Energy $E=mc^2$ and \\(x^2\\) here\n',
+    verbatim: ['$E=mc^2$', '\\(x^2\\)'],
+  },
+  {
+    name: 'a display formula over several lines is kept as written',
+    input: 'before\n\n$$\na+b\n$$\n\nafter\n',
+    output: 'before\n\n$$\na+b\n$$\n\nafter\n',
+    verbatim: ['$$\na+b\n$$'],
+  },
+  {
+    name: 'a bracket display formula is kept as written',
+    input: '\\[x^2 + y^2\\]\n',
+    output: '\\[x^2 + y^2\\]\n',
+    verbatim: ['\\[x^2 + y^2\\]'],
+  },
+  {
+    name: 'prose tidying never changes the TeX inside a formula',
+    input: 'Use $a\\_b$ and $x &amp; y$ and snake\\_case\n',
+    output: 'Use $a\\_b$ and $x &amp; y$ and snake_case\n',
+    verbatim: ['$a\\_b$', '$x &amp; y$'],
+  },
+  {
+    name: 'angle brackets inside a formula are accepted',
+    input: 'Sizes $a<b$ and $a<b>c$ hold\n',
+    output: 'Sizes $a<b$ and $a<b>c$ hold\n',
+    verbatim: ['$a<b>c$'],
+  },
+  {
+    name: 'currency stays text',
+    input: 'It costs $5 and $10 today\n',
+    output: 'It costs $5 and $10 today\n',
+  },
+  {
+    name: 'a formula in a heading and a quote',
+    input: '# Energy $E=mc^2$\n\n> quote $x^2$\n',
+    output: '# Energy $E=mc^2$\n\n> quote $x^2$\n',
+  },
+  {
+    name: 'an escaped dollar pair stays text',
+    input: 'Price \\$x\\$ ok\n',
+    output: 'Price \\$x\\$ ok\n',
+  },
+  {
     name: 'an empty document stays empty',
     input: '',
     output: '',
@@ -186,5 +231,42 @@ export const MODES: Mode[] = [
     input: '---\nagnes: &a\n  mode: slides\n---\n\n',
     to: 'document',
     output: null,
+  },
+]
+
+export interface MathCase {
+  name: string
+  source: string
+  inline: string[]
+  display: string[]
+}
+
+export const MATH_CORPUS: MathCase[] = [
+  { name: 'currency_pair', source: 'It costs $5 and $10 today', inline: [], display: [] },
+  { name: 'emphasis_marks_inside_math', source: 'Value $a*b*c$ here', inline: ['a*b*c'], display: [] },
+  { name: 'code_span', source: 'Use `$x$` literally', inline: [], display: [] },
+  { name: 'escaped_dollar', source: 'Price \\$x$ ok', inline: [], display: [] },
+  { name: 'digit_after_closing', source: 'Tag $x$2 stays', inline: [], display: [] },
+  { name: 'paren_delimiters', source: 'Square \\(x^2\\) now', inline: ['x^2'], display: [] },
+  { name: 'bracket_delimiters', source: '\\[x^2 + y^2\\]', inline: [], display: ['x^2 + y^2'] },
+  { name: 'multiline_display', source: '$$\na+b\n$$', inline: [], display: ['a+b'] },
+  { name: 'heading', source: '# Energy $E=mc^2$', inline: ['E=mc^2'], display: [] },
+  { name: 'list_item', source: '- item $a_1$ and $a_2$', inline: ['a_1', 'a_2'], display: [] },
+  { name: 'blockquote', source: '> quote $x^2$', inline: ['x^2'], display: [] },
+  { name: 'link_label', source: '[$x$](https://example.com)', inline: ['x'], display: [] },
+  { name: 'unclosed_delimiter', source: 'open $x and no close', inline: [], display: [] },
+  { name: 'angle_bracket_inside', source: 'Sizes $a<b$ hold', inline: ['a<b'], display: [] },
+  {
+    name: 'table_cell_with_mid',
+    source: '| m |\n| --- |\n| $a\\mid b$ |',
+    inline: ['a\\mid b'],
+    display: [],
+  },
+  { name: 'angle_brackets_both_sides', source: 'Sizes $a<b>c$ hold', inline: ['a<b>c'], display: [] },
+  {
+    name: 'blank_lines_inside_display',
+    source: '$$\na\n\n\nb\n$$',
+    inline: [],
+    display: [],
   },
 ]

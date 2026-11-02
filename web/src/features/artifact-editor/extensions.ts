@@ -9,6 +9,7 @@ import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
 import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
+import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
 import { pageExtensions } from './pageSlot'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
@@ -27,9 +28,10 @@ const BlockSafeParagraph = Paragraph.extend({
 
 export interface ExtensionOptions {
   getMode?: () => EditorMode
+  onEditFormula?: (target: FormulaTarget) => void
 }
 
-export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtension[] {
+export function editorExtensions({ getMode, onEditFormula }: ExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       underline: false,
@@ -50,6 +52,8 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     TaskItem.configure({ nested: true }),
     ResizableImage.configure({ allowBase64: true, inline: true }),
     OpaqueBlock,
+    MathInline.configure({ onEdit: onEditFormula }),
+    MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
     ...assistantExtensions(),

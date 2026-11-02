@@ -526,3 +526,15 @@ describe('when the document changes', () => {
     expect(assistOutcome).not.toHaveBeenCalled()
   })
 })
+
+describe('formulas in the summary text', () => {
+  it('sends a formula as its source, with dollars unescaped', () => {
+    const editor = open('Energy is $E=mc^2$ here.\n\n$$\na+b\n$$\n')
+    const result = documentText(editor)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.text).toContain('$E=mc^2$')
+      expect(result.text).toContain('$$\na+b\n$$')
+    }
+  })
+})

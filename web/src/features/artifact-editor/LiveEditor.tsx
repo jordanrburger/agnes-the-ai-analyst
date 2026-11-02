@@ -32,7 +32,7 @@ import {
 } from './document'
 import { downloadMarkdown } from './download'
 import { EditorSidePanel } from './EditorSidePanel'
-import { ImageDialog, LinkDialog } from './EditorDialogs'
+import { FormulaDialog, ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
@@ -61,6 +61,7 @@ import { RefusedView } from './RefusedView'
 import { captureSnapshot } from './snapshot'
 import { newestOf, targetReader } from './target'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
+import { insideTableAt, type FormulaKind, type FormulaTarget } from './mathNodes'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
 import {
@@ -74,7 +75,7 @@ import {
 } from './transaction'
 import { useViewportRest } from './useViewportRest'
 
-type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
+type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
 const UNSAVEABLE =
@@ -161,7 +162,24 @@ export function LiveEditor({
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
 
-  const extensions = useMemo(() => editorExtensions({ getMode: () => modeRef.current }), [])
+  const [formula, setFormula] = useState<{ kind: FormulaKind; target: FormulaTarget | null }>({
+    kind: 'inline',
+    target: null,
+  })
+  const formulaRef = useRef<(target: FormulaTarget) => void>(() => undefined)
+  formulaRef.current = (target) => {
+    setFormula({ kind: target.kind, target })
+    setDialog('formula')
+  }
+
+  const extensions = useMemo(
+    () =>
+      editorExtensions({
+        getMode: () => modeRef.current,
+        onEditFormula: (target) => formulaRef.current(target),
+      }),
+    [],
+  )
 
   const editor = useEditor(
     {
@@ -998,6 +1016,10 @@ export function LiveEditor({
             }
             onLink={() => setDialog('link')}
             onImage={() => setDialog('image')}
+            onFormula={(kind) => {
+              setFormula({ kind, target: null })
+              setDialog('formula')
+            }}
           />
         </div>
       )}
@@ -1123,6 +1145,56 @@ export function LiveEditor({
             editor.chain().focus().extendMarkRange('link').unsetLink().run()
             setDialog(null)
           }}
+        />
+      )}
+      {dialog === 'formula' && editor && (
+        <FormulaDialog
+          initial={formula.target?.raw ?? ''}
+          kind={formula.kind}
+          insideTable={
+            formula.target
+              ? insideTableAt(editor.state.doc, formula.target.pos)
+              : editor.isActive('table')
+          }
+          onClose={() => setDialog(null)}
+          onApply={(raw) => {
+            const target = formula.target
+            if (target) {
+              editor
+                .chain()
+                .focus()
+                .command(({ tr }) => {
+                  tr.setNodeMarkup(target.pos, undefined, { raw })
+                  return true
+                })
+                .run()
+            } else {
+              editor
+                .chain()
+                .focus()
+                .insertContent({
+                  type: formula.kind === 'block' ? 'mathBlock' : 'mathInline',
+                  attrs: { raw },
+                })
+                .run()
+            }
+            setDialog(null)
+          }}
+          onRemove={
+            formula.target
+              ? () => {
+                  const target = formula.target
+                  const node = target ? editor.state.doc.nodeAt(target.pos) : null
+                  if (target && node)
+                    editor
+                      .chain()
+                      .focus()
+                      .deleteRange({ from: target.pos, to: target.pos + node.nodeSize })
+                      .run()
+                  setDialog(null)
+                }
+              : null
+          }
         />
       )}
       {dialog === 'image' && editor && (

@@ -35,6 +35,7 @@ interface ToolbarProps {
   lockedReason?: string
   onLink: () => void
   onImage: () => void
+  onFormula: (kind: 'inline' | 'block') => void
 }
 
 function useActive(editor: Editor) {
@@ -96,7 +97,7 @@ function Tool({
   )
 }
 
-export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: ToolbarProps) {
+export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula }: ToolbarProps) {
   const on = useActive(editor)
   const run = () => editor.chain().focus()
   const breakLabel = mode === 'slides' ? 'Page break' : 'Divider'
@@ -298,6 +299,14 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
           </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={onImage}>
             <ImageIcon aria-hidden size={14} /> Image
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => onFormula('inline')}>Formula</DropdownMenu.Item>
+          <DropdownMenu.Item
+            disabled={on.table}
+            title={on.table ? 'Not available inside a table.' : undefined}
+            onSelect={() => onFormula('block')}
+          >
+            Display formula
           </DropdownMenu.Item>
           <DropdownMenu.Item
             disabled={on.nested}

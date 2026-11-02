@@ -1,8 +1,10 @@
-import { Button, FileUpload, FormGroup, Label } from '@keboola/design'
+import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { IMAGE_TYPES, prepareImage } from './images'
+import { formulaProblem, normalizeFormula } from './math'
+import { renderMath } from './mathView'
 
 const SAFE_LINK = /^(?:https?:|mailto:|tel:|\/|#)/i
 
@@ -157,6 +159,78 @@ export function ImageDialog({
           onValueChange={setAlt}
         />
       </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function FormulaDialog({
+  initial,
+  kind,
+  insideTable,
+  onApply,
+  onRemove,
+  onClose,
+}: {
+  initial: string
+  kind: 'inline' | 'block'
+  insideTable: boolean
+  onApply: (raw: string) => void
+  onRemove: (() => void) | null
+  onClose: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  const [error, setError] = useState<string | undefined>()
+  const preview = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (preview.current) renderMath(preview.current, normalizeFormula(value, kind === 'block') || '$\\,$')
+  }, [value, kind])
+  const apply = () => {
+    const raw = normalizeFormula(value, kind === 'block')
+    const problem = formulaProblem(raw, insideTable)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    onApply(raw)
+  }
+  return (
+    <DialogShell
+      open
+      title={kind === 'block' ? 'Display formula' : 'Formula'}
+      body="Write the formula in TeX, for example x^2 + y^2. Dollar signs are added for you."
+      onDismiss={onClose}
+      initialFocusId="editor-formula-source"
+      error={error}
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          {onRemove && (
+            <Button type="button" variant="secondary" onClick={onRemove}>
+              Remove formula
+            </Button>
+          )}
+          <Button type="button" variant="primary" onClick={apply}>
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor="editor-formula-source">Formula</Label>
+        <Textarea
+          id="editor-formula-source"
+          value={value}
+          minRows={2}
+          maxRows={8}
+          onValueChange={(next) => {
+            setValue(next)
+            setError(undefined)
+          }}
+        />
+      </FormGroup>
+      <div ref={preview} aria-label="Preview" />
     </DialogShell>
   )
 }

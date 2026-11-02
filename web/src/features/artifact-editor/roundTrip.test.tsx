@@ -12,7 +12,8 @@ import { blockRows, changesOf, codeHunks, compile, segments, splitBlocks } from 
 import { editorExtensions } from './extensions'
 import { detectMode, withMode } from './frontMatter'
 import { locateQuote } from './highlight'
-import { KEPT, MODES, REFUSED } from './roundTrip.corpus'
+import { KEPT, MATH_CORPUS, MODES, REFUSED } from './roundTrip.corpus'
+import { texOf } from './math'
 
 type Opened = { refusal: string } | { editor: Editor; frontMatter: string }
 
@@ -49,6 +50,54 @@ describe('what the editor writes back', () => {
     expect(written).toBe(output)
     for (const part of verbatim ?? []) expect(written).toContain(part)
     expect(save(written)).toBe(written)
+  })
+
+  it.each(MATH_CORPUS)('reads formulas in $name as the server does', ({ source, inline, display }) => {
+    const editor = new Editor({
+      extensions: editorExtensions(),
+      content: source,
+      contentType: 'markdown',
+    })
+    const found: { inline: string[]; display: string[] } = { inline: [], display: [] }
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== 'mathInline' && node.type.name !== 'mathBlock') return true
+      const { tex, display: isDisplay } = texOf(String(node.attrs.raw))
+      found[isDisplay ? 'display' : 'inline'].push(tex)
+      return true
+    })
+    editor.destroy()
+    expect(found.inline).toEqual(inline)
+    expect(found.display).toEqual(display)
+  })
+
+  it('keeps an unchanged formula byte for byte when a neighbouring paragraph is edited', () => {
+    const written = save('Intro\n\nUse $a\\_b$ and \\(x\\_1\\) here\n', (editor) => {
+      editor.commands.insertContentAt(1, 'New ')
+    })
+    expect(written).toContain('New Intro')
+    expect(written).toContain('$a\\_b$')
+    expect(written).toContain('\\(x\\_1\\)')
+  })
+
+  it('keeps \\mid and \\vert in a table cell', () => {
+    const written = save('| m |\n| --- |\n| $a\\mid b$ |\n| $\\vert x \\vert$ |\n')
+    expect(written).toContain('$a\\mid b$')
+    expect(written).toContain('$\\vert x \\vert$')
+    expect(save(written)).toBe(written)
+  })
+
+  it('writes a typed dollar pair as an escaped pair so it stays text', () => {
+    const written = save('Start\n', (editor) => {
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, ' pay $x$ now')
+    })
+    expect(written).toBe('Start pay \\$x\\$ now\n')
+  })
+
+  it('opens a document with a blank line inside dollars as plain text', () => {
+    const opened = open('$$\na\n\n\nb\n$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    opened.editor.destroy()
   })
 
   it.each(REFUSED)('refuses a document with $name before anything is saved', ({ input }) => {

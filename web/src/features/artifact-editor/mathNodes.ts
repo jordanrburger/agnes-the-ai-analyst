@@ -1,0 +1,180 @@
+import { Node } from '@tiptap/core'
+import type { Node as PmNode } from '@tiptap/pm/model'
+import { matchBlockMath, matchInlineMath } from './math'
+import { renderMath } from './mathView'
+
+export type FormulaKind = 'inline' | 'block'
+
+export interface FormulaTarget {
+  pos: number
+  raw: string
+  kind: FormulaKind
+}
+
+export interface MathOptions {
+  onEdit?: (target: FormulaTarget) => void
+}
+
+export const MATH_NODES: ReadonlySet<string> = new Set(['mathInline', 'mathBlock'])
+
+export function insideTableAt(doc: PmNode, pos: number): boolean {
+  const $pos = doc.resolve(Math.min(Math.max(pos, 0), doc.content.size))
+  for (let depth = $pos.depth; depth > 0; depth -= 1) {
+    if ($pos.node(depth).type.name === 'tableCell' || $pos.node(depth).type.name === 'tableHeader')
+      return true
+  }
+  return false
+}
+
+export function leafTextOf(node: PmNode): string {
+  return MATH_NODES.has(node.type.name) ? String(node.attrs.raw ?? '') : ' '
+}
+
+function view(tag: 'span' | 'div', kind: FormulaKind, options: MathOptions) {
+  return ({
+    node,
+    getPos,
+    editor,
+  }: {
+    node: PmNode
+    getPos: () => number | undefined
+    editor: { isEditable: boolean }
+  }) => {
+    let current = node
+    const dom = document.createElement(tag)
+    dom.dataset.math = kind
+    dom.contentEditable = 'false'
+    dom.tabIndex = 0
+    dom.setAttribute('role', 'button')
+    if (kind === 'block') dom.style.cssText = 'display:block;margin:1em 0;text-align:center'
+    const paint = () => {
+      const raw = String(current.attrs.raw ?? '')
+      renderMath(dom, raw)
+      dom.setAttribute('aria-label', `Formula ${raw}`)
+      dom.style.cursor = editor.isEditable ? 'pointer' : 'default'
+    }
+    const open = () => {
+      const pos = getPos()
+      if (!editor.isEditable || pos === undefined || !options.onEdit) return
+      options.onEdit({ pos, raw: String(current.attrs.raw ?? ''), kind })
+    }
+    dom.addEventListener('click', open)
+    dom.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      open()
+    })
+    paint()
+    return {
+      dom,
+      update: (updated: PmNode) => {
+        if (updated.type !== current.type) return false
+        current = updated
+        paint()
+        return true
+      },
+      ignoreMutation: () => true,
+      stopEvent: (event: Event) => event.type === 'keydown' && event.target === dom,
+    }
+  }
+}
+
+export const MathInline = Node.create<MathOptions>({
+  name: 'mathInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addOptions() {
+    return {}
+  },
+
+  addAttributes() {
+    return { raw: { default: '' } }
+  },
+
+  parseHTML() {
+    return []
+  },
+
+  renderHTML({ node }) {
+    return ['span', { 'data-math': 'inline' }, String(node.attrs.raw)]
+  },
+
+  renderText: ({ node }) => String(node.attrs.raw ?? ''),
+
+  markdownTokenName: 'mathInline',
+
+  markdownTokenizer: {
+    name: 'mathInline',
+    level: 'inline',
+    start: (src: string) => src.search(/\$|\\[([]/),
+    tokenize: (src: string, tokens) => {
+      const last = tokens.length > 0 ? tokens[tokens.length - 1] : undefined
+      const prev = (last ? String(last.raw ?? '') : src).slice(-1)
+      const match = matchInlineMath(src, 0, prev)
+      if (!match) return undefined
+      const raw = src.slice(0, match.end)
+      return { type: 'mathInline', raw, text: raw }
+    },
+  },
+
+  parseMarkdown: (token, helpers) =>
+    helpers.createNode('mathInline', { raw: String(token.text ?? '') }),
+
+  renderMarkdown: (node) => String(node.attrs?.raw ?? ''),
+
+  addNodeView() {
+    return view('span', 'inline', this.options)
+  },
+})
+
+export const MathBlock = Node.create<MathOptions>({
+  name: 'mathBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+  isolating: true,
+
+  addOptions() {
+    return {}
+  },
+
+  addAttributes() {
+    return { raw: { default: '' } }
+  },
+
+  parseHTML() {
+    return []
+  },
+
+  renderHTML({ node }) {
+    return ['div', { 'data-math': 'block' }, String(node.attrs.raw)]
+  },
+
+  renderText: ({ node }) => String(node.attrs.raw ?? ''),
+
+  markdownTokenName: 'mathBlock',
+
+  markdownTokenizer: {
+    name: 'mathBlock',
+    level: 'block',
+    start: () => -1,
+    tokenize: (src: string) => {
+      const found = matchBlockMath(src)
+      if (!found) return undefined
+      return { type: 'mathBlock', raw: found.consumed, text: found.raw }
+    },
+  },
+
+  parseMarkdown: (token, helpers) =>
+    helpers.createNode('mathBlock', { raw: String(token.text ?? '') }),
+
+  renderMarkdown: (node) => String(node.attrs?.raw ?? ''),
+
+  addNodeView() {
+    return view('div', 'block', this.options)
+  },
+})
