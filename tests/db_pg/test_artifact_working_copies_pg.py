@@ -1255,7 +1255,7 @@ def test_a_page_draft_is_separate_from_the_home_draft_and_every_lookup_names_its
     artifacts_repo()
     svc = working_copies()
     artifact = artifacts_repo().get(pub["id"])
-    html = _save(env, {**wc, "revision": saved.json()["revision"]}, markdown="<div>raw</div>\n\n# Details")
+    html = _save(env, {**wc, "revision": saved.json()["revision"]}, markdown="# Details\n\nwith a note.[^1]\n\n[^1]: the note")
     assert html.status_code == 200
     c.delete(f"{BASE}/{home.json()['id']}", headers=owner)
     assert svc.edit_route("analyst1", artifact)[0] == "editor"
