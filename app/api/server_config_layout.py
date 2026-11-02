@@ -1135,6 +1135,13 @@ FIELDS: dict[str, _Field] = {
         "help": "The most Markdown text, in bytes, one web-editor working copy may hold, 1 KiB to 100 MiB. "
         "The published page is still held to the HTML size cap.",
     },
+    "artifacts.limits.max_pages_per_new_document": {
+        "label": "Draft pages per new document",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many draft pages one new web-editor document may hold before it is first published, 1 to 200.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

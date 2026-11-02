@@ -2594,6 +2594,7 @@ studio:
 #     max_transfer_bytes: 536870912
 #     max_transfer_manifest_bytes: 134217728
 #     max_concurrent_imports: 4
+#     max_pages_per_new_document: 30
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20

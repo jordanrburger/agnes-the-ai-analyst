@@ -67,18 +67,62 @@ class ArtifactPagesPgRepository:
             ]
         return rows[:limit], len(rows) > limit
 
+    def get_by_id(self, page_id: str, *, conn: Connection | None = None, lock: bool = False) -> dict[str, Any] | None:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.get_by_id(page_id, conn=opened)
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM artifact_pages WHERE id = :page" + (" FOR UPDATE" if lock else "")),
+                {"page": page_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def set_position(self, conn: Connection, page_id: str, position: int) -> None:
+        conn.execute(
+            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND head_version IS NULL"),
+            {"position": position, "page": page_id},
+        )
+
+    def version_tokens(self, page_id: str, *, conn: Connection | None = None) -> builtins.list[dict[str, Any]]:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.version_tokens(page_id, conn=opened)
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text("SELECT number, state, publish_token FROM artifact_page_versions WHERE page_id = :id"),
+                {"id": page_id},
+            ).mappings()
+        ]
+
     def create(
-        self, artifact_id: str, title: str, *, page_id: str | None = None, conn: Connection | None = None
+        self,
+        artifact_id: str,
+        title: str,
+        *,
+        page_id: str | None = None,
+        position: int = 0,
+        conn: Connection | None = None,
     ) -> dict[str, Any]:
         if conn is None:
             with self.engine.begin() as opened:
-                return self.create(artifact_id, title, page_id=page_id, conn=opened)
+                return self.create(artifact_id, title, page_id=page_id, position=position, conn=opened)
         row = (
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:id, :artifact, :title) RETURNING *"
+                    "INSERT INTO artifact_pages (id, artifact_id, title, position) "
+                    "VALUES (:id, :artifact, :title, :position) RETURNING *"
                 ),
-                {"id": page_id or "ap_" + uuid4().hex, "artifact": artifact_id, "title": title},
+                {
+                    "id": page_id or "ap_" + uuid4().hex,
+                    "artifact": artifact_id,
+                    "title": title,
+                    "position": position,
+                },
             )
             .mappings()
             .one()

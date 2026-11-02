@@ -868,6 +868,7 @@ class ArtifactsService:
         create_page: bool = False,
         import_ctx: ImportContext | None = None,
         imported: Any = None,
+        editor_gate: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -901,6 +902,7 @@ class ArtifactsService:
                 base_version=base_version,
                 publish_token=publish_token,
                 create_page=create_page,
+                editor_gate=editor_gate,
                 import_ctx=import_ctx,
                 imported=imported,
             )

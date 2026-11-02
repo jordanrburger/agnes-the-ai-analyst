@@ -50313,6 +50313,24 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** DraftPage */
+        DraftPage: {
+            /** Id */
+            id: string;
+            /** Planned Page Id */
+            planned_page_id: string;
+            /** Position */
+            position: number;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** DriftOut */
         DriftOut: {
             /** Code */
@@ -54355,6 +54373,13 @@ export interface components {
             last_sync_sha: string | null;
             /** Url */
             url: string;
+        };
+        /** InitiatingPage */
+        InitiatingPage: {
+            /** Revision */
+            revision: number;
+            /** Working Copy Id */
+            working_copy_id: string;
         };
         /** InnerDetailResponse */
         InnerDetailResponse: {
@@ -62344,6 +62369,13 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PageError */
+        PageError: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /** PageInfo */
         PageInfo: {
             /** Limit */
@@ -62400,6 +62432,23 @@ export interface components {
             note?: string | null;
             /** Title */
             title?: string | null;
+        };
+        /** PagePublishOutcome */
+        PagePublishOutcome: {
+            error?: components["schemas"]["PageError"] | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "published" | "reconciled" | "failed" | "blocked";
+            receipt?: components["schemas"]["WorkingCopyPageReceipt"] | null;
+            /**
+             * Unpublished Changes
+             * @description True when the page has saved text that is not in its published version; the next publish of that page publishes it.
+             */
+            unpublished_changes: boolean;
+            /** Working Copy Id */
+            working_copy_id: string;
         };
         /** PageVersion */
         PageVersion: {
@@ -76794,6 +76843,11 @@ export interface components {
              * @description Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.
              */
             page_id?: string | null;
+            /**
+             * Parent Working Copy Id
+             * @description Add a draft page to this new document, which is not published yet. Takes only title; the page starts as a heading with that title.
+             */
+            parent_working_copy_id?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -76810,6 +76864,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Draft Pages
+             * @description The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.
+             */
+            draft_pages?: components["schemas"]["DraftPage"][];
             /** Id */
             id: string;
             /** Markdown */
@@ -76825,11 +76884,31 @@ export interface components {
              */
             page_id?: string | null;
             /**
+             * Parent Title
+             * @description The title of the new document this draft page belongs to; null when this is not a draft page.
+             */
+            parent_title?: string | null;
+            /**
+             * Parent Working Copy Id
+             * @description The new document this draft page belongs to until the document is first published; null otherwise.
+             */
+            parent_working_copy_id?: string | null;
+            /**
              * Pinned
              * @description True when the artifact's link serves a pinned version, so the text was taken from the newest live one.
              * @default false
              */
             pinned: boolean;
+            /**
+             * Planned Page Id
+             * @description The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.
+             */
+            planned_page_id?: string | null;
+            /**
+             * Position
+             * @description Where this draft page sits among its siblings (1 is first).
+             */
+            position?: number | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
@@ -76857,6 +76936,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Draft Pages
+             * @description The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.
+             */
+            draft_pages?: components["schemas"]["DraftPage"][];
             /** Id */
             id: string;
             /** Markdown */
@@ -76871,6 +76955,26 @@ export interface components {
              * @description The page of the artifact this draft edits; null is the home page.
              */
             page_id?: string | null;
+            /**
+             * Parent Title
+             * @description The title of the new document this draft page belongs to; null when this is not a draft page.
+             */
+            parent_title?: string | null;
+            /**
+             * Parent Working Copy Id
+             * @description The new document this draft page belongs to until the document is first published; null otherwise.
+             */
+            parent_working_copy_id?: string | null;
+            /**
+             * Planned Page Id
+             * @description The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.
+             */
+            planned_page_id?: string | null;
+            /**
+             * Position
+             * @description Where this draft page sits among its siblings (1 is first).
+             */
+            position?: number | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
@@ -76884,6 +76988,23 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** WorkingCopyPageReceipt */
+        WorkingCopyPageReceipt: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Head Version */
+            head_version?: number | null;
+            /** Page Id */
+            page_id?: string | null;
+            /** Pinned */
+            pinned: boolean;
+            /** Share Id */
+            share_id?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Version */
+            version: number;
         };
         /** WorkingCopyPreview */
         WorkingCopyPreview: {
@@ -76899,6 +77020,8 @@ export interface components {
         };
         /** WorkingCopyPublish */
         WorkingCopyPublish: {
+            /** @description The draft page the person published from and the revision they see; 409 stale_revision if it was saved since. */
+            initiating_page?: components["schemas"]["InitiatingPage"] | null;
             /** Keywords */
             keywords?: string[] | null;
             /** Revision */
@@ -76917,15 +77040,25 @@ export interface components {
             artifact_id: string;
             /** Head Version */
             head_version?: number | null;
+            home?: components["schemas"]["WorkingCopyPageReceipt"] | null;
             /**
              * Page Id
              * @description The page that was published; null when the home page (the artifact) was.
              */
             page_id?: string | null;
+            /** Pages */
+            pages?: components["schemas"]["PagePublishOutcome"][];
             /** Pinned */
             pinned: boolean;
             /** Share Id */
             share_id?: string | null;
+            /**
+             * Status
+             * @description complete: the document and every draft page are live. partial: the document is live and some pages are not; see pages.
+             * @default complete
+             * @enum {string}
+             */
+            status: "complete" | "partial";
             /** Url */
             url?: string | null;
             /** Version */
@@ -76971,6 +77104,21 @@ export interface components {
              * @description The page of the artifact this draft edits; null is the home page.
              */
             page_id?: string | null;
+            /**
+             * Parent Working Copy Id
+             * @description The new document this draft page belongs to until the document is first published; null otherwise.
+             */
+            parent_working_copy_id?: string | null;
+            /**
+             * Planned Page Id
+             * @description The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.
+             */
+            planned_page_id?: string | null;
+            /**
+             * Position
+             * @description Where this draft page sits among its siblings (1 is first).
+             */
+            position?: number | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
@@ -77019,6 +77167,32 @@ export interface components {
              * @description The page of the artifact this draft edits; null is the home page.
              */
             page_id?: string | null;
+            /**
+             * Parent Working Copy Id
+             * @description The new document this draft page belongs to until the document is first published; null otherwise.
+             */
+            parent_working_copy_id?: string | null;
+            /**
+             * Pending Pages
+             * @description How many draft pages of this document are not published yet.
+             * @default 0
+             */
+            pending_pages: number;
+            /**
+             * Pending Pages Updated At
+             * @description When the newest draft page of this document was saved.
+             */
+            pending_pages_updated_at?: string | null;
+            /**
+             * Planned Page Id
+             * @description The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.
+             */
+            planned_page_id?: string | null;
+            /**
+             * Position
+             * @description Where this draft page sits among its siblings (1 is first).
+             */
+            position?: number | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */

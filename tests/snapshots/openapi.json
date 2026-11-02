@@ -44338,6 +44338,45 @@
         "title": "DocumentationPage",
         "type": "object"
       },
+      "DraftPage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "planned_page_id": {
+            "title": "Planned Page Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "position",
+          "updated_at",
+          "planned_page_id",
+          "revision"
+        ],
+        "title": "DraftPage",
+        "type": "object"
+      },
       "DriftOut": {
         "properties": {
           "code": {
@@ -55634,6 +55673,26 @@
           "last_sync_sha"
         ],
         "title": "InitialWorkspaceSummary",
+        "type": "object"
+      },
+      "InitiatingPage": {
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "working_copy_id": {
+            "maxLength": 200,
+            "title": "Working Copy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "working_copy_id",
+          "revision"
+        ],
+        "title": "InitiatingPage",
         "type": "object"
       },
       "InnerDetailResponse": {
@@ -77690,6 +77749,24 @@
         "title": "PageCreate",
         "type": "object"
       },
+      "PageError": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "PageError",
+        "type": "object"
+      },
       "PageInfo": {
         "properties": {
           "limit": {
@@ -77883,6 +77960,56 @@
           "base_version"
         ],
         "title": "PagePublish",
+        "type": "object"
+      },
+      "PagePublishOutcome": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "enum": [
+              "published",
+              "reconciled",
+              "failed",
+              "blocked"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyPageReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unpublished_changes": {
+            "description": "True when the page has saved text that is not in its published version; the next publish of that page publishes it.",
+            "title": "Unpublished Changes",
+            "type": "boolean"
+          },
+          "working_copy_id": {
+            "title": "Working Copy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "working_copy_id",
+          "outcome",
+          "unpublished_changes"
+        ],
+        "title": "PagePublishOutcome",
         "type": "object"
       },
       "PageVersion": {
@@ -120630,6 +120757,19 @@
             "description": "Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.",
             "title": "Page Id"
           },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Add a draft page to this new document, which is not published yet. Takes only title; the page starts as a heading with that title.",
+            "title": "Parent Working Copy Id"
+          },
           "title": {
             "anyOf": [
               {
@@ -120686,6 +120826,14 @@
             "title": "Created At",
             "type": "string"
           },
+          "draft_pages": {
+            "description": "The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/DraftPage"
+            },
+            "title": "Draft Pages",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -120714,11 +120862,59 @@
             "description": "The page of the artifact this draft edits; null is the home page.",
             "title": "Page Id"
           },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the new document this draft page belongs to; null when this is not a draft page.",
+            "title": "Parent Title"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
           "pinned": {
             "default": false,
             "description": "True when the artifact's link serves a pinned version, so the text was taken from the newest live one.",
             "title": "Pinned",
             "type": "boolean"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [
@@ -120808,6 +121004,14 @@
             "title": "Created At",
             "type": "string"
           },
+          "draft_pages": {
+            "description": "The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/DraftPage"
+            },
+            "title": "Draft Pages",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -120835,6 +121039,54 @@
             ],
             "description": "The page of the artifact this draft edits; null is the home page.",
             "title": "Page Id"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the new document this draft page belongs to; null when this is not a draft page.",
+            "title": "Parent Title"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [
@@ -120884,6 +121136,73 @@
         "title": "WorkingCopyOut",
         "type": "object"
       },
+      "WorkingCopyPageReceipt": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "head_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Version"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version",
+          "pinned"
+        ],
+        "title": "WorkingCopyPageReceipt",
+        "type": "object"
+      },
       "WorkingCopyPreview": {
         "properties": {
           "revision": {
@@ -120918,6 +121237,17 @@
       },
       "WorkingCopyPublish": {
         "properties": {
+          "initiating_page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitiatingPage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft page the person published from and the revision they see; 409 stale_revision if it was saved since."
+          },
           "keywords": {
             "anyOf": [
               {
@@ -120978,6 +121308,16 @@
             ],
             "title": "Head Version"
           },
+          "home": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyPageReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "page_id": {
             "anyOf": [
               {
@@ -120989,6 +121329,13 @@
             ],
             "description": "The page that was published; null when the home page (the artifact) was.",
             "title": "Page Id"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/PagePublishOutcome"
+            },
+            "title": "Pages",
+            "type": "array"
           },
           "pinned": {
             "title": "Pinned",
@@ -121004,6 +121351,16 @@
               }
             ],
             "title": "Share Id"
+          },
+          "status": {
+            "default": "complete",
+            "description": "complete: the document and every draft page are live. partial: the document is live and some pages are not; see pages.",
+            "enum": [
+              "complete",
+              "partial"
+            ],
+            "title": "Status",
+            "type": "string"
           },
           "url": {
             "anyOf": [
@@ -121127,6 +121484,42 @@
             "description": "The page of the artifact this draft edits; null is the home page.",
             "title": "Page Id"
           },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
+          },
           "published_revision": {
             "anyOf": [
               {
@@ -121244,6 +121637,61 @@
             ],
             "description": "The page of the artifact this draft edits; null is the home page.",
             "title": "Page Id"
+          },
+          "parent_working_copy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new document this draft page belongs to until the document is first published; null otherwise.",
+            "title": "Parent Working Copy Id"
+          },
+          "pending_pages": {
+            "default": 0,
+            "description": "How many draft pages of this document are not published yet.",
+            "title": "Pending Pages",
+            "type": "integer"
+          },
+          "pending_pages_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest draft page of this document was saved.",
+            "title": "Pending Pages Updated At"
+          },
+          "planned_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+            "title": "Planned Page Id"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where this draft page sits among its siblings (1 is first).",
+            "title": "Position"
           },
           "published_revision": {
             "anyOf": [

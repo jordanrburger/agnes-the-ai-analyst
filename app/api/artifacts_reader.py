@@ -2970,7 +2970,7 @@ def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
         level = effective_level(user, artifact) if artifact else None
         if artifact is None or level is None:
             return None
-    if row.get("page_id") is not None:
+    if row.get("page_id") is not None or row.get("parent_working_copy_id") is not None:
         from src.artifacts.working_copies import working_copies
 
         try:

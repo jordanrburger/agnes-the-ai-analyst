@@ -317,6 +317,23 @@ goes away when you publish or discard the working copy.
   another tab, you choose between the other version and yours. You can download
   your text first.
 
+### Formulas
+
+Write a formula inline between single dollar signs, `$E=mc^2$` (or `\(E=mc^2\)`),
+and as its own block between double dollar signs or `\[ ... \]`. Published pages
+and previews typeset it; the formula source stays in the text you export or
+download. An opening dollar sign must be followed directly by the formula and a
+closing one must follow it directly, so amounts such as `$5 and $10` stay plain
+text, and a backslash before a dollar sign (`\$`) keeps it as text. A formula
+that cannot be typeset is shown as its source. Three limits to know:
+
+- Shell-like text such as `$HOME/${USER}` outside a code span can be read as a
+  formula, so put it in code.
+- In a table cell a `|` inside a formula splits the cell; write `\mid` or
+  `\vert` instead.
+- Text with two dollar signs such as `($millions) / cost ($millions)` is read as a
+  formula; write the dollar sign as `\$`.
+
 ### Editing the pages of an artifact
 
 Where Artifact Pages are enabled, the editor edits one page of an artifact at a time:
@@ -333,6 +350,12 @@ check the page list before you try again. If the page was created but its draft 
 (for example because you have reached the limit of working copies), choose **Open it again**.
 Rename a page by editing its first heading and publishing. Moving a page to the bin, restoring
 it and changing the order stay on the artifact page.
+
+A new document can have pages before it is first published. Choose **New page** in the **Pages**
+tab of the editor and the page is kept as a draft beside the document, not published. **Publish**
+then publishes the document and its pages together. If some pages could not be published, the
+document is live and the others stay as drafts: publish again to finish them. Discarding the
+document discards the pages that were not published; pages already published stay.
 
 Publishing a page publishes a new version of that page only: there is no summary, keyword,
 cover or presentation setting, and the comments button is not shown. When it is done, **Open

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0465_artifact_import_state_guard"
-down_revision = "0464_artifact_import_schema"
+revision = "0466_artifact_import_state_guard"
+down_revision = "0465_wc_draft_pages"
 branch_labels = None
 depends_on = None
 

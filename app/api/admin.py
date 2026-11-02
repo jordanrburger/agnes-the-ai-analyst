@@ -1525,6 +1525,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_transfer_bytes",
         "max_transfer_manifest_bytes",
         "max_concurrent_imports",
+        "max_pages_per_new_document",
     }
 )
 
@@ -1539,6 +1540,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_transfer_bytes": (1048576, 4294967296),
     "max_transfer_manifest_bytes": (1048576, 1073741824),
     "max_concurrent_imports": (1, 100),
+    "max_pages_per_new_document": (1, 200),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3518,6 +3520,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
         "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and artifacts.limits.max_concurrent_imports (how many artifact ZIP imports run at once) and "
+        "artifacts.limits.max_pages_per_new_document (the page cap of a new document) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3584,6 +3587,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_transfer_bytes"),
         ("limits", "max_transfer_manifest_bytes"),
         ("limits", "max_concurrent_imports"),
+        ("limits", "max_pages_per_new_document"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -5876,6 +5880,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest Markdown text of one working copy, in bytes (1024 to 104857600). A save over it "
                         "is refused; the built page is still held to max_html_bytes. Read per call."
+                    ),
+                },
+                "max_pages_per_new_document": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most draft pages one new document may hold before its first publish (1 to 200). Read per call."
                     ),
                 },
                 "max_rows_per_query": {

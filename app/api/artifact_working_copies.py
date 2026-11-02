@@ -28,12 +28,32 @@ class WorkingCopyBlocked(BaseModel):
     message: str
 
 
+class DraftPage(BaseModel):
+    id: str
+    title: str
+    position: int
+    updated_at: datetime
+    planned_page_id: str
+    revision: int
+
+
 class WorkingCopyOut(BaseModel):
     id: str
     artifact_id: str | None = None
     page_id: str | None = Field(
         default=None,
         description="The page of the artifact this draft edits; null is the home page.",
+    )
+    parent_working_copy_id: str | None = Field(
+        default=None,
+        description="The new document this draft page belongs to until the document is first published; null otherwise.",
+    )
+    planned_page_id: str | None = Field(
+        default=None,
+        description="The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+    )
+    position: int | None = Field(
+        default=None, description="Where this draft page sits among its siblings (1 is first)."
     )
     title: str
     markdown: str
@@ -42,6 +62,14 @@ class WorkingCopyOut(BaseModel):
     base_version: int | None = None
     published_revision: int | None = None
     published_version: int | None = None
+    parent_title: str | None = Field(
+        default=None,
+        description="The title of the new document this draft page belongs to; null when this is not a draft page.",
+    )
+    draft_pages: list[DraftPage] = Field(
+        default_factory=list,
+        description="The draft pages of a document that is not published yet, in order; a draft page lists its siblings, itself included. Empty when there are none.",
+    )
     blocked: WorkingCopyBlocked | None = Field(
         default=None,
         description="Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing.",
@@ -56,6 +84,17 @@ class WorkingCopySaved(BaseModel):
     page_id: str | None = Field(
         default=None,
         description="The page of the artifact this draft edits; null is the home page.",
+    )
+    parent_working_copy_id: str | None = Field(
+        default=None,
+        description="The new document this draft page belongs to until the document is first published; null otherwise.",
+    )
+    planned_page_id: str | None = Field(
+        default=None,
+        description="The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+    )
+    position: int | None = Field(
+        default=None, description="Where this draft page sits among its siblings (1 is first)."
     )
     title: str
     mode: Literal["document", "slides"]
@@ -81,6 +120,17 @@ class WorkingCopySummary(BaseModel):
         default=None,
         description="The page of the artifact this draft edits; null is the home page.",
     )
+    parent_working_copy_id: str | None = Field(
+        default=None,
+        description="The new document this draft page belongs to until the document is first published; null otherwise.",
+    )
+    planned_page_id: str | None = Field(
+        default=None,
+        description="The id this draft page will have as a page of the published artifact; set from the moment the draft page is created.",
+    )
+    position: int | None = Field(
+        default=None, description="Where this draft page sits among its siblings (1 is first)."
+    )
     title: str
     mode: Literal["document", "slides"]
     revision: int
@@ -91,6 +141,10 @@ class WorkingCopySummary(BaseModel):
     artifact_title: str | None = Field(
         default=None,
         description="The title of the artifact the draft belongs to; null for an unpublished document or when access was lost.",
+    )
+    pending_pages: int = Field(default=0, description="How many draft pages of this document are not published yet.")
+    pending_pages_updated_at: datetime | None = Field(
+        default=None, description="When the newest draft page of this document was saved."
     )
     access_lost: bool = Field(
         default=False,
@@ -117,6 +171,11 @@ class WorkingCopyCreate(BaseModel):
         max_length=200,
         description="Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.",
     )
+    parent_working_copy_id: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Add a draft page to this new document, which is not published yet. Takes only title; the page starts as a heading with that title.",
+    )
     title: str | None = Field(default=None, max_length=500)
     mode: Literal["document", "slides"] | None = None
 
@@ -141,8 +200,17 @@ class WorkingCopyRebase(BaseModel):
     title: str | None = Field(default=None, max_length=500)
 
 
+class InitiatingPage(BaseModel):
+    working_copy_id: str = Field(max_length=200)
+    revision: int = Field(ge=1)
+
+
 class WorkingCopyPublish(BaseModel):
     revision: int = Field(ge=1)
+    initiating_page: InitiatingPage | None = Field(
+        default=None,
+        description="The draft page the person published from and the revision they see; 409 stale_revision if it was saved since.",
+    )
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
     snapshot_cover: Any = Field(
@@ -151,7 +219,38 @@ class WorkingCopyPublish(BaseModel):
     )
 
 
+class PageError(BaseModel):
+    code: str
+    message: str
+
+
+class WorkingCopyPageReceipt(BaseModel):
+    artifact_id: str
+    page_id: str | None = None
+    version: int
+    url: str | None = None
+    share_id: str | None = None
+    head_version: int | None = None
+    pinned: bool
+
+
+class PagePublishOutcome(BaseModel):
+    working_copy_id: str
+    outcome: Literal["published", "reconciled", "failed", "blocked"]
+    receipt: WorkingCopyPageReceipt | None = None
+    error: PageError | None = None
+    unpublished_changes: bool = Field(
+        description="True when the page has saved text that is not in its published version; the next publish of that page publishes it."
+    )
+
+
 class WorkingCopyPublished(BaseModel):
+    status: Literal["complete", "partial"] = Field(
+        default="complete",
+        description="complete: the document and every draft page are live. partial: the document is live and some pages are not; see pages.",
+    )
+    home: WorkingCopyPageReceipt | None = None
+    pages: list[PagePublishOutcome] = Field(default_factory=list)
     artifact_id: str
     page_id: str | None = Field(
         default=None, description="The page that was published; null when the home page (the artifact) was."
@@ -204,7 +303,13 @@ def create_working_copy(
     user, user_id = who
     row, created, pinned = _run(
         lambda: svc.create(
-            user, user_id, artifact_id=body.artifact_id, title=body.title, mode=body.mode, page_id=body.page_id
+            user,
+            user_id,
+            artifact_id=body.artifact_id,
+            title=body.title,
+            mode=body.mode,
+            page_id=body.page_id,
+            parent_working_copy_id=body.parent_working_copy_id,
         )
     )
     if not created:
@@ -214,7 +319,12 @@ def create_working_copy(
             user_id=user_id,
             action="artifact.working_copy.create",
             resource=row["id"],
-            params={"artifact_id": row["artifact_id"], "page_id": row["page_id"], "mode": row["mode"]},
+            params={
+                "artifact_id": row["artifact_id"],
+                "page_id": row["page_id"],
+                "parent_working_copy_id": row.get("parent_working_copy_id"),
+                "mode": row["mode"],
+            },
         )
     return {**row, "pinned": pinned}
 
@@ -238,7 +348,7 @@ def get_working_copy(
 
     def load() -> dict:
         row = svc.get(user, user_id, working_copy_id)
-        return {**row, "blocked": svc.blocked(user, row)}
+        return {**row, **svc.draft_context(user_id, row), "blocked": svc.blocked(user, row)}
 
     return _run(load)
 
@@ -314,7 +424,12 @@ def delete_working_copy(
         user_id=user_id,
         action="artifact.working_copy.delete",
         resource=working_copy_id,
-        params={"artifact_id": row["artifact_id"], "page_id": row.get("page_id"), "revision": row["revision"]},
+        params={
+            "artifact_id": row["artifact_id"],
+            "page_id": row.get("page_id"),
+            "revision": row["revision"],
+            "discarded_pages": row.get("discarded_pages", 0),
+        },
     )
     return Response(status_code=204)
 
@@ -336,6 +451,7 @@ def publish_working_copy(
             summary=body.summary if "summary" in body.model_fields_set else OMITTED,
             keywords=body.keywords if "keywords" in body.model_fields_set else OMITTED,
             snapshot_cover=body.snapshot_cover,
+            initiating_page=None if body.initiating_page is None else body.initiating_page.model_dump(),
         )
     )
     artifact, version = result["artifact"], result["version"]
@@ -348,9 +464,14 @@ def publish_working_copy(
             "page_id": result.get("page_id"),
             "version": version["number"],
             "revision": body.revision,
+            "status": result.get("status", "complete"),
+            "pages": [
+                {"working_copy_id": page["working_copy_id"], "outcome": page["outcome"]}
+                for page in result.get("pages") or []
+            ],
         },
     )
-    return svc.published_body(result)
+    return svc.publish_body(result)
 
 
 @router.post("/{working_copy_id}/preview-code", response_model=WorkingCopyPreviewCode)
