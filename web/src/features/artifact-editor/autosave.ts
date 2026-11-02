@@ -1,4 +1,16 @@
-import { errorBody, errorCode, isNetworkError, readableError, type Draft } from './api'
+import {
+  errorBody,
+  errorCode,
+  isNetworkError,
+  isTransient,
+  isUpgrading,
+  readableError,
+  retryAfterSeconds,
+  STILL_UNREACHABLE,
+  UNREACHABLE_STATUS,
+  UPDATING_STATUS,
+  type Draft,
+} from './api'
 
 export type SaveState = 'saved' | 'unsaved' | 'saving' | 'offline' | 'failed' | 'conflict'
 
@@ -31,22 +43,27 @@ export interface AutosaverOptions {
   acknowledged: string
   onStatus: (status: SaveStatus) => void
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
+  onRecovered?: () => void
   validate?: (draft: Draft) => string | null
   suspended?: () => boolean
   debounceMs?: number
   retryMs?: number
 }
 
+const OUTAGE_WARNING_MS = 120_000
+
 export class Autosaver {
   private revisionNow: number
   private ackKey: string
   private timer: ReturnType<typeof setTimeout> | null = null
-  private retry: ReturnType<typeof setTimeout> | null = null
+  private holdUntil = 0
+  private outageSince: number | null = null
   private running: Promise<FlushResult> | null = null
   private stopped = false
   private blocked = false
   private lastResult: FlushResult = 'saved'
   private contention = 0
+  private interrupted = false
 
   constructor(private readonly options: AutosaverOptions) {
     this.revisionNow = options.revision
@@ -72,9 +89,9 @@ export class Autosaver {
       this.options.onStatus({ state: 'unsaved' })
       return
     }
+    if (Date.now() < this.holdUntil) return
     if (!this.running) this.options.onStatus({ state: 'unsaved' })
-    this.clearTimers()
-    this.timer = setTimeout(() => void this.run(), this.options.debounceMs ?? 1500)
+    this.schedule(this.options.debounceMs ?? 1500)
   }
 
   async flush(): Promise<FlushResult> {
@@ -112,12 +129,25 @@ export class Autosaver {
 
   private clearTimers(): void {
     if (this.timer) clearTimeout(this.timer)
-    if (this.retry) clearTimeout(this.retry)
     this.timer = null
-    this.retry = null
+    this.holdUntil = 0
+  }
+
+  private schedule(ms: number): void {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.run()
+    }, ms)
+  }
+
+  private hold(ms: number): void {
+    this.holdUntil = Date.now() + ms
+    this.schedule(ms)
   }
 
   private run(): Promise<FlushResult> {
+    if (this.stopped || this.blocked) return Promise.resolve(this.lastResult)
     if (this.options.suspended?.()) {
       this.clearTimers()
       return Promise.resolve(digest(this.options.read()) === this.ackKey ? 'saved' : 'failed')
@@ -160,6 +190,12 @@ export class Autosaver {
         this.revisionNow = saved.revision
         this.ackKey = key
         this.contention = 0
+        this.outageSince = null
+        this.holdUntil = 0
+        if (this.interrupted) {
+          this.interrupted = false
+          this.options.onRecovered?.()
+        }
         this.options.onAcknowledged(draft, saved.revision, key)
       } catch (error) {
         return this.failed(error)
@@ -169,6 +205,7 @@ export class Autosaver {
 
   private failed(error: unknown): FlushResult {
     if (errorCode(error) === 'stale_revision') {
+      this.clearTimers()
       this.blocked = true
       this.lastResult = 'conflict'
       this.options.onStatus({
@@ -185,13 +222,33 @@ export class Autosaver {
         (this.options.retryMs ?? 5000) * 6,
       )
       this.contention += 1
-      this.retry = setTimeout(() => void this.run(), delay)
+      this.hold(delay)
+      return 'offline'
+    }
+    if (isTransient(error)) {
+      this.interrupted = true
+      this.lastResult = 'offline'
+      const since = this.outageSince ?? Date.now()
+      this.outageSince = since
+      if (Date.now() - since >= OUTAGE_WARNING_MS)
+        this.options.onStatus({ state: 'offline', message: STILL_UNREACHABLE })
+      else
+        this.options.onStatus({
+          state: 'unsaved',
+          message: isUpgrading(error) ? UPDATING_STATUS : UNREACHABLE_STATUS,
+        })
+      this.hold(retryAfterSeconds(error) * 1000)
       return 'offline'
     }
     if (isNetworkError(error)) {
+      this.interrupted = true
       this.lastResult = 'offline'
-      this.options.onStatus({ state: 'offline' })
-      this.retry = setTimeout(() => void this.run(), this.options.retryMs ?? 5000)
+      const since = this.outageSince ?? Date.now()
+      this.outageSince = since
+      if (Date.now() - since >= OUTAGE_WARNING_MS)
+        this.options.onStatus({ state: 'offline', message: STILL_UNREACHABLE })
+      else this.options.onStatus({ state: 'offline' })
+      this.hold(this.options.retryMs ?? 5000)
       return 'offline'
     }
     this.lastResult = 'failed'

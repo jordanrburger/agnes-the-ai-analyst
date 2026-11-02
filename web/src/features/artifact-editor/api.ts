@@ -62,6 +62,7 @@ export interface ErrorBody {
   base_deleted?: boolean
   artifact_id?: string
   page_id?: string
+  retry_after?: number
   root_working_copy_id?: string
   pages?: { working_copy_id: string; title?: string; code?: string; message?: string }[]
 }
@@ -70,8 +71,39 @@ export function errorBody(error: unknown): ErrorBody {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
     return error.detail as ErrorBody
   }
+  if (error instanceof ApiError && error.body && typeof error.body === 'object') {
+    return error.body as ErrorBody
+  }
   return {}
 }
+
+const UPGRADE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504])
+const DEFAULT_RETRY_SECONDS = 15
+const MAX_RETRY_SECONDS = 60
+
+export function isTransient(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  return UPGRADE_STATUSES.has(error.status) || errorBody(error).error === 'server_upgrading'
+}
+
+export function retryAfterSeconds(error: unknown): number {
+  const given = errorBody(error).retry_after
+  if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0)
+    return DEFAULT_RETRY_SECONDS
+  return Math.min(Math.ceil(given), MAX_RETRY_SECONDS)
+}
+
+export function isUpgrading(error: unknown): boolean {
+  return error instanceof ApiError && errorBody(error).error === 'server_upgrading'
+}
+
+export const UPDATING_STATUS = 'Agnes is updating — your changes will be saved'
+export const UPDATING_RETRY = 'Agnes is updating, try again in a minute.'
+export const UNREACHABLE_STATUS =
+  'Agnes is not reachable right now — your changes will be saved when it is back'
+export const UNREACHABLE_RETRY = 'Agnes is not reachable right now, try again in a minute.'
+export const STILL_UNREACHABLE =
+  "Still can't reach Agnes. Your changes are kept in this browser; don't close the tab."
 
 export function errorCode(error: unknown): string {
   return errorBody(error).error ?? ''
@@ -82,6 +114,8 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function readableError(error: unknown, fallback: string): string {
+  if (isUpgrading(error)) return UPDATING_RETRY
+  if (isTransient(error)) return UNREACHABLE_RETRY
   const body = errorBody(error)
   if (body.message) return body.hint ? `${body.message} (${body.hint})` : body.message
   if (error instanceof ApiError) return `${fallback} (HTTP ${error.status})`

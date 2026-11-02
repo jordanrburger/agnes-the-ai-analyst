@@ -18,6 +18,7 @@ import {
   type WorkingCopy,
 } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
+import { bundleChanged, loadedBundle, servedBundle } from './bundle'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
@@ -101,6 +102,7 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
+const BUNDLE_CHECK_WINDOW_MS = 600_000
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
@@ -143,7 +145,14 @@ export function LiveEditor({
   const latestFresh = useRef<WorkingCopy | null>(null)
   const [handingOff, setHandingOff] = useState(false)
   const [handoffStuck, setHandoffStuck] = useState(false)
+  const [newBuild, setNewBuild] = useState(false)
+  const recoveredRef = useRef<() => void>(() => undefined)
   const cancelHandoff = useRef<(() => void) | null>(null)
+  const handoffUrl = useRef('')
+  const bundleChain = useRef<{
+    controller: AbortController
+    timer: ReturnType<typeof setTimeout> | null
+  } | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -335,6 +344,7 @@ export function LiveEditor({
       },
       onStatus: showStatus,
       suspended: () => lockedRef.current,
+      onRecovered: () => recoveredRef.current(),
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
@@ -691,6 +701,59 @@ export function LiveEditor({
     }
   }, [api, copy.id])
 
+  const leaveTo = async (url: string): Promise<void> => {
+    handoffUrl.current = url
+    const outcome = await leaveAfterSave(
+      async () => (await saverRef.current?.flush()) ?? undefined,
+      () => {
+        editor?.setEditable(false)
+        setHandingOff(true)
+        setHandoffStuck(false)
+        cancelHandoff.current?.()
+        cancelHandoff.current = startHandoff(
+          () => hardNavigate(url),
+          () => setHandoffStuck(true),
+          HANDOFF_WAIT_MS,
+        )
+      },
+    )
+    if (outcome === 'unsaved')
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+  }
+
+  const stopBundleChecks = () => {
+    const chain = bundleChain.current
+    if (!chain) return
+    chain.controller.abort()
+    if (chain.timer) clearTimeout(chain.timer)
+    bundleChain.current = null
+  }
+
+  recoveredRef.current = () => {
+    stopBundleChecks()
+    const chain: { controller: AbortController; timer: ReturnType<typeof setTimeout> | null } = {
+      controller: new AbortController(),
+      timer: null,
+    }
+    bundleChain.current = chain
+    const deadline = Date.now() + BUNDLE_CHECK_WINDOW_MS
+    const check = (attempt: number) => {
+      void servedBundle(chain.controller.signal)
+        .catch(() => null)
+        .then((served) => {
+          if (chain.controller.signal.aborted) return
+          if (served === null) {
+            const delay = Math.min(15 * 2 ** attempt, 60) * 1000
+            if (Date.now() + delay > deadline) return
+            chain.timer = setTimeout(() => check(attempt + 1), delay)
+            return
+          }
+          if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
+        })
+    }
+    check(0)
+  }
+
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
     const latest = latestFresh.current
     if (!latest) return false
@@ -705,27 +768,17 @@ export function LiveEditor({
       )
     )
       return false
-    const outcome = await leaveAfterSave(
-      async () => (await saverRef.current?.flush()) ?? undefined,
-      () => {
-        const url = `/artifacts/edit/${encodeURIComponent(copy.id)}`
-        editor?.setEditable(false)
-        setHandingOff(true)
-        setHandoffStuck(false)
-        cancelHandoff.current?.()
-        cancelHandoff.current = startHandoff(
-          () => hardNavigate(url),
-          () => setHandoffStuck(true),
-          HANDOFF_WAIT_MS,
-        )
-      },
-    )
-    if (outcome === 'unsaved')
-      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+    await leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     return true
   }
 
-  useEffect(() => () => cancelHandoff.current?.(), [])
+  useEffect(
+    () => () => {
+      cancelHandoff.current?.()
+      stopBundleChecks()
+    },
+    [],
+  )
 
   useEffect(() => {
     const onFocus = () => void refreshDrafts()
@@ -1254,17 +1307,30 @@ export function LiveEditor({
           />
         </div>
       )}
+      {newBuild && !handingOff && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="neutral"
+            action={{
+              label: 'Reload',
+              onClick: () => void leaveTo(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+            }}
+          >
+            A new version of Agnes is available — reload when convenient.
+          </Note>
+        </div>
+      )}
       {handingOff && (
         <div style={{ padding: '8px 16px' }}>
           {handoffStuck ? (
             <Note
               tone="warn"
-              action={{ label: 'Reload', onClick: () => void leaveIfIdentityChanged() }}
+              action={{ label: 'Reload', onClick: () => void leaveTo(handoffUrl.current) }}
             >
-              Still opening the published page. Editing stays locked until it opens.
+              Still reloading the page. Editing stays locked until it loads.
             </Note>
           ) : (
-            <Note tone="neutral">Opening the published page…</Note>
+            <Note tone="neutral">Reloading the page…</Note>
           )}
         </div>
       )}

@@ -24,7 +24,8 @@ const STATUS_WORDS: Record<SaveStatus['state'], string> = {
 
 export function statusWord(status: SaveStatus): string {
   if (status.state === 'failed' && status.message) return `Save failed: ${status.message}`
-  if (status.state === 'unsaved' && status.message) return status.message
+  if ((status.state === 'unsaved' || status.state === 'offline') && status.message)
+    return status.message
   return STATUS_WORDS[status.state]
 }
 
