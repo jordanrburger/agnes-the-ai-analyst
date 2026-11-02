@@ -32,7 +32,11 @@ describe('page links in the editor', () => {
 
   it('sets a page link on a selection and titles it on hover', () => {
     const editor = open('hello\n')
-    editor.chain().selectAll().setLink({ href: pageHref('home') }).run()
+    editor
+      .chain()
+      .selectAll()
+      .setLink({ href: pageHref('home') })
+      .run()
     expect(composeMarkdown('', editor)).toBe('[hello](agnes-page:home)\n')
     editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINK_REFRESH, 'x'))
     expect(editor.view.dom.querySelector('[title="Link to page: Homepage"]')).not.toBeNull()
