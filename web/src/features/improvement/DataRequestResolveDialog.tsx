@@ -79,7 +79,8 @@ export function DataRequestResolveDialog({
           </Button>
           <Button
             onClick={() => onResolve(resolutionBody(resolution, note, tables, duplicateOf))}
-            disabled={busy || !ready}
+            disabled={busy}
+            disabledReason={ready ? undefined : 'Fill in what this resolution needs.'}
           >
             {busy ? 'Resolving…' : 'Resolve'}
           </Button>

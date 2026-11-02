@@ -19,7 +19,7 @@ from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.public_url import public_base_url
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.token_hash import hash_token
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from app.instance_config import get_allowed_domains
 from src.repositories import (
     users_repo,
@@ -349,6 +349,8 @@ def _consume_token(email: str, token: str) -> dict:
     """
     # TTL cutoff computed in Python (parameterized INTERVAL arithmetic isn't
     # portable across backends).
+    if token.startswith(ADMIN_RESET_TOKEN_PREFIX):
+        raise HTTPException(status_code=401, detail="Invalid or expired link")
     email = (email or "").strip()
     cutoff = datetime.now(UTC) - timedelta(seconds=MAGIC_LINK_EXPIRY)
     # Unique marker for this consumption attempt — the CAS stamps it so the

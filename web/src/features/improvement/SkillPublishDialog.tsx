@@ -62,7 +62,11 @@ export function SkillPublishDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={approve} disabled={busy || (isNew && groups.length === 0)}>
+          <Button
+            onClick={approve}
+            disabled={busy}
+            disabledReason={isNew && groups.length === 0 ? 'Pick at least one group.' : undefined}
+          >
             {busy ? 'Publishing…' : text.confirm}
           </Button>
         </>

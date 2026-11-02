@@ -535,7 +535,12 @@ export function RegisterPanel({
           onValueChange={setManual}
         />
         {manualError ? <FormGroup.Error role="alert">{manualError}</FormGroup.Error> : null}
-        <Button type="button" variant="secondary" onClick={addManual} disabled={!manual.trim()}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={addManual}
+          disabledReason={manual.trim() ? undefined : 'Enter a table name.'}
+        >
           Add table
         </Button>
       </FormGroup>

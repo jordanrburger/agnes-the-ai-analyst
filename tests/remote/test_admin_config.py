@@ -63,6 +63,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
     "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
@@ -205,7 +206,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "graph": SweptFlag(
         ("graph", "enabled"),
-        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="facts_disabled"),),
+        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="graph_disabled"),),
     ),
     "sharepoint": SweptFlag(
         ("sharepoint", "enabled"),
@@ -350,6 +351,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
+    "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),

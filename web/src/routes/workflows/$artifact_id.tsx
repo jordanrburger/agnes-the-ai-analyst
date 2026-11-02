@@ -267,7 +267,8 @@ function WorkflowRoute() {
             <IconButton
               variant="primary"
               label={controls.activateChecking ? 'Checking readiness…' : controls.activateLabel}
-              disabled={controls.activateChecking || controls.activateBlockedReason !== undefined}
+              disabled={controls.activateChecking}
+              disabledReason={controls.activateBlockedReason}
               onClick={() => controls.activate()}
             >
               {controls.activateLabel}

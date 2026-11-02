@@ -140,3 +140,60 @@ def test_cli_missing_file_exits_two_even_with_hits(tmp_path: Path, capsys: pytes
 def test_cli_directory_is_unreadable(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert scan.main([str(tmp_path)]) == 2
     assert "unreadable" in capsys.readouterr().err
+
+
+JUNIT_WITH_SECRETS = (
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<testsuites><testsuite name="s"><testcase name="t">'
+    f'<failure message="Authorization: Bearer {"a1B2" * 8}">trace</failure>'
+    f"<system-out><![CDATA[leaked {FAKE_JWT} <b>]]></system-out>"
+    '<system-err message="{&quot;password&quot;: &quot;correct-horse-battery&quot;}"/>'
+    "</testcase></testsuite></testsuites>\n"
+)
+
+
+def test_redact_in_place_clears_junit_attributes_cdata_and_escaped_values(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "junit.xml"
+    target.write_text(JUNIT_WITH_SECRETS, encoding="utf-8")
+    assert scan.main(["--redact-in-place", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert FAKE_JWT not in out and "a1B2" * 8 not in out and "correct-horse" not in out
+    assert "bearer" in out and "jwt" in out and "credential-assignment" in out
+    rewritten = target.read_text(encoding="utf-8")
+    assert rewritten.startswith("<?xml version='1.0' encoding='utf-8'?>")
+    assert "[redacted: jwt]" in rewritten and "&lt;b&gt;" in rewritten
+    assert scan.main([str(target)]) == 0
+    import xml.etree.ElementTree as ET
+
+    ET.parse(target)
+
+
+def test_redact_in_place_leaves_a_clean_file_byte_identical(tmp_path: Path) -> None:
+    target = tmp_path / "junit.xml"
+    body = "<testsuites><testcase name='ok'/></testsuites>\n"
+    target.write_text(body, encoding="utf-8")
+    assert scan.main(["--redact-in-place", str(target)]) == 0
+    assert target.read_text(encoding="utf-8") == body
+
+
+def test_redact_in_place_handles_plain_text(tmp_path: Path) -> None:
+    target = tmp_path / "summary.md"
+    target.write_text(f"ok\ntoken: {FAKE_JWT}\n", encoding="utf-8")
+    assert scan.main(["--redact-in-place", str(target)]) == 0
+    assert FAKE_JWT not in target.read_text(encoding="utf-8")
+
+
+def test_redact_in_place_exits_one_when_a_hit_remains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "junit.xml"
+    target.write_text(JUNIT_WITH_SECRETS, encoding="utf-8")
+    monkeypatch.setattr(scan, "redact", lambda text, allow=(): text)
+    assert scan.main(["--redact-in-place", str(target)]) == 1
+    assert "still holds a secret-like string" in capsys.readouterr().err
+
+
+def test_redact_in_place_missing_file_exits_two(tmp_path: Path) -> None:
+    assert scan.main(["--redact-in-place", str(tmp_path / "missing.xml")]) == 2

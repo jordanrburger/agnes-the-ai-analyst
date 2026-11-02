@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="native_table_definition_push",
+        purpose="rollout",
+        issue=6089,
+        introduced="2026-10-30",
+        config_keys=("features", "native_table_definition_push"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "POST /api/admin/metadata/{table_id}/push writes the saved column descriptions into the Keboola "
+            "table definition (PUT /v2/storage/branch/default/tables/{id}/definition, one storage job per table, "
+            "marked user-authored so Output Mapping keeps them) and stops pushing the base type for a typed "
+            "table. The Keboola connector also reads the column types of a typed table (Parquet schema, pandas "
+            "dtypes, date and decimal columns) from its native definition. Off: the push posts KBC.description "
+            "and KBC.datatype.basetype column metadata as before, which Storage mirrors into the native field, "
+            "and the connector reads KBC.datatype column metadata for every table."
+        ),
+    ),
+    Switch(
         name="admin_queue_skips_linked_reports",
         purpose="rollout",
         issue=5736,
@@ -2515,6 +2537,36 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chief_of_staff",
+        purpose="rollout",
+        issue=5720,
+        introduced="2026-10-27",
+        config_keys=("features", "chief_of_staff_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chief of Staff: every person gets one personal agent, bound to them, that works with their own "
+            "context, connections and memory. It is made when they sign in or first ask for it "
+            "(`GET /api/v1/me/chief-of-staff`); a person whose personal agent is the artifact agent keeps that "
+            "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
+            "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
+            "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
+            "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. It offers to "
+            "set itself up in its first conversation. It also turns on, for every agent in its owner's live "
+            "chat: changing its own setup with undo (`my_settings_get`, `my_settings_update`, "
+            "`my_settings_undo`, `/api/v1/own-settings`), keeping its own routines (`my_schedules_list`, "
+            "`my_schedule_set`, `my_schedule_delete`, `/api/v1/own-schedules`), starting a goal as its own "
+            "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
+            "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
+            "agent is made from them. Off (the default): nobody gets one, its routes answer "
+            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_digest",
         purpose="kill",
         config_keys=("features", "personal_agent_digest_enabled"),
@@ -2526,8 +2578,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
-            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
-            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
+            "the person's main conversation with the agent it is posted in full, checked for access when it is "
+            "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
         ),
     ),
@@ -2592,7 +2645,7 @@ SWITCHES: tuple[Switch, ...] = (
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
-            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days, or pause its task until a later time with a note to itself (`task_wait`). A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "

@@ -244,6 +244,18 @@ def render(digest_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def conversation_message(digest_id: str, user_id: str) -> str | None:
+    from src.personal_agent.messages import digest_message
+    from src.repositories import personal_agent_digests_repo, users_repo
+
+    person = users_repo().get_by_id(user_id)
+    view = render(digest_id, person) if person is not None else None
+    if view is None:
+        return None
+    event_ids = [str(item["event_id"]) for item in view["items"] if item.get("event_id")]
+    return digest_message(view, personal_agent_digests_repo().event_kinds(event_ids))
+
+
 def render_recent(user: dict[str, Any], limit: int = LIST_LIMIT) -> list[dict[str, Any]]:
     from src.repositories import personal_agent_digests_repo
 

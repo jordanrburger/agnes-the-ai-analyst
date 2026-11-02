@@ -31,7 +31,6 @@ function ExternalTracker({
   const linked = Boolean(detail.external_key)
   const closed = Boolean(detail.external_replies_closed)
   if (!parked && !linked && !closed) return null
-  const armed = reason.trim() !== '' && !unlinking
 
   return (
     <section className="tw:flex tw:flex-col tw:gap-2" id="iss-external" style={PANEL}>
@@ -66,7 +65,8 @@ function ExternalTracker({
         <Button
           type="button"
           variant="danger"
-          disabled={!armed}
+          disabled={unlinking}
+          disabledReason={reason.trim() === '' ? 'Give a reason first.' : undefined}
           onClick={() => onUnlink(reason.trim())}
         >
           Clear external link

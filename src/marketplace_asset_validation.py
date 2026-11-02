@@ -94,7 +94,7 @@ class ValidationResult:
 _OK = ValidationResult(True)
 
 
-def _ext(path_or_url: str) -> str:
+def _ext(path_or_url: str, *, url: bool = True) -> str:
     """Return the lowercase trailing extension of ``path_or_url`` (with dot).
 
     Works on bare filenames, paths, and URLs (query strings are dropped).
@@ -104,7 +104,7 @@ def _ext(path_or_url: str) -> str:
         return ""
     # Strip query / fragment so URLs like https://x/file.pdf?token=… are
     # classified by their visible extension.
-    cleaned = path_or_url.split("?", 1)[0].split("#", 1)[0]
+    cleaned = path_or_url.split("?", 1)[0].split("#", 1)[0] if url else path_or_url
     suffix = PurePosixPath(cleaned).suffix
     return suffix.lower() if suffix else ""
 
@@ -138,7 +138,7 @@ def is_external_url(value: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def validate_doc_file(filename: str, body: bytes) -> ValidationResult:
+def validate_doc_file(filename: str, body: bytes, *, url: bool = True) -> ValidationResult:
     """Accept iff filename has an allowed extension AND (for PDF) magic bytes match.
 
     Markdown and plain text aren't sniffed — any byte sequence is technically
@@ -146,7 +146,7 @@ def validate_doc_file(filename: str, body: bytes) -> ValidationResult:
     check because mislabeled ``.pdf`` files (someone renamed an EXE) are a
     real concern.
     """
-    ext = _ext(filename)
+    ext = _ext(filename, url=url)
     if ext not in DOC_EXTENSIONS:
         return ValidationResult(
             False,

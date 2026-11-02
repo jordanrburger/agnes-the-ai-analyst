@@ -322,15 +322,32 @@ class TestAdminNavDoesNotCollapse:
         exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
         assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
 
-    def test_the_brand_in_admin_mode_leads_to_the_admin_overview(self, seeded_app, monkeypatch) -> None:
+    def test_the_brand_in_admin_mode_leads_home(self, seeded_app, monkeypatch) -> None:
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         c = seeded_app["client"]
         headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
         admin_text = c.get("/admin/users", headers=headers).text
-        assert '<a class="rail-logo" href="/admin" aria-label="Admin overview">' in admin_text
+        logo = admin_text.split('class="rail-logo"', 1)[1][:200]
+        assert 'href="/admin"' not in logo
+        assert 'aria-label="Home"' in logo
+        assert "rail-logo-sub" not in admin_text
+
+    def test_admin_rail_drops_inbox_and_api_docs(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+        admin_text = c.get("/admin/users", headers=headers).text
+        assert 'id="nav-notifications"' not in admin_text
+        assert 'id="railDocsTrigger"' not in admin_text
+        assert 'id="rail-api-docs" href="/documentation/api"' in admin_text
+
+    def test_app_rail_has_no_admin_row(self, seeded_app, monkeypatch) -> None:
+        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
+        c = seeded_app["client"]
+        headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
         lib_text = c.get("/library", headers=headers).text
-        assert 'class="rail-logo" href="/admin"' not in lib_text
-        assert 'aria-label="Home"' in lib_text.split('class="rail-logo"', 1)[1][:200]
+        assert re.search(r'class="rail-i[^"]*" href="/admin"', lib_text) is None
+        assert 'id="rail-admin-link"' in lib_text
 
     def test_per_section_disclosure_survives(self, seeded_app) -> None:
         """Only the WHOLE-COLUMN collapse went. A section still opens and

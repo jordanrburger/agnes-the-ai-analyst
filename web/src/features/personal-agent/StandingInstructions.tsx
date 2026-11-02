@@ -120,7 +120,8 @@ function AddInstruction({
           type="button"
           variant="primary"
           size="small"
-          disabled={text === '' || adding}
+          disabled={adding}
+          disabledReason={text === '' ? 'Write the instruction first.' : undefined}
           onClick={submit}
         >
           Add

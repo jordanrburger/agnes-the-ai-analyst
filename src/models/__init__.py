@@ -18,6 +18,7 @@ from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
+from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -368,6 +369,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",
     "AgentTask",

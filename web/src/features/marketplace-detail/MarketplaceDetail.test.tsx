@@ -130,7 +130,10 @@ describe('marketplace detail — flea plugin', () => {
       'href',
       '/marketplace?tab=community',
     )
-    expect(screen.getByRole('button', { name: 'Add to my agents' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add to my agents' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('adds an approved plugin to the reader’s agents', async () => {

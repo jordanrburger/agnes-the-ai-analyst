@@ -1,3 +1,4 @@
+import './randomUuidPolyfill'
 import { TooltipProvider } from '@keboola/design'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createQueryClient } from './api/queryClient'

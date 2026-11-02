@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createdName,
+  draftValues,
   filledPayload,
   lintFindings,
   missingRequired,
@@ -44,6 +45,24 @@ describe('studio builder model', () => {
       name: 'Finance',
       slug: 'fin',
     })
+  })
+
+  it('starts every select on its first option, as the native select did', () => {
+    const mcp = domain({
+      fields: [
+        { key: 'name', label: 'Name', type: 'text', placeholder: '', required: true, options: [] },
+        {
+          key: 'transport',
+          label: 'Transport',
+          type: 'select',
+          placeholder: '',
+          required: true,
+          options: ['http', 'sse', 'stdio'],
+        },
+      ],
+    })
+    expect(missingRequired(mcp, draftValues(mcp, { name: 'Linear' }))).toEqual([])
+    expect(draftValues(mcp, { transport: 'sse' }).transport).toBe('sse')
   })
 
   it('names what was created the way the Jinja page did', () => {

@@ -201,7 +201,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                   </a>
                 </Button>
               ) : (
-                <Button variant="secondary" size="small" disabled>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabledReason="Sync the repository first; there is no commit to download yet."
+                >
                   Download zip
                 </Button>
               )}
@@ -330,7 +334,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
             <Button variant="invisible" onClick={() => setBinding(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={bind} disabled={busy || !chosenFile}>
+            <Button
+              onClick={bind}
+              disabled={busy}
+              disabledReason={chosenFile ? undefined : 'Pick a file to bind.'}
+            >
               {busy ? 'Binding…' : 'Bind'}
             </Button>
           </>

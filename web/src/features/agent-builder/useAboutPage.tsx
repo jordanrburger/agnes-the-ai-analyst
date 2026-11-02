@@ -96,17 +96,14 @@ export function useAboutPage(
           <Button
             variant="secondary"
             aria-pressed={previewOpen}
-            disabled={!!blocked}
-            title={blocked || undefined}
+            disabledReason={blocked || undefined}
             onClick={togglePreview}
           >
             {previewOpen ? 'Hide preview' : 'Preview'}
           </Button>
         ),
         primaryAction: blocked ? (
-          <Button disabled title={blocked}>
-            Chat →
-          </Button>
+          <Button disabledReason={blocked}>Chat →</Button>
         ) : (
           <Button asChild>
             <Link to="/chat" search={{ agent: agent.slug ?? undefined }}>

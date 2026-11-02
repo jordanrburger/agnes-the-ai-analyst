@@ -87,11 +87,17 @@ export function issuesApi(api: ApiClient) {
           params: { path: { issue_id: id, participant } },
         }),
       ),
-    people: async (term: string): Promise<{ id: string; email: string; name?: string | null }[]> =>
+    people: async (
+      id: string,
+      term: string,
+    ): Promise<{ id: string; email: string; name?: string | null }[]> =>
       (
-        (await unwrap(api.GET('/api/artifacts/people', { params: { query: { q: term } } }))).data ??
-        []
-      ).map((person) => ({ id: person.user_id, email: person.email, name: person.name })),
+        await unwrap(
+          api.GET('/api/issues/{issue_id}/participant-search', {
+            params: { path: { issue_id: id }, query: { q: term } },
+          }),
+        )
+      ).data.map((person) => ({ id: person.user_id, email: person.email, name: person.name })),
     resolveAssigned: (id: string, note: string, version: number): Promise<IssueMutationResult> =>
       unwrap(
         api.POST('/api/issues/{issue_id}/resolve', {

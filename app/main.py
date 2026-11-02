@@ -692,6 +692,7 @@ from app.api.agent_delegation import router as agent_delegation_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
+from app.api.chief_of_staff import router as chief_of_staff_router
 from app.api.agent_memory import router as agent_memory_router
 from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
@@ -700,7 +701,9 @@ from app.api.agent_runtime import router as agent_runtime_router
 from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import admin_router as agent_schedules_admin_router
+from app.api.agent_schedules import own_router as own_schedules_router
 from app.api.agent_schedules import router as agent_schedules_router
+from app.api.agent_self_settings import router as own_settings_router
 from app.api.agent_sessions import router as agent_sessions_router
 from app.api.agent_tasks import router as agent_tasks_router
 from app.api.agent_templates import router as agent_templates_router
@@ -3842,6 +3845,7 @@ def create_app() -> FastAPI:
     app.include_router(agent_builder_page_router)
     app.include_router(agent_templates_router)
     app.include_router(agent_instructions_router)
+    app.include_router(chief_of_staff_router)
     app.include_router(agent_instruction_revisions_router)
     app.include_router(agent_voice_router)
     app.include_router(voice_browser_router)
@@ -3868,6 +3872,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_schedules_router)
     app.include_router(agent_schedules_admin_router)
     app.include_router(agent_schedule_proposals_router)
+    app.include_router(own_schedules_router)
+    app.include_router(own_settings_router)
     app.include_router(agent_tool_approvals_router)
     app.include_router(agent_triggers_router)
     app.include_router(agent_triggers_public_router)

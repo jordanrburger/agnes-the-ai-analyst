@@ -58,7 +58,11 @@ export function GroupDialog({
           <Button variant="invisible" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={busy || name.trim() === ''} onClick={() => void save()}>
+          <Button
+            disabled={busy}
+            disabledReason={name.trim() === '' ? 'Enter a group name.' : undefined}
+            onClick={() => void save()}
+          >
             {busy ? 'Saving…' : mode === 'create' ? 'Create group' : 'Save'}
           </Button>
         </>

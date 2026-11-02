@@ -332,7 +332,12 @@ export function useStoreUpload(api: ApiClient, isAdmin: boolean, initialType?: E
   const primaryAction = (
     <span className="tw:flex tw:items-center tw:gap-2">
       {reason && <span className="tw:text-xs tw:text-muted-foreground">{reason}</span>}
-      <Button variant="primary" disabled={reason !== null || busy} onClick={() => void submit()}>
+      <Button
+        variant="primary"
+        disabled={busy}
+        disabledReason={reason ?? undefined}
+        onClick={() => void submit()}
+      >
         {submitting === 'reviewing'
           ? 'Reviewing with AI…'
           : submitting === 'uploading'

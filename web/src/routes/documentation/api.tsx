@@ -17,6 +17,11 @@ function ApiReferenceRoute() {
     queryKey: ['documentation-api-reference'],
     queryFn: () => client.apiReference(),
   })
+  const version = useQuery({
+    queryKey: ['api', 'version', 'running'],
+    queryFn: () => client.runningVersion(),
+    staleTime: Infinity,
+  })
 
   return (
     <ProseView<DocumentationPage>
@@ -26,8 +31,13 @@ function ApiReferenceRoute() {
         title: doc.title,
         subtitle: (
           <>
-            {doc.summary} Interactive reference: <a href="/docs">Swagger UI</a> ·{' '}
-            <a href="/redoc">ReDoc</a>
+            {doc.summary}{' '}
+            {version.data && (
+              <>
+                <strong>Running version:</strong> {version.data} ·{' '}
+              </>
+            )}
+            Interactive reference: <a href="/docs">Swagger UI</a> · <a href="/redoc">ReDoc</a>
           </>
         ),
         back: { href: '/documentation', label: 'All documentation' },

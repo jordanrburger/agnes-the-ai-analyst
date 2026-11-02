@@ -96,7 +96,8 @@ export function RequestCertification({ client, metric, toast }: RequestCertifica
       <div className="tw:flex tw:gap-2">
         <Button
           type="button"
-          disabled={busy || question.trim() === ''}
+          disabled={busy}
+          disabledReason={question.trim() === '' ? 'Write the question first.' : undefined}
           onClick={() => void submit()}
         >
           {existing ? 'Add my vote' : 'Send request'}
