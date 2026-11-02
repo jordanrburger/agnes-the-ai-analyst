@@ -3031,8 +3031,13 @@ A scope confirmed later on an already managed drive is not backfilled by the swe
 `GET …/changes` (2026-08-30) is the observed-changes feed — "what changed
 between two timestamps" for this connection — derived from the append-only
 `corpus_file_events` log that `POST /api/collections/{id}/files`'s
-upsert-on-upload and `DELETE /api/collections/{id}/files/{file_id}` already
-write (never a live Graph query). Params: `since`/`until` (ISO 8601,
+upsert-on-upload, `DELETE /api/collections/{id}/files/{file_id}`, the ACL
+cleanup and every sync removal (crawl, document-mode sync, folder reindex)
+write (never a live Graph query). Code that removes a file calls
+`_purge_file_row_with_event`, or records a `deleted` event with
+`_record_corpus_file_event` in the same function as its `_purge_file_row`, so
+a file missing from search can be traced to the run that removed it;
+`tests/test_file_removal_event_guard.py` enforces this. Params: `since`/`until` (ISO 8601,
 inclusive, both optional), `limit` (default 50, max 500), `cursor` (opaque,
 from a prior page's `next_cursor`; a malformed one is a typed `400
 invalid_cursor`). Each item is `{change, name, path, collection_id,
