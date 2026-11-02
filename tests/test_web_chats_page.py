@@ -48,9 +48,8 @@ def web_client(tmp_path, monkeypatch, shared_app):
     # here), so wire the two pieces the page + its endpoints read: a real repo
     # over the test system DB, and a manager whose only method they touch is
     # `kill` (archive and delete both stop the sandbox first).
-    from src.db import get_system_db
-
     from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     app.state.chat_repo = ChatRepository(get_system_db())
 
@@ -148,7 +147,6 @@ class TestTheAgentCell:
 
         return agents_repo().get_or_create_default("admin1")["id"]
 
-
     def test_a_named_agent_link_opens_on_the_agents_page(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
@@ -225,8 +223,6 @@ class TestTheAgentCell:
         r = web_client.get(f"/chat?session={topic}", cookies=admin_cookie, follow_redirects=False)
 
         assert f"session={topic}" not in r.headers.get("location", "")
-
-
 
 
 # ── The page ──────────────────────────────────────────────────────────────
@@ -1214,8 +1210,6 @@ class TestMutationResponsesAreTyped:
 # ── The page's own client-side contract ───────────────────────────────────
 
 
-
-
 # ── Nothing in the list may be unreachable ────────────────────────────────
 #
 # The default view excludes archived conversations, so the count read "7 of 27
@@ -1227,6 +1221,7 @@ class TestMutationResponsesAreTyped:
 # ── The rail is a working set now ─────────────────────────────────────────
 
 
+<<<<<<< HEAD
 class TestRailWorkingSet:
     @pytest.mark.usefixtures("server_rail")
     def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
@@ -1260,3 +1255,12 @@ class TestRailWorkingSet:
     # inside the conversation region — deliberately, since a way out cannot
     # live in the one part of the rail that collapse hides. That row is pinned
     # by tests/test_ui_layout_theme.py::TestRailChatsDestination.
+=======
+# `test_topnav_reaches_the_page_too` was here: the topnav's conversations
+# column carried its own "View all chats" link, because the rail's link was
+# the rail's alone. Wave 0 (2026-08) retired that chrome, and the rail
+# answers reachability with a Chats DESTINATION ROW rather than a link
+# inside the conversation region — deliberately, since a way out cannot
+# live in the one part of the rail that collapse hides. That row is pinned
+# by tests/test_ui_layout_theme.py::TestRailChatsDestination.
+>>>>>>> e03b071524 (test: read rail rows, bell and setup state from the bootstrap nav; port the chat rows' active state to railActive)

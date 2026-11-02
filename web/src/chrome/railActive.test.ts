@@ -128,6 +128,15 @@ describe('rail active state', () => {
       expect(lit(path).has('library')).toBe(false)
   })
 
+  it('lights New chat on an empty chat and Chats only on the page it leads to', () => {
+    const lit = (path: string, search = '') => activeRows(nav(), railPlace(path, search))
+    expect(lit('/chat').has('new-chat')).toBe(true)
+    expect(lit('/chat', '?session=abc').has('new-chat')).toBe(false)
+    expect(lit('/chats').has('chats')).toBe(true)
+    expect(lit('/chat').has('chats')).toBe(false)
+    expect(lit('/library').has('chats')).toBe(false)
+  })
+
   it('enters admin mode on admin pages but not on a builder opened from the app', () => {
     expect(isAdminMode(nav(), railPlace('/admin/users', ''))).toBe(true)
     expect(isAdminMode(nav(), railPlace('/admin/mcp-sources/new', ''))).toBe(false)
