@@ -201,7 +201,8 @@ export function disabledWithoutReason(source: string): Offender[] {
       )
       const disabled = attrs.get('disabled')
       const explained =
-        attrs.has('disabledReason') || (TITLE_SHOWS.test(head.tagName.getText(sf)) && attrs.has('title'))
+        attrs.has('disabledReason') ||
+        (TITLE_SHOWS.test(head.tagName.getText(sf)) && attrs.has('title'))
       if (disabled && !explained) {
         const init = disabled.initializer
         const expr = init && ts.isJsxExpression(init) ? init.expression : undefined
