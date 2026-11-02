@@ -152,7 +152,7 @@ published** at the top of [Artifacts](/artifacts), where you can open or
 discard them. Each says when it was last saved: *Unpublished changes* for an
 edit of a published artifact, *New artifact, never published* for a new document.
 A new document can have several pages before it is first published. Choose
-**Pages** in the top bar of the editor to see the **Homepage** and its pages, and **New page**
+**Pages** in the editor to see the **Homepage** and its pages, and **New page**
 to add a draft page; nothing is published until you publish the document, and **Publish**
 from any page publishes the document and all its pages together. The comments button next to it
 opens the **Comments** tab of the same side panel; each button opens its own tab and closes
@@ -562,7 +562,7 @@ already listed. Changing the audience requires selecting a different option.
 Removing a direct role does not remove access through a group or a broader
 audience.
 
-While you edit, the right-hand summary shows saved access and **After saving**
+While you edit, the access summary shows saved access and **After saving**
 describes your proposed changes. Copying a link uses saved access, including
 when edits are pending. If saving partly fails, check the refreshed current
 access before retrying. Collaboration permissions remain available beside the
