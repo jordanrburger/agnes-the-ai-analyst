@@ -1231,13 +1231,22 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
     interval = patch.get("interval")
     if interval is None or interval == "":
         return
-    if parse_duration_minutes(interval) is None:
+    minutes = parse_duration_minutes(interval)
+    if minutes is None:
         raise HTTPException(
             status_code=422,
             detail=(
                 "session_analysis.interval must be a duration like '1 day', "
                 f"'1 week', '12h' or '90m' (a bare number means minutes), got {interval!r}"
             ),
+        )
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    _default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    if not lo <= minutes <= hi:
+        raise HTTPException(
+            status_code=422,
+            detail=f"session_analysis.interval must be from {lo} to {hi} minutes, got {interval!r}",
         )
 
 
@@ -1248,10 +1257,24 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+    from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
+        AGENT_FINDINGS_FLOAT_BOUNDS,
+        AGENT_FINDINGS_INT_BOUNDS,
         COMPANY_DECISIONS_BOUNDS,
+        MEMORY_CHECK_BUDGET_BOUNDS,
+        MEMORY_CHECK_MARGIN_BOUNDS,
+        MEMORY_CHECK_PARALLEL_BOUNDS,
+        MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_MIN_DISTINCT_USERS_BOUNDS,
+        MEMORY_RECHECK_INTERVAL_BOUNDS,
+        MEMORY_STALE_AFTER_BOUNDS,
+        SESSION_ANALYSIS_BOUNDS,
         SESSION_ANALYSIS_CLUSTERING_BOUNDS,
         SESSION_ANALYSIS_DRIFT_THRESHOLD_BOUNDS,
+        SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS,
+        SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS,
+        SESSION_ANALYSIS_FINDINGS_INT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
@@ -1293,6 +1316,42 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("session_analysis", "taxonomy", key)] = (int, lo, hi)
     for key, (flo, fhi) in SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS.items():
         rules[("session_analysis", "taxonomy", key)] = (float, flo, fhi)
+    for key, (_default, lo, hi) in SESSION_ANALYSIS_BOUNDS.items():
+        rules[("session_analysis", key)] = (int, lo, hi)
+    for key, (_default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items():
+        rules[("session_analysis", "failure_issues", key)] = (int, lo, hi)
+    for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items():
+        rules[("session_analysis", "findings", key)] = (int, lo, hi)
+    for key, (flo, fhi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "findings", key)] = (float, flo, fhi)
+    for key, (lo, hi) in AGENT_FINDINGS_INT_BOUNDS.items():
+        rules[("session_analysis", "findings", "agent", key)] = (int, lo, hi)
+    for key, (flo, fhi) in AGENT_FINDINGS_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "findings", "agent", key)] = (float, flo, fhi)
+    for key, (_default, lo, hi) in (
+        ("min_distinct_users", MEMORY_MIN_DISTINCT_USERS_BOUNDS),
+        ("check_runs_per_arm", MEMORY_CHECK_RUNS_BOUNDS),
+        ("check_parallel_attempts", MEMORY_CHECK_PARALLEL_BOUNDS),
+        ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
+        ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+    ):
+        rules[("corporate_memory_v2", key)] = (int, lo, hi)
+    for key, (_fdefault, flo, fhi) in (
+        ("check_daily_budget_usd", MEMORY_CHECK_BUDGET_BOUNDS),
+        ("check_margin", MEMORY_CHECK_MARGIN_BOUNDS),
+    ):
+        rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
+        rules[("chat_channels", key)] = (int, 1, None)
+    for key in ("max_count", "max_chars"):
+        rules[("standing_instructions", key)] = (int, 1, None)
+    for key in ("max_devices_per_user", "registrations_per_hour"):
+        rules[("push", key)] = (int, 1, None)
+    rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
+    rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
+    for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
+        rules[("chat", "pdf_conversion", key)] = (int, 1, None)
+    rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
     for key in (
         "max_wakes_per_day",
         "batch_window_minutes",
