@@ -126,9 +126,7 @@ export function shouldRevalidateLock(
   listLock: string | null,
   listUpdatedAt: number,
 ): boolean {
-  return (
-    lock !== null && LIST_CAUSES.has(lock.code) && listLock === null && listUpdatedAt > lock.at
-  )
+  return lock !== null && LIST_CAUSES.has(lock.code) && listLock === null && listUpdatedAt > lock.at
 }
 
 export async function finishCreation<T extends { id: string }>(input: {
