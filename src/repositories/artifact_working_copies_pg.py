@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -11,13 +11,26 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 _COLUMNS = (
-    "id, owner_user_id, artifact_id, page_id, title, markdown, mode, revision, base_version, "
+    "id, owner_user_id, artifact_id, page_id, parent_working_copy_id, position, planned_page_id, "
+    "title, markdown, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
 _LIST_COLUMNS = (
-    "id, owner_user_id, artifact_id, page_id, title, mode, revision, base_version, "
+    "id, owner_user_id, artifact_id, page_id, parent_working_copy_id, position, planned_page_id, "
+    "title, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
+_DRAFT_COLUMNS = "id, title, position, updated_at, planned_page_id, revision"
+_RESET_CHAT = """assistant_chat = CASE
+                                   WHEN published_revision IS NULL OR published_revision < :revision
+                                   THEN jsonb_build_object(
+                                       'generation',
+                                       COALESCE((assistant_chat->>'generation')::int, 0) + 1,
+                                       'turns',
+                                       '[]'::jsonb
+                                   )
+                                   ELSE assistant_chat
+                               END"""
 
 
 class ArtifactWorkingCopiesPgRepository:
@@ -28,18 +41,37 @@ class ArtifactWorkingCopiesPgRepository:
     def engine(self) -> Engine:
         return self._engine
 
+    def publish_lock(self, working_copy_id: str) -> AbstractContextManager[bool]:
+        return self._try_lock(f"artifact-working-copy-publish:{working_copy_id}")
+
+    def document_lock(self, root_working_copy_id: str) -> AbstractContextManager[bool]:
+        return self._try_lock(f"artifact-working-copy-document:{root_working_copy_id}")
+
     @contextmanager
-    def publish_lock(self, working_copy_id: str) -> Iterator[bool]:
-        key = {"k": f"artifact-working-copy-publish:{working_copy_id}"}
-        with self._engine.connect() as conn:
+    def _try_lock(self, name: str) -> Iterator[bool]:
+        key = {"k": name}
+        conn = self._engine.connect()
+        held = False
+        uncertain = False
+        try:
+            uncertain = True
             held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
             conn.commit()
+            uncertain = False
+            yield held
+        finally:
             try:
-                yield held
-            finally:
                 if held:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    uncertain = True
+                    freed = conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key).scalar()
                     conn.commit()
+                    uncertain = not freed
+            except (sa.exc.SQLAlchemyError, OSError):
+                uncertain = True
+            finally:
+                if uncertain:
+                    conn.invalidate()
+                conn.close()
 
     @contextmanager
     def owner_lock(self, owner_user_id: str) -> Iterator[None]:
@@ -93,6 +125,150 @@ class ArtifactWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
+    def create_child(
+        self,
+        *,
+        working_copy_id: str,
+        owner_user_id: str,
+        parent_working_copy_id: str,
+        planned_page_id: str,
+        title: str,
+        markdown: str,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        INSERT INTO artifact_working_copies
+                          (id, owner_user_id, parent_working_copy_id, position, planned_page_id, title, markdown, mode)
+                        SELECT CAST(:id AS text), CAST(:owner AS text), CAST(:parent AS text),
+                               COALESCE(max(position), 0) + 1, CAST(:planned AS text),
+                               CAST(:title AS text), CAST(:markdown AS text), 'document'
+                          FROM artifact_working_copies WHERE parent_working_copy_id = :parent
+                        ON CONFLICT DO NOTHING
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "parent": parent_working_copy_id,
+                        "planned": planned_page_id,
+                        "title": title,
+                        "markdown": markdown,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def pending_children(
+        self, root_working_copy_id: str, owner_user_id: str, *, body: bool = False
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS if body else _LIST_COLUMNS} FROM artifact_working_copies "
+                        "WHERE parent_working_copy_id = :root AND owner_user_id = :owner "
+                        "ORDER BY position, id"
+                    ),
+                    {"root": root_working_copy_id, "owner": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def draft_pages(self, root_working_copy_id: str, owner_user_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_DRAFT_COLUMNS} FROM artifact_working_copies "
+                        "WHERE parent_working_copy_id = :root AND owner_user_id = :owner "
+                        "ORDER BY position, id"
+                    ),
+                    {"root": root_working_copy_id, "owner": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def pending_child_for_page(self, owner_user_id: str, planned_page_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies "
+                        "WHERE owner_user_id = :owner AND planned_page_id = :planned "
+                        "AND parent_working_copy_id IS NOT NULL"
+                    ),
+                    {"owner": owner_user_id, "planned": planned_page_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def count_children(self, root_working_copy_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM artifact_working_copies WHERE parent_working_copy_id = :root"),
+                    {"root": root_working_copy_id},
+                ).scalar()
+                or 0
+            )
+
+    def attach_child(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        root_working_copy_id: str,
+        artifact_id: str,
+        revision: int,
+        version: int,
+        guard: Callable[[Connection], None] | None = None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET {_RESET_CHAT},
+                               artifact_id = :aid,
+                               page_id = planned_page_id,
+                               parent_working_copy_id = NULL,
+                               base_version = :version,
+                               published_revision = :revision,
+                               published_version = :version
+                         WHERE id = :id AND owner_user_id = :owner
+                           AND parent_working_copy_id = :root AND artifact_id IS NULL
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "root": root_working_copy_id,
+                        "aid": artifact_id,
+                        "revision": revision,
+                        "version": version,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def get(self, working_copy_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -123,7 +299,7 @@ class ArtifactWorkingCopiesPgRepository:
                 conn.execute(
                     sa.text(
                         f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies "
-                        "WHERE owner_user_id = :owner AND artifact_id IS NULL"
+                        "WHERE owner_user_id = :owner AND artifact_id IS NULL AND parent_working_copy_id IS NULL"
                     ),
                     {"owner": owner_user_id},
                 )
@@ -165,17 +341,23 @@ class ArtifactWorkingCopiesPgRepository:
     def list_page(
         self, owner_user_id: str, *, limit: int, after: tuple[datetime, str] | None = None
     ) -> list[dict[str, Any]]:
-        keyset = "AND (updated_at, id) < (:after_at, :after_id)" if after else ""
+        keyset = "AND (w.updated_at, w.id) < (:after_at, :after_id)" if after else ""
         params: dict[str, Any] = {"owner": owner_user_id, "limit": limit}
         if after:
             params.update(after_at=after[0], after_id=after[1])
+        columns = ", ".join(f"w.{name.strip()}" for name in _LIST_COLUMNS.split(","))
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_LIST_COLUMNS}, octet_length(markdown) AS size_bytes "
-                        f"FROM artifact_working_copies WHERE owner_user_id = :owner {keyset} "
-                        "ORDER BY updated_at DESC, id DESC LIMIT :limit"
+                        f"SELECT {columns}, octet_length(w.markdown) AS size_bytes, "
+                        "(SELECT count(*) FROM artifact_working_copies c "
+                        "WHERE c.parent_working_copy_id = w.id) AS pending_pages, "
+                        "(SELECT max(c.updated_at) FROM artifact_working_copies c "
+                        "WHERE c.parent_working_copy_id = w.id) AS pending_pages_updated_at "
+                        "FROM artifact_working_copies w "
+                        f"WHERE w.owner_user_id = :owner AND w.parent_working_copy_id IS NULL {keyset} "
+                        "ORDER BY w.updated_at DESC, w.id DESC LIMIT :limit"
                     ),
                     params,
                 )

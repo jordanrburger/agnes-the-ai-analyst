@@ -3547,6 +3547,32 @@ published.
   working copy's base answers `409 base_not_head` and the working copy is
   kept. A base version that was deleted answers the same code with
   `base_deleted: true`.
+- **Draft pages of a new document** (needs `artifact_web_editor` and the pages switch):
+  `POST` with `parent_working_copy_id` (and `title`, default "Untitled page") adds a draft
+  page to a document with no artifact yet. The page is a working copy with `artifact_id` and
+  `page_id` null, `parent_working_copy_id` the document, a `position` and a `planned_page_id`
+  that is its page id once published; it starts as `# <title>` and counts towards the per-person
+  working-copy cap and `artifacts.limits.max_pages_per_new_document`. `GET` of the document or of
+  a page returns `draft_pages` (and `parent_title` on a page); the list hides draft pages and shows
+  `pending_pages` on the document. Publishing a draft page answers `409 publish_the_document`.
+  `POST .../publish` on the document publishes the home page and then every draft page in
+  `position` order, each through the page writer under its `planned_page_id` and a
+  `wc:<page working copy id>:<revision>` token. The answer keeps the home fields and adds
+  `status` (`complete` when every page is live, else `partial`), `home` and `pages` (one
+  `outcome` per page: `published`, `reconciled`, `failed` or `blocked`, with `receipt` or `error` and
+  `unpublished_changes`). A retry resumes the unfinished pages: a page whose planned id already has a
+  live version with its token is only attached (its newer saved text stays an unpublished change of
+  that page), a reserved version is `publish_in_progress`, a page id in use by anything else is
+  `planned_page_conflict`. Pages that cannot be built are listed in `422 pages_invalid` before
+  anything new is written; with pages switched off they are `blocked`. One advisory lock per
+  document is held for the whole publish (a never-published document is always covered, even
+  without pages); saving, rebasing, deleting, adding a page or publishing again meanwhile answers
+  `409 document_publishing`. Every attach of a page re-checks, in its own transaction under the
+  artifact and page locks, both switches, Editor access, that the page is not in the bin and that
+  every version on it carries that page's token. Opening a live page whose draft is still pending
+  attaches that draft instead of creating a second copy. Discarding a pending page needs no
+  Editor access, like discarding any working copy. Discarding the document discards its unpublished pages; pages
+  already attached are independent page working copies.
 - **Behind the newest version**: `POST .../rebase {to_version, expected_revision,
   markdown?, title?}` moves `base_version` onto the artifact's newest live
   version (`to_version` must equal it, else `409 base_not_head` with
@@ -6232,6 +6258,7 @@ the table below except the form response cap, are set in
 | request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
 | working copies per person (`max_working_copies_per_user`) | 100 |
 | Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
+| draft pages of one new document (`max_pages_per_new_document`) | 30 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |

@@ -1522,6 +1522,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "action_call_max_bytes",
         "max_working_copies_per_user",
         "max_working_copy_bytes",
+        "max_pages_per_new_document",
     }
 )
 
@@ -1533,6 +1534,7 @@ _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copies_per_user": (1, 10000),
     "max_working_copy_bytes": (1024, 104857600),
+    "max_pages_per_new_document": (1, 200),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3511,6 +3513,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
+        "and artifacts.limits.max_pages_per_new_document "
         "(web editor working-copy caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
@@ -3575,6 +3578,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("limits", "max_pages_per_new_document"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -5842,6 +5846,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest Markdown text of one working copy, in bytes (1024 to 104857600). A save over it "
                         "is refused; the built page is still held to max_html_bytes. Read per call."
+                    ),
+                },
+                "max_pages_per_new_document": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "Most draft pages one new document may hold before its first publish (1 to 200). Read per call."
                     ),
                 },
                 "max_rows_per_query": {

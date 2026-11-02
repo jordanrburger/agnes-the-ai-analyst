@@ -251,7 +251,7 @@ def _instruction(action: str | None, message: str | None, comment_id: str | None
 def _open_comment(row: dict, user_id: str, comment_id: str) -> dict:
     from src.artifacts.service import service
 
-    if row.get("artifact_id") is None:
+    if row.get("artifact_id") is None or row.get("parent_working_copy_id") is not None:
         raise InvalidContent("this document has no published comments to work from")
     if row.get("page_id") is not None:
         raise InvalidContent(

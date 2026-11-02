@@ -268,6 +268,11 @@ class PublishInProgress(_Coded):
     STATUS = 409
 
 
+class DocumentPublishing(_Coded):
+    CODE = "document_publishing"
+    STATUS = 409
+
+
 class WorkingCopyNotFound(_Coded):
     CODE = "working_copy_not_found"
     STATUS = 404
@@ -411,6 +416,7 @@ CODE_STATUS: dict[str, int] = {
         StaleRevision,
         PublishInProgress,
         WorkingCopyNotFound,
+        DocumentPublishing,
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,
