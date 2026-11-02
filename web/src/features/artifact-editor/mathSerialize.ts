@@ -20,8 +20,7 @@ function escapeStray(node: JSONContent, stray: string, ordered = false): JSONCon
   const children = node.content
   if (!children || node.type === 'codeBlock') return node
   if (!children.some((child) => child.type === 'text' || child.type === 'mathInline')) {
-    const inOrdered =
-      ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
+    const inOrdered = ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
     return { ...node, content: children.map((child) => escapeStray(child, stray, inOrdered)) }
   }
   let flat = ''
