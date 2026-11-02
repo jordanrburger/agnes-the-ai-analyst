@@ -220,7 +220,12 @@ function ProcessList({
               <Button
                 size="small"
                 variant="secondary"
-                disabled={busy || !canRestart}
+                disabled={busy}
+                disabledReason={
+                  canRestart
+                    ? undefined
+                    : 'This server process is not managed by a container; restart it where it runs.'
+                }
                 aria-label={`Restart ${nameOf(target).toLowerCase()}`}
                 onClick={() => {
                   setMessage(null)
@@ -403,7 +408,12 @@ function SecurityCheckConnection({
             />
           )}
           <div>
-            <Button size="small" disabled={saving || draft === saved} onClick={() => void save()}>
+            <Button
+              size="small"
+              disabled={saving}
+              disabledReason={draft === saved ? 'Pick a different model first.' : undefined}
+              onClick={() => void save()}
+            >
               {saving ? 'Saving…' : 'Save model'}
             </Button>
           </div>

@@ -1146,7 +1146,10 @@ describe('AgentsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
     const dialog = await screen.findByRole('dialog', { name: 'New agent' })
     expect(within(dialog).getByRole('link', { name: 'Start blank' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Build it' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Build it' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await userEvent.type(within(dialog).getByLabelText('Describe the job'), 'List stale deals')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Build it' }))
     expect(assign).toHaveBeenCalledWith('/agents/build?new=1')
@@ -1500,7 +1503,10 @@ describe('AgentsPage', () => {
         }),
     })
     const field = await screen.findByLabelText('Describe a job')
-    expect(screen.getByRole('button', { name: 'Build it' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Build it' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await userEvent.type(field, '{Enter}')
     expect(assign).not.toHaveBeenCalled()
     await userEvent.type(field, 'Summarise the pipeline every Monday')

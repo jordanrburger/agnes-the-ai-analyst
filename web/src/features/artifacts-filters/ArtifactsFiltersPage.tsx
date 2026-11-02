@@ -12,7 +12,7 @@ import {
 import { ArrowUpRight, Bell, ChevronDown, EyeIcon, Trash2Icon } from '@keboola/design/icons'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { apiErrorCode } from '../../api/errorMessages'
+import { apiErrorCode, validationMessage } from '../../api/errorMessages'
 import { ApiError } from '../../api/errors'
 import {
   AskAgnesButton,
@@ -96,7 +96,7 @@ import {
   appToRow,
   mergeRows,
 } from './appRows'
-import { findSystem, SystemsList, systemSel } from './Systems'
+import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
@@ -166,6 +166,15 @@ const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
 
 type BulkAction = 'final' | 'draft' | 'watch' | 'tag' | 'trash' | 'restore'
 
+const BULK_DONE: Record<BulkAction, string> = {
+  final: 'marked as final',
+  draft: 'reopened as a draft',
+  watch: 'watched',
+  tag: 'labelled',
+  trash: 'moved to trash',
+  restore: 'restored',
+}
+
 const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
@@ -193,6 +202,8 @@ function withoutAppFacets(selection: FacetSelection): FacetSelection {
 }
 
 function readableError(error: unknown): string {
+  const validation = validationMessage(error)
+  if (validation) return validation
   const message = error instanceof Error ? error.message : ''
   if (message.startsWith('{')) {
     try {
@@ -489,7 +500,22 @@ export function ArtifactsFiltersPage({
     (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
       ?.content_systems ?? []
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
-  const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const listedDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
+  const unlistedDesignRef =
+    isLibrary && designSystems.data
+      ? unlistedDesignSystemRef(search.sel, listedDesignSystems)
+      : undefined
+  const linkedDesignSystem = useQuery({
+    queryKey: KEYS.designSystem(unlistedDesignRef ?? ''),
+    queryFn: () => api.designSystem(unlistedDesignRef ?? ''),
+    enabled: Boolean(unlistedDesignRef),
+    staleTime: 30_000,
+    retry: false,
+  })
+  const linkedDesignRow = unlistedDesignRef ? linkedDesignSystem.data : undefined
+  const allDesignSystems: DesignSystemRow[] = linkedDesignRow
+    ? [...listedDesignSystems, linkedDesignRow]
+    : listedDesignSystems
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const selectedSystem = isLibrary
     ? findSystem(search.sel, allDesignSystems, allContentSystems)
@@ -498,7 +524,8 @@ export function ArtifactsFiltersPage({
   const selectedDesignSystem = selectedSystem?.kind === 'design' ? selectedSystem.row : undefined
   const selectedLibraryRow = selectedSystem
   const linkedSelection = useRef(search.sel)
-  const libraryLoaded = !designSystems.isPending && !contentSystems.isPending
+  const libraryLoaded =
+    !designSystems.isPending && !contentSystems.isPending && !linkedDesignSystem.isLoading
   const selectedSel = selectedLibraryRow ? systemSel(selectedLibraryRow) : undefined
   useEffect(() => {
     if (!isLibrary || !libraryLoaded) return
@@ -721,7 +748,7 @@ export function ArtifactsFiltersPage({
         error instanceof ApiError && error.status === 409
           ? 'A design system with this short name already exists.'
           : error instanceof Error
-            ? error.message
+            ? readableError(error)
             : 'The design system could not be created.',
       ),
   })
@@ -731,8 +758,7 @@ export function ArtifactsFiltersPage({
       toast.success(`Added ${plural(result.imported.length, 'starter design system')}`)
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : 'Something went wrong'),
+    onError: (error) => toast.error(readableError(error)),
   })
   const openNewDesignSystem = () => {
     setNewDesignSystemError(null)
@@ -1018,6 +1044,8 @@ export function ArtifactsFiltersPage({
   }, [visibleKey])
   const appsChecked = checkedRows.filter((row) => row.app).length
   const canBulk = (action: BulkAction) => checkedRows.some((row) => bulkEligible(action, row))
+  const bulkReason = (action: BulkAction) =>
+    canBulk(action) ? undefined : `None of the selected items can be ${BULK_DONE[action]}.`
   const anyEditable = checkedRows.some((row) => row.capabilities?.edit === true)
   const runBulk = (action: BulkAction, tag?: string) => {
     if (!bulk.isPending && checkedRows.length > 0)
@@ -1510,8 +1538,26 @@ export function ArtifactsFiltersPage({
         onUse={useContentSystem}
       />
     ) : systemOpen ? (
-      designSystems.isPending || contentSystems.isPending ? (
+      !libraryLoaded ? (
         <StateView state="loading" message="Loading details…" />
+      ) : linkedDesignSystem.isError &&
+        !(
+          linkedDesignSystem.error instanceof ApiError && linkedDesignSystem.error.status === 404
+        ) ? (
+        <StateView
+          state="failed"
+          message="The design system could not be loaded."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => void linkedDesignSystem.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        />
       ) : (
         <StateView
           state="not_found"
@@ -1551,7 +1597,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('final')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('final')}
                     onClick={() => runBulk('final')}
                   >
                     Mark as final
@@ -1562,7 +1609,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('draft')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('draft')}
                     onClick={() => runBulk('draft')}
                   >
                     Reopen as draft
@@ -1578,7 +1626,8 @@ export function ArtifactsFiltersPage({
                       type="button"
                       variant="secondary"
                       size="small"
-                      disabled={bulk.isPending || !canBulk('tag')}
+                      disabled={bulk.isPending}
+                      disabledReason={bulkReason('tag')}
                     >
                       Add my label…
                     </Button>
@@ -1588,7 +1637,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('watch')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('watch')}
                   onClick={() => runBulk('watch')}
                 >
                   Watch
@@ -1598,7 +1648,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('trash')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('trash')}
                     onClick={() => runBulk('trash')}
                   >
                     Move to trash
@@ -1611,7 +1662,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('restore')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('restore')}
                 onClick={() => runBulk('restore')}
               >
                 Restore
@@ -1656,7 +1708,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('final')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('final')}
                   onClick={() => runBulk('final')}
                 >
                   Mark as final
@@ -1667,7 +1720,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('draft')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('draft')}
                   onClick={() => runBulk('draft')}
                 >
                   Reopen as draft
@@ -1683,7 +1737,8 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !canBulk('tag')}
+                    disabled={bulk.isPending}
+                    disabledReason={bulkReason('tag')}
                   >
                     Add my label…
                   </Button>
@@ -1693,7 +1748,8 @@ export function ArtifactsFiltersPage({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={bulk.isPending || !canBulk('watch')}
+                disabled={bulk.isPending}
+                disabledReason={bulkReason('watch')}
                 onClick={() => runBulk('watch')}
               >
                 Watch
@@ -1703,7 +1759,8 @@ export function ArtifactsFiltersPage({
                   type="button"
                   variant="secondary"
                   size="small"
-                  disabled={bulk.isPending || !canBulk('trash')}
+                  disabled={bulk.isPending}
+                  disabledReason={bulkReason('trash')}
                   onClick={() => runBulk('trash')}
                 >
                   Move to trash
@@ -1716,7 +1773,8 @@ export function ArtifactsFiltersPage({
               type="button"
               variant="secondary"
               size="small"
-              disabled={bulk.isPending || !canBulk('restore')}
+              disabled={bulk.isPending}
+              disabledReason={bulkReason('restore')}
               onClick={() => runBulk('restore')}
             >
               Restore
@@ -1767,7 +1825,11 @@ export function ArtifactsFiltersPage({
             <DropdownMenu.Content align="end">
               <DropdownMenu.Item
                 disabled={!offerStarters}
-                title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
+                title={
+                  offerStarters
+                    ? 'Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched.'
+                    : 'Every starter design system is already in your list.'
+                }
                 onSelect={() => importExamples.mutate()}
               >
                 {offerStarters && missingExamples > 0

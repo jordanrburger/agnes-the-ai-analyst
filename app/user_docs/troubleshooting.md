@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting and getting help
-summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to report a problem.
+summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to get help.
 section: Help and privacy
 order: 20
 ---
@@ -258,135 +258,6 @@ See the troubleshooting section of
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
 seconds after signing in before you ask your first question.
 
-## Reporting a problem
-
-If your instance has issue reports turned on, you'll find **Report a
-problem** in the **Help** menu (the **?** button beside your account, or press
-`?`). It opens a short form:
-
-- **Title:** one line saying what's wrong.
-- **What happened:** what you were doing, what you expected and what
-  happened instead.
-- **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share. If your administrators
-  post new reports to a Google Chat channel, everyone in that channel can open
-  the screenshot from the post, through a link that works without signing in
-  for 30 days.
-
-{{ brand }} automatically attaches where you were (the page, and the chat if
-you were in one), the version you're on and any recent errors, so you don't
-have to describe them. On some instances the button opens your organization's
-own reporting form instead, and it collects the same details.
-
-To follow up, open [My reports](/me/issues). It shows each report's status,
-any replies and the full comment thread, where you can add more details and attach up to five
-files to a comment: browse for them, drop them anywhere on the comment box
-(the text you are writing included), or paste a screenshot.
-Click any picture in a report (its screenshot, an attached image or one in a
-reply) to see it at its full size, shrunk only as far as your screen needs;
-press Esc, click outside it or use its close button to go back.
-A comment can be formatted: the comment box's formatting toolbar offers bold,
-italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
-work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
-read as Markdown, so a pasted list, table or code block keeps its shape; paste
-a log inside a code block to keep it exactly as copied. A web address is sent
-as you typed it. Quotes, lists and emphasis nested more than 32 levels deep
-are flattened into the 32nd level. When more than 4,096 emphasis,
-strikethrough or link markers run together with no blank line between them
-(code blocks included), the whole comment shows those markers as plain
-characters. A comment that still cannot be displayed with formatting is shown
-as plain text, marked "Shown without formatting". The box shows the formatting
-as you write, and Cmd/Ctrl+Enter sends the comment. A comment
-holds up to 8,000 characters; the counter under the box shows how many are
-used, and a longer comment cannot be sent.
-While a report is open and the page is in front, it checks for new replies
-every 10 seconds, so you need not reload, and a comment you are still writing
-stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
-download link instead of an attachment: the link works for 30 days and needs
-no sign-in, so anyone who has it can download the file in that time. An
-instance with no public https address set takes files up to 3.5 MB only.
-Files support attaches to a reply appear in the thread with it. A file that
-has not arrived yet shows its name with "On its way" and turns into the file
-once it lands. One that could not be brought over, such as one larger than
-50 MB, shows its name with "Not available". {{ brand }} keeps trying a file
-that fails to arrive, and stops trying one that has kept failing for about
-two days, which then shows "Not available" too. If you need that file, ask
-support to attach it to a new reply.
-When support replies, you also get a notification in your [Inbox](/inbox) that
-opens the report.
-If your instance sends reports to a support team, you also get one when that
-team resolves your report, waits for your answer or closes it to replies. A
-reply that comes with one of those changes is one notification, named after
-the change, and reopening a report sends none. A report an admin of
-{{ brand }} resolves without a support team sends no notification.
-Once support closes a report for good, the report is marked **Replies
-closed** and takes no more comments: report a new problem instead, with
-**Report a new problem** on that report or the **Report a problem** button.
-If your admin has turned on follow-up tickets, you can still reply instead:
-your reply opens a follow-up ticket for the same report, and the report shows
-the ticket it follows next to its number.
-
-If your team answers reports, your admin may have set {{ brand }} to send
-some reports to your team instead of a support team. Then My reports has a
-second tab, **Assigned to my teams**, listing the reports your team has. Open
-one to reply to the person who reported it, resolve it, or reassign it to
-another team with a short reason. Only your team and admins see who had a
-report, why it moved, and who resolved or reopened it; the reporter does
-not. A report someone else changed while you had it open asks you to reload
-it before you reassign or resolve it. A report already sent to a
-support team cannot be moved here: ask support to send it back. If your admin
-has turned on withdrawing reports from support, the coordinators also see and
-can reply to the reports support has, and can take one back by reassigning it
-to a team: support's ticket is closed as withdrawn, nothing more is sent to it, and the
-report shows whether support had already declined or resolved it. A report
-taken back from support, or one support declined, is not sent to support
-again unless your admin has also turned on sending reports to support again:
-then reassigning it to the support tracker sends it to support again, support
-reopens its ticket or opens a new one, and the report follows it. You get an
-item in your [Inbox](/inbox) when a report is assigned to your team.
-
-If your admin has turned on people on reports, you can bring colleagues into a
-report: open it, and under **Participants** add someone who uses {{ brand }} by
-their email (up to 20 per report). The reporter, the team that answers the
-report and admins can add people. Someone you add sees the report as you do,
-with its comments, the page it came from and its screenshot, can reply on it,
-and gets the same notifications you get when support replies or changes it.
-Their reports are on the **Shared with me** tab of My reports. They don't see
-who the report was passed between, and they can't resolve or reassign it.
-Anyone on a report can leave it, and the reporter, the team and admins can
-remove someone. When a support team has the report, the people you add are
-added to its ticket too and their replies go there under their own name;
-someone the support team adds on their side joins the report here when they
-use {{ brand }}. From the command line: `agnes issue shared` and
-`agnes issue participants add <report> <email>`.
-
-If your admin has also turned on duplicates, the team that answers a report
-(or an admin) can mark it a duplicate of another report about the same
-problem: open it, and under **Mark as duplicate** give the other report's
-number and a short reason. The duplicate is resolved and reads "Tracked in #N"
-with a button to open the other report, and it takes no more replies. Its
-reporter and the people on it join the other report, up to its 20 people; the
-answer says who was left out. If a support team had the duplicate, its ticket
-is closed as withdrawn. The reporter does not see the reason. From the command
-line: `agnes issue duplicate <report> --of <other report> --reason "..." --version <N>`,
-with the version from `agnes issue show <report> --json`.
-
-In a chat, you can also ask {{ brand }} to report the problem for you. A
-screenshot or file you added to that conversation, or a chart it made there,
-can go with the report or a comment on it: say which one.
-
-From the CLI:
-
-```bash
-agnes issue report "Revenue dashboard shows zero for June" \
-    --body "Opened it this morning; May looks fine."
-agnes issue list        # your reports
-agnes issue show 42     # one report and its replies
-```
-
-Add `--attach-doctor` to include a summary of your CLI setup. This helps with
-problems that only happen on your computer. It never includes your token.
-
 ## Asking an admin
 
 Some things only an admin can change, including access to data, chat,
@@ -403,6 +274,9 @@ connectors and group membership. To get a quick answer:
 
 ## Tips
 
+- If your instance has issue reports turned on, see
+  [Reporting a problem](/documentation/reporting-a-problem) to send a problem
+  to support and follow it up.
 - Search this documentation from the terminal with `agnes docs list <term>`
   (a search can be up to 2,000 characters long), or just ask {{ brand }}
   "How do I…?". It reads these same pages.

@@ -2498,7 +2498,8 @@ call: the fast path for splitting one large SharePoint site across several
 connections, each with its own crawl and facts jobs, so they run in
 parallel. Body `{"paths": [...], "drive_id"?}`; each path is resolved to a
 Graph drive item (`/drives/{drive_id}/root:/{path}`) and written as a scope
-with the same defaults a single manual confirm gets
+(the path `/` adds the whole library: a drive scope whose `source_scope_id` is the
+`drive_id`) with the same defaults a single manual confirm gets
 (`access_mode="manual"`, `include_excluded_subtrees=false` — #2032's
 round-trip contract). `drive_id` is required unless the connection already
 has a scope with one set (reused from the first match) — `400
@@ -3031,8 +3032,13 @@ A scope confirmed later on an already managed drive is not backfilled by the swe
 `GET …/changes` (2026-08-30) is the observed-changes feed — "what changed
 between two timestamps" for this connection — derived from the append-only
 `corpus_file_events` log that `POST /api/collections/{id}/files`'s
-upsert-on-upload and `DELETE /api/collections/{id}/files/{file_id}` already
-write (never a live Graph query). Params: `since`/`until` (ISO 8601,
+upsert-on-upload, `DELETE /api/collections/{id}/files/{file_id}`, the ACL
+cleanup and every sync removal (crawl, document-mode sync, folder reindex)
+write (never a live Graph query). Code that removes a file calls
+`_purge_file_row_with_event`, or records a `deleted` event with
+`_record_corpus_file_event` in the same function as its `_purge_file_row`, so
+a file missing from search can be traced to the run that removed it;
+`tests/test_file_removal_event_guard.py` enforces this. Params: `since`/`until` (ISO 8601,
 inclusive, both optional), `limit` (default 50, max 500), `cursor` (opaque,
 from a prior page's `next_cursor`; a malformed one is a typed `400
 invalid_cursor`). Each item is `{change, name, path, collection_id,
@@ -4789,7 +4795,10 @@ connection.
 `DELETE …/coverage/tags/{tag_id}` maintain the one input the report cannot
 derive: which skill (`marketplace_plugin`), agent (`agent`) or knowledge base
 (`memory_domain`) is *about* a source. 409 when the triple is already tagged,
-404 when the source or tag does not exist.
+404 when the source (`unknown_source`), the tagged resource (`unknown_resource`)
+or the tag does not exist. The report counts only tags whose resource still
+exists, so a tag left behind by a deleted agent, plugin or memory domain does
+not report coverage.
 
 **Postgres-only.** All three routes read `resource_source_tags`, which exists
 on Postgres only (see `docs/migrations.md` → "Adding a PG-only feature"); on
@@ -4961,6 +4970,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/shared
 - /api/issues/{issue_id}/participants
 - /api/issues/{issue_id}/participants/{participant}
+- /api/issues/{issue_id}/participant-search
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5268,7 +5278,16 @@ responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
 `issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
-switch is on. Audited `issue.participant_added` and `issue.participant_removed`.
+switch is on. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+behind the web picker, for who may add people to the report (`403
+cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
+`limit` default and cap 10, 30 people searches a minute per user
+(`429 rate_limited`), with a person's own credential (`403
+principal_not_supported` for an agent or a shared session), answering
+`{data: [{user_id, email, name}]}` of active users, leaving out the caller, the
+reporter and anyone who cannot see the report. It works whether artifacts are
+on or off. Audited `issue.participant_search`, `issue.participant_added` and
+`issue.participant_removed`.
 CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
 `issue_participant_remove`, hidden from `tools/list` while the switch is off.
@@ -6105,7 +6124,7 @@ otherwise — existence itself is not secret here, unlike an artifact).
 - /api/admin/design-systems/import-examples
 - /api/admin/design-systems/examples
 
-`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug). `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
+`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug) and returns at most `limit` rows (default 200, at most 1000), newest update first. To read every design system, pass `order=id` and follow the cursor: each next request sends `after=<id of the last row>` until a page returns fewer than `limit` rows. The id order does not move when a design system is edited, so a full read neither skips nor repeats rows; sort the result yourself if you need newest first. `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,

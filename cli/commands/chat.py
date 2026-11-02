@@ -63,7 +63,12 @@ from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_
 from cli.client import api_delete as _sandbox_api_delete
 from cli.commands.agent import resolve_agent_ref
 from cli.config import conversation_link
-from cli.error_render import AGENT_NOT_FOUND_ACCESS_HINT, agent_not_found_access_hint, render_error
+from cli.error_render import (
+    AGENT_NOT_FOUND_ACCESS_HINT,
+    agent_not_found_access_hint,
+    render_error,
+    validation_errors_text,
+)
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -188,7 +193,11 @@ def _fail(resp) -> None:
     except Exception:
         body = {}
     detail = body.get("detail") if isinstance(body, dict) else None
-    msg = detail if isinstance(detail, str) and detail else (resp.text or f"HTTP {resp.status_code}")
+    msg = (
+        detail
+        if isinstance(detail, str) and detail
+        else validation_errors_text(detail) or resp.text or f"HTTP {resp.status_code}"
+    )
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
 
@@ -2487,6 +2496,9 @@ def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
         return "not_found", message, None
     if isinstance(detail, str) and detail:
         return "request_failed", detail, None
+    validation = validation_errors_text(detail)
+    if validation is not None:
+        return "request_failed", validation, None
     return "request_failed", str(exc), None
 
 

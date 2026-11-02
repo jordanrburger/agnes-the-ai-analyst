@@ -57263,6 +57263,51 @@
         "title": "IssueParticipantsView",
         "type": "object"
       },
+      "IssuePeopleSearchResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/IssuePersonMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "IssuePeopleSearchResponse",
+        "type": "object"
+      },
+      "IssuePersonMatch": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "IssuePersonMatch",
+        "type": "object"
+      },
       "IssueQueueEnvelope": {
         "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
         "properties": {
@@ -100446,6 +100491,28 @@
         "title": "SourceConnectionTestResult",
         "type": "object"
       },
+      "SourceContentSync": {
+        "properties": {
+          "drives": {
+            "default": 0,
+            "title": "Drives",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "title": "SourceContentSync",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -100667,6 +100734,16 @@
             "default": 0,
             "title": "Collections Total",
             "type": "integer"
+          },
+          "content_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceContentSync"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "crawl_status": {
             "anyOf": [
@@ -121787,7 +121864,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -183088,6 +183165,49 @@
             }
           },
           {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "updated",
+              "enum": [
+                "updated",
+                "id"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -186182,6 +186302,92 @@
           }
         },
         "summary": "Mark Duplicate",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/participant-search": {
+      "get": {
+        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
+        "operationId": "search_participant_candidates_api_issues__issue_id__participant_search_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePeopleSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Participant Candidates",
         "tags": [
           "issues"
         ]

@@ -29,7 +29,7 @@ TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
 
 
 def _make_app() -> FastAPI:
-    from app.web.router import router as web_router
+    from app.web.server_routes import router as web_router
 
     app = FastAPI()
     app.include_router(web_router)

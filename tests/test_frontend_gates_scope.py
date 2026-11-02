@@ -232,7 +232,7 @@ def test_selection_grep_matches_the_selected_page_and_not_its_neighbour() -> Non
     pattern = re.compile(grep_for({"/admin/users"}, load_config()))
     assert pattern.search("chromium a11y.spec.ts a11y: WCAG 2.1 AA per page /admin/users")
     assert pattern.search(
-        "chromium structure.spec.ts structure: /admin/users has the same records as /_legacy/admin/users"
+        "chromium layout.spec.ts layout: React pages have no stacked frames, padding or unstyled links /admin/users"
     )
     assert not pattern.search("chromium a11y.spec.ts a11y: WCAG 2.1 AA per page /admin/users/{user_id}")
 

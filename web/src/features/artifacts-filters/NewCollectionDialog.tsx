@@ -74,7 +74,8 @@ export function NewCollectionDialog({
             </Button>
             <Button
               variant="primary"
-              disabled={create.isPending || !title.trim()}
+              disabled={create.isPending}
+              disabledReason={title.trim() ? undefined : 'Enter a title.'}
               onClick={() => create.mutate()}
             >
               {create.isPending

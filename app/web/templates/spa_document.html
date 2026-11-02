@@ -1,0 +1,96 @@
+{% set embed = embedded_view(request) %}
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% include "_theme_resolve.html" %}
+    {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
+    {{ s.html | safe }}
+    {% endfor %}
+    <link rel="icon" href="{{ instance_favicon | default(static_url('img/agnes-orb.png'), true) }}">
+    <title>{{ spa_title }} — {{ config.INSTANCE_NAME }}</title>
+    {% if spa_page_error %}<meta name="agnes-page-error" content="{{ spa_page_error }}">{% endif %}
+    <link rel="stylesheet" href="{{ static_url('style-custom.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/dev_preview.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/design-tokens.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/motion.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/components.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/stack_card.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/state_panel.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/shell.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/look-next.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/trustmark.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/tour.css') }}">
+    {% include "_conversation_list_styles.html" %}
+    <link rel="stylesheet" href="{{ static_url('css/view_as.css') }}">
+    {% if can_report_issue %}
+    <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/issue_dialog.css') }}">
+    {% endif %}
+    {% include "_shared_globals.html" %}
+    {% if embed %}{% include "_embedded_pane.html" %}{% endif %}
+    {% if spa_admin_styles %}<link rel="stylesheet" href="{{ static_url('css/admin-nav.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
+    {% endif %}{% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
+    {% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
+    {% include '_theme.html' ignore missing %}
+    {% for s in custom_scripts | default([]) if s.placement == 'head_end' %}
+    {{ s.html | safe }}
+    {% endfor %}
+</head>
+<body{% if spa_sheet %} class="page-sheet"{% endif %}>
+    {% if not embed %}{% include '_skip_link.html' %}{% endif %}
+    {% include '_view_as_banner.html' %}
+    {% include '_identity_watch.html' %}
+    {% if not embed %}{% include '_app_rail_react.html' %}{% endif %}
+    {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
+    {% set _agent_looks = agent_avatar_looks_json() %}{% if _agent_looks %}<script id="agent-avatar-looks" type="application/json">{{ _agent_looks|safe }}</script>{% endif %}
+    {% if can_report_issue and not embed %}{% include '_issue_dialog.html' %}{% endif %}
+    <div class="container{% if spa_full_width %} container--full{% endif %}{% if spa_app_screen %} container--app-screen{% endif %}">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+            <div class="flash-messages">
+                {% for category, message in messages %}
+                <div class="flash flash-{{ category }}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        {% endwith %}
+        <main id="main-content" tabindex="-1">
+            <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
+            {{ spa_asset_tags }}
+            <div id="agnes-spa">{{ spa_skeleton }}</div>
+            <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
+        </main>
+        {% if not embed %}{% include '_footer.html' %}{% endif %}
+    </div>
+    {% include "_app_scripts.html" %}
+    {% if not embed %}
+    <script type="module">
+      (function () {
+        const tourUrl = "{{ static_url('js/tour.js') }}";
+        window._agTourUrl = tourUrl;
+        window._agTelegramBot = {{ config.TELEGRAM_BOT_USERNAME | default('', true) | tojson }};
+        let pending = null;
+        try { pending = JSON.parse(sessionStorage.getItem('agnes.tour.pending') || 'null'); } catch (_) {}
+        if (!pending) return;
+        import(tourUrl)
+          .then((mod) => mod.resumePendingTour())
+          .catch(() => {});
+      })();
+    </script>
+    {% endif %}
+    {% for s in custom_scripts | default([]) if s.placement == 'body_end' %}
+    {{ s.html | safe }}
+    {% endfor %}
+    {% if not embed %}
+    {% include "_dev_preview.html" %}
+    <script src="{{ static_url('js/components/dev_preview.js') }}" defer></script>
+    {% endif %}
+</body>
+</html>

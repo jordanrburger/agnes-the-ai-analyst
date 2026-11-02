@@ -43,7 +43,14 @@ export function RetargetDialog({
           </Button>
           <Button
             onClick={() => onMove({ to: 'memory', statement, domain_ids: domainIds })}
-            disabled={busy || statement.trim() === '' || domainIds.length === 0}
+            disabled={busy}
+            disabledReason={
+              statement.trim() === ''
+                ? 'Enter the statement.'
+                : domainIds.length === 0
+                  ? 'Pick at least one domain.'
+                  : undefined
+            }
           >
             {busy ? 'Moving…' : 'Move to memory'}
           </Button>

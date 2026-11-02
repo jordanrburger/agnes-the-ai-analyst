@@ -17,10 +17,10 @@ from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, is_local_dev_mode, require_session_token
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.login_audit import ACCOUNT_ACTIVATED, SETUP_LINK_REQUESTED, audit_auth_event, audit_login_success
-from app.auth.provider_registry import require_provider
+from app.auth.provider_registry import require_provider, sign_in_door_for_email
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.token_hash import hash_token
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -126,6 +126,14 @@ def build_reset_url(request: Request, email: str, token: str) -> str:
 
 def build_setup_url(request: Request, email: str, token: str) -> str:
     return f"{_base_url(request)}/auth/password/setup?email={quote(email, safe='')}&token={token}"
+
+
+def build_sign_in_url(request: Request, path: str) -> str:
+    return f"{_base_url(request)}{path}"
+
+
+def _any_row_holds_password(rows: list[dict]) -> bool:
+    return any(row.get("password_hash") and bool(row.get("active", True)) for row in rows)
 
 
 def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:
@@ -322,6 +330,20 @@ def send_setup_email(request: Request, email: str, token: str) -> bool:
     return _send_mail(email, subject, body_text, body_html)
 
 
+def send_sign_in_invite_email(email: str, link: str, door_label: str | None) -> bool:
+    from app.auth.email_templates import sign_in_invite_email
+
+    if is_local_dev_mode():
+        logger.warning("=" * 60)
+        logger.warning("Sign-in invitation for %s (LOCAL_DEV_MODE):", email)
+        logger.warning("    %s", link)
+        logger.warning("=" * 60)
+    if not _has_email_transport():
+        return False
+    subject, body_text, body_html = sign_in_invite_email(email, link, door_label)
+    return _send_mail(email, subject, body_text, body_html)
+
+
 # ---- Existing flows ----
 
 
@@ -463,7 +485,7 @@ async def password_setup(
     """
     repo = users_repo()
     email = (request_body.email or "").strip()
-    if sso_forced_for_email(email):
+    if sign_in_door_for_email(email):
         raise HTTPException(status_code=400, detail="Invalid setup token")
     # The invitation is minted by user id, so it can sit on a case variant the
     # oldest-wins lookup does not return — resolve by the token it carries.
@@ -534,6 +556,7 @@ async def reset_request(
         # address (it would re-open the password door for an account whose
         # access control the operator delegated to the external tenant).
         return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email)
     repo = users_repo()
     user = repo.get_by_email_ci(email)
     # Issue #1534: a service account is treated exactly like "no such
@@ -541,7 +564,8 @@ async def reset_request(
     # token minted, no email attempted. It never holds a password Agnes
     # would let anyone reset; the only credential it can hold is a PAT an
     # admin mints for it (POST /api/admin/service-accounts/{id}/tokens).
-    if user and bool(user.get("active", True)) and not is_service_account(user):
+    may_hold_password = bool(door is None or _any_row_holds_password(repo.list_by_email_ci(email)))
+    if user and bool(user.get("active", True)) and not is_service_account(user) and may_hold_password:
         token = secrets.token_urlsafe(32)
         repo.update(
             id=user["id"],
@@ -660,6 +684,13 @@ async def reset_confirm(
     # itself, so this leaks nothing a holder did not already know.
     if user is not None and colliding and not bool(colliding[0].get("active", True)):
         user = None
+    if (
+        user is not None
+        and not token.startswith(ADMIN_RESET_TOKEN_PREFIX)
+        and not _any_row_holds_password(colliding)
+        and sign_in_door_for_email(email)
+    ):
+        user = None
     token_valid = user is not None
     if not token_valid:
         # Generic copy regardless of whether the account exists or is
@@ -770,10 +801,9 @@ async def setup_request(
     # mixed-case row an admin stored as-is is still found when the person types
     # their address in lower case.
     email = (email or "").strip()
-    if email and sso_forced_for_email(email):
-        # Forced to the sso door — never mint a setup token that would give
-        # this address a password.
-        return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email) if email else None
+    if door:
+        return _redirect(request, door.path, status_code=303)
     if email:
         repo = users_repo()
         user = repo.get_by_email_ci(email)
@@ -835,10 +865,9 @@ async def setup_confirm(
     unbounded RPS in case a partial token leaks via logs / referer.
     """
     email = (email or "").strip()
-    if sso_forced_for_email(email):
-        # The redemption leg: an invite minted before the domain joined the
-        # allowlist must not still redeem.
-        return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email)
+    if door:
+        return _redirect(request, door.path, status_code=303)
     if password != confirm_password:
         return _form_error("Passwords do not match.")
     if len(password) < MIN_PASSWORD_LEN:

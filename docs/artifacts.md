@@ -37,7 +37,9 @@ Two hosts, one process: the main origin serves the REST API, the
 `/artifacts*` web pages, and the "Publish" actions on chat/Library files;
 a second, host-routed router answers `/p/{share_id}` and friends on
 `artifacts.host` under its own, stricter security posture (see
-[Security model](#security-model)).
+[Security model](#security-model)). The reader host's pages are self-contained
+documents built in `app/artifacts/pages.py`, not React or Jinja pages, and
+stay that way (decision D65 in `.claude/rules/frontend-decisions.md`).
 
 ## Enabling
 
@@ -3788,6 +3790,11 @@ the document was authored against. It follows one contract on every surface
 - References are stored by id because a slug can be reused: once a design
   system is deleted, another owner may create one with the same slug, and a
   stored `slug@n` would silently bind to it.
+- A slug that is a fixed path segment under `/api/design-systems/` (today
+  `resolve`) is refused at create and fork with `422 slug_reserved`, because
+  `GET /api/design-systems/<slug>` would reach that route instead of the
+  design system. The set is derived from the router's own routes, so a new
+  fixed route reserves its segment automatically.
 - `artifacts.design_system_ref` is not written by a publish. It is
   recomputed with HEAD (`ArtifactsPgRepository.recompute_head`), so it always
   names the reference of the version readers are served — after a late

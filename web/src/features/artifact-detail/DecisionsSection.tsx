@@ -220,12 +220,15 @@ export function DecisionsSection({
                 disabled={!aiAvailable}
                 onValueChange={(value) => value && setFrom(value)}
               />
-              <Tooltip tooltip={aiAvailable ? AI_ON : AI_OFF}>
+              <Tooltip tooltip={aiAvailable && from ? AI_ON : undefined}>
                 <span>
                   <Button
                     variant="secondary"
                     size="small"
-                    disabled={!aiAvailable || suggest.isPending || !from}
+                    disabled={suggest.isPending}
+                    disabledReason={
+                      !aiAvailable ? AI_OFF : !from ? 'Pick a version first.' : undefined
+                    }
                     onClick={() => {
                       setProblem(null)
                       suggest.mutate(Number(from))

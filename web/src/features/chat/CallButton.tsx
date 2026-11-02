@@ -3,19 +3,19 @@ import { Phone } from '@keboola/design/icons'
 
 export const CallButton = ({
   name,
-  disabled,
+  disabledReason,
   onCall,
 }: {
   name: string
-  disabled: boolean
+  disabledReason?: string
   onCall: () => void
 }) => (
-  <Tooltip tooltip={`Call ${name}`}>
+  <Tooltip tooltip={disabledReason ? undefined : `Call ${name}`}>
     <Button
       variant="invisible"
       size="small"
       aria-label={`Call ${name}`}
-      disabled={disabled}
+      disabledReason={disabledReason}
       onClick={onCall}
     >
       <Phone />

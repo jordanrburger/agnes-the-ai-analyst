@@ -32,7 +32,7 @@ class TestAiConnectorRouteRedirect:
     is hidden."""
 
     def test_redirects_home_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
+        monkeypatch.setattr("app.web.server_routes.get_mcp_connector_ui_enabled", lambda: False)
         c = seeded_app["client"]
         resp = c.get(
             "/me/ai-connector",

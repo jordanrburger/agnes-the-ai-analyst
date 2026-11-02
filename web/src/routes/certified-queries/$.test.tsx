@@ -130,6 +130,6 @@ describe('Certified query detail', () => {
     expect(diff).toHaveTextContent('1250')
     expect(screen.getByLabelText('Reference value of month')).toHaveValue('2026-01')
     expect(puts()).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Certify' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Certify' })).toHaveAttribute('aria-disabled', 'true')
   })
 })

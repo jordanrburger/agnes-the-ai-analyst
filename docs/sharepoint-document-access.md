@@ -231,6 +231,20 @@ change.
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
 
+**What admins see.** When every drive of a connection is managed by the
+content delta, its card in Admin → Data sources shows **Last sync**: the
+oldest drive's last completed content round (`sp_drives.content_synced_at`),
+"Not synced yet" while any drive has none. The crawl's Last run and Next run
+are hidden there, because in the document model the crawl no longer runs on
+a schedule (`extraction-run-due` skips such a connection) and its date stops
+meaning anything. Run now still starts a crawl by hand, and the card's
+Crawls list shows the crawls of the last 7 days ("No crawls in the last 7
+days" when there are none). A Last sync older than an hour marks the source
+**Stalled** in the Data sources list: the 5-minute dispatch reads every drive
+far more often, so a gap that long means the content delta is not finishing.
+The card's **Spent** is still the cost of the last crawl; the content delta's
+own cost is not attributed to the connection yet.
+
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included
 (`includesecuritywebhooks`), and through delta reads. The webhook handler
@@ -239,6 +253,15 @@ needs a read and enqueues `sp-delta` (permissions), `sp-content-delta`
 (content) and a site-group refresh of the drive's site (see below). A 5-minute dispatcher (`sp-freshness-dispatch`) is the backstop for
 a lost notification. Microsoft must reach the instance's public URL; an
 instance it cannot reach runs on the 5-minute dispatch alone.
+
+**Content changes** come from one `sp-content-delta` run per connection and
+drive. Each run reads the change feed of the whole drive, because Graph has no
+per-folder feed for SharePoint libraries, and acts only on files inside the
+connection's own folders. A file that moved out of those folders is removed
+from the collection, unless another connection that writes to the same
+collection still tracks it; then that connection decides. A file that the
+sync skips as unchanged is checked against the collection first, and is
+indexed again when the collection no longer has it.
 
 **Site group changes** do fire the drive security webhook. In the document
 model, every notification for a walked library also queues a refresh of the

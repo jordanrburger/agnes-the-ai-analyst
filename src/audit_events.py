@@ -3402,6 +3402,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A participant left an issue report, or the reporter, a responder or an admin removed one",
     ),
+    "issue.participant_search": AuditEvent(
+        "issue.participant_search",
+        "read",
+        "The reporter, a responder or an admin searched users by name or email to add one to an issue report",
+    ),
     "issue.shared_read": AuditEvent(
         "issue.shared_read", "read", "A user read the issue reports they take part in as a participant"
     ),

@@ -423,7 +423,7 @@ that points at the file:
 
 | Charter | Area |
 |---|---|
-| C1 | Route and page sweep (every page per persona, SPA vs `/_legacy` twins, new pages) |
+| C1 | Route and page sweep (every page per persona, new pages) |
 | C2 | RBAC across surfaces (REST, UI, CLI, MCP; grants, packages, sharing) |
 | C3 | Auth and tokens (session-only routes, PAT lifetime, redirects, forced password change) |
 | C4 | Chat and agents (streaming, uploads, approvals, per-user caps, agent API) |

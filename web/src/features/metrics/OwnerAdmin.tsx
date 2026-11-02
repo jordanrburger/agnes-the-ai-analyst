@@ -49,7 +49,8 @@ export function OwnerAdmin({ api, client, metricId, approval, onChanged, toast }
         <Button
           type="button"
           size="small"
-          disabled={busy || owner === null}
+          disabled={busy}
+          disabledReason={owner === null ? 'Pick an owner.' : undefined}
           onClick={() =>
             owner && void run(() => client.assignOwner(metricId, owner.id), 'Owner assigned.')
           }

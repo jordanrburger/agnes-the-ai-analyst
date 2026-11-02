@@ -123,7 +123,9 @@ whether you want a document type or a writing style and who reads the result, an
 panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
-prefer to start from scratch.
+prefer to start from scratch. A design system's short name for links uses
+lower-case letters, digits and hyphens; `resolve` is reserved and refused,
+whether you create a design system or fork one.
 
 ## Writing and editing in the browser
 

@@ -5,15 +5,12 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Edit recipe",
     "chrome": "admin",
     "admin": true,
     "entity": "recipe"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "admin-recipe"
   }
 }

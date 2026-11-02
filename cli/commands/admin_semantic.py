@@ -242,6 +242,9 @@ def import_model(
     resp = api_post(_MODELS_PATH, json=payload)
     if resp.status_code == 422:
         body = error_detail_object(resp) or {}
+        if isinstance(body, dict) and body.get("code") == "slug_reserved":
+            typer.echo(f"Failed: {body.get('message')}", err=True)
+            raise typer.Exit(1)
         errors = body.get("errors") if isinstance(body, dict) else None
         typer.echo("Document failed schema validation:", err=True)
         for e in errors or [body]:
@@ -766,6 +769,10 @@ def coverage_tag(
     if resp.status_code == 409:
         typer.echo(f"Already tagged: {resource_type} {resource_id!r} → {source_id}", err=True)
         typer.echo("  See the current tags: agnes admin semantic coverage --json", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404 and _detail(resp).get("error") == "unknown_resource":
+        typer.echo(f"No {resource_type} {resource_id!r}.", err=True)
+        typer.echo("  Pass its id, not its name: <marketplace_id>/<plugin_name> for a plugin.", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"No source connection {source_id!r}.", err=True)

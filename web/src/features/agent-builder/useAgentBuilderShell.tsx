@@ -385,8 +385,8 @@ export function useAgentBuilderShell(
   const markReady = (
     <Button
       variant={isNew ? 'primary' : 'secondary'}
-      disabled={saving || !!blocker}
-      title={blocker ?? undefined}
+      disabled={saving}
+      disabledReason={blocker ?? undefined}
       onClick={builder.toggleStatus}
     >
       Mark ready
@@ -398,10 +398,11 @@ export function useAgentBuilderShell(
     </Button>
   ) : (
     <Button
-      disabled={saving || !dirty}
-      title={
+      disabled={saving}
+      title={dirty ? 'Save your changes to this agent' : undefined}
+      disabledReason={
         dirty
-          ? 'Save your changes to this agent'
+          ? undefined
           : 'Nothing to save. Lists like Schedules and Triggers apply each change right away.'
       }
       onClick={() => void saveAll()}

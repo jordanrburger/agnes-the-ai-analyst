@@ -69,7 +69,10 @@ export function CleanupDialog({
           <Button
             type="button"
             variant={preview ? 'secondary' : 'primary'}
-            disabled={!valid || previewRun.isPending || deleteRun.isPending}
+            disabled={previewRun.isPending || deleteRun.isPending}
+            disabledReason={
+              valid ? undefined : `Enter a whole number of days from ${MIN_DAYS} to ${MAX_DAYS}.`
+            }
             onClick={() => previewRun.mutate()}
           >
             {previewRun.isPending ? 'Looking…' : 'Preview'}

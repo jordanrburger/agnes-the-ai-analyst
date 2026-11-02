@@ -9,12 +9,9 @@
     "chrome": "app",
     "guard": "artifacts",
     "admin": false,
-    "entity": "artifact",
-    "legacy": false
+    "entity": "artifact"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "artifact"
   }
 }

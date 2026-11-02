@@ -1,33 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
+import { rememberGroup, storedOpenGroup, useAdminNavScroll } from './adminNavState'
 import { adminActiveHref, adminActiveSection, adminHomeActive } from './railActive'
 import { Glyphs, UiIcon } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
 
 type AdminNav = NonNullable<Nav['admin']>
 type Menu = ReturnType<ReturnType<typeof useRailMenu>['menu']>
-
-const SECTIONS_KEY = 'agnes.adminNav.sections'
-const SCROLL_KEY = 'agnes.adminNav.scrollTop'
-
-function storedOpenGroup(): string | null {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}')
-    if (!parsed || typeof parsed !== 'object') return null
-    return Object.entries(parsed).find(([, open]) => open === true)?.[0] ?? null
-  } catch {
-    return null
-  }
-}
-
-function rememberGroup(key: string, open: boolean) {
-  try {
-    localStorage.setItem(SECTIONS_KEY, JSON.stringify({ [key]: open }))
-  } catch {
-    return
-  }
-}
 
 function Waiting({ count, hint, className }: { count: number; hint?: string; className: string }) {
   if (!count) return null
@@ -62,38 +42,7 @@ export function AdminRailNav({
     if (activeSection) setOpenGroup(activeSection)
   }, [activeSection])
 
-  useEffect(() => {
-    const area = scroller.current
-    if (!area) return
-    const sync = () => {
-      area.classList.toggle('is-fade-top', area.scrollTop > 2)
-      area.classList.toggle(
-        'is-fade-bottom',
-        area.scrollTop + area.clientHeight < area.scrollHeight - 2,
-      )
-    }
-    try {
-      const saved = parseInt(sessionStorage.getItem(SCROLL_KEY) ?? '0', 10)
-      if (saved > 0 && area.scrollHeight > area.clientHeight) area.scrollTop = saved
-    } catch {
-      area.scrollTop = 0
-    }
-    const persist = () => {
-      sync()
-      try {
-        sessionStorage.setItem(SCROLL_KEY, String(area.scrollTop))
-      } catch {
-        return
-      }
-    }
-    sync()
-    area.addEventListener('scroll', persist, { passive: true })
-    window.addEventListener('resize', sync)
-    return () => {
-      area.removeEventListener('scroll', persist)
-      window.removeEventListener('resize', sync)
-    }
-  }, [openGroup])
+  useAdminNavScroll(scroller, openGroup)
 
   return (
     <div

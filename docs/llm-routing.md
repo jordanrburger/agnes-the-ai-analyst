@@ -557,7 +557,9 @@ The route is resolved once per extractor, when the extractor is built, not on
 every call. A long-lived caller builds a new extractor per unit of work (a
 turn, a run, a batch), so a config change reaches the next unit. The span
 attribute `agnes.route_source` records why a model was chosen: `agent_pin`,
-`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`.
+`route:<key>`, `legacy`, `default_tier:<tier>`, `ai.model` or `default`. The
+routes view also shows `derived:<key>` for a call whose model is computed from
+another call's (see the guardrails second opinion below).
 
 ### Cascade
 
@@ -597,6 +599,16 @@ sum of the two.
   own fixed model. The routes view shows that model with source `legacy`,
   and a route or cascade whose key names one of them carries the
   `route_not_followed` warning.
+- **Call sites that resolve above their purpose.** Some calls are recorded
+  under a purpose but take their model from a less specific key: the chat
+  title (`auto_title/auto_title`) and SharePoint facts extraction
+  (`extraction/facts_extraction`, `extraction/facts_retry`,
+  `extraction/facts_batch`) resolve at
+  workload level, and the scan OCR retry (`ocr/scan_ocr_retry`) reuses the
+  model of `ocr/scan_ocr`. The routes view shows the model of the key the
+  call resolves, and a route or cascade on the recorded purpose carries the
+  `route_not_followed` warning. `RESOLVER_PURPOSES` in
+  `connectors/llm/routing.py` lists them.
 - **Workflow approvals.** The approver agent's own model is a pin, and no
   route overrides it. An approver with no model of its own follows the default
   chain.
@@ -613,7 +625,11 @@ sum of the two.
   has a price the configured second-opinion model runs. With the switch off,
   the configured second-opinion model runs, as before. The second opinion is
   never routed: a `store_guardrails/llm_review_second_opinion` key is refused
-  on save. A verdict records the model the first review ran on as its
+  on save. The routes view shows the model it would run now, computed from the
+  first review's route as above, with source
+  `derived:store_guardrails/llm_review`, and a route or cascade left on its key
+  carries the `route_not_followed` warning. `DERIVED_CALL_SITES` in
+  `connectors/llm/routing.py` lists such calls. A verdict records the model the first review ran on as its
   `review_model`, and an earlier verdict is reused only when that matches the
   model the first review would run on now. The audit records the model that
   ran.
@@ -701,7 +717,7 @@ other settings:
 | `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
 | `cascade_not_followed` | the cascade is on a Claude-only workload, which runs no cascade, so a failed answer is not rerun |
-| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), so the call ignores it |
+| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
 | `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |

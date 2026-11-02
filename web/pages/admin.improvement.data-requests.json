@@ -5,15 +5,11 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Data requests",
     "chrome": "admin",
     "guard": "cant_answer_reports",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

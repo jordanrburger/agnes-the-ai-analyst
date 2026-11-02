@@ -700,7 +700,13 @@ def _store_ossie_documents(
 
     from src.repositories import semantic_model_repo
     from src.semantic.document_validation import validate_document
-    from src.semantic.importer import allocate_model_slugs, prune_orphan_model_grants, release_repurposed_access
+    from src.semantic.importer import (
+        allocate_model_slugs,
+        prune_orphan_model_grants,
+        release_repurposed_access,
+        stored_upstream_ids,
+        upstream_ids,
+    )
     from src.semantic.prune_notice import notify_prune_skipped
 
     repo = semantic_model_repo()
@@ -738,6 +744,9 @@ def _store_ossie_documents(
         existing_rows,
     )
 
+    stored_upstreams = stored_upstream_ids(existing_rows)
+    incoming_upstreams = upstream_ids(result.parsed for _text, result, _name, _hash in valid)
+
     for (text, result, _name, content_hash), slug in zip(valid, slugs):
         keep_slugs.append(slug)
         model_id = "/".join([source, source_ref or "_", slug])
@@ -748,7 +757,7 @@ def _store_ossie_documents(
         if existing is not None and existing.get("content_hash") == content_hash:
             continue
 
-        release_repurposed_access(existing, result.parsed, model_id)
+        release_repurposed_access(existing, result.parsed, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
             id=model_id,
             slug=slug,
