@@ -179,6 +179,17 @@ describe('transcript reducer', () => {
     expect(messages(state)[0]?.parts).toEqual([{ type: 'text', text: 'working' }])
   })
 
+  it('keeps the turn open when the socket of a new chat connects before its first message is submitted', () => {
+    const sending = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      { type: 'connected', inFlight: false },
+    ])
+    expect(sending.turnInFlight).toBe(true)
+    const acked = run([frame({ type: 'user_message_ack', client_msg_id: 'm1' })], sending)
+    expect(acked.turnInFlight).toBe(true)
+    expect(run([{ type: 'connected', inFlight: false }], acked).turnInFlight).toBe(false)
+  })
+
   it('ends the turn when the only pending submit is refused', () => {
     const state = run([
       { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
