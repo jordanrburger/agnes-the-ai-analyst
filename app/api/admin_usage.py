@@ -130,7 +130,7 @@ def export_usage(
     try:
         response, row_count = _export_response(format, filters, user)
     except TimeoutError:
-        log_export(params={**audit_params, "row_count": 0}, result="timeout")
+        log_export(params={**audit_params, "row_count": 0}, result="error.timeout")
         raise HTTPException(status_code=504, detail="export timed out; narrow the since/until window") from None
     except Exception:
         log_export(params={**audit_params, "row_count": 0}, result="error")

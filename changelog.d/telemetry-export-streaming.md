@@ -6,7 +6,7 @@
   file is fed from a cursor, so the result no longer sits in the server's memory;
   the DuckDB backend and Parquet still hold it in memory.
 - **The `usage.export` audit row is written after the read,** with `result`
-  `success`, `timeout` or `error`. An invalid `since` or `until` now leaves a row
+  `success`, `error.timeout` or `error`. An invalid `since` or `until` now leaves a row
   too.
 - **New setting `telemetry.export_statement_timeout_s`** (default 300, editable
   in server config) bounds each statement of the export; a read over it answers
