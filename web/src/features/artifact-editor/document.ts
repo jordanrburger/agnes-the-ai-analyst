@@ -91,9 +91,23 @@ function withPlainImages(node: JSONContent): JSONContent {
   }
 }
 
+function withCanonicalMath(node: JSONContent): JSONContent {
+  if (node.type === 'mathInline' || node.type === 'mathBlock') {
+    const raw = String(node.attrs?.raw ?? '')
+      .split('\n')
+      .map((line, index) => (index === 0 ? line : line.trimStart()))
+      .join('\n')
+    return { ...node, attrs: { ...node.attrs, raw } }
+  }
+  if (!node.content) return node
+  return { ...node, content: node.content.map(withCanonicalMath) }
+}
+
 function meaningKey(editor: Editor): string {
   return JSON.stringify(
-    withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true))),
+    withCanonicalMath(
+      withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true))),
+    ),
   )
 }
 
