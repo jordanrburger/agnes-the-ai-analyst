@@ -110,7 +110,7 @@ def stack(pg_engine, monkeypatch):
         lambda: {"model": "m", "corpora": ("chat",), "max_conversations_per_run": 10, "max_concurrent": 2},
     )
     extractor = Scripted()
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: extractor)
+    monkeypatch.setattr(llm_mod, "create_routed_extractor", lambda *_a, **_k: extractor)
     monkeypatch.setattr(worker, "build_memory_extractor", lambda: extractor)
 
     CURRENT.clear()

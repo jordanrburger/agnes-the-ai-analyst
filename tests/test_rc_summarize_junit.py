@@ -506,3 +506,34 @@ def test_a_known_test_failing_outside_its_match_regresses_against_a_known_baseli
     assert _ids(summ.compare(summary, rc, baseline).regressions) == ["test_k.py::test_known"]
     retuned = summ.compare(summary, rc, baseline, frozenset({"known_issues.yaml"}))
     assert _ids(retuned.pre_existing) == ["test_k.py::test_known"]
+
+
+@pytest.mark.parametrize(
+    ("node_id", "expected"),
+    [
+        pytest.param(
+            "ui/test_pages.py::test_axe[webkit-1440-agent_builder]",
+            ("ui/test_pages.py::test_axe[agent_builder]", "webkit-1440"),
+            id="ui-variant",
+        ),
+        pytest.param(
+            "tests/remote/ui/test_pages.py::test_axe[firefox-390-home]",
+            ("tests/remote/ui/test_pages.py::test_axe[home]", "firefox-390"),
+            id="ui-variant-with-prefix",
+        ),
+        pytest.param("test_cli.py::test_x[a-b-c]", ("test_cli.py::test_x[a-b-c]", ""), id="other-tests-keep-their-id"),
+    ],
+)
+def test_ui_page_variants_group_by_function_and_page(node_id, expected):
+    assert summ.group_key(node_id) == expected
+
+
+def test_junit_files_merge_and_outcomes_are_listed_per_node(tmp_path):
+    first = tmp_path / "a.xml"
+    second = tmp_path / "b.xml"
+    first.write_text(
+        '<testsuites><testcase classname="tests.remote.test_cli" name="t"><failure message="x"/></testcase></testsuites>'
+    )
+    second.write_text('<testsuites><testcase classname="tests.remote.test_cli" name="t"/></testsuites>')
+    merged = summ.parse_junit_files([first, second])
+    assert summ.outcomes_by_node(merged) == {"test_cli.py::t": ["failed", "passed"]}

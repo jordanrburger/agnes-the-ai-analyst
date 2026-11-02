@@ -62,11 +62,31 @@ export function AssignDialog({
               New data package
             </Button>
           ) : creating && onCreate ? (
-            <Button onClick={() => onCreate(typed)} disabled={!ready || badName || busy}>
+            <Button
+              onClick={() => onCreate(typed)}
+              disabled={busy}
+              disabledReason={
+                !ready
+                  ? 'Waiting for the package list.'
+                  : badName
+                    ? 'Enter a name with at least one letter or digit.'
+                    : undefined
+              }
+            >
               {busy ? 'Creating…' : 'Create and add'}
             </Button>
           ) : (
-            <Button onClick={() => onSubmit(pkg)} disabled={!ready || pkg === '' || busy}>
+            <Button
+              onClick={() => onSubmit(pkg)}
+              disabled={busy}
+              disabledReason={
+                !ready
+                  ? 'Waiting for the package list.'
+                  : pkg === ''
+                    ? 'Pick a package.'
+                    : undefined
+              }
+            >
               {busy ? 'Adding…' : 'Add'}
             </Button>
           )}

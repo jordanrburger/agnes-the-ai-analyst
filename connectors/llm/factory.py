@@ -29,8 +29,8 @@ DEFAULT_STRUCTURED_OUTPUT = "auto"
 # fleet to a newer model family — callers stay on the abstract tier.
 MODEL_TIERS: dict[str, str] = {
     "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-4-6",
-    "opus": "claude-opus-4-7",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
 }
 
 
@@ -40,7 +40,7 @@ MODEL_TIERS: dict[str, str] = {
 CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-opus-5-5",
     "claude-fable-5-1",
-    "claude-sonnet-5",
+    "claude-sonnet-5-5",
     "claude-haiku-5-5",
 )
 
@@ -301,6 +301,15 @@ def llm_configured(ai_config: dict | None = None) -> bool:
         return False
 
 
+ROUTING_KEYS = ("tiers", "routes", "cascades")
+
+
+def provider_settings(ai_config: dict | None) -> dict | None:
+    if not ai_config:
+        return None
+    return {key: value for key, value in ai_config.items() if key not in ROUTING_KEYS} or None
+
+
 def create_extractor_from_env_or_config(
     ai_config: dict | None,
     *,
@@ -326,6 +335,7 @@ def create_extractor_from_env_or_config(
     otherwise use ``DEFAULT_MODEL``; with an ``ai_config`` the caller sets
     the model in that dict.
     """
+    ai_config = provider_settings(ai_config)
     if ai_config:
         return create_extractor(ai_config)
 
@@ -354,6 +364,52 @@ def create_extractor_from_env_or_config(
         "vertex) OR set ANTHROPIC_API_KEY / LLM_API_KEY / "
         "ANTHROPIC_VERTEX_PROJECT_ID in the environment."
     )
+
+
+class _Unset:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _Unset()
+
+
+def create_routed_extractor(
+    workload: str,
+    *,
+    purpose: str | None = None,
+    legacy_model: str | None = None,
+    default_tier: str | None = None,
+    agent_model: str | None = None,
+    ai_config: dict | None | _Unset = UNSET,
+) -> StructuredExtractor:
+    from .cascade import CascadeExtractor
+    from .routing import LabelledExtractor, resolve_route, routing_enabled
+
+    ai = _load_ai_config_or_none() if isinstance(ai_config, _Unset) else ai_config
+    decision = resolve_route(
+        workload,
+        purpose,
+        ai_config=ai,
+        agent_model=agent_model,
+        legacy_model=legacy_model,
+        default_tier=default_tier,
+        enabled=routing_enabled(),
+    )
+
+    settings = provider_settings(ai)
+
+    def build(model: str | None) -> StructuredExtractor:
+        if model is None:
+            return create_extractor_from_env_or_config(settings)
+        return create_extractor_from_env_or_config({**settings, "model": model} if settings else None, model=model)
+
+    extractor = build(None if decision.source == "default" else decision.model)
+    if decision.cascade_model:
+        extractor = CascadeExtractor(extractor, build(decision.cascade_model))
+    return LabelledExtractor(extractor, decision, workload, purpose)
 
 
 def _load_ai_config_or_none() -> dict | None:

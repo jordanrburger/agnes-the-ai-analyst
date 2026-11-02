@@ -58,7 +58,8 @@ function McpSourceBuilderRoute() {
           <SaveButton
             verb={registerLabel(draft, tools, groupIds, groups.data ?? [])}
             saving={saving}
-            disabled={!!blocker || builder.checking}
+            busy={builder.checking}
+            disabledReason={blocker ?? undefined}
             onSave={save}
           />
         ),
@@ -88,7 +89,7 @@ function McpSourceBuilderRoute() {
             groupsFailed={groups.isError}
             groupIds={groupIds}
             onGroupIdsChange={builder.setGroupIds}
-            disabled={saving}
+            pending={saving}
           />
         </div>
       }

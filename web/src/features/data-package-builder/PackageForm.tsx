@@ -13,7 +13,7 @@ export interface PackageFormProps {
   tables: RegistryTable[]
   groups: Group[]
   editing: boolean
-  disabled: boolean
+  pending: boolean
 }
 
 function count(n: number, one: string, many: string): string {
@@ -27,7 +27,7 @@ function TextField({
   placeholder,
   help,
   maxLength,
-  disabled,
+  pending,
   onChange,
 }: {
   id: string
@@ -36,7 +36,7 @@ function TextField({
   placeholder?: string
   help?: string
   maxLength?: number
-  disabled: boolean
+  pending: boolean
   onChange: (value: string) => void
 }) {
   return (
@@ -47,7 +47,7 @@ function TextField({
         value={value}
         placeholder={placeholder}
         maxLength={maxLength}
-        disabled={disabled}
+        disabled={pending}
         onValueChange={onChange}
       />
       {help && <FormGroup.Help>{help}</FormGroup.Help>}
@@ -61,7 +61,7 @@ export function PackageForm({
   tables,
   groups,
   editing,
-  disabled,
+  pending,
 }: PackageFormProps) {
   const [picking, setPicking] = useState(false)
   const byId = new Map(tables.map((table) => [table.id, table]))
@@ -77,7 +77,7 @@ export function PackageForm({
           placeholder="Sales bundle"
           help="What analysts see in the Library."
           maxLength={120}
-          disabled={disabled}
+          pending={pending}
           onChange={(name) => onChange(withName(draft, name))}
         />
         <TextField
@@ -87,7 +87,7 @@ export function PackageForm({
           placeholder="sales-bundle"
           help="Permanent — it is in this package's URL and in every grant, so it cannot change after the package is created."
           maxLength={64}
-          disabled={disabled || editing}
+          pending={pending || editing}
           onChange={(slug) => onChange({ ...draft, slug, slugTouched: true })}
         />
         <FormGroup>
@@ -96,7 +96,7 @@ export function PackageForm({
             id="pkg-description"
             value={draft.description}
             placeholder="What is in here, and who is it for?"
-            disabled={disabled}
+            disabled={pending}
             onChange={(event) => onChange({ ...draft, description: event.target.value })}
           />
         </FormGroup>
@@ -106,7 +106,7 @@ export function PackageForm({
             id="pkg-status"
             items={STATUSES}
             value={draft.status}
-            disabled={disabled}
+            disabled={pending}
             onValueChange={(status) => status && onChange({ ...draft, status })}
           />
         </FormGroup>
@@ -115,7 +115,7 @@ export function PackageForm({
           label="Category"
           value={draft.category}
           help="The eyebrow line above the card title in the Library."
-          disabled={disabled}
+          pending={pending}
           onChange={(category) => onChange({ ...draft, category })}
         />
       </BuilderSection>
@@ -129,7 +129,7 @@ export function PackageForm({
           <Button
             variant="secondary"
             size="small"
-            disabled={disabled}
+            disabled={pending}
             onClick={() => setPicking(true)}
           >
             Add tables
@@ -156,7 +156,7 @@ export function PackageForm({
                   <Button
                     variant="invisible"
                     size="small"
-                    disabled={disabled}
+                    disabled={pending}
                     aria-label={`Remove ${table ? tableLabel(table) : id}`}
                     onClick={() =>
                       onChange({ ...draft, tables: draft.tables.filter((item) => item !== id) })
@@ -193,7 +193,7 @@ export function PackageForm({
         <GroupPicker
           groups={groups}
           chosen={draft.groups}
-          disabled={disabled}
+          disabled={pending}
           onChange={(chosen) => onChange({ ...draft, groups: chosen })}
         />
       </BuilderSection>
@@ -208,7 +208,7 @@ export function PackageForm({
             id="pkg-questions"
             value={draft.questions}
             placeholder="Which deals closed last quarter?"
-            disabled={disabled}
+            disabled={pending}
             onChange={(event) => onChange({ ...draft, questions: event.target.value })}
           />
           <FormGroup.Help>{`Up to ${MAX_QUESTIONS}; they show on the package's page.`}</FormGroup.Help>

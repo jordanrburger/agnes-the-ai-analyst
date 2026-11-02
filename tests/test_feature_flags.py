@@ -369,7 +369,7 @@ def test_no_read_site_restates_the_library_trust_default_as_a_literal():
     import re
     from pathlib import Path
 
-    text = Path("app/web/router.py").read_text(encoding="utf-8")
+    text = Path("app/web/route_helpers.py").read_text(encoding="utf-8")
     # Every resolution of this flag, with whatever it passes for `default=`.
     blocks = re.findall(
         r'env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",\s*\n\s*default=([^,\n]+),',

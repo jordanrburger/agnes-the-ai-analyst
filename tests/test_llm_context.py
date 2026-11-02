@@ -91,5 +91,7 @@ def test_workload_vocabulary_is_the_spec_list():
             "wallet",
             "personal_agent",
             "issue_triage",
+            "home",
+            "voice_summary",
         }
     )

@@ -376,14 +376,17 @@ export function useAgentBuilderShell(
   const name = displayName(agent, isNew ? 'New agent' : 'Untitled')
   const owner = isNew || row?.ownership.kind === 'mine'
   const canShare =
-    owner && !isNew && (agent.status === 'ready' || isSharedOrWaiting(row ?? undefined))
+    owner &&
+    !isNew &&
+    !row?.personal_agent &&
+    (agent.status === 'ready' || isSharedOrWaiting(row ?? undefined))
   const blocker = builder.readyBlocker
 
   const markReady = (
     <Button
       variant={isNew ? 'primary' : 'secondary'}
-      disabled={saving || !!blocker}
-      title={blocker ?? undefined}
+      disabled={saving}
+      disabledReason={blocker ?? undefined}
       onClick={builder.toggleStatus}
     >
       Mark ready
@@ -395,10 +398,11 @@ export function useAgentBuilderShell(
     </Button>
   ) : (
     <Button
-      disabled={saving || !dirty}
-      title={
+      disabled={saving}
+      title={dirty ? 'Save your changes to this agent' : undefined}
+      disabledReason={
         dirty
-          ? 'Save your changes to this agent'
+          ? undefined
           : 'Nothing to save. Lists like Schedules and Triggers apply each change right away.'
       }
       onClick={() => void saveAll()}
@@ -530,9 +534,10 @@ export function useAgentBuilderShell(
   const voiceShown = mineOwner && voiceOn && !more.voice.hidden
   const policyNumber = voiceStart + (instructionsShown ? 1 : 0) + (voiceShown ? 1 : 0)
   const afterAutonomy = policyNumber + (mineOwner ? 1 : 0)
+  const channelsShown = context.switches.chat_channels && !channelsGone
   const boundariesNumber = mineOwner
     ? afterAutonomy +
-      (channelsGone ? 0 : 1) +
+      (channelsShown ? 1 : 0) +
       (context.switches.instruction_history && !historyGone ? 1 : 0)
     : voiceStart
   const shell: BuilderShellProps = {
@@ -590,6 +595,7 @@ export function useAgentBuilderShell(
                   }}
                   inboundEnabled={context.switches.inbound_triggers}
                   toolsRuntime={context.switches.tools_runtime}
+                  modelRouting={!!context.switches.model_routing}
                   afterExecution={
                     ownerSpending && context.wallet
                       ? (number) => (
@@ -637,7 +643,7 @@ export function useAgentBuilderShell(
                   reportActions={context.switches.report_actions}
                 />
               )}
-              {owner && !isNew && (
+              {owner && !isNew && context.switches.chat_channels && (
                 <ChannelsSection api={api} agentId={agent.id} number={afterAutonomy} />
               )}
               {owner && !isNew && context.switches.instruction_history && (
@@ -647,7 +653,7 @@ export function useAgentBuilderShell(
                   slug={agent.slug}
                   instructions={agent.instructions}
                   dirty={builder.dirty}
-                  number={afterAutonomy + (channelsGone ? 0 : 1)}
+                  number={afterAutonomy + (channelsShown ? 1 : 0)}
                   onRestored={builder.adoptInstructions}
                 />
               )}

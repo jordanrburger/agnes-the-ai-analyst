@@ -99,7 +99,13 @@ const CONNECT_DISMISS_KEY = 'library-foot'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
-const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
+const CATALOG_FACETS: ReadonlySet<string> = new Set([
+  'avail',
+  'trust',
+  'marketplace',
+  'owner',
+  'tag',
+])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
 const FOCUS_RETURN_MS = 60

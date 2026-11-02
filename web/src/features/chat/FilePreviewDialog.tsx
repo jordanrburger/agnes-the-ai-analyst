@@ -5,9 +5,10 @@ import { StateView } from '../../patterns'
 import type { FilePreview } from './api'
 import { FilePreviewBody, previewNote } from './FilePreviewBody'
 import { followDownload, type PreviewTarget } from './sessionFiles'
+import { sessionFetch } from '../../api/sessionExpiry'
 
 const loadPreview = async (url: string): Promise<FilePreview> => {
-  const response = await fetch(url, { credentials: 'same-origin' })
+  const response = await sessionFetch(url, { credentials: 'same-origin' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.json()
 }

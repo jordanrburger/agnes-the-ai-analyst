@@ -76,11 +76,12 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from connectors.llm.routing import route_model
 from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
-from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, has_control_chars, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -3686,6 +3687,7 @@ async def create_entity(
     # .skill intake errors). _intake_bundle_to_scratch owns cleanup of its
     # own temp file; the try/finally here owns the scratch dir.
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_"))
+    uncommitted_entity_dir: Path | None = None
     try:
         await _intake_bundle_to_scratch(file, type, scratch)
 
@@ -3732,6 +3734,7 @@ async def create_entity(
         if _suffixed_already_taken(suffixed, exclude_archived=True):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         plugin_dir = _plugin_dir(entity_id)
+        uncommitted_entity_dir = _entity_dir(entity_id)
         file_size = _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
@@ -3832,6 +3835,7 @@ async def create_entity(
             if not conflicting:
                 raise
             raise _owner_name_conflict(conflicting) from None
+        uncommitted_entity_dir = None
         _audit(
             conn,
             user["id"],
@@ -3889,6 +3893,15 @@ async def create_entity(
         # from the admin UI — no silent auto-approval. v46: no separate
         # attribution write needed in either branch — `MarketplaceItemLookup`
         # resolves flea entities via `store_entities.name` at event time.
+    except BaseException:
+        if uncommitted_entity_dir is not None:
+            try:
+                row_persisted = repo.get(entity_id) is not None
+            except Exception:
+                row_persisted = True
+            if not row_persisted:
+                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -4798,7 +4811,7 @@ async def _restore_version_locked(
     reuse_verdict = None
     if schedule_async_llm:
         try:
-            current_model = get_guardrails_review_model()
+            current_model = route_model("store_guardrails", "llm_review", legacy_model=get_guardrails_review_model())
             reuse_verdict = _find_reusable_approved_verdict(
                 entity,
                 new_version,
@@ -6219,6 +6232,8 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
     for upload in docs:
         if upload is None or not upload.filename:
             continue
+        if has_control_chars(upload.filename):
+            raise HTTPException(status_code=400, detail="invalid_filename")
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
@@ -6237,7 +6252,7 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
             # validators don't sniff body, so we don't pay any cost for them.
             with open(tmp.name, "rb") as fh:
                 head = fh.read(8)
-            check = validate_doc_file(safe_name, head)
+            check = validate_doc_file(safe_name, head, url=False)
             if not check.ok:
                 Path(tmp.name).unlink(missing_ok=True)
                 raise HTTPException(
@@ -6248,6 +6263,9 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
                         "plain text (.txt)."
                     ),
                 )
+            if "?" in safe_name or "#" in safe_name:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="invalid_filename")
             shutil.move(tmp.name, str(target))
         except HTTPException:
             raise

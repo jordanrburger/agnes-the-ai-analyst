@@ -107,7 +107,10 @@ describe('Wallet allowances', () => {
     fireEvent.change(picker, { target: { value: 'g' } })
     expect(screen.getByText('Type at least 2 characters of a name or email.')).toBeInTheDocument()
     expect(requestsTo('GET', '/api/v1/wallet/people')).toHaveLength(0)
-    expect(screen.getByRole('button', { name: 'Save allowance' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save allowance' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('says when nobody matches', async () => {

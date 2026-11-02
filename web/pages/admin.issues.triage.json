@@ -1,0 +1,14 @@
+{
+  "path": "/admin/issues/triage",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Issue triage",
+    "chrome": "admin",
+    "admin": true,
+    "guard": "issue_triage"
+  },
+  "gate": {}
+}

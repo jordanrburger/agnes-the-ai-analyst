@@ -42,7 +42,10 @@ export function MergeDialog({ proposal, targets, busy, onCancel, onMerge }: Merg
           {keep && shown && (
             <Button
               onClick={() => onMerge(keep.id, mergeBody(keep, proposal, shown))}
-              disabled={busy || shown.statement.trim() === ''}
+              disabled={busy}
+              disabledReason={
+                shown.statement.trim() === '' ? 'Enter the merged statement.' : undefined
+              }
             >
               {busy ? 'Merging…' : 'Merge and re-check'}
             </Button>

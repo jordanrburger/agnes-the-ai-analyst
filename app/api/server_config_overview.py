@@ -224,7 +224,7 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     covered: set[str] = set()
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
-        if requested_at is None or requested_at <= saved_at:
+        if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
         if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
             covered.add(str(req.get("target")))
@@ -344,12 +344,12 @@ def _slack_connected() -> bool:
 
 
 def _data_sources() -> list[str]:
-    from app.web.router import _bigquery_credentialed, _keboola_credentialed
+    from app.web.source_state import bigquery_credentialed, keboola_credentialed
 
     out: list[str] = []
     for name, source_type, probe in (
-        ("Keboola", "keboola", _keboola_credentialed),
-        ("BigQuery", "bigquery", _bigquery_credentialed),
+        ("Keboola", "keboola", keboola_credentialed),
+        ("BigQuery", "bigquery", bigquery_credentialed),
     ):
         try:
             connected = _has_connection(source_type) or bool(probe())

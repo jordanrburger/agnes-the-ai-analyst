@@ -388,6 +388,21 @@ class TestStorePreviewFieldIssues:
 
 
 class TestStoreDocsUpload:
+    def test_rejected_doc_leaves_no_entity_dir(self, web_client, tmp_path):
+        _, cookies = _create_user(web_client, "baddoc@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files=[
+                ("file", ("s.zip", _make_skill_zip("bad-doc"), "application/zip")),
+                ("docs", ("evil.exe", b"MZ", "application/octet-stream")),
+            ],
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 415, r.text
+        store_root = tmp_path / "store"
+        assert not store_root.exists() or not any(store_root.iterdir())
+
     def test_create_with_docs(self, web_client, tmp_path):
         _, cookies = _create_user(web_client, "docs@x.com")
         r = web_client.post(

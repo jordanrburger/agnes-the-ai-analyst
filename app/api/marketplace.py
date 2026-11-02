@@ -55,7 +55,7 @@ from app.cursor import MAX_OFFSET
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
+from src.marketplace import BUILTIN_MARKETPLACE_SLUG, STORE_MARKETPLACE_LABEL, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
@@ -2283,7 +2283,7 @@ def flea_viewer(
         is_own_unflagged_private,
     )
     from app.instance_config import get_store_verification_enabled
-    from app.web.router import _detail_back, _show_unverified_trust
+    from app.web.route_helpers import detail_back, show_unverified_trust
 
     repo = store_entities_repo()
     base = repo.get(entity_id)
@@ -2306,11 +2306,11 @@ def flea_viewer(
     elif verification_state == "verified":
         trust_level = "verified"
     else:
-        trust_level = "community" if _show_unverified_trust() else None
+        trust_level = "community" if show_unverified_trust() else None
     marketplace_tab: Literal["verified", "community"] = (
         "verified" if publisher_kind == "organization" or verification_state == "verified" else "community"
     )
-    back = _detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
+    back = detail_back(entity["type"], "", "", marketplace_tab=marketplace_tab)
 
     response = FleaViewerResponse(
         entity_id=entity_id,
@@ -2680,7 +2680,7 @@ def _flea_inner_parent_fields(
         entity.get("owner_username") or "",
     )
     return {
-        "marketplace_name": "Flea Market",
+        "marketplace_name": STORE_MARKETPLACE_LABEL,
         "category": entity.get("category"),
         "parent_author_name": owner_display or OWNER_TODO_PLACEHOLDER,
         "parent_updated_at": _to_iso(entity.get("updated_at")),

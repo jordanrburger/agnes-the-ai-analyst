@@ -680,7 +680,8 @@ function RenameDialog({
             Cancel
           </Button>
           <Button
-            disabled={busy || !valid}
+            disabled={busy}
+            disabledReason={valid ? undefined : 'Enter a name.'}
             onClick={() => onSave(name.trim(), description.trim() || null)}
           >
             {busy ? 'Saving…' : 'Save'}
@@ -742,7 +743,11 @@ function PickDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={busy || !picked} onClick={() => onPick(picked)}>
+          <Button
+            disabled={busy}
+            disabledReason={picked ? undefined : 'Pick one first.'}
+            onClick={() => onPick(picked)}
+          >
             {busy ? 'Saving…' : confirmLabel}
           </Button>
         </>

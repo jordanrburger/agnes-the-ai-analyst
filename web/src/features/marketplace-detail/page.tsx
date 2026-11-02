@@ -393,7 +393,8 @@ export function useMarketplaceDetailPage({
       else
         primaryAction = (
           <Button
-            disabled={install.isPending || blocked !== null}
+            disabled={install.isPending}
+            disabledReason={blocked ?? undefined}
             title={blocked ?? undefined}
             onClick={() => install.mutate(true)}
           >

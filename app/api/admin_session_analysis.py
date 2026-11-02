@@ -501,17 +501,9 @@ def _resolved_model(cfg: dict | None) -> str:
             logger.debug("session-analysis: could not read the configured model", exc_info=True)
 
     try:
-        from app.instance_config import load_instance_config
-        from connectors.llm import create_extractor_from_env_or_config
+        from app.worker.kinds_session_facets import session_analysis_extractor
 
-        try:
-            instance_config = load_instance_config()
-        except (ValueError, FileNotFoundError):
-            instance_config = {}
-        ai_config = instance_config.get("ai") if instance_config else None
-        if pinned and ai_config:
-            ai_config = {**ai_config, "model": pinned}
-        resolved = extractor_model(create_extractor_from_env_or_config(ai_config))
+        resolved = extractor_model(session_analysis_extractor(pinned, "session_facets"))
         if resolved:
             return resolved
     except Exception:
@@ -1113,17 +1105,9 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
     extractor pinned to its own default and ``cfg["model"]`` would then name
     a model that never ran.
     """
-    from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from app.worker.kinds_session_facets import session_analysis_extractor
 
-    try:
-        instance_config = load_instance_config()
-    except (ValueError, FileNotFoundError):
-        instance_config = {}
-    ai_config = instance_config.get("ai") if instance_config else None
-    if cfg.get("model") and ai_config:
-        ai_config = {**ai_config, "model": cfg["model"]}
-    extractor = create_extractor_from_env_or_config(ai_config)
+    extractor = session_analysis_extractor(cfg.get("model"), "session_facets")
     model = extractor_model(extractor) or cfg.get("model") or "unknown"
     return extractor, model
 

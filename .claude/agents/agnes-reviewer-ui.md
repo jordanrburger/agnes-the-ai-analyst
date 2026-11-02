@@ -70,9 +70,6 @@ line "OUT_OF_SCOPE" and stop. Ignore generated files (`routeTree.gen.ts`,
   formatter exists) is checked with `grep` or `Read` first. If it still cannot
   be settled, drop it; a guess is not a finding.
 - No finding without a citation (see Severity). No finding about taste.
-- A Jinja template that is the legacy twin of a React page (`mirror` record in
-  `web/pages/`) only needs to stay in step; do not ask it to adopt React
-  patterns.
 - Tests, stories and generated files are out of scope, except check 18.
 - At most 10 findings; keep the most user-visible.
 

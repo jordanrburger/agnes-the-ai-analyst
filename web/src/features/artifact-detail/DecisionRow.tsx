@@ -8,6 +8,7 @@ export interface DecisionRowProps {
   decision: Decision
   byId: Map<string, Decision>
   open: boolean
+  flash?: boolean
   canWrite: boolean
   loading: boolean
   onOpenChange: (open: boolean) => void
@@ -22,6 +23,7 @@ export function DecisionRow({
   decision: d,
   byId,
   open,
+  flash = false,
   canWrite,
   loading,
   onOpenChange,
@@ -33,11 +35,19 @@ export function DecisionRow({
   const replaces = d.supersedes_id ? byId.get(d.supersedes_id) : undefined
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <div id={decisionAnchor(d.id)} className="tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-2">
+      <div
+        id={decisionAnchor(d.id)}
+        data-flash={flash ? '' : undefined}
+        className={`tw:flex tw:flex-col tw:gap-2 tw:border-b tw:py-2${flash ? ' tw:border-primary' : ''}`}
+      >
         <Collapsible.Trigger asChild>
           <Button variant="invisible" className="tw:justify-start" aria-expanded={open}>
             <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-              <span className="tw:font-semibold">{d.title}</span>
+              <span
+                className={`tw:font-semibold${d.superseded ? ' tw:text-muted-foreground tw:line-through' : ''}`}
+              >
+                {d.title}
+              </span>
               <Badge variant="pill" color={OUTCOME_COLOR[d.outcome]}>
                 {d.outcome}
               </Badge>

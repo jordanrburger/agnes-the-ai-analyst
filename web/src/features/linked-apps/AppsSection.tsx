@@ -25,14 +25,14 @@ function Picker({
   label,
   items,
   value,
-  disabled,
+  pending,
   onPick,
 }: {
   id: string
   label?: string
   items: Option[]
   value: string | undefined
-  disabled: boolean
+  pending: boolean
   onPick: (value: string) => void
 }) {
   if (items.length <= 6)
@@ -42,7 +42,7 @@ function Picker({
         aria-label={label}
         items={items}
         value={value}
-        disabled={disabled}
+        disabled={pending}
         onValueChange={(next) => next && onPick(next)}
       />
     )
@@ -53,7 +53,7 @@ function Picker({
       items={items}
       value={items.find((item) => item.value === value) ?? null}
       allowClear={false}
-      disabled={disabled}
+      disabled={pending}
       filter={(item, query) => matchesAllTerms(item.label, query)}
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
@@ -77,7 +77,7 @@ export interface AppsSectionProps {
   mapSaving: boolean
   mapError: string | null
   onSaveMap: () => void
-  disabled: boolean
+  pending: boolean
   appsPage: boolean
 }
 
@@ -101,9 +101,9 @@ function Lister({
   server,
   toolId,
   stalePick,
-  disabled,
+  pending,
   onToolPick,
-}: Pick<AppsSectionProps, 'toolId' | 'stalePick' | 'disabled' | 'onToolPick'> & {
+}: Pick<AppsSectionProps, 'toolId' | 'stalePick' | 'pending' | 'onToolPick'> & {
   server: Server
 }) {
   const candidates = server.listerCandidates
@@ -121,7 +121,7 @@ function Lister({
           label="Tool that reads the app list"
           items={candidates.map((tool) => ({ value: tool.id, label: tool.name }))}
           value={toolId ?? undefined}
-          disabled={disabled}
+          pending={pending}
           onPick={onToolPick}
         />
       </FormGroup>
@@ -178,10 +178,10 @@ function MappingPanel({
   mapSaving,
   mapError,
   onSaveMap,
-  disabled,
+  pending,
 }: Pick<
   AppsSectionProps,
-  'mapDraft' | 'onMapDraft' | 'mapSaving' | 'mapError' | 'onSaveMap' | 'disabled'
+  'mapDraft' | 'onMapDraft' | 'mapSaving' | 'mapError' | 'onSaveMap' | 'pending'
 > & { result: ReadResult }) {
   const set = (key: string, value: string) => {
     const next = { ...mapDraft }
@@ -211,7 +211,7 @@ function MappingPanel({
                 id={`linked-apps-map-${field.key}`}
                 items={items}
                 value={current || AUTO}
-                disabled={disabled || mapSaving}
+                pending={pending || mapSaving}
                 onPick={(value) => set(field.key, value)}
               />
             </FormGroup>
@@ -224,7 +224,7 @@ function MappingPanel({
         </p>
         {mapError && <Note tone="warn">Could not save the column mapping: {mapError}</Note>}
         <div>
-          <Button variant="secondary" disabled={disabled || mapSaving} onClick={onSaveMap}>
+          <Button variant="secondary" disabled={pending || mapSaving} onClick={onSaveMap}>
             {mapSaving ? 'Saving…' : 'Save the mapping and read again'}
           </Button>
         </div>
@@ -237,12 +237,12 @@ function AppList({
   result,
   chosen,
   onChosen,
-  disabled,
+  pending,
 }: {
   result: ReadResult
   chosen: Set<string>
   onChosen: (chosen: Set<string>) => void
-  disabled: boolean
+  pending: boolean
 }) {
   const [term, setTerm] = useState('')
   const apps = result.apps
@@ -271,7 +271,7 @@ function AppList({
               <Checkbox
                 id={`app-${app.slug}`}
                 checked={chosen.has(app.slug)}
-                disabled={disabled}
+                disabled={pending}
                 onCheckedChange={(checked) => toggle(app.slug, checked === true)}
               />
               <Label htmlFor={`app-${app.slug}`} className="tw:flex tw:flex-col">
@@ -287,7 +287,7 @@ function AppList({
 }
 
 export function AppsSection(props: AppsSectionProps) {
-  const { server, fetch, draining, toolId, stalePick, onRead, chosen, onChosen, disabled } = props
+  const { server, fetch, draining, toolId, stalePick, onRead, chosen, onChosen, pending } = props
   const busy = draining || fetch.kind === 'fetching' || props.mapSaving
   const body = () => {
     if (!server)
@@ -312,7 +312,7 @@ export function AppsSection(props: AppsSectionProps) {
           server={server}
           toolId={toolId}
           stalePick={stalePick}
-          disabled={disabled || busy}
+          pending={pending || busy}
           onToolPick={props.onToolPick}
         />
         {fetch.kind === 'idle' && (
@@ -326,13 +326,20 @@ export function AppsSection(props: AppsSectionProps) {
         {result && <ReadNotes result={result} />}
         {result && showMapping && <MappingPanel {...props} result={result} />}
         {result && result.apps.length > 0 && (
-          <AppList result={result} chosen={chosen} onChosen={onChosen} disabled={disabled} />
+          <AppList result={result} chosen={chosen} onChosen={onChosen} pending={pending} />
         )}
         <div className="tw:flex tw:flex-col tw:gap-1">
           <div>
             <Button
               variant="secondary"
-              disabled={disabled || busy || !toolId || stalePick}
+              disabled={pending || busy}
+              disabledReason={
+                !toolId
+                  ? 'Pick the tool that lists the apps.'
+                  : stalePick
+                    ? 'The picked tool is no longer offered. Pick it again.'
+                    : undefined
+              }
               onClick={onRead}
             >
               {fetchLabel(fetch, draining)}

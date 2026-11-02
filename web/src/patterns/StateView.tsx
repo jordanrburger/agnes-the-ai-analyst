@@ -33,6 +33,7 @@ export interface StateViewProps {
   title?: string
   icon?: ReactNode
   hint?: ReactNode
+  titleAs?: 'h1' | 'h3'
 }
 
 export interface KeyHint {
@@ -95,6 +96,7 @@ export function StateView({
   title,
   icon,
   hint,
+  titleAs = 'h3',
 }: StateViewProps) {
   if (state === 'loading') {
     const block = <SkeletonBlock label={message} />
@@ -112,7 +114,14 @@ export function StateView({
           <EmptyState.Icon className="state-page__icon">
             {icon ?? defaultIcon(state)}
           </EmptyState.Icon>
-          {title && <EmptyState.Title className="state-page__title">{title}</EmptyState.Title>}
+          {title && titleAs === 'h1' && (
+            <h1 className="state-page__title tw:m-0 tw:text-lg tw:leading-7 tw:font-semibold tw:text-foreground">
+              {title}
+            </h1>
+          )}
+          {title && titleAs === 'h3' && (
+            <EmptyState.Title className="state-page__title">{title}</EmptyState.Title>
+          )}
           {message && (
             <EmptyState.Description className="state-page__text">{message}</EmptyState.Description>
           )}

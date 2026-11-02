@@ -65,6 +65,7 @@ from src.repositories import (
 from src.semantic.cache_render import DEFAULT_TTL_SECONDS
 from src.semantic.document_validation import validate_document
 from src.semantic.effective import effective_row, effective_rows
+from src.semantic.importer import MODEL_PAGE_PREFIX, reserved_model_slugs
 from src.semantic.ownership import is_source_owned, with_owned_model_count
 from src.semantic.projection import project_document, prune_model
 from src.semantic.scan_scope import with_scan_scope
@@ -519,7 +520,13 @@ def _validated_slug(document: str):
     slug = models[0].get("name") if models else None
     if not slug:
         raise SemanticApplyError("invalid_document", "Document declares no semantic_model entry with a name")
+    if slug in reserved_model_slugs():
+        raise SemanticApplyError("slug_reserved", _reserved_slug_message(slug))
     return slug, result
+
+
+def _reserved_slug_message(slug: str) -> str:
+    return f"model name '{slug}' is reserved because {MODEL_PAGE_PREFIX}{slug} is a fixed page; rename the model"
 
 
 def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
@@ -616,6 +623,8 @@ def _apply_manual_model_locked(
 def _apply_error_to_http(exc: SemanticApplyError) -> HTTPException:
     if exc.code == "invalid_document":
         return HTTPException(status_code=422, detail={"code": exc.code, "errors": str(exc)})
+    if exc.code == "slug_reserved":
+        return HTTPException(status_code=422, detail={"code": exc.code, "message": str(exc)})
     if exc.code == "apply_unavailable":
         return HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)})
     return HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
@@ -917,6 +926,8 @@ async def create_semantic_model(
             status_code=422,
             detail={"errors": ["Document declares no semantic_model entry with a name"]},
         )
+    if slug in reserved_model_slugs():
+        raise HTTPException(status_code=422, detail={"code": "slug_reserved", "message": _reserved_slug_message(slug)})
 
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and _is_source_owned(existing):

@@ -72,6 +72,7 @@ def test_a_folded_editor_switch_left_in_the_overlay_is_ignored_hidden_and_cleara
     assert key not in _get(seeded_app)["sections"].get("features", {})
     exported = seeded_app["client"].get("/api/admin/server-config/overlay", headers=_auth(seeded_app)).json()
     assert key not in exported["sections"].get("features", {}) and f"features.{key}" in exported["retired_keys"]
+    assert exported["hidden_retired_keys"] == [f"features.{key}"]
     refused = _post(seeded_app, {"features": {key: True}})
     assert refused.status_code == 422 and refused.json()["detail"]["error"] == "retired_key"
     assert _post(seeded_app, {"features": {key: None}}).status_code == 200

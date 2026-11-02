@@ -69,15 +69,22 @@
   text-align: left;
 }
 
-button.flow-diagram__node {
+a.flow-diagram__node {
+  text-decoration: none;
+}
+
+button.flow-diagram__node,
+a.flow-diagram__node {
   cursor: pointer;
 }
 
-button.flow-diagram__node:hover {
+button.flow-diagram__node:hover,
+a.flow-diagram__node:hover {
   background-image: linear-gradient(var(--ds-state-hover), var(--ds-state-hover));
 }
 
-button.flow-diagram__node:focus-visible {
+button.flow-diagram__node:focus-visible,
+a.flow-diagram__node:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }

@@ -17,6 +17,15 @@ export const field = (values: DraftValues, key: string): string => (values[key] 
 export const optional = (values: DraftValues, key: string): string | undefined =>
   field(values, key) || undefined
 
+export const draftValues = (domain: StudioDomainDetail, edits: DraftValues): DraftValues => ({
+  ...Object.fromEntries(
+    domain.fields
+      .filter((spec) => spec.type === 'select')
+      .map((spec) => [spec.key, spec.options[0] ?? '']),
+  ),
+  ...edits,
+})
+
 export const filledPayload = (domain: StudioDomainDetail, values: DraftValues): DraftValues =>
   Object.fromEntries(
     domain.fields.map((spec) => [spec.key, field(values, spec.key)]).filter(([, value]) => value),

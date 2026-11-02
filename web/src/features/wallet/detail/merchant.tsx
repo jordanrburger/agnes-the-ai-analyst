@@ -168,7 +168,7 @@ export function useMerchantControls(merchant: Merchant | undefined, canControl: 
     .map((action) => ({
       label: ACTION_LABEL[action],
       danger: action === 'block',
-      disabled: update.isPending,
+      pending: update.isPending,
       onSelect: () => start(action),
     }))
   const dialogs = merchant ? (

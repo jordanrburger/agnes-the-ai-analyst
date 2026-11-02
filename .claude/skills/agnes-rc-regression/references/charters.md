@@ -31,7 +31,7 @@ precondition the instance cannot meet is recorded once as
   persona that should see it (200, page chrome present, no console error, no
   endless loading), and returns the same refusal as `<prev>` for those that
   should not.
-- React pages and their `/_legacy` twins show the same data as the API they read.
+- React pages show the same data as the API they read.
 - New pages from the changelog: reachable from their entry points, correct empty states.
 - Pages of disabled features are not listed and not reachable.
 - SPA assets: hashed names, immutable caching, hard reload works.

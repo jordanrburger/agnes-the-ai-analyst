@@ -55,7 +55,7 @@ enough to start it.
 
 The export is a switch and a few settings under `ops_export` in
 [Instance settings](/admin/server-config): the Storage address, the bucket, the
-name the instance uses, how often it runs and how many days each run re-sends.
+Storage project id (needed with a personal access token), the name the instance uses, how often it runs and how many days each run re-sends.
 The Storage token is set with the commands below, never typed into the settings.
 
 ```bash

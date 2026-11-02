@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from itertools import repeat
 from typing import Any
@@ -752,26 +752,22 @@ class UsageRepository:
             params.append(filters["source"])
         return " AND ".join(where), params
 
-    def count_events_export(self, filters: dict) -> int:
-        """Row count for the admin export's audit-log entry."""
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
         where_sql, params = self._export_where(filters)
-        row = self.conn.execute(f"SELECT COUNT(*) FROM usage_events WHERE {where_sql}", params).fetchone()
-        return int(row[0] or 0)
-
-    def export_events(self, filters: dict) -> tuple[list[str], list[tuple]]:
-        """Full-width usage_events read for the admin export.
-
-        Returns ``(columns, rows)`` ordered by occurred_at. Fully
-        materialised — the export is an occasional admin action and the
-        events table is bounded by retention pruning.
-        """
-        where_sql, params = self._export_where(filters)
-        rel = self.conn.execute(
-            f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at",
-            params,
-        )
-        cols = [d[0] for d in rel.description]
-        return cols, rel.fetchall()
+        deadline = arm_query_deadline(self.conn, timeout_ms / 1000)
+        try:
+            rel = self.conn.execute(
+                f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at",
+                params,
+            )
+            cols = [d[0] for d in rel.description]
+            rows = rel.fetchall()
+        except duckdb.InterruptException as exc:
+            raise TimeoutError(f"export exceeded {timeout_ms} ms") from exc
+        finally:
+            if deadline is not None:
+                deadline.cancel()
+        return cols, (row for row in rows)
 
     def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.

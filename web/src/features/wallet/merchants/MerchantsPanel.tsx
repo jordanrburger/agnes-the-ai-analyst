@@ -179,7 +179,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
             <MerchantMenu
               merchant={m}
               canControl={canControl}
-              disabled={update.isPending}
+              pending={update.isPending}
               onAction={(action) => start(m, action)}
             />
           ),

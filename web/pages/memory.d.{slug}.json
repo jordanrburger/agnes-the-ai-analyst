@@ -9,12 +9,9 @@
     "chrome": "app",
     "admin": false,
     "entity": "memory_domain_by_slug",
-    "detail_back": "memory_domain",
-    "legacy": false
+    "detail_back": "memory_domain"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "memory-domain"
   }
 }

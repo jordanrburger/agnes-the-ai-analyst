@@ -129,6 +129,7 @@ from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
 from src.next_actions import TEXT_MAX_CHARS, extract_next_actions, normalize_suggestion
 from src.observability import otel as _otel
+from src.plain_text import is_plain_text
 from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
@@ -541,6 +542,7 @@ async def create_session(
     # an agent session naming another of its owner's agents would be picking up
     # a persona built on grants it was not given.
     _reject_restricted_principal(user, "start a conversation")
+    title = _validated_title(body.title) if body.title and body.title.strip() else None
     mgr = _get_manager(request)
     if body.profile is not None and get_profile(body.profile) is None:
         raise HTTPException(
@@ -610,7 +612,7 @@ async def create_session(
         s = await mgr.create_session(
             user_email=user["email"],
             surface=Surface(body.surface),
-            title=body.title,
+            title=title,
             profile=body.profile,
             profile_subject_id=profile_subject_id(body.profile or "", body.profile_context),
             agent_id=agent_id,
@@ -2048,6 +2050,29 @@ async def set_session_pinned(
 _TITLE_MAX = 200
 
 
+def _validated_title(raw: str) -> str:
+    title = raw.strip()
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
+        )
+    if len(title) > _TITLE_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
+        )
+    if not is_plain_text(title):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "invalid_title",
+                "hint": "Title must be plain text (no line breaks, control or invisible formatting characters).",
+            },
+        )
+    return title
+
+
 class RenameSessionBody(BaseModel):
     title: str
 
@@ -2078,17 +2103,7 @@ async def rename_session(
     otherwise render as "Untitled chat" with no explanation.
     """
     _reject_restricted_principal(user, "rename a conversation")
-    title = body.title.strip()
-    if not title:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": "Title cannot be empty."},
-        )
-    if len(title) > _TITLE_MAX:
-        raise HTTPException(
-            status_code=400,
-            detail={"kind": "invalid_title", "hint": f"Title cannot exceed {_TITLE_MAX} characters."},
-        )
+    title = _validated_title(body.title)
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
@@ -2885,10 +2900,10 @@ async def get_suggestions(
     _reject_restricted_principal(user, "read suggested actions")
     from app.auth_context import build_auth_context
     from app.chat.suggestions import build_suggestions
-    from app.web.router import _chat_capability_snapshot
+    from app.web.chrome_state import chat_capability_snapshot
 
     auth = build_auth_context(user, request=request, conn=conn)
-    return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+    return build_suggestions(auth, chat_capability_snapshot(conn, user))
 
 
 @router.get("/landing", response_model=ChatLanding)
@@ -2903,11 +2918,11 @@ def get_landing(
     """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
     del preview
     _reject_restricted_principal(user, "read the chat landing")
-    from app.web.router import _chat_landing
+    from app.web.chrome_state import chat_landing
     from src.request_memo import request_memo
 
     with request_memo():
-        return _chat_landing(request, user, conn)
+        return chat_landing(request, user, conn)
 
 
 class JourneyUpdateBody(BaseModel):

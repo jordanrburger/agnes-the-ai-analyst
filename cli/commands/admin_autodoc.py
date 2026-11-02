@@ -24,7 +24,7 @@ def _build_extractor():
 
     Isolated as a module-level seam so tests can substitute a fake extractor.
     """
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     ai_config = None
     try:
@@ -38,7 +38,7 @@ def _build_extractor():
     except Exception:
         ai_config = None
 
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("knowledge", purpose="autodoc", ai_config=ai_config)
 
 
 def autodoc_tables(
@@ -52,10 +52,12 @@ def autodoc_tables(
     have already been profiled (so sample rows exist). Re-run any time; an
     existing description is never clobbered.
     """
+    from cli.lib.local_state import require_local_state
     from connectors.llm.exceptions import LLMError
     from src.repositories import profile_repo, table_registry_repo
     from src.table_autodoc import generate_description
 
+    require_local_state()
     # Backend-aware repos (DuckDB or Postgres) — see CLAUDE.md dual-backend
     # discipline. set_description() and the profile reads must hit the active
     # backend, not a raw DuckDB connection.

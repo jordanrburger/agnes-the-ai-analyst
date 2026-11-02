@@ -19,7 +19,6 @@ SUGGESTION_LABEL = "Suggested by your artifact agent: "
 SUGGESTION_MAX_CHARS = 500
 SUGGESTION_NOTE = "Open to review a draft request from your agent."
 DIGEST_TITLE = "Your artifact agent: daily digest"
-CONVERSATION_LINK_LABEL = "Open"
 LINK_REMOVED = "[link removed]"
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
@@ -144,13 +143,31 @@ def _store_inbox(row: dict[str, Any]) -> bool:
     return bool(notifications_inbox_repo().add(user_id=str(row["user_id"]), **envelope))
 
 
+def _intent_artifact(row: dict[str, Any]) -> tuple[str | None, str | None]:
+    from src.artifacts.feed import artifact_url
+    from src.repositories import artifacts_repo, personal_agent_batches_repo
+
+    intent = personal_agent_batches_repo().outbox_intent(str(row["id"]))
+    artifact_id = ((intent or {}).get("payload") or {}).get("artifact_id")
+    artifact = artifacts_repo().get(str(artifact_id)) if artifact_id else None
+    if artifact is None:
+        return None, None
+    return artifact.get("title") or "Untitled", artifact_url(artifact)
+
+
 def _conversation_content(row: dict[str, Any]) -> str:
-    parts = [str(row["text"])]
+    from src.personal_agent import messages
+
+    if row.get("digest_id"):
+        from src.personal_agent.digest import conversation_message
+
+        composed = conversation_message(str(row["digest_id"]), str(row["user_id"]))
+        return neutralize_foreign_links(composed or messages.escape_text(row["text"]), own_hosts())
+    title, url = _intent_artifact(row)
+    parts = [messages.wake_message(row["text"], title, url)]
     suggestion = _suggestion(row)
     if suggestion is not None:
-        parts.append(SUGGESTION_LABEL + suggestion[0])
-    if row.get("url"):
-        parts.append(f"[{CONVERSATION_LINK_LABEL}]({row['url']})")
+        parts.append(messages.escape_text(SUGGESTION_LABEL + suggestion[0]))
     return neutralize_foreign_links("\n\n".join(parts), own_hosts())
 
 

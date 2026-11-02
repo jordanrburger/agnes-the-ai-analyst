@@ -615,11 +615,23 @@ def _redo_budget_checks(run: _Run, definition: dict[str, Any], snapshot: dict[st
                 path=f"do.{block_name}.rework",
                 subject=first_agent,
                 fix=fixes.designer_fix(
-                    f"give step {first_agent} its own budget (for example budget: {{usd: 0.5}}) or raise the "
-                    f"workflow budget to at least {needed} USD",
-                    workflow_id=run.artifact_id,
+                    _redo_budget_fix(first_agent, cap, needed, bounds[first_agent]), workflow_id=run.artifact_id
                 ),
             )
+
+
+def _redo_budget_fix(step: str, cap: Any, needed: Any, bound: Any) -> str:
+    raise_cap = f"raise the workflow budget to at least {_usd(needed)} USD"
+    step_max = (cap - needed + 2 * bound) / 2
+    if step_max <= 0:
+        return raise_cap
+    return (
+        f"set step {step}'s budget to at most {_usd(step_max)} USD (budget: {{usd: {_usd(step_max)}}}) or {raise_cap}"
+    )
+
+
+def _usd(amount: Any) -> str:
+    return format(amount.normalize(), "f")
 
 
 def _borrowed_connections(definition: dict[str, Any]) -> set[tuple[str, str]]:
@@ -1012,15 +1024,19 @@ def _snapshot_agents(
 
 def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
     steps = view.agent_steps(definition)
-    needs_config = any(
-        (s.profile and (s.profile.get("sandbox_template") or "egress_allow" in s.profile))
-        or (s.sandbox or {}).get("network") == "none"
-        for s in steps
-    )
-    cfg = _sandbox_config() if needs_config else None
-    if needs_config and cfg is None:
+    if not steps:
+        return
+    cfg = _sandbox_config()
+    if cfg is None:
         run.red("sandbox_config_unreadable", "the sandbox configuration could not be read")
         return
+    provider = getattr(cfg, "provider", None)
+    if provider != "docker":
+        run.red(
+            "provider_cannot_confine",
+            f"agent steps need the docker chat provider to confine the session; this instance runs {provider!r}",
+            path=f"do.{steps[0].name}.agent",
+        )
     for step in steps:
         path = f"do.{step.name}"
         profile = step.profile or {}
@@ -1051,8 +1067,9 @@ def _sandbox_checks(run: _Run, definition: dict[str, Any]) -> None:
                 "sandbox.network none is not enforced while sandboxes have open internet access",
                 path=f"{path}.sandbox.network",
             )
-    if steps and not any(
-        c.code in {"egress_not_enforced", "template_unmapped", "network_not_enforced"} for c in run.checks
+    if not any(
+        c.code in {"provider_cannot_confine", "egress_not_enforced", "template_unmapped", "network_not_enforced"}
+        for c in run.checks
     ):
         run.ok("step_profiles_enforceable", "every step profile can be enforced")
 

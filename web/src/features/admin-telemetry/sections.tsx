@@ -389,6 +389,15 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
 const LLM_COLUMNS: Column<LlmGroup>[] = [
   { id: 'workload', header: 'Workload', cell: (row) => row.key || '—' },
   { id: 'calls', header: 'Calls', cell: (row) => count(row.calls) },
+  {
+    id: 'failed',
+    header: 'Failed',
+    cell: (row) => {
+      const failed = row.failed_calls ?? 0
+      const types = row.error_types ?? []
+      return types.length > 0 ? `${count(failed)} (${types.join(', ')})` : count(failed)
+    },
+  },
   { id: 'input', header: 'Input', cell: (row) => count(row.input_tokens) },
   { id: 'output', header: 'Output', cell: (row) => count(row.output_tokens) },
   { id: 'read', header: 'Cache read', cell: (row) => count(row.cache_read_tokens) },
@@ -420,6 +429,7 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
           facts={[
             { label: 'Spend', value: `$${(totals.cost_usd ?? 0).toFixed(4)}` },
             { label: 'Calls', value: count(totals.calls) },
+            { label: 'Failed calls', value: count(totals.failed_calls) },
           ]}
         />
       )}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -71,6 +72,24 @@ _SCRUB_PRIVATE = sa.text(
 )
 
 
+_SUMMARY = (
+    "SELECT arm, reviewer_model, CASE WHEN real_llm_calls <= 2 THEN '1-2' WHEN real_llm_calls <= 5 THEN '3-5' "
+    "WHEN real_llm_calls <= 10 THEN '6-10' ELSE '11+' END AS real_model_calls, "
+    "COUNT(*) AS runs, COUNT(*) FILTER (WHERE status <> 'completed') AS not_completed, "
+    "COUNT(judge_verdict) AS judged, "
+    "COUNT(*) FILTER (WHERE judge_verdict = 'same') AS same, "
+    "COUNT(*) FILTER (WHERE judge_verdict = 'both_supported') AS both_supported, "
+    "COUNT(*) FILTER (WHERE judge_verdict = 'real_better') AS real_better, "
+    "COUNT(*) FILTER (WHERE judge_verdict = 'shadow_better') AS shadow_better, "
+    "COUNT(*) FILTER (WHERE judge_verdict = 'neither') AS neither, "
+    "AVG(real_cost_usd) AS real_usd, AVG(executor_cost_usd + review_cost_usd) AS shadow_usd, "
+    "SUM(executor_cost_usd + review_cost_usd + judge_cost_usd) AS spent_usd, "
+    "AVG(real_duration_ms) AS real_ms, AVG(duration_ms) AS shadow_ms, "
+    "AVG(CAST(revised AS INTEGER)) AS revised_share "
+    "FROM agent_run_shadows {where} GROUP BY 1, 2, 3 ORDER BY 1, 2, MIN(real_llm_calls)"
+)
+
+
 class AgentRunShadowsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -96,6 +115,12 @@ class AgentRunShadowsPgRepository:
         with self._engine.begin() as conn:
             scrubbed = conn.execute(_SCRUB_PRIVATE, {"ids": list(session_ids)})
         return scrubbed.rowcount or 0
+
+    def summary(self, *, since: datetime | None) -> list[dict[str, Any]]:
+        where = "WHERE created_at >= :since" if since is not None else ""
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(_SUMMARY.format(where=where)), {"since": since}).mappings().all()
+        return [dict(row) for row in rows]
 
     def list_for_turn(self, turn_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

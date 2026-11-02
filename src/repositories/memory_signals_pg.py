@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -1411,3 +1412,18 @@ class MemorySignalsPgRepository:
                 yield
             finally:
                 conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))
+
+    @contextmanager
+    def try_personal_routing_lock(self, owner_user_id: str, *, timeout_s: float) -> Iterator[bool]:
+        key = sa.func.hashtext(f"personal-routing:{owner_user_id}")
+        deadline = time.monotonic() + timeout_s
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.select(sa.func.pg_try_advisory_lock(key))).scalar())
+            while not held and time.monotonic() < deadline:
+                time.sleep(0.5)
+                held = bool(conn.execute(sa.select(sa.func.pg_try_advisory_lock(key))).scalar())
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))

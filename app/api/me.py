@@ -146,7 +146,7 @@ def _me_payload(request: Request, user: dict) -> dict:
 
 
 def _rail_capabilities(user: object) -> dict[str, bool]:
-    from app.web.router import rail_capabilities
+    from app.web.chrome_state import rail_capabilities
 
     try:
         return rail_capabilities(user if isinstance(user, dict) else None)
