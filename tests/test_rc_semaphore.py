@@ -366,6 +366,8 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
 
 
 SHARDS = ("api", "ui")
+API_PASS = [_case("test_smoke", "test_a")]
+UI_PASS = [_case("test_ui_pages", "test_home")]
 PASS_RUN = {"pytest_exit": "0", "scan": "clean"}
 FAIL_RUN = {"pytest_exit": "1", "scan": "clean"}
 
@@ -391,8 +393,8 @@ def _stages(
     outcomes: dict[tuple[str, str], dict | None] | None = None,
 ) -> Path:
     passing = [_case("test_smoke", "test_a"), _case("test_smoke", "test_b")]
-    cand = {"api": passing, "ui": []} if candidate is None else candidate
-    base = {"api": passing, "ui": []} if baseline is None else baseline
+    cand = {"api": passing, "ui": UI_PASS} if candidate is None else candidate
+    base = {"api": passing, "ui": UI_PASS} if baseline is None else baseline
     _write(root / "s0" / "readiness.json", {"ok": True} if readiness is None else readiness)
     _write(root / "s1" / "compare.json", {"equal": True, "differing": []} if compare is None else compare)
     _write(root / "s2" / "upgrade.json", {"ok": True, "checks": []} if upgrade is None else upgrade)
@@ -428,7 +430,7 @@ def _failing(module: str = "test_cli", name: str = "test_x") -> str:
 def test_final_all_passing_is_green(tmp_path):
     final = _final_of(_stages(tmp_path))
     assert final.verdict == "GREEN"
-    assert final.counts["passed"] == 2 and final.counts["total"] == 2
+    assert final.counts["passed"] == 3 and final.counts["total"] == 3
     assert final.findings == []
 
 
@@ -436,8 +438,8 @@ def test_final_failed_twice_on_the_candidate_and_passed_twice_on_the_baseline_is
     prev = ("test_cli.py::test_x",)
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
         prev=prev,
@@ -451,8 +453,8 @@ def test_final_failed_twice_on_the_candidate_and_passed_twice_on_the_baseline_is
 def test_final_failing_on_both_in_the_previous_release_is_pre_existing_and_amber(tmp_path):
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_failing()], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_failing()], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_failing(), _failing()],
         prev=("test_cli.py::test_x",),
@@ -465,8 +467,8 @@ def test_final_failing_on_both_in_the_previous_release_is_pre_existing_and_amber
 def test_final_a_test_absent_from_the_previous_release_that_fails_on_both_is_new_coverage_and_amber(tmp_path):
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_failing()], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_failing()], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_failing(), _failing()],
     )
@@ -478,8 +480,8 @@ def test_final_a_test_absent_from_the_previous_release_that_fails_on_both_is_new
 def test_final_a_new_test_that_passes_on_the_baseline_is_still_a_regression(tmp_path):
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
     )
@@ -489,8 +491,8 @@ def test_final_a_new_test_that_passes_on_the_baseline_is_still_a_regression(tmp_
 def test_final_a_failure_that_passes_on_the_rerun_is_flaky_and_green(tmp_path):
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": UI_PASS},
         rerun_candidate=[_failing(), _case("test_cli", "test_x")],
         rerun_baseline=[_case("test_cli", "test_x"), _case("test_cli", "test_x")],
         prev=("test_cli.py::test_x",),
@@ -504,7 +506,7 @@ def test_final_a_failure_that_passes_on_the_rerun_is_flaky_and_green(tmp_path):
 def test_final_known_failing_counts_and_known_now_passing_is_amber(tmp_path):
     known = "test_auth_guards.py::test_known:\n  issue: TEAG-1\n  note: one\ntest_smoke.py::test_a:\n  issue: TEAG-2\n  note: two\n"
     xfail_api = [_case("test_smoke", "test_a"), _case("test_auth_guards", "test_known", XFAIL)]
-    root = _stages(tmp_path, candidate={"api": xfail_api, "ui": []}, baseline={"api": xfail_api, "ui": []}, known=known)
+    root = _stages(tmp_path, candidate={"api": xfail_api, "ui": UI_PASS}, baseline={"api": xfail_api, "ui": UI_PASS}, known=known)
     final = _final_of(root)
     assert final.verdict == "AMBER"
     assert final.counts["known"] == 1 and final.counts["known_now_passing"] == 1
@@ -514,8 +516,8 @@ def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_
     known = "test_cli.py::test_x:\n  issue: TEAG-1\n  note: one\n"
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x", XFAIL)], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_case("test_cli", "test_x", XFAIL), _case("test_cli", "test_x", XFAIL)],
         prev=("test_cli.py::test_x",),
@@ -529,7 +531,7 @@ def test_final_a_known_test_failing_outside_its_match_while_the_baseline_failed_
 def test_final_a_known_test_that_xfails_on_the_candidate_and_passes_on_the_baseline_is_a_regression(tmp_path):
     known = "test_smoke.py::test_a:\n  issue: TEAG-1\n  note: one\n"
     xfailed = [_case("test_smoke", "test_a", XFAIL), _case("test_smoke", "test_b")]
-    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": []}, known=known))
+    final = _final_of(_stages(tmp_path, candidate={"api": xfailed, "ui": UI_PASS}, known=known))
     assert final.verdict == "RED"
     assert final.of("regression")[0].reason == sem.REASON_KNOWN_PASSES_ON_BASELINE
     assert final.counts["known"] == 0
@@ -557,11 +559,12 @@ def test_final_a_failed_upgrade_is_red(tmp_path):
         pytest.param(
             {"upgrade": {"ok": True, "checks": [], "junit": "upgrade-junit.xml"}}, "S2", id="named-upgrade-junit-missing"
         ),
-        pytest.param({"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": []}}, "S3", id="baseline-all-skipped"),
+        pytest.param({"baseline": {"api": [_case("test_smoke", "test_a", SKIP)], "ui": UI_PASS}}, "S3", id="baseline-all-skipped"),
+        pytest.param({"baseline": {"api": API_PASS, "ui": []}}, "S3", id="shard-without-tests"),
     ],
 )
 def test_final_an_unfinished_stage_is_no_verdict_never_red(tmp_path, override, stage):
-    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": []}, **override)
+    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": UI_PASS}, **override)
     final = _final_of(root)
     assert final.verdict == "NO_VERDICT"
     assert final.stage_unfinished == stage
@@ -576,7 +579,7 @@ def test_final_a_missing_stage_record_is_no_verdict(tmp_path):
 
 
 def test_final_candidate_failures_without_a_rerun_report_are_no_verdict(tmp_path):
-    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": []}, rerun_candidate=[_failing()])
+    root = _stages(tmp_path, candidate={"api": [_failing()], "ui": UI_PASS}, rerun_candidate=[_failing()])
     final = _final_of(root)
     assert final.verdict == "NO_VERDICT"
     assert final.stage_unfinished == "S4"
@@ -587,8 +590,8 @@ def test_final_ui_variants_of_one_page_make_one_finding(tmp_path):
     cases = [_case("ui.test_pages", f"test_axe[{variant}]", FAIL) for variant in ids]
     root = _stages(
         tmp_path,
-        candidate={"api": [], "ui": cases},
-        baseline={"api": [], "ui": cases},
+        candidate={"api": API_PASS, "ui": cases},
+        baseline={"api": API_PASS, "ui": cases},
         rerun_candidate=cases + cases,
         rerun_baseline=cases + cases,
         prev=tuple(f"ui/test_pages.py::test_axe[{variant}]" for variant in ids),
@@ -604,8 +607,8 @@ def test_final_ui_variants_of_one_page_make_one_finding(tmp_path):
 def test_final_an_l2_culprit_is_attached_to_the_finding(tmp_path):
     root = _stages(
         tmp_path,
-        candidate={"api": [_failing()], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        candidate={"api": [_failing()], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": UI_PASS},
         rerun_candidate=[_failing(), _failing()],
         rerun_baseline=[_case("test_cli", "test_x")] * 2,
         prev=("test_cli.py::test_x",),
@@ -672,8 +675,8 @@ def test_final_cli_writes_the_outputs_for_a_red_verdict_and_redacts_secrets(tmp_
     leaking = _case("test_cli", "test_x", f'<failure message="503 for Authorization: Bearer {FAKE_JWT}">t</failure>')
     root = _stages(
         tmp_path / "stages",
-        candidate={"api": [leaking], "ui": []},
-        baseline={"api": [_case("test_cli", "test_x")], "ui": []},
+        candidate={"api": [leaking], "ui": UI_PASS},
+        baseline={"api": [_case("test_cli", "test_x")], "ui": UI_PASS},
         rerun_candidate=[leaking, leaking],
         rerun_baseline=[_case("test_cli", "test_x")] * 2,
         prev=("test_cli.py::test_x",),

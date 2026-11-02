@@ -628,7 +628,10 @@ def _read_instance_shards(
         except summ.InputError as exc:
             unfinished.append((S3, f"{instance}/{shard}: the junit report is unreadable ({exc})"))
             continue
-        if parsed and all(case.outcome == "skipped" for case in parsed):
+        if not parsed:
+            unfinished.append((S3, f"{instance}/{shard}: the junit report holds no tests"))
+            continue
+        if all(case.outcome == "skipped" for case in parsed):
             unfinished.append((S3, f"{instance}/{shard}: every test was skipped"))
             continue
         cases.extend(parsed)
