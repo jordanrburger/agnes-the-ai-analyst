@@ -76085,6 +76085,13 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** WorkingCopyBlocked */
+        WorkingCopyBlocked: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+        };
         /** WorkingCopyCreate */
         WorkingCopyCreate: {
             /**
@@ -76108,6 +76115,8 @@ export interface components {
             artifact_id?: string | null;
             /** Base Version */
             base_version?: number | null;
+            /** @description Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing. */
+            blocked?: components["schemas"]["WorkingCopyBlocked"] | null;
             /**
              * Created At
              * Format: date-time
@@ -76153,6 +76162,8 @@ export interface components {
             artifact_id?: string | null;
             /** Base Version */
             base_version?: number | null;
+            /** @description Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing. */
+            blocked?: components["schemas"]["WorkingCopyBlocked"] | null;
             /**
              * Created At
              * Format: date-time

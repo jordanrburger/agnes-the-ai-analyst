@@ -119532,6 +119532,24 @@
         "title": "WorkingCopiesResponse",
         "type": "object"
       },
+      "WorkingCopyBlocked": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "WorkingCopyBlocked",
+        "type": "object"
+      },
       "WorkingCopyCreate": {
         "properties": {
           "artifact_id": {
@@ -119614,6 +119632,17 @@
               }
             ],
             "title": "Base Version"
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyBlocked"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing."
           },
           "created_at": {
             "format": "date-time",
@@ -119725,6 +119754,17 @@
               }
             ],
             "title": "Base Version"
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkingCopyBlocked"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing."
           },
           "created_at": {
             "format": "date-time",

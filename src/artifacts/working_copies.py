@@ -204,6 +204,13 @@ class WorkingCopies:
         self._page_row(row["artifact_id"], row["page_id"])
         return row
 
+    def blocked(self, user: Any, row: dict) -> dict | None:
+        try:
+            self.operable(user, row)
+        except ArtifactError as exc:
+            return {"code": exc.code, "message": exc.message}
+        return None
+
     def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
         from app.artifacts.access import effective_level
 

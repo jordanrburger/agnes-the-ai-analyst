@@ -1823,3 +1823,39 @@ def test_the_edit_route_of_an_existing_page_draft_follows_the_pages_switch_and_t
     pages_switch["knowledge"] = True
     assert c.delete(f"/api/artifacts/{pub['id']}/pages/{page['id']}", headers=owner).status_code == 204
     assert svc.edit_route("analyst1", artifact, page["id"])[0] == "none"
+
+
+def test_the_single_draft_response_says_why_it_is_blocked_without_changing_anything(env, pages_switch):
+    from src.repositories import artifacts_repo
+
+    c, owner = env["c"], env["owner"]
+    pub, page = _home_and_page(env)
+    wc = _page_draft(env, pub, page, markdown="# Details\n\nwords")
+    home = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+
+    def blocked(draft):
+        r = c.get(f"{BASE}/{draft['id']}", headers=owner)
+        assert r.status_code == 200, r.text
+        return r.json()["blocked"]
+
+    assert blocked(wc) is None and blocked(home) is None
+    pages_switch["knowledge"] = False
+    assert blocked(wc)["code"] == "artifact_knowledge_spaces_disabled" and blocked(home) is None
+    pages_switch["knowledge"] = True
+    assert c.delete(f"/api/artifacts/{pub['id']}/pages/{page['id']}", headers=owner).status_code == 204
+    assert blocked(wc)["code"] == "invalid_state" and blocked(wc)["message"]
+    assert c.post(f"/api/artifacts/{pub['id']}/pages/{page['id']}/restore", headers=owner).status_code == 204
+    assert blocked(wc) is None
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    theirs = _open_page(env, pub, page, who="other").json()
+    mine = c.get(f"{BASE}/{theirs['id']}", headers=env["other"]).json()
+    assert mine["blocked"] is None
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    lowered = c.get(f"{BASE}/{theirs['id']}", headers=env["other"]).json()
+    assert lowered["blocked"]["code"] == "insufficient_level"
+    assert lowered["revision"] == theirs["revision"]
+    after = c.get(f"{BASE}/{wc['id']}", headers=owner).json()
+    assert after["revision"] == wc["revision"] and after["markdown"] == "# Details\n\nwords"

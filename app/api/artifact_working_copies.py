@@ -23,6 +23,11 @@ router = APIRouter(
 )
 
 
+class WorkingCopyBlocked(BaseModel):
+    code: str
+    message: str
+
+
 class WorkingCopyOut(BaseModel):
     id: str
     artifact_id: str | None = None
@@ -37,6 +42,10 @@ class WorkingCopyOut(BaseModel):
     base_version: int | None = None
     published_revision: int | None = None
     published_version: int | None = None
+    blocked: WorkingCopyBlocked | None = Field(
+        default=None,
+        description="Why this page draft cannot be saved, previewed, rebased or published right now (pages off, page in the bin, access lowered); null when it can, and always null for a home draft. Read-only: asking changes nothing.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -226,7 +235,12 @@ def get_working_copy(
     working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
 ) -> dict:
     user, user_id = who
-    return _run(lambda: svc.get(user, user_id, working_copy_id))
+
+    def load() -> dict:
+        row = svc.get(user, user_id, working_copy_id)
+        return {**row, "blocked": svc.blocked(user, row)}
+
+    return _run(load)
 
 
 @router.put("/{working_copy_id}", response_model=WorkingCopySaved)
