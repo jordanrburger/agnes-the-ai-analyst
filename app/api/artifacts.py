@@ -734,7 +734,7 @@ def search_people(
     if not instance_config.artifacts_config().get("enabled"):
         raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     uid = pub_access.require_person(user)
-    return {"data": find_people(uid, q, limit)}
+    return {"data": find_people("artifact-people-search", uid, q, limit)}
 
 
 class TagsUpdate(BaseModel):

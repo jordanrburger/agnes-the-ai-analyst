@@ -185660,7 +185660,7 @@
     },
     "/api/issues/{issue_id}/participant-search": {
       "get": {
-        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, the caller left out, as `{data: [{user_id, email, name}]}`.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
+        "description": "Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email\ncontains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot\nsee the report.\n\nOnly for who may add people to the report (the reporter, a responder of the report or an admin;\n`403 cannot_add_participants` for anyone else who can see it), with their own credential\n(`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming\n(`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user\n(`429 rate_limited`). Needs participants on (`404 not_found` otherwise).",
         "operationId": "search_participant_candidates_api_issues__issue_id__participant_search_get",
         "parameters": [
           {

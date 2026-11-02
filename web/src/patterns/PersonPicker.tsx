@@ -129,8 +129,7 @@ export function PersonPicker({
       allowCreate={Boolean(invite)}
       canCreate={(query) =>
         Boolean(invite) &&
-        settled &&
-        !failed &&
+        (settled || failed) &&
         people.length === 0 &&
         invitableEmail(query, invite?.domains ?? []) !== null
       }

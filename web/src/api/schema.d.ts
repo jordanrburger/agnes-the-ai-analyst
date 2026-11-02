@@ -20995,10 +20995,12 @@ export interface paths {
         /**
          * Search Participant Candidates
          * @description Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email
-         *     contains `q`, the caller left out, as `{data: [{user_id, email, name}]}`.
+         *     contains `q`, as `{data: [{user_id, email, name}]}`, leaving out the caller, the reporter and anyone who cannot
+         *     see the report.
          *
          *     Only for who may add people to the report (the reporter, a responder of the report or an admin;
-         *     `403 cannot_add_participants` for anyone else who can see it). `q` must be 2-64 characters after trimming
+         *     `403 cannot_add_participants` for anyone else who can see it), with their own credential
+         *     (`403 principal_not_supported` for an agent or a shared session). `q` must be 2-64 characters after trimming
          *     (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
          *     (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
          */

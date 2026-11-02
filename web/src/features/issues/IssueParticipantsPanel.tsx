@@ -22,6 +22,7 @@ import type {
 } from './types'
 
 export interface IssueParticipantsPanelProps {
+  reportId: string
   participants: IssueParticipants
   history?: IssueParticipantEvent[] | null
   search: (term: string) => Promise<PersonOption[]>
@@ -72,6 +73,7 @@ function historyLine(event: IssueParticipantEvent): string {
 }
 
 export function IssueParticipantsPanel({
+  reportId,
   participants,
   history,
   search,
@@ -155,7 +157,7 @@ export function IssueParticipantsPanel({
           <Label htmlFor={pickerId}>Add a participant</Label>
           <PersonPicker
             id={pickerId}
-            source="issue-participants"
+            source={'issue-participants:' + reportId}
             search={search}
             disabled={full || adding}
             taken={(person) => (onReport.has(person.id) ? 'Already on this report' : null)}
@@ -255,6 +257,7 @@ export function useIssueParticipantsPanel(
   if (!detail?.participants) return null
   return (
     <IssueParticipantsPanel
+      reportId={detail.id}
       participants={detail.participants}
       history={detail.participant_history}
       search={search}

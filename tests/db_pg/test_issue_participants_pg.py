@@ -130,6 +130,8 @@ def test_the_picker_finds_people_with_artifacts_off_for_who_may_add(env, monkeyp
     assert found.status_code == 200, found.text
     assert found.json()["data"] == [{"user_id": "colleague1", "email": "colleague@test.com", "name": "Colleague"}]
     assert _get(env, f"/api/issues/{report['id']}/participant-search?q=c", env["analyst_token"]).status_code == 422
+    by_admin = _get(env, f"/api/issues/{report['id']}/participant-search?q=test.com", env["admin_token"]).json()
+    assert {p["user_id"] for p in by_admin["data"]} == {"colleague1", "stranger1"}
 
     assert _invite(env, report["id"], env["analyst_token"], "colleague@test.com").status_code == 200
     denied = _get(env, search, env["colleague"])
