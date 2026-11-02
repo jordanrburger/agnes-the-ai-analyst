@@ -264,8 +264,8 @@ def _counts(conn) -> dict[str, Any]:
             sa.text("SELECT n.type, count(*) FROM claims c JOIN nodes n ON n.id = c.fact_id GROUP BY n.type")
         ).all()
     )
-    total_claims, edge_claims, latest = conn.execute(
-        sa.text("SELECT count(*), count(edge_id), max(created_at) FROM claims")
+    total_claims, edge_claims, dated_claims, latest = conn.execute(
+        sa.text("SELECT count(*), count(edge_id), count(document_date), max(created_at) FROM claims")
     ).one()
     by_type = {
         type_: {
@@ -281,17 +281,21 @@ def _counts(conn) -> dict[str, Any]:
         "claims": int(total_claims),
         "node_claims": int(total_claims) - int(edge_claims),
         "edge_claims": int(edge_claims),
+        "dated_claims": int(dated_claims),
         "latest_claim_at": latest.isoformat() if latest else None,
         "by_type": by_type,
         "by_edge_type": dict(sorted(edges_by_type.items())),
     }
 
 
-def _fingerprint(counts: dict[str, Any], alembic_version: str | None) -> str:
+def _fingerprint(counts: dict[str, Any], alembic_version: str | None, report: Report) -> str:
     material = {
         "alembic_version": alembic_version,
         "latest_claim_at": counts["latest_claim_at"],
         "claims": counts["claims"],
+        "dated_claims": counts["dated_claims"],
+        "node_types": sorted(report.node_types or ()),
+        "edge_types": sorted(report.edge_types or ()),
         "by_type": counts["by_type"],
         "by_edge_type": counts["by_edge_type"],
     }
@@ -301,7 +305,7 @@ def _fingerprint(counts: dict[str, Any], alembic_version: str | None) -> str:
 
 def load_ontology_models(conn) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for name, document in conn.execute(sa.text("SELECT name, document_json FROM semantic_models")).all():
+    for name, document in conn.execute(sa.text("SELECT name, document_json FROM semantic_models ORDER BY id")).all():
         if isinstance(document, str):
             try:
                 document = json.loads(document)
@@ -323,7 +327,8 @@ def type_definitions(models: Sequence[dict[str, Any]]) -> dict[str, str]:
     for entry in models:
         for dataset in (entry.get("model") or {}).get("datasets") or []:
             if isinstance(dataset, dict) and str(dataset.get("source") or "").startswith(NODE_TYPE_SOURCE):
-                out[str(dataset.get("name"))] = (dataset.get("description") or "").strip()
+                name = str(dataset.get("name"))
+                out[name] = out.get(name) or (dataset.get("description") or "").strip()
     return out
 
 
@@ -901,7 +906,8 @@ def run_judge(
         stratum = strata.setdefault(claim.type, _empty_stratum(0))
         stratum["sampled"] += 1
         definition = definitions.get(claim.type, "")
-        if stop_reason is None and spent + max(dearest_call, worst_case_call(claim, definition, model)) > max_usd:
+        worst_case = max(dearest_call, worst_case_call(claim, definition, model))
+        if stop_reason is None and claim.quote.strip() and spent + worst_case > max_usd:
             stop_reason = "max_usd"
         if stop_reason is not None:
             stratum["not_judged"]["not_reached"] += 1
@@ -915,7 +921,7 @@ def run_judge(
         if outcome != "no_quote":
             cost = _actual_cost(extractor, model)
             if cost is None:
-                cost = worst_case_call(claim, definition, model) / JUDGE_MAX_ATTEMPTS
+                cost = worst_case_call(claim, definition, model)
                 estimated_calls += 1
             spent += cost
             dearest_call = max(dearest_call, cost)
@@ -1002,13 +1008,13 @@ def collect(conn, options: Options, *, anchors: dict[str, list[str]] | None, che
     run_started = time.monotonic()
 
     _run_section(conn, report, "counts", _counts)
+    _load_ontology(conn, report)
     counts = report.sections["counts"]
     if counts is not None:
-        report.fingerprint = _fingerprint(counts, alembic_version)
+        report.fingerprint = _fingerprint(counts, alembic_version, report)
     else:
         report.mark_unavailable("run", "depends_on:counts", metric="graph_fingerprint")
 
-    _load_ontology(conn, report)
     _run_section(conn, report, "off_ontology", lambda _c: _off_ontology(report))
 
     _run_section(
@@ -1314,7 +1320,8 @@ def _execute_judge(report: Report, prepared: dict[str, Any], args: argparse.Name
     except Exception as exc:  # noqa: BLE001
         reason = str(exc) if str(exc) == "no_instance_provider" else f"provider_not_built:{type(exc).__name__}"
         report.mark_unavailable("judge", reason)
-        print(f"judge: could not build the instance's provider: {exc}", file=sys.stderr)
+        detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        print(f"judge: could not build the instance's provider: {detail}", file=sys.stderr)
         return
     estimated = estimate_cost(claims, report.definitions, identity["model"])
     print(f"judge: command: {masked_command(argv)}")
@@ -1408,8 +1415,8 @@ def _validate(args: argparse.Namespace) -> str | None:
         return "--sample-size must be at least 1"
     if args.judge and args.max_usd is None:
         return "--judge requires --max-usd"
-    if args.max_usd is not None and args.max_usd <= 0:
-        return "--max-usd must be above zero"
+    if args.max_usd is not None and (not math.isfinite(args.max_usd) or args.max_usd <= 0):
+        return "--max-usd must be a finite number above zero"
     if args.dry_run and not args.judge:
         return "--dry-run only applies to --judge"
     if args.exclude_collection and not args.exclude_path:

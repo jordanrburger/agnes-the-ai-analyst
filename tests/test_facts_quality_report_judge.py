@@ -1,6 +1,3 @@
-"""The evidence sample's judge, with a stub in place of the provider: a refusal
-or an error is never a "no" verdict, and the spending cap holds."""
-
 from __future__ import annotations
 
 import pytest
@@ -15,6 +12,7 @@ from scripts.facts_quality_report import (
     parse_verdict,
     run_judge,
     wilson_interval,
+    worst_case_call,
 )
 
 MODEL = "claude-haiku-5-5"
@@ -98,6 +96,26 @@ def test_the_cap_stops_the_run_and_never_falls_through():
     assert section["cost_basis"] == "provider_usage"
 
 
+def test_a_provider_without_usage_is_charged_for_every_attempt_it_may_have_made():
+    stub = StubExtractor([{"supports": "yes", "is_type": "yes"}])
+    claims = _claims(1)
+    section = _run(stub, claims)
+    assert section["cost_basis"] == "estimated"
+    assert section["spent_usd"] == pytest.approx(worst_case_call(claims[0], "", MODEL), abs=1e-6)
+
+
+def test_a_blank_quote_costs_nothing_and_cannot_stop_the_run():
+    blank = SampledClaim("blank", "client", "client:invented", " " * 200_000)
+    real = _claims(1)[0]
+    cap = worst_case_call(real, "", MODEL) * 1.5
+    assert worst_case_call(blank, "", MODEL) > cap
+    stub = StubExtractor([{"supports": "yes", "is_type": "yes"}], usage={"input_tokens": 10})
+    section = _run(stub, [blank, real], max_usd=cap)
+    assert section["stopped_early"] is None
+    assert section["not_judged"]["no_quote"] == 1
+    assert section["judged"] == 1
+
+
 def test_a_spent_account_stops_the_run_and_keeps_what_was_judged():
     stub = StubExtractor([{"supports": "yes", "is_type": "yes"}, LLMQuotaExhaustedError("spent")])
     section = _run(stub, _claims(3))
@@ -150,5 +168,7 @@ def test_allocation_is_even_and_redistributes_from_small_types():
 def test_judge_needs_a_cap_and_the_printed_command_hides_the_dsn(capsys):
     assert main(["--dsn", "postgresql://u:p@h/d", "--judge"]) == 2
     assert "--max-usd" in capsys.readouterr().err
+    for bad_cap in ("nan", "inf", "0"):
+        assert main(["--dsn", "postgresql://u:p@h/d", "--judge", "--max-usd", bad_cap]) == 2
     printed = masked_command(["--dsn", "postgresql://u:secret@h/d", "--judge", "--dsn=postgresql://u:secret@h/d"])
     assert "secret" not in printed

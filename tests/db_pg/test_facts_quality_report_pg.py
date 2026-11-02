@@ -1,7 +1,3 @@
-"""The Knowledge Graph quality report against a real Postgres graph, on a
-seeded graph whose every number is known, driven through the script's own
-command line so the read-only engine and the savepoints are the real ones."""
-
 from __future__ import annotations
 
 import json
@@ -175,6 +171,10 @@ def test_layer_one_numbers_on_a_known_graph(graph, tmp_path):
 
     again = _run(graph, tmp_path)
     assert again["graph_fingerprint"] == report["graph_fingerprint"]
+
+    with graph.begin() as conn:
+        conn.execute(sa.text("UPDATE claims SET document_date = '2026-02-01' WHERE id = 'c2'"))
+    assert _run(graph, tmp_path)["graph_fingerprint"] != report["graph_fingerprint"]
 
 
 def test_excluded_paths_match_what_the_prune_actually_removes(graph, tmp_path):

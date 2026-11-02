@@ -132,7 +132,11 @@ Cost and data:
 - `--judge` needs the instance's config, so run it in the app container. It
   reads the vault over the app's own connection, not `--dsn`.
 - A provider that reports no token usage is charged at the worst case for each
-  call, shown as `cost_basis: estimated`.
+  call, retries included, shown as `cost_basis: estimated`. That can stop a run
+  well before the real spend reaches the cap.
+- When several Ontologies define a type, the judge uses the first non-empty
+  definition, in semantic model id order. Admin annotations on a semantic model
+  aren't applied.
 
 ## Output
 
@@ -141,8 +145,11 @@ sections, unavailable}`. `sections` always has the same keys, and one that didn'
 run is `null`. `unavailable` lists what could not be measured and why, which is
 different from 0.
 
-`graph_fingerprint` hashes the schema version, the counts per type and the time
-of the newest Claim. Two runs with the same fingerprint measured the same graph.
+`graph_fingerprint` hashes the schema version, the Ontology's type names, the
+counts per type, the number of dated Claims and the time of the newest Claim.
+Different fingerprints mean one of those changed. The same fingerprint is not
+proof of the same graph: an in-place edit that leaves them all alone, such as
+renaming an alias, doesn't change it.
 
 **Names.** By default the JSON and text hold no Entity names, and they do hold
 type names, which are extraction output. `--show-failures` adds names and Quotes.
