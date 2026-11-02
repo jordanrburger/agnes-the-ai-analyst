@@ -31,6 +31,9 @@ class TempFileResponse(StreamingResponse):
                 headers={"Content-Length": str(size), "Content-Disposition": f'attachment; filename="{filename}"'},
             )
         except BaseException:
+            handle = getattr(self, "_handle", None)
+            if handle is not None:
+                handle.close()
             remove_export(path, lock)
             raise
 

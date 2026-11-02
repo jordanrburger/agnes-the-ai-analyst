@@ -654,12 +654,19 @@ def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> Non
         )
         directory_end = end_abs
         if pos >= 20 and tail[pos - 20 : pos - 16] == b"PK\x06\x07":
-            _loc_sig, loc_disk, _loc_offset, loc_disks = struct.unpack("<4sLQL", tail[pos - 20 : pos])
-            if loc_disk != 0 or loc_disks > 1:
-                raise ArchiveInvalid("multi-disk ZIP archives are not supported", reason="bad_directory")
-            if pos >= 76 and tail[pos - 76 : pos - 72] == b"PK\x06\x06":
-                entries, cd_size = struct.unpack("<QQ", tail[pos - 76 : pos - 20][32:48])
-                directory_end = end_abs - 76
+            _loc_sig, loc_disk, loc_offset, loc_disks = struct.unpack("<4sLQL", tail[pos - 20 : pos])
+            record = tail[pos - 76 : pos - 20] if pos >= 76 else b""
+            if (
+                loc_disk != 0
+                or loc_disks > 1
+                or len(record) != 56
+                or record[:4] != b"PK\x06\x06"
+                or struct.unpack("<Q", record[4:12])[0] != 44
+                or loc_offset != end_abs - 76
+            ):
+                raise ArchiveInvalid("the ZIP64 end record is not in the plain form", reason="bad_directory")
+            entries, cd_size = struct.unpack("<QQ", record[32:48])
+            directory_end = end_abs - 76
         if entries > limits.max_entries or cd_size > limits.max_entries * 1024:
             raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
         if cd_size > directory_end:

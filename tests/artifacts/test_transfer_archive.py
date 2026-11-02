@@ -557,13 +557,14 @@ def test_a_sweep_leaves_an_old_export_whose_lock_is_held(tmp_path, monkeypatch):
     assert sweep_stale_exports() == 1 and not held.exists()
 
 
-def _with_zip64_end(path, *, zero_ordinary: bool):
+def _with_zip64_end(path, *, zero_ordinary: bool, extension: int = 0):
     data = path.read_bytes()
     pos = data.rfind(b"PK\x05\x06")
     entries, cd_size, cd_offset = struct.unpack("<HLL", data[pos + 10 : pos + 20])
     directory = data[cd_offset : cd_offset + cd_size]
     record_offset = cd_offset + cd_size
-    record = struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, entries, entries, cd_size, cd_offset)
+    record = struct.pack("<IQHHIIQQQQ", 0x06064B50, 44 + extension, 45, 45, 0, 0, entries, entries, cd_size, cd_offset)
+    record += b"\x00" * extension
     locator = struct.pack("<IIQI", 0x07064B50, 0, record_offset, 1)
     if zero_ordinary:
         end = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 0, 0, 0, 0, 0)
@@ -634,3 +635,24 @@ def test_a_failure_while_locking_a_new_export_file_leaks_nothing(tmp_path, monke
     with pytest.raises(OSError):
         os.fstat(opened[0])
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_zip64_record_with_extensible_data_is_refused_before_parsing(tmp_path, monkeypatch):
+    path = _with_zip64_end(
+        _craft(tmp_path, extra=[(_info(f"f{i}.txt"), b"x") for i in range(57)]), zero_ordinary=True, extension=52
+    )
+
+    def parsed(*args, **kwargs):
+        raise AssertionError("the central directory was parsed")
+
+    monkeypatch.setattr("src.artifacts.transfer.zipfile.ZipFile", parsed)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, LIMITS)
+    assert caught.value.reason == "bad_directory"
+
+
+def test_the_zip64_output_of_our_own_writer_is_accepted(tmp_path, monkeypatch):
+    monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
+    path = _craft(tmp_path)
+    assert b"PK\x06\x07" in path.read_bytes()
+    assert validate_archive(path, LIMITS).counts()["versions"] == 1
