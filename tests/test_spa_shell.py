@@ -1182,6 +1182,44 @@ def test_catch_all_labels_a_page_load_by_its_page_route(
     assert labels == [template]
 
 
+@pytest.mark.parametrize(
+    "path, headers, user, status, answer",
+    [
+        ("/hello", {}, None, 200, "BARE|Hello|"),
+        ("/me/keys", {"authorization": "Bearer pat"}, None, 401, None),
+        ("/old-place", {}, PLAIN_USER, 302, "/new-place"),
+        ("/admin/later", {}, None, 302, "/login?next=%2Fadmin%2Flater"),
+    ],
+)
+def test_catch_all_serves_a_listed_page_through_serve_page(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    headers: dict[str, str],
+    user: dict | None,
+    status: int,
+    answer: str | None,
+) -> None:
+    client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
+    spa.install_shell_catch_all(client.app)
+    unmounted = [
+        spa.SpaRoute(path="/hello", spa=True, title="Hello", chrome="bare", admin=False, public=True),
+        spa.SpaRoute(path="/me/keys", spa=True, title="Keys", chrome="app", admin=False, session_only=True),
+        spa.SpaRoute(path="/old-place", spa=True, title="Old", chrome="app", admin=False, redirect="moved"),
+        spa.SpaRoute(path="/admin/later", spa=True, title="Later"),
+    ]
+    monkeypatch.setattr(spa, "SPA_ROUTES", [*ROUTES, *unmounted])
+    monkeypatch.setitem(spa.REDIRECTS, "moved", lambda request, user: "/new-place")
+    monkeypatch.setattr(spa, "client_navigation_enabled", lambda: True)
+    client.app.dependency_overrides[spa.get_optional_user] = lambda: user
+    r = client.get(path, headers={"accept": "text/html", **headers}, follow_redirects=False)
+    assert r.status_code == status
+    if status == 302:
+        assert r.headers["location"] == answer
+    elif answer is not None:
+        assert r.text.startswith(answer)
+
+
 def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
     r = shell_app.get("/admin/gated", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/"
