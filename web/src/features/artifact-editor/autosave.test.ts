@@ -41,4 +41,49 @@ describe('autosave while the page is read-only', () => {
     await vi.advanceTimersByTimeAsync(100)
     expect(save).toHaveBeenCalledTimes(1)
   })
+
+  it('reports a save acknowledged while suspended as saved and clears the Saving status', async () => {
+    vi.useRealTimers()
+    const suspended = { value: false }
+    const statuses: string[] = []
+    let release: () => void = () => undefined
+    const save = vi.fn(
+      () =>
+        new Promise<{ revision: number }>((resolve) => {
+          release = () => resolve({ revision: 2 })
+        }),
+    )
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => statuses.push(status.state),
+      onAcknowledged: () => undefined,
+      suspended: () => suspended.value,
+    })
+    const flushed = saver.flush()
+    suspended.value = true
+    release()
+    expect(await flushed).toBe('saved')
+    suspended.value = false
+    saver.resume()
+    expect(statuses.at(-1)).toBe('saved')
+  })
+
+  it('probes once with the lock still on, even when nothing is dirty', async () => {
+    vi.useRealTimers()
+    const save = vi.fn(async () => ({ revision: 2 }))
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest(draft),
+      onStatus: () => undefined,
+      onAcknowledged: () => undefined,
+      suspended: () => true,
+    })
+    expect(await saver.probe()).toBe('saved')
+    expect(save).toHaveBeenCalledTimes(1)
+  })
 })

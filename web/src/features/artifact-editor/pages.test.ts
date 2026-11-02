@@ -7,7 +7,8 @@ import {
   liveSubpages,
   pageLock,
   PAGES_OFF,
-  shouldClearServerLock,
+  finishCreation,
+  shouldRevalidateLock,
   switchDraft,
 } from './pages'
 
@@ -140,10 +141,46 @@ describe('creating a page', () => {
 })
 
 describe('the server lock', () => {
-  it('clears only after a newer page list shows the cause is gone', () => {
-    expect(shouldClearServerLock({ at: 100 }, null, 200)).toBe(true)
-    expect(shouldClearServerLock({ at: 100 }, null, 50)).toBe(false)
-    expect(shouldClearServerLock({ at: 100 }, 'This page is in the trash.', 200)).toBe(false)
-    expect(shouldClearServerLock(null, null, 200)).toBe(false)
+  const lock = (code: string) => ({ reason: 'x', code, at: 100 })
+
+  it('is revalidated after a newer list only for causes the list can disprove', () => {
+    expect(shouldRevalidateLock(lock('invalid_state'), null, 200)).toBe(true)
+    expect(shouldRevalidateLock(lock(PAGES_OFF), null, 200)).toBe(true)
+    expect(shouldRevalidateLock(lock('insufficient_level'), null, 200)).toBe(false)
+    expect(shouldRevalidateLock(lock('finalized'), null, 200)).toBe(false)
+  })
+
+  it('waits for a newer list that shows no page-level cause', () => {
+    expect(shouldRevalidateLock(lock('invalid_state'), null, 50)).toBe(false)
+    expect(shouldRevalidateLock(lock('invalid_state'), 'In the trash.', 200)).toBe(false)
+    expect(shouldRevalidateLock(null, null, 200)).toBe(false)
+  })
+})
+
+describe('finishing a created page', () => {
+  it('records the receipt first, then refreshes the list, then opens the draft', async () => {
+    const order: string[] = []
+    await finishCreation({
+      page: { id: 'p9' },
+      record: () => order.push('record'),
+      refresh: async () => {
+        order.push('refresh')
+      },
+      open: async () => {
+        order.push('open')
+      },
+    })
+    expect(order).toEqual(['record', 'refresh', 'open'])
+  })
+
+  it('still opens the draft when the refresh fails', async () => {
+    const open = vi.fn()
+    await finishCreation({
+      page: { id: 'p9' },
+      record: () => undefined,
+      refresh: () => Promise.reject(new Error('x')),
+      open,
+    })
+    expect(open).toHaveBeenCalled()
   })
 })

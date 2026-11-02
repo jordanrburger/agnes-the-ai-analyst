@@ -41,11 +41,13 @@ import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PageNavigator } from './PageNavigator'
 import {
   draftPages,
+  finishCreation,
   isPageRefusal,
   PAGES_OFF,
   pageLock,
   refusalReason,
-  shouldClearServerLock,
+  shouldRevalidateLock,
+  type ServerLock,
   switchDraft,
   type SwitchResult,
 } from './pages'
@@ -111,7 +113,7 @@ export function LiveEditor({
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
-  const [serverLock, setServerLock] = useState<{ reason: string; at: number } | null>(null)
+  const [serverLock, setServerLock] = useState<ServerLock | null>(null)
   const [receipt, setReceipt] = useState<{
     id: string
     title: string
@@ -249,7 +251,11 @@ export function LiveEditor({
           saved = await api.save(copy.id, draft, expected)
         } catch (error) {
           if (copy.page_id && isPageRefusal(error))
-            setServerLock({ reason: refusalReason(error), at: Date.now() })
+            setServerLock({
+              reason: refusalReason(error),
+              code: errorCode(error),
+              at: Date.now(),
+            })
           throw error
         }
         setRevision(saved.revision)
@@ -484,9 +490,19 @@ export function LiveEditor({
   const frozen = locked || switchBusy
   lockedRef.current = locked
 
+  const revalidate = useCallback(async () => {
+    const result = await saverRef.current?.probe()
+    if (result === 'saved') setServerLock(null)
+  }, [])
+
   useEffect(() => {
-    if (shouldClearServerLock(serverLock, listLock, pagesQuery.dataUpdatedAt)) setServerLock(null)
-  }, [serverLock, listLock, pagesQuery.dataUpdatedAt])
+    if (shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt)) void revalidate()
+  }, [serverLock, listLock, pagesQuery.dataUpdatedAt, revalidate])
+
+  const checkAgain = async () => {
+    await pagesQuery.refetch()
+    if (serverLock) await revalidate()
+  }
 
   const wasLocked = useRef(false)
   useEffect(() => {
@@ -829,10 +845,14 @@ export function LiveEditor({
               busy={switchBusy}
               refreshPages={refreshPages}
               onOpen={(next) => openDraft(artifactId, next)}
-              onCreated={(made) => {
-                setReceipt({ ...made, message: null })
-                return reopenCreated(made)
-              }}
+              onCreated={(made) =>
+                finishCreation({
+                  page: made,
+                  record: (page) => setReceipt({ ...page, message: null }),
+                  refresh: refreshPages,
+                  open: reopenCreated,
+                })
+              }
             />
           ) : pagesQuery.isError ? (
             <StateView
@@ -904,8 +924,8 @@ export function LiveEditor({
         status={status}
         mode={mode}
         onMode={changeMode}
-        busy={busy || switchBusy || !ready || locked}
-        locked={locked}
+        busy={busy || switchBusy || !ready || frozen}
+        locked={frozen}
         panel={
           tabs.length > 0
             ? { label: panelNoun, open: panelOpen, onToggle: () => setPanelOpen((open) => !open) }
@@ -935,7 +955,7 @@ export function LiveEditor({
           <Note
             tone="warn"
             heading="This page is read-only"
-            action={{ label: 'Check again', onClick: () => void pagesQuery.refetch() }}
+            action={{ label: 'Check again', onClick: () => void checkAgain() }}
           >
             {lockReason}
           </Note>

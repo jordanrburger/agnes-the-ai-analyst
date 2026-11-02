@@ -86,13 +86,13 @@ describe('the page navigator', () => {
     expect(screen.getByRole('button', { name: 'Create and publish page' })).toBeTruthy()
   })
 
-  it('creates the page once, refreshes the page list, then hands over the created page', async () => {
-    const { createPage, onCreated, order } = mount()
+  it('creates the page once and hands the created page over at once', async () => {
+    const { createPage, onCreated, refreshPages } = mount()
     await fillAndCreate('Roadmap')
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'p9', title: 'Roadmap' }))
     expect(createPage).toHaveBeenCalledWith('a1', { title: 'Roadmap', markdown: '# Roadmap\n' })
     expect(createPage).toHaveBeenCalledTimes(1)
-    expect(order).toEqual(['refresh', 'created'])
+    expect(refreshPages).not.toHaveBeenCalled()
   })
 
   it('refreshes the page list but does not retry when the connection drops', async () => {

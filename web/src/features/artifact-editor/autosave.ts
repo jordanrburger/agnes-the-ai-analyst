@@ -84,7 +84,22 @@ export class Autosaver {
 
   resume(): void {
     if (this.stopped || this.blocked) return
-    if (digest(this.options.read()) !== this.ackKey) this.touch()
+    if (digest(this.options.read()) !== this.ackKey) {
+      this.touch()
+      return
+    }
+    this.lastResult = 'saved'
+    this.options.onStatus({ state: 'saved' })
+  }
+
+  probe(): Promise<FlushResult> {
+    if (this.stopped || this.blocked) return Promise.resolve('failed')
+    this.clearTimers()
+    if (this.running) return this.running
+    this.running = this.loop(true).finally(() => {
+      this.running = null
+    })
+    return this.running
   }
 
   markConflict(): void {
@@ -123,13 +138,22 @@ export class Autosaver {
     return this.running
   }
 
-  private async loop(): Promise<FlushResult> {
+  private async loop(force = false): Promise<FlushResult> {
+    let forced = force
     for (;;) {
       if (this.stopped) return this.lastResult
-      if (this.options.suspended?.()) return 'failed'
       const draft = this.options.read()
       const key = digest(draft)
-      if (key === this.ackKey) {
+      if (!forced && this.options.suspended?.()) {
+        if (key === this.ackKey) {
+          this.lastResult = 'saved'
+          this.options.onStatus({ state: 'saved' })
+          return 'saved'
+        }
+        this.options.onStatus({ state: 'unsaved' })
+        return 'failed'
+      }
+      if (key === this.ackKey && !forced) {
         this.options.onStatus({ state: 'saved' })
         this.lastResult = 'saved'
         return 'saved'
@@ -140,6 +164,7 @@ export class Autosaver {
         this.options.onStatus({ state: 'failed', message: problem })
         return 'failed'
       }
+      forced = false
       this.options.onStatus({ state: 'saving' })
       try {
         const saved = await this.options.save(draft, this.revisionNow)

@@ -113,10 +113,31 @@ export function creationWarning(error: unknown): string {
     : text
 }
 
-export function shouldClearServerLock(
-  lock: { at: number } | null,
+const LIST_CAUSES: ReadonlySet<string> = new Set([PAGES_OFF, 'invalid_state', 'not_found'])
+
+export interface ServerLock {
+  reason: string
+  code: string
+  at: number
+}
+
+export function shouldRevalidateLock(
+  lock: ServerLock | null,
   listLock: string | null,
   listUpdatedAt: number,
 ): boolean {
-  return lock !== null && listLock === null && listUpdatedAt > lock.at
+  return (
+    lock !== null && LIST_CAUSES.has(lock.code) && listLock === null && listUpdatedAt > lock.at
+  )
+}
+
+export async function finishCreation<T extends { id: string }>(input: {
+  page: T
+  record: (page: T) => void
+  refresh: () => Promise<unknown>
+  open: (page: T) => Promise<unknown>
+}): Promise<unknown> {
+  input.record(input.page)
+  await input.refresh().catch(() => undefined)
+  return input.open(input.page)
 }

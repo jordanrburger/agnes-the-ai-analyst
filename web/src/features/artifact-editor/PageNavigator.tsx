@@ -63,7 +63,6 @@ export function PageNavigator({
       setPending(false)
       return
     }
-    await refreshPages().catch(() => undefined)
     setCreating(false)
     setTitle('')
     setPending(false)
