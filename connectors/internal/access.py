@@ -876,6 +876,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         "memory are left out.",
         {
             "id": "Call id (uuid); joins `llm_errors_recent.id`.",
+            "created_at": "When the call ended.",
             "turn_id": "Chat turn the call ran in; empty for background work and for a call in a conversation marked private. Joins `turn_outcomes_recent.turn_id`.",
             "session_id": "Chat session the call ran in; empty when there is none or the conversation is marked private.",
             "calls_same_purpose_in_turn": "Calls of the same purpose the turn made, failures included; empty without a turn.",

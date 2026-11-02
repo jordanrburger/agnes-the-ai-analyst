@@ -1,10 +1,3 @@
-"""ops turn outcomes and llm error links
-
-Revision ID: 0463_ops_turn_outcomes
-Revises: 0462_agent_settings_versions
-Create Date: 2026-11-02
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -68,6 +61,7 @@ LEFT JOIN LATERAL (
 """,
         "ops_llm_error_links_recent": f"""
 SELECT e.id,
+       e.created_at,
        CASE WHEN e.private THEN NULL ELSE e.turn_id END AS turn_id,
        CASE WHEN e.private THEN NULL ELSE e.session_id END AS session_id,
        s.calls AS calls_same_purpose_in_turn,
