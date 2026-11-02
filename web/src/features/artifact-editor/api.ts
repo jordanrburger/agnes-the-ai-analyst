@@ -263,14 +263,25 @@ export function editorApi(api: ApiClient) {
         representation: pages[0]?.representation ?? '',
       }
     },
-    pages: async (artifactId: string) =>
-      (
-        await unwrap(
-          api.GET('/api/artifacts/{artifact_id}/pages', {
-            params: { path: { artifact_id: artifactId }, query: { include_trashed: true } },
-          }),
-        )
-      ).data,
+    pages: async (artifactId: string): Promise<{ rows: PageItem[]; withTrashed: boolean }> => {
+      const read = async (includeTrashed: boolean) =>
+        (
+          await unwrap(
+            api.GET('/api/artifacts/{artifact_id}/pages', {
+              params: {
+                path: { artifact_id: artifactId },
+                query: { include_trashed: includeTrashed },
+              },
+            }),
+          )
+        ).data
+      try {
+        return { rows: await read(true), withTrashed: true }
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 403) throw error
+        return { rows: await read(false), withTrashed: false }
+      }
+    },
     createPage: (artifactId: string, body: { title: string; markdown: string }) =>
       unwrap(
         api.POST('/api/artifacts/{artifact_id}/pages', {

@@ -272,3 +272,30 @@ describe('completing a created page', () => {
     expect(open).not.toHaveBeenCalled()
   })
 })
+
+describe('a page list without trashed pages', () => {
+  it('does not lock a draft whose page it simply does not list', () => {
+    expect(
+      pageLock({ pageId: 'p1', pages: [page({ id: 'p2' })], error: null, withTrashed: false }),
+    ).toBeNull()
+    expect(
+      pageLock({ pageId: 'p1', pages: [page({ id: 'p2' })], error: null, withTrashed: true }),
+    ).toContain('no longer exists')
+  })
+})
+
+describe('listing the drafts of an artifact', () => {
+  it('follows the cursor until the list is exhausted', async () => {
+    const mine = vi.fn(async (cursor?: string) => {
+      const n = cursor ? Number(cursor) : 0
+      return {
+        data: n === 14 ? [{ artifact_id: 'a1', page_id: 'last', access_lost: false }] : [],
+        has_more: n < 14,
+        next_cursor: n < 14 ? String(n + 1) : null,
+      }
+    })
+    const drafts = await draftPages({ mine } as never, 'a1')
+    expect(mine).toHaveBeenCalledTimes(15)
+    expect(drafts.has('last')).toBe(true)
+  })
+})

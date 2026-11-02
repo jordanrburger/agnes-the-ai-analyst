@@ -33,6 +33,7 @@ export function pageLock(input: {
   pageId: string | null
   pages: readonly PageItem[] | undefined
   error: unknown
+  withTrashed?: boolean
 }): string | null {
   if (input.pageId === null) return null
   if (input.error) {
@@ -42,7 +43,7 @@ export function pageLock(input: {
   }
   if (!input.pages) return null
   const page = input.pages.find((row) => row.id === input.pageId)
-  if (!page) return `This page no longer exists. ${KEPT}`
+  if (!page) return input.withTrashed === false ? null : `This page no longer exists. ${KEPT}`
   if (page.trashed_at) {
     return `This page is in the trash. Restore it on the artifact page to carry on. ${KEPT}`
   }
@@ -60,13 +61,13 @@ export function draftKey(pageId: string | null): string {
 export async function draftPages(api: EditorApi, artifactId: string): Promise<ReadonlySet<string>> {
   const found = new Set<string>()
   let cursor: string | undefined
-  for (let round = 0; round < 10; round += 1) {
+  for (;;) {
     const list = await api.mine(cursor)
     for (const copy of list.data) {
       if (copy.artifact_id === artifactId && !copy.access_lost)
         found.add(draftKey(copy.page_id ?? null))
     }
-    if (!list.has_more || !list.next_cursor) break
+    if (!list.has_more || !list.next_cursor || list.next_cursor === cursor) break
     cursor = list.next_cursor
   }
   return found

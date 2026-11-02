@@ -70,6 +70,7 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
       <Popover.Trigger asChild>
         <IconButton
           label="Page settings"
+          disabled={context.readiness === 'locked'}
           variant="invisible"
           size={narrow ? 'icon-sm' : 'small'}
           {...focus.triggerProps}

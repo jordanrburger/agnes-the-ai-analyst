@@ -151,6 +151,7 @@ export function LiveEditor({
   const leavingRef = useRef(false)
   const switchingRef = useRef(false)
   const lockedRef = useRef(false)
+  const frozenRef = useRef(false)
   const epochRef = useRef(0)
   const refreshPagesRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
   const openCreatedRef = useRef<(made: { id: string; title: string }) => Promise<unknown>>(() =>
@@ -421,7 +422,7 @@ export function LiveEditor({
 
   const setFrontMatterRef = useRef<(next: string) => boolean>(() => false)
   const setFrontMatter = (next: string): boolean => {
-    if (!editor || editor.isDestroyed) return false
+    if (!editor || editor.isDestroyed || frozenRef.current) return false
     if (next !== '' && splitFrontMatter(next).body !== '') return false
     if (next === frontMatterRef.current) return true
     const nextMode = detectMode(next)
@@ -492,11 +493,17 @@ export function LiveEditor({
     retry: false,
   })
   const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess, readerOn)
-  const listLock = pageLock({ pageId, pages: pagesQuery.data, error: pagesQuery.error })
+  const listLock = pageLock({
+    pageId,
+    pages: pagesQuery.data?.rows,
+    error: pagesQuery.error,
+    withTrashed: pagesQuery.data?.withTrashed,
+  })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
   const frozen = locked || switchBusy
   lockedRef.current = locked
+  frozenRef.current = frozen
 
   const revalidate = useCallback(async () => {
     try {
@@ -881,7 +888,7 @@ export function LiveEditor({
               api={api}
               artifactId={artifactId}
               currentPageId={pageId}
-              pages={pagesQuery.data}
+              pages={pagesQuery.data.rows}
               drafts={draftsQuery.data}
               locked={locked}
               busy={switchBusy}

@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useCallback, useId, useState } from 'react'
 import {
   AppLink,
@@ -412,7 +413,6 @@ export function PagesSection({
   client,
   artifactId,
   canEdit,
-  editorEnabled,
   pageId,
   pageVersion,
   readerEnabled,
@@ -424,7 +424,6 @@ export function PagesSection({
   client: ArtifactDetailApi
   artifactId: string
   canEdit: boolean
-  editorEnabled: boolean
   pageId?: string
   pageVersion?: number
   readerEnabled: boolean
@@ -436,6 +435,7 @@ export function PagesSection({
   const readerHref = (url: string | null | undefined) =>
     collectionReaderHref(url, readerUrl, collectionPath.at(-1), collectionPath, viewHints)
   const cache = useQueryClient()
+  const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
@@ -586,7 +586,7 @@ export function PagesSection({
           page={selected}
           pageVersion={pageVersion}
           canEdit={canEdit}
-          editorEnabled={editorEnabled}
+          editorEnabled={canEdit && webEditor}
           readerEnabled={readerEnabled}
           readerHref={readerHref}
           onClose={() => onSelectPage(undefined)}
