@@ -62,8 +62,8 @@ export function WhereFiltersEditor({
         <>
           {draft.rawOnly && value.trim() && (
             <Note tone="neutral">
-              A filter value contains a comma, or the JSON is not a list of filters, which the
-              structured editor can’t show. Edit the JSON here.
+              A filter has a value with a comma, no column or no values, or the JSON is not a list
+              of filters, which the structured editor can’t show. Edit the JSON here.
             </Note>
           )}
           <Textarea id={id} value={value} placeholder={placeholder} onValueChange={onChange} />

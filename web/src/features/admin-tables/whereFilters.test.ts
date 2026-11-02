@@ -27,5 +27,7 @@ describe('where-filter builder model', () => {
       draftFromJson('[{"column":"name","operator":"eq","values":["Doe, Jane"]}]').rawOnly,
     ).toBe(true)
     expect(draftFromJson('not json').rawOnly).toBe(true)
+    expect(draftFromJson('[{"column":"status","operator":"eq","values":[]}]').rawOnly).toBe(true)
+    expect(draftFromJson('[{"operator":"eq","values":["x"]}]').rawOnly).toBe(true)
   })
 })

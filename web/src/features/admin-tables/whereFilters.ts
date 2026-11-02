@@ -67,7 +67,10 @@ export function draftFromJson(raw: string): FilterDraft {
       column: filter.column ?? '',
       operator: isOperator(filter.operator) ? filter.operator : 'eq',
       values: list.join(', '),
-      comma: list.some((value) => value.includes(',')),
+      comma:
+        list.some((value) => value.includes(',')) ||
+        !filter.column?.trim() ||
+        !list.some((value) => value.trim()),
     }
   })
   if (rows.some((row) => row.comma)) return { ...empty, rawOnly: true }
