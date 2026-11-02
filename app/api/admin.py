@@ -1242,6 +1242,7 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
 
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
+    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
         COMPANY_DECISIONS_BOUNDS,
         SESSION_ANALYSIS_CLUSTERING_BOUNDS,
@@ -1249,11 +1250,15 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
-
-    from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+    from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
+    from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
     rules[("auth", "max_rescope_ancestors")] = (int, 0, MAX_RESCOPE_ANCESTORS_CEILING)
+    rules[("mcp", "passthrough_max_chars")] = (int, MIN_PASSTHROUGH_MAX_CHARS, None)
+    rules[("memory", TOTAL_KEY)] = (int, 0, MAX_TOTAL)
+    for key in (*SETTING_KEYS.values(), REPOSITORY_SETTING_KEY):
+        rules[("memory", key)] = (float, 0.0, 1.0)
     rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
     rules[("agent_review", "shadow", "sample_rate")] = (float, 0.0, 1.0)
     rules[("agent_review", "shadow", "daily_budget_usd")] = (float, 0.0, None)
@@ -8186,8 +8191,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Largest tool result, in characters, that a registered MCP source's tool "
                 "may hand to the model. A bigger result is cut to this size and says so. "
-                "Used when the MCP result cap switch is on; at least 1000 (a smaller value is raised "
-                "to 1000). Read per call, so a change applies to the next one."
+                "Used when the MCP result cap switch is on; at least 1000. A smaller value is refused. "
+                "Read per call, so a change applies to the next one."
             ),
         },
         "session_pool": {
