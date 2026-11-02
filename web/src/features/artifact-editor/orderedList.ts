@@ -2,17 +2,29 @@ import { OrderedList } from '@tiptap/extension-list'
 
 const ITEM = /^(\s*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})([.)])\s+/
 
+function expand(whitespace: string, from: number): string {
+  let column = from
+  for (const c of whitespace) column += c === '\t' ? 4 - (column % 4) : 1
+  return ' '.repeat(column - from)
+}
+
 export function alignOrderedContinuations(src: string): string {
   const lines = src.split('\n')
   if (!ITEM.test(lines[0] ?? '')) return src
   const out: string[] = []
-  let contentIndent = 0
+  let marked = 0
+  let content = 0
   let sawBlank = false
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at] ?? ''
     const item = ITEM.exec(line)
     if (item) {
-      contentIndent = (item[1]?.length ?? 0) + (item[2]?.length ?? 0) + 2
+      const indent = item[1] ?? ''
+      if (indent.includes('\t') || indent.length >= 4) return src
+      marked = indent.length + (item[2]?.length ?? 0) + 1
+      const gap = item[0].slice(marked)
+      const padding = expand(gap, marked).length
+      content = marked + (padding > 4 || line.length === item[0].length ? 1 : padding)
       sawBlank = false
       out.push(line)
       continue
@@ -22,12 +34,17 @@ export function alignOrderedContinuations(src: string): string {
       out.push(line)
       continue
     }
-    const lead = line.length - line.trimStart().length
-    if (lead === 0 && sawBlank) {
+    const leading = /^[ \t]*/.exec(line)?.[0] ?? ''
+    if (leading.length === 0 && sawBlank) {
       out.push(...lines.slice(at))
       break
     }
-    out.push(lead >= contentIndent ? line.slice(1) : line)
+    const columns = expand(leading, 0).length
+    out.push(
+      columns >= content
+        ? ' '.repeat(marked) + ' '.repeat(columns - content) + line.slice(leading.length)
+        : line,
+    )
   }
   return out.join('\n')
 }
