@@ -117,6 +117,7 @@ function AdminTelemetryRoute() {
           llmWindow,
           onLlmWindowChange: setLlmWindow,
           quiet: quiet.data,
+          appOpens: bootstrap.app_opens_telemetry === true,
         })
       }
       wide

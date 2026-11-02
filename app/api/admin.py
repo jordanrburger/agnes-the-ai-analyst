@@ -7470,6 +7470,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "page, command and tool. Needs a Postgres-backed instance."
             ),
         },
+        "app_opens_telemetry": {
+            "kind": "bool",
+            "default": _flag_default("features", "app_opens_telemetry", False),
+            "hint": (
+                "App opens on the Telemetry page: an Apps section lists opens, different people and last opened "
+                "per app for the chosen window. OFF hides the section. Counts exist only for apps counted by "
+                "the open_counts switch."
+            ),
+        },
         "activity_skills": {
             "kind": "bool",
             "default": _flag_default("features", "activity_skills", False),

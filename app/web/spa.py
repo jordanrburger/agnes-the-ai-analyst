@@ -254,6 +254,12 @@ def _debug_enabled() -> bool:
     return _is_debug()
 
 
+def _app_opens_telemetry_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("app_opens_telemetry"))
+
+
 def _telemetry_health_enabled() -> bool:
     from src.session_telemetry.health import enabled
 
@@ -1988,6 +1994,8 @@ def build_bootstrap(
         bootstrap["review_counts"] = True
     if _telemetry_health_enabled():
         bootstrap["telemetry_health"] = True
+    if _app_opens_telemetry_enabled():
+        bootstrap["app_opens_telemetry"] = True
     if _issue_triage_enabled():
         bootstrap["issue_triage"] = True
     if request is not None and _framed(request):

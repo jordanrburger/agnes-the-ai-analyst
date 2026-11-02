@@ -678,11 +678,12 @@ export interface TelemetryContext {
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
   quiet?: QuietTelemetry
+  appOpens?: boolean
 }
 
 export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
   const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
-  const { llmWindow, onLlmWindowChange, quiet } = context
+  const { llmWindow, onLlmWindowChange, quiet, appOpens } = context
   return [
     {
       id: 'overview',
@@ -737,18 +738,22 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       meta: `Top tables · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
       body: <QueryTelemetryTable api={api} window={filters.window} />,
     },
-    {
-      id: 'apps',
-      title: 'Apps',
-      meta: 'Opens and people per app',
-      body: <AppUsageTable api={api} window={filters.window} />,
-      footer: (
-        <>
-          Also: <code>agnes admin apps usage --days N</code>. Counts need the{' '}
-          <code>open_counts</code> switch.
-        </>
-      ),
-    },
+    ...(appOpens
+      ? [
+          {
+            id: 'apps',
+            title: 'Apps',
+            meta: 'Opens and people per app',
+            body: <AppUsageTable api={api} window={filters.window} />,
+            footer: (
+              <>
+                Also: <code>agnes admin apps usage --days N</code>. Counts need the{' '}
+                <code>open_counts</code> switch.
+              </>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'llm-cost',
       title: 'LLM cost',

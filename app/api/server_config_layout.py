@@ -2763,6 +2763,15 @@ FIELDS: dict[str, _Field] = {
         "its limit, how far the reports are behind and who is covered. The receiver counts either way.",
         "control": "toggle",
     },
+    "features.app_opens_telemetry": {
+        "label": "Show app opens on Telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Adds an Apps section to the Telemetry page: opens, different people and last opened per app "
+        "for the chosen window. Counts exist only for apps counted by the open counts switch.",
+        "control": "toggle",
+    },
     "features.session_projection_incremental": {
         "label": "Project long telemetry sessions incrementally",
         "area": "privacy",
