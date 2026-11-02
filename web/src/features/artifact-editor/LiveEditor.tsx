@@ -508,7 +508,8 @@ export function LiveEditor({
     retry: false,
   })
   const pagesPresent =
-    draftList.length > 0 || (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
+    draftList.length > 0 ||
+    (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
   const panelState = effectivePanel(preference, pagesPresent)
   const panelOpen = panelState.open
   const activeTab = panelState.tab
@@ -1271,6 +1272,7 @@ export function LiveEditor({
               keywordsTouched: false,
             }
             const action = receiptForOpenCopy(copy, result)
+            void saverRef.current?.flush()
             if (action.kind === 'apply') {
               setPublishedRevision(saverRef.current?.revision ?? revision)
               carryPanel(panelKey, action.artifactId)
@@ -1286,6 +1288,7 @@ export function LiveEditor({
           }}
           onKeepEditing={() => {
             setDialog(null)
+            void saverRef.current?.flush()
             if (reloadAfterRef.current) {
               reloadAfterRef.current = false
               onReload()

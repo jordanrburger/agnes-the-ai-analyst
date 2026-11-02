@@ -13,12 +13,7 @@ import {
   type Published,
 } from './api'
 import { publishWithCover } from './coverCapture'
-import {
-  isAlreadyPublished,
-  pagesNoun,
-  partialHeadline,
-  unpublishedPages,
-} from './documentPages'
+import { isAlreadyPublished, pagesNoun, partialHeadline, unpublishedPages } from './documentPages'
 
 function parseKeywords(text: string): string[] {
   return text
@@ -210,8 +205,8 @@ export function PublishDialog({
           : pendingPages > 0
             ? `Publishes the document and its ${pendingPages} ${pagesNoun(pendingPages)}.`
             : artifactId
-            ? 'This publishes a new version. People with the link see it right away.'
-            : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
+              ? 'This publishes a new version. People with the link see it right away.'
+              : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
       }
       onDismiss={onClose}
       initialFocusId={homeFields ? 'editor-publish-summary' : undefined}
