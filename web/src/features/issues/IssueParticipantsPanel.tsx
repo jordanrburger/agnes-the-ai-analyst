@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Label } from '@keboola/design'
 import {
@@ -221,11 +221,6 @@ export function useIssueParticipantsPanel(
   refresh: () => Promise<unknown>,
   onLeft: () => void,
 ): ReactNode {
-  const issueId = detail?.id
-  const search = useCallback(
-    (term: string): Promise<PersonOption[]> => client.people(issueId!, term),
-    [client, issueId],
-  )
   const add = useMutation({
     mutationFn: (email: string) => client.addParticipant(detail!.id, email),
     onSuccess: (done, email) => {
@@ -260,7 +255,7 @@ export function useIssueParticipantsPanel(
       reportId={detail.id}
       participants={detail.participants}
       history={detail.participant_history}
-      search={search}
+      search={(term) => client.people(detail.id, term)}
       onAdd={(email) => add.mutateAsync(email)}
       adding={add.isPending}
       onRemove={(person) => remove.mutateAsync(person)}

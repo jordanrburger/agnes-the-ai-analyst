@@ -46,6 +46,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.api._people_search import find_people
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import can_read_transcripts, holds_right
@@ -2128,6 +2129,15 @@ def _manages_participants(row: dict, user: Any) -> bool:
     return row["created_by"] == _reporter(user)[0] or _staffs(row, user)
 
 
+def _require_manages_participants(row: dict, user: Any) -> None:
+    if not _manages_participants(row, user):
+        raise _err(
+            403,
+            "cannot_add_participants",
+            "Only the reporter, the report's responders and admins add people to a report.",
+        )
+
+
 def _participants_view(repo: Any, row: dict, user: Any, *, staff: bool) -> tuple[dict | None, list[dict] | None]:
     if not participants_on():
         return None, None
@@ -2159,12 +2169,7 @@ def add_participant(
     if not participants_on():
         raise _participants_off()
     row = _owned_or_admin(repo, issue_id, user)
-    if not _manages_participants(row, user):
-        raise _err(
-            403,
-            "cannot_add_participants",
-            "Only the reporter, the report's responders and admins add people to a report.",
-        )
+    _require_manages_participants(row, user)
     from src.repositories import users_repo
 
     email = body.email.strip()
@@ -2283,22 +2288,15 @@ def search_participant_candidates(
     """
     if not participants_on():
         raise _participants_off()
-    row = _owned_or_admin(repo, issue_id, user)
-    if not _manages_participants(row, user):
-        raise _err(
-            403,
-            "cannot_add_participants",
-            "Only the reporter, the report's responders and admins add people to a report.",
-        )
     if not isinstance(user, dict):
         raise _err(
             403,
             "principal_not_supported",
             "Searching people needs a person's own credential, not an agent or shared-session one.",
         )
-    from app.api._people_search import search_people
-
-    found = search_people("issue-participant-search", _reporter(user)[0], q, limit)
+    row = _owned_or_admin(repo, issue_id, user)
+    _require_manages_participants(row, user)
+    found = find_people("issue-participant-search", _reporter(user)[0], q, limit)
     return {"data": [p for p in found if p["user_id"] != row["created_by"] and may_see(row, p["user_id"])]}
 
 

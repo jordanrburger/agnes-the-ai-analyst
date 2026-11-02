@@ -41,6 +41,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
+from app.api._people_search import find_people
 from app.api.artifacts_models import (
     ArtifactAskContext,
     ArtifactPageContext,
@@ -729,7 +730,6 @@ def search_people(
     ``tests/test_documentation_api_triple_surface.py``.
     """
     from app import instance_config
-    from app.api._people_search import search_people as find_people
 
     if not instance_config.artifacts_config().get("enabled"):
         raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})

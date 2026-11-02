@@ -26,7 +26,7 @@ def _check_rate(bucket: str, user_id: str) -> None:
         )
 
 
-def search_people(bucket: str, caller_id: str, q: str, limit: int = PEOPLE_SEARCH_MAX) -> list[dict]:
+def find_people(bucket: str, caller_id: str, q: str, limit: int = PEOPLE_SEARCH_MAX) -> list[dict]:
     from src.repositories import users_repo
 
     query = q.strip()
