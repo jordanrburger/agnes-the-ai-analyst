@@ -170,6 +170,25 @@ def _restore_heading_math(state: Any) -> None:
             token.children = token.meta.pop("math_children")
 
 
+def _without_wraparound(rule: Any) -> Any:
+    def wrapped(state: Any, silent: bool) -> bool:
+        if state.pos != 0:
+            return bool(rule(state, silent))
+        original = state.src
+        state.src = " " + original
+        state.pos = 1
+        state.posMax += 1
+        try:
+            matched = bool(rule(state, silent))
+        finally:
+            state.src = original
+            state.posMax -= 1
+            state.pos = max(state.pos - 1, 0)
+        return matched
+
+    return wrapped
+
+
 def install(md: MarkdownIt) -> None:
     md.use(
         dollarmath_plugin,
@@ -179,6 +198,9 @@ def install(md: MarkdownIt) -> None:
         allow_blank_lines=False,
         double_inline=True,
     )
+    for rule in md.inline.ruler.__rules__:
+        if rule.name == "math_inline":
+            md.inline.ruler.at("math_inline", _without_wraparound(rule.fn))
     md.inline.ruler.before("escape", "math_bracket", _bracket_rule)
     md.block.ruler.before(
         "fence", "math_bracket_block", _bracket_block_rule, {"alt": ["paragraph", "reference", "blockquote", "list"]}

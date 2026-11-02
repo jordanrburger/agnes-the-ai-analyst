@@ -22,6 +22,8 @@
     {"name": "image_alt_keeps_formula_source", "source": "![formula $x$](a.png)", "inline": [], "display": [], "plain": ["alt=\"formula $x$\""]},
     {"name": "heading_formula_slug", "source": "# $x$\n\n[Jump](#x)", "inline": ["x"], "display": [], "plain": ["id=\"x\""]},
     {"name": "bracket_block_does_not_swallow_sibling_list_item", "source": "- \\[\n  x\n- y\n  \\]", "inline": [], "display": [], "plain": ["<li>y"]},
-    {"name": "bracket_block_does_not_swallow_outdented_heading", "source": "- \\[\n  x\n# Outside\n\\]", "inline": [], "display": [], "plain": ["<h1 id=\"outside\">Outside</h1>"]}
+    {"name": "bracket_block_does_not_swallow_outdented_heading", "source": "- \\[\n  x\n# Outside\n\\]", "inline": [], "display": [], "plain": ["<h1 id=\"outside\">Outside</h1>"]},
+    {"name": "formula_first_paragraph_ending_in_digit", "source": "$x$ costs 5", "inline": ["x"], "display": [], "plain": [" costs 5"]},
+    {"name": "digit_before_opening_dollar", "source": "costs 5$x$", "inline": [], "display": [], "plain": ["costs 5$x$"]}
   ]
 }
