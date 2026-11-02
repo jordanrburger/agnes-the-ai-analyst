@@ -283,19 +283,25 @@ old parent, and renumbers it itself when merging `main` conflicts in
    `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
    suite uses, so no container image is pulled.
 4. *push*, in the `migration-renumber` environment, prepares again with
-   `main`'s script, without running the branch's code, and pushes only a merge
-   commit whose parents are the selected head and `main` and whose tree is the
-   proven one. The push is a fast-forward: a branch that moved meanwhile is
-   left alone. It comments the old and new ids, the repair files and the proof
-   on the pull request.
+   `main`'s script, without running the branch's code, and commits only a merge
+   whose parents are the selected head and `main` and whose tree is the proven
+   one. The pull request's checkout and everything up to here use the Actions
+   token. The commit is copied into a new bare repository the pull request never
+   touched. Only then does the job mint a one-hour GitHub App token, limited to
+   contents and workflows on this repository, and hand it to the one step that
+   pushes from that repository. The push is a fast-forward: a branch that moved
+   meanwhile is left alone. It comments the old and new ids, the repair files and
+   the proof on the pull request.
 
 CI runs again on the new head. A person's approval carries over, because
 `main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
 Devin's verdict is withdrawn and comes back once Devin has analysed the new
 head clean. The author pulls before their next push. Anything the workflow
-refuses gets the notice below, with the reason on top. Without the `MIGRATION_RENUMBER_TOKEN` secret, or when run from a
-branch other than `main`, it pushes nothing and only comments: a push with the
-default Actions token would start no CI on the new head.
+refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
+`MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
+`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, or when run from a branch other than
+`main`, it pushes nothing and only comments: a push with the default Actions token
+would start no CI on the new head.
 
 Otherwise, the same workflow's notice job
 (`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
