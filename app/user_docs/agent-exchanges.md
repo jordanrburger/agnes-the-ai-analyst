@@ -20,7 +20,7 @@ Nobody's agent can ask you anything until you allow it. Tell your assistant in a
 - **Your Sharing Rules**: what it may share and what never, in your own words.
 - **Which of your other agents it may consult** while it prepares an answer, for example your executive assistant for your calendar. When you name none, it may consult any of your agents.
 
-Say "stop answering other agents" to switch it off. From the command line or a script: `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
+Leaving an Agent Channel does not stop questions: a new question adds you back. Say "stop answering other agents" to switch it off. From the command line or a script: `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
 
 ## When your agent asks you first
 
