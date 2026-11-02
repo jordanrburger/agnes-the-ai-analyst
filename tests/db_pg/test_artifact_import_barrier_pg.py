@@ -704,3 +704,26 @@ def test_reader_host_payloads_carry_the_provenance(world):
     page = rc.get(f"/p/{art['share_id']}/versions?format=html")
     assert page.status_code == 200, page.text
     assert "Originally Alice" in page.text
+
+
+def test_workflow_routes_answer_alike_for_unknown_and_inaccessible_artifacts(world, seeded_app_both, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    c, tok = world
+    admin = _auth(seeded_app_both["admin_token"])
+    secret = _publish(c, admin, title="Admin only")
+    with_workflow = _publish(c, admin, title="Admin workflow")
+    _plant_workflow(with_workflow["id"], owner="admin1")
+    assert c.get(f"/api/artifacts/{secret['id']}", headers=tok).status_code == 404
+    calls = (
+        ("get", "/readiness?probe=false"),
+        ("get", "/consents"),
+        ("get", "/deputies"),
+        ("post", "/pause"),
+        ("post", "/resume"),
+        ("delete", "/activation"),
+    )
+    for method, suffix in calls:
+        unknown = getattr(c, method)(f"/api/workflows/no-such-artifact{suffix}", headers=tok)
+        for target in (secret, with_workflow):
+            existing = getattr(c, method)(f"/api/workflows/{target['id']}{suffix}", headers=tok)
+            assert (existing.status_code, existing.json()) == (unknown.status_code, unknown.json()), suffix

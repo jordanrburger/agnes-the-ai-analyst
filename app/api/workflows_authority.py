@@ -19,11 +19,19 @@ from src.workflows import operators
 from src.workflows.operators import Operator
 
 
+def _has_workflow_role(user: Any, artifact_id: str) -> bool:
+    try:
+        operators.resolve_operator(human_id(user), artifact_id, "view")
+    except E.WorkflowError:
+        return False
+    return True
+
 
 def _require_visible_artifact(artifact_id: str, user: Any = Depends(get_current_user)) -> None:
     from src.repositories import artifacts_repo
 
-    if artifacts_repo().get(artifact_id) is None:
+    artifact = artifacts_repo().get(artifact_id)
+    if artifact is None or (effective_level(user, artifact) is None and not _has_workflow_role(user, artifact_id)):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
 

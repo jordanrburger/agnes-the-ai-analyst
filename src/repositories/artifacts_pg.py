@@ -468,11 +468,6 @@ class ArtifactsPgRepository:
         return _row(row)
 
     def get_import_operation(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
-        """The import operation row of an artifact imported by ``owner_user_id``
-        — still running, failed, or finished (``import_state`` NULL with
-        ``imported_from`` set, which keeps its digest and report), for its
-        owner only. Every other read of an unfinished import answers as if it
-        did not exist."""
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
@@ -490,8 +485,6 @@ class ArtifactsPgRepository:
         return _row(row)
 
     def list_import_operations_to_recover(self, now: datetime, *, limit: int = 100) -> list[dict[str, Any]]:
-        """Import operations a recovery sweep must clean up: ``failed`` ones
-        and ``importing`` ones whose lease has expired."""
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -2027,10 +2020,6 @@ class ArtifactsPgRepository:
         return int(result.rowcount or 0)
 
     def hidden_import_artifact_ids(self) -> set[str]:
-        """Artifacts that carry an import operation, whatever its lease says.
-
-        The reconcile pass never touches an object of these: only the import
-        recovery sweep removes them, through the deletion outbox."""
         with self._engine.connect() as conn:
             return set(conn.execute(sa.text("SELECT id FROM artifacts WHERE import_state IS NOT NULL")).scalars().all())
 

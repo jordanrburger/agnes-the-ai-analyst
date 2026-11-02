@@ -66,9 +66,6 @@ class _Out(BaseModel):
 
 
 class _Imported(_Out):
-    """Provenance an imported object carries: claims from the archive about
-    who made it and when, never matched to a local account."""
-
     imported_author_name: str | None = None
     imported_created_at: Stamp | None = None
     imported_original_id: str | None = None

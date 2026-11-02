@@ -857,6 +857,17 @@ comments** expands to the comments the draft came from, and the same comments
 can be read in the form's *Comments it came from* list. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
 
+## Imported artifacts
+
+An artifact can arrive from another {{ brand }} instance's export. Its
+comments, replies, decisions and versions then show **Originally Alice, 3 Oct 2026**
+next to the name of the person who imported them. The name and date are the
+original author and time the export carried in. They are a claim from the
+archive, not a local account, so {{ brand }} does not link them to anyone here.
+The person named first (the local author or recorder) is whoever imported the
+artifact. While an import is running, or after it failed, the artifact is not
+visible anywhere, not even to its owner.
+
 ## Live data
 
 An artifact can include named queries that run against the data in
