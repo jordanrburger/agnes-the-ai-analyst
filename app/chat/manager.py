@@ -7957,17 +7957,16 @@ class ChatManager:
             else:
                 live.crash_count += 1
             holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
+            will_respawn = max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease
             await self._broadcast(
                 live,
                 {
                     "type": "error",
-                    "kind": crash_recovery.RESTART_REASON
-                    if runner_outage and live.restart_count < 3
-                    else "subprocess_crashed",
-                    "auto_respawn": max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease,
+                    "kind": crash_recovery.RESTART_REASON if runner_outage and will_respawn else "subprocess_crashed",
+                    "auto_respawn": will_respawn,
                 },
             )
-            if max(live.crash_count, live.restart_count) >= 3 or holds_repository_lease:
+            if not will_respawn:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
@@ -8034,6 +8033,8 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                if runner_outage:
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
                 raise
             await self._install_runner(live, new_handle)
             live.tool_set_fingerprint = tool_fingerprint

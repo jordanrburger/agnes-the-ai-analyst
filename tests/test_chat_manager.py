@@ -1160,6 +1160,40 @@ def test_runner_unreachable_respawns_as_restart_not_crash(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_runner_unreachable_respawn_failure_is_terminal(manager: ChatManager):
+    async def _run():
+        class UnreachableHandle(FakeHandle):
+            async def wait(self) -> int:
+                await super().wait()
+                return RUNNER_UNREACHABLE_RC
+
+        first = UnreachableHandle()
+        calls = {"n": 0}
+
+        async def fake_spawn(**kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return first
+            raise RuntimeError("runner down")
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        first.emit_eof()
+        first.killed = True
+        await _wait_until(lambda: any(m.get("kind") == "subprocess_crashed" for m in ws.sent))
+        kinds = [m.get("kind") for m in ws.sent if m.get("type") == "error"]
+        assert kinds == ["server_restarting", "subprocess_crashed"]
+
+        await manager.kill(s.id, reason="test_done")
+        await attach_task
+
+    asyncio.run(_run())
+
+
 def test_send_user_message_rejects_when_rate_limit_exceeded(tmp_path, monkeypatch):
     """Per-user message-rate cap: more than rate_messages_per_hour messages
     from one sender inside one window gets refused.

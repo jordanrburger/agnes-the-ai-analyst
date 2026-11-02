@@ -49,6 +49,7 @@ const ABNORMAL_CLOSE = 1006
 
 export const CLOSE = {
   normal: 1000,
+  serviceRestart: 1012,
   tryAgainLater: 1013,
   ticketRejected: 4401,
   sessionNotFound: 4404,
@@ -305,6 +306,10 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const handleClose = (id: string, code: number, reason: string) => {
     if (chatId !== id) return
+    if (code === CLOSE.serviceRestart && reason !== 'stop_teardown' && !restart) {
+      restart = { startedAt: Date.now(), attempt: 0 }
+      deps.onFrame({ type: 'error', kind: 'server_restarting' } as ServerFrame)
+    }
     if (revoked) {
       status('closed')
       deps.onTurn(false)
