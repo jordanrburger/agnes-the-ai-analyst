@@ -108,16 +108,16 @@ def foreign_references(text: str, *, limit: int = MAX_REPORT_ITEMS, seen: set[st
 
     seen = seen if seen is not None else set()
     out: list[str] = []
-    scanned = 0
-    for raw in iter_candidates(text):
-        scanned += 1
-        if scanned > SCAN_CEILING or len(out) >= limit:
-            break
+    if limit <= 0:
+        return out
+    for raw in iter_candidates(text, ceiling=SCAN_CEILING):
         if raw in seen:
             continue
         seen.add(raw)
         if raw.startswith("/") or not is_local_origin(raw):
             out.append(raw)
+            if len(out) >= limit:
+                break
     return out
 
 

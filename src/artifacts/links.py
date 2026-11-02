@@ -88,9 +88,11 @@ def is_local_origin(url: str) -> bool:
     return origin is not None and origin in local_origins()
 
 
-def iter_candidates(text: str | None) -> Iterator[str]:
+def iter_candidates(text: str | None, *, ceiling: int | None = None) -> Iterator[str]:
     found: set[str] = set()
-    for match in _CANDIDATE.finditer(text or ""):
+    for examined, match in enumerate(_CANDIDATE.finditer(text or ""), start=1):
+        if ceiling is not None and examined > ceiling:
+            return
         raw = match.group(0).rstrip(_TRAILING)
         if raw in found:
             continue

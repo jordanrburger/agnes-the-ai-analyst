@@ -1389,3 +1389,28 @@ def test_a_foreign_link_after_many_local_links_is_still_reported():
     local = " ".join(f"{public_base_url()}/p/local{n}" for n in range(importer.MAX_REPORT_ITEMS + 20))
     found = importer.foreign_references(f"{local} https://elsewhere.test/p/late")
     assert found == ["https://elsewhere.test/p/late"]
+
+
+def test_the_foreign_scan_stops_at_the_cap_and_at_the_ceiling(monkeypatch):
+    import src.artifacts.links as links
+    from src.artifacts import transfer_import as importer
+
+    parsed: list[str] = []
+    real_parse = links.parse_artifact_ref
+
+    def counting_parse(ref):
+        parsed.append(ref)
+        return real_parse(ref)
+
+    monkeypatch.setattr(links, "parse_artifact_ref", counting_parse)
+    foreign = " ".join(f"https://elsewhere.test/p/f{n}" for n in range(importer.MAX_REPORT_ITEMS))
+    ordinary = " ".join(f"https://example.org/page{n}" for n in range(5000))
+    assert len(importer.foreign_references(f"{foreign} {ordinary}")) == importer.MAX_REPORT_ITEMS
+    assert len(parsed) == importer.MAX_REPORT_ITEMS
+    assert importer.foreign_references(ordinary, limit=0) == []
+    assert len(parsed) == importer.MAX_REPORT_ITEMS
+
+    parsed.clear()
+    monkeypatch.setattr(importer, "SCAN_CEILING", 50)
+    assert importer.foreign_references(ordinary) == []
+    assert len(parsed) == 50
