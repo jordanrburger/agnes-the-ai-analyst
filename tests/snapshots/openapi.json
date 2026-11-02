@@ -29589,6 +29589,12 @@
       },
       "CollectionItem": {
         "properties": {
+          "can_edit": {
+            "default": false,
+            "description": "True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
           "group_label": {
             "anyOf": [
               {
@@ -119556,6 +119562,19 @@
             ],
             "title": "Mode"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.",
+            "title": "Page Id"
+          },
           "title": {
             "anyOf": [
               {
@@ -119616,6 +119635,18 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
           },
           "pinned": {
             "default": false,
@@ -119715,6 +119746,18 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
           },
           "published_revision": {
             "anyOf": [
@@ -119858,6 +119901,18 @@
             ],
             "title": "Head Version"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page that was published; null when the home page (the artifact) was.",
+            "title": "Page Id"
+          },
           "pinned": {
             "title": "Pinned",
             "type": "boolean"
@@ -119983,6 +120038,18 @@
             "title": "Mode",
             "type": "string"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
+          },
           "published_revision": {
             "anyOf": [
               {
@@ -120049,6 +120116,18 @@
             ],
             "title": "Artifact Id"
           },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of the artifact the draft belongs to; null for an unpublished document or when access was lost.",
+            "title": "Artifact Title"
+          },
           "base_version": {
             "anyOf": [
               {
@@ -120076,6 +120155,18 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page of the artifact this draft edits; null is the home page.",
+            "title": "Page Id"
           },
           "published_revision": {
             "anyOf": [
@@ -121169,7 +121260,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

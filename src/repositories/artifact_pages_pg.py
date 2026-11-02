@@ -117,6 +117,30 @@ class ArtifactPagesPgRepository:
             )
         return dict(row) if row else None
 
+    def has_reserved(self, page_id: str) -> bool:
+        with self.engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :id AND state = 'reserved')"
+                    ),
+                    {"id": page_id},
+                ).scalar()
+            )
+
+    def list_live_versions_by_token_prefix(self, page_id: str, prefix: str) -> builtins.list[dict[str, Any]]:
+        with self.engine.connect() as conn:
+            return [
+                dict(row)
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_page_versions WHERE page_id = :id AND state = 'live' "
+                        "AND publish_token IS NOT NULL AND starts_with(publish_token, :p) ORDER BY number DESC"
+                    ),
+                    {"id": page_id, "p": prefix},
+                ).mappings()
+            ]
+
     def trash(
         self, artifact_id: str, page_id: str, *, trashed: bool, conn: Connection | None = None
     ) -> dict[str, Any] | None:

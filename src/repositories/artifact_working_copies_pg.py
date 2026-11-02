@@ -11,11 +11,11 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 _COLUMNS = (
-    "id, owner_user_id, artifact_id, title, markdown, mode, revision, base_version, "
+    "id, owner_user_id, artifact_id, page_id, title, markdown, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
 _LIST_COLUMNS = (
-    "id, owner_user_id, artifact_id, title, mode, revision, base_version, "
+    "id, owner_user_id, artifact_id, page_id, title, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
 
@@ -63,6 +63,7 @@ class ArtifactWorkingCopiesPgRepository:
         markdown: str,
         mode: str,
         base_version: int | None,
+        page_id: str | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
@@ -70,8 +71,8 @@ class ArtifactWorkingCopiesPgRepository:
                     sa.text(
                         f"""
                         INSERT INTO artifact_working_copies
-                          (id, owner_user_id, artifact_id, title, markdown, mode, base_version)
-                        VALUES (:id, :owner, :aid, :title, :markdown, :mode, :base)
+                          (id, owner_user_id, artifact_id, page_id, title, markdown, mode, base_version)
+                        VALUES (:id, :owner, :aid, :page, :title, :markdown, :mode, :base)
                         ON CONFLICT DO NOTHING
                         RETURNING {_COLUMNS}
                         """
@@ -80,6 +81,7 @@ class ArtifactWorkingCopiesPgRepository:
                         "id": working_copy_id,
                         "owner": owner_user_id,
                         "aid": artifact_id,
+                        "page": page_id,
                         "title": title,
                         "markdown": markdown,
                         "mode": mode,
@@ -143,15 +145,17 @@ class ArtifactWorkingCopiesPgRepository:
                 or 0
             )
 
-    def get_for_artifact(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
+    def get_for_artifact(
+        self, artifact_id: str, owner_user_id: str, page_id: str | None = None
+    ) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         f"SELECT {_COLUMNS} FROM artifact_working_copies "
-                        "WHERE artifact_id = :aid AND owner_user_id = :owner"
+                        "WHERE artifact_id = :aid AND owner_user_id = :owner AND page_id IS NOT DISTINCT FROM :page"
                     ),
-                    {"aid": artifact_id, "owner": owner_user_id},
+                    {"aid": artifact_id, "owner": owner_user_id, "page": page_id},
                 )
                 .mappings()
                 .first()

@@ -2640,3 +2640,32 @@ def test_a_drawing_request_with_blocks_gives_the_fast_drawing_the_document_text(
     prompt = extractor.prompts[0]
     assert "Collect the data, then check it, then ship it." in prompt
     assert "Diagram: Old sketch" in prompt
+
+
+def test_a_page_draft_gets_no_comment_assistance_and_no_turns_once_pages_are_off(env, switches):
+    switches["artifact_knowledge_spaces"] = True
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nhome"}, headers=owner).json()
+    page = c.post(
+        f"/api/artifacts/{pub['id']}/pages",
+        json={"title": "Notes", "markdown": f"# Notes\n\n{SELECTION}\n"},
+        headers=owner,
+    ).json()
+    draft = c.post(BASE, json={"artifact_id": pub["id"], "page_id": page["id"]}, headers=owner).json()
+    thread = _commented(env, artifact_id=pub["id"])
+    payload = {"selection": {"markdown": SELECTION, "context": "Notes"}, "base_revision": draft["revision"]}
+    url = f"{BASE}/{draft['id']}/assist"
+
+    refused = c.post(url, json={**payload, "action": "comment", "comment_id": thread}, headers=owner)
+    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_content"
+    assert env["holder"]["extractor"].calls == 0
+    assert c.post(url, json={**payload, "action": "rewrite"}, headers=owner).status_code == 200
+    calls = env["holder"]["extractor"].calls
+
+    switches["artifact_knowledge_spaces"] = False
+    off = c.post(url, json={**payload, "action": "rewrite"}, headers=owner)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    assert env["holder"]["extractor"].calls == calls
+    assert c.get(f"{BASE}/{draft['id']}/assist/chat", headers=owner).status_code == 200
+    cleared = c.delete(f"{BASE}/{draft['id']}/assist/chat", headers=owner)
+    assert cleared.status_code == 404 and cleared.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
