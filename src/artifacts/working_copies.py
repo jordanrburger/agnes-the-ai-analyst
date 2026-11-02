@@ -916,7 +916,10 @@ def page_title(markdown: str, title: str, artifact_title: str | None) -> str | N
 
 
 def subpage_title(markdown: str, title: str, page_title: str) -> str:
-    return derived_markdown_title(markdown) or (title or "").strip() or page_title
+    heading = derived_markdown_title(markdown)
+    if heading and len(heading) <= MAX_TITLE_CHARS:
+        return heading
+    return (title or "").strip() or page_title
 
 
 def working_copies() -> WorkingCopies:

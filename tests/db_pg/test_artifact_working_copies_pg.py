@@ -1611,6 +1611,12 @@ def test_publish_and_preview_share_one_page_title_rule(env, pages_switch, reader
     version = artifact_pages_repo().version(page["id"], published["version"])
     assert version["title"] == "Renamed page" == _page_title(preview.text)
 
+    current = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    long_heading = _save(env, current, markdown="# " + "x" * 501 + "\n\ntext", title="Notes").json()
+    published = _publish(env, long_heading)
+    assert published.status_code == 200
+    assert artifact_pages_repo().version(page["id"], published.json()["version"])["title"] == "Notes"
+
 
 def test_publishing_a_page_refuses_summary_and_keywords(env, pages_switch):
     pub, page = _home_and_page(env)
