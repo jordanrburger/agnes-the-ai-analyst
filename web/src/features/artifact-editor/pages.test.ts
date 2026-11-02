@@ -212,7 +212,9 @@ describe('completing a created page', () => {
     expect(await first).toBe('done')
     expect(await second).toBe('done')
     expect(run).toHaveBeenCalledTimes(1)
-    await once()
+    const third = once()
+    release()
+    await third
     expect(run).toHaveBeenCalledTimes(2)
   })
 
