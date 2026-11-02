@@ -28,6 +28,7 @@ import {
   type RegisterSource,
   type SyncStrategy,
 } from './register'
+import { WhereFiltersEditor } from './WhereFiltersEditor'
 import type { RegisterClient } from './registerApi'
 
 export { registryName } from './register'
@@ -242,9 +243,8 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
         </>
       ) : null}
       {shape.filter ? (
-        <AreaField
-          id="register-filters"
-          label="Row filter (optional, JSON)"
+        <WhereFiltersEditor
+          label="Row filter (optional)"
           value={form.whereFilters}
           placeholder='[{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]'
           help="A JSON array of Storage API filters run by the export. Leave empty for a full-table export. Operators: eq, ne, gt, ge, lt, le. Date placeholders: {{today}}, {{last_week}}, {{last_month}}, {{last_2_months}}, {{last_3_months}}, {{last_6_months}}, {{last_year}}, {{last_2_years}}, {{start_of_3_months_ago}}."
