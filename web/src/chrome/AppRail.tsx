@@ -378,7 +378,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         e.stopPropagation()
-        chats.trigger.onClick()
+        chats.trigger.onClick(e)
       }}
     />
   ) : null

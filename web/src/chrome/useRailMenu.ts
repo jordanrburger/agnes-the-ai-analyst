@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+} from 'react'
 
 export type RailMenuKey = 'account' | 'help' | 'chats'
 
@@ -19,6 +27,7 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
   const roots = useRef(new Map<RailMenuKey, HTMLElement | null>())
 
   const openRef = useRef(open)
+  const openedByPointer = useRef(false)
   useEffect(() => {
     openRef.current = open
   }, [open])
@@ -28,6 +37,10 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
     setOpen(null)
     const trigger = current && restoreFocus ? triggers.current.get(current) : null
     if (!trigger) return
+    if (!openedByPointer.current) {
+      trigger.focus()
+      return
+    }
     trigger.setAttribute('data-quiet-focus', '')
     trigger.addEventListener('blur', () => trigger.removeAttribute('data-quiet-focus'), {
       once: true,
@@ -72,7 +85,10 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
     trigger: {
       ref: (el: HTMLElement | null) => void triggers.current.set(key, el),
       'aria-expanded': open === key,
-      onClick: () => setOpen((current) => (current === key ? null : key)),
+      onClick: (e: MouseEvent) => {
+        openedByPointer.current = e.detail > 0
+        setOpen((current) => (current === key ? null : key))
+      },
     },
     panel: {
       ref: (el: HTMLDivElement | null) => void panels.current.set(key, el),
@@ -97,5 +113,10 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
     close: () => close(false),
   })
 
-  return { menu, open, setOpen }
+  const openFromCode = useCallback((key: RailMenuKey | null) => {
+    openedByPointer.current = false
+    setOpen(key)
+  }, [])
+
+  return { menu, open, setOpen: openFromCode }
 }
