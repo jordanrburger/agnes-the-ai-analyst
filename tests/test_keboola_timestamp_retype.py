@@ -77,3 +77,10 @@ def test_all_null_timestamp_history_is_reloaded_once(tmp_path):
     assert timestamp_reload_columns(marker, [path], schema) == ["gone", "ts"]
     mark_timestamp_checked(marker)
     assert timestamp_reload_columns(marker, [path], schema) == []
+
+
+def test_surrounding_whitespace_is_ignored(tmp_path):
+    path = tmp_path / "t.parquet"
+    _write(path, ts=["2026-10-20 08:40:01 ", " 2026-10-20 08:40:01.000 Z"])
+    _retype_parquet_streaming(path, pa.schema([("ts", pa.timestamp("us"))]))
+    assert pq.read_table(path).column("ts").to_pylist() == [UTC_8_40, UTC_8_40]

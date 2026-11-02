@@ -263,7 +263,7 @@ _TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
 
 
 def _timestamp_cast_sql(quoted_column: str, target) -> str:
-    normalised = f"regexp_replace({quoted_column}, '{_TIMESTAMP_ZONE_GAP}', '\\1')"
+    normalised = f"regexp_replace(trim({quoted_column}), '{_TIMESTAMP_ZONE_GAP}', '\\1')"
     if target.tz:
         return f"TRY_CAST({normalised} AS TIMESTAMPTZ)"
     return (
