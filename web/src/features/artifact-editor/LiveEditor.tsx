@@ -102,7 +102,7 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'formula' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
-const BUNDLE_CHECK_LIMIT_MS = 600_000
+const BUNDLE_CHECK_WINDOW_MS = 600_000
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
@@ -149,7 +149,10 @@ export function LiveEditor({
   const recoveredRef = useRef<() => void>(() => undefined)
   const cancelHandoff = useRef<(() => void) | null>(null)
   const handoffUrl = useRef('')
-  const bundleRetry = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const bundleChain = useRef<{
+    controller: AbortController
+    timer: ReturnType<typeof setTimeout> | null
+  } | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -718,22 +721,37 @@ export function LiveEditor({
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
   }
 
+  const stopBundleChecks = () => {
+    const chain = bundleChain.current
+    if (!chain) return
+    chain.controller.abort()
+    if (chain.timer) clearTimeout(chain.timer)
+    bundleChain.current = null
+  }
+
   recoveredRef.current = () => {
-    const check = (attempt: number, waited: number) => {
-      void servedBundle()
+    stopBundleChecks()
+    const chain: { controller: AbortController; timer: ReturnType<typeof setTimeout> | null } = {
+      controller: new AbortController(),
+      timer: null,
+    }
+    bundleChain.current = chain
+    const deadline = Date.now() + BUNDLE_CHECK_WINDOW_MS
+    const check = (attempt: number) => {
+      void servedBundle(chain.controller.signal)
         .catch(() => null)
         .then((served) => {
+          if (chain.controller.signal.aborted) return
           if (served === null) {
             const delay = Math.min(15 * 2 ** attempt, 60) * 1000
-            if (waited + delay > BUNDLE_CHECK_LIMIT_MS) return
-            bundleRetry.current = setTimeout(() => check(attempt + 1, waited + delay), delay)
+            if (Date.now() + delay > deadline) return
+            chain.timer = setTimeout(() => check(attempt + 1), delay)
             return
           }
           if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
         })
     }
-    if (bundleRetry.current) clearTimeout(bundleRetry.current)
-    check(0, 0)
+    check(0)
   }
 
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
@@ -757,7 +775,7 @@ export function LiveEditor({
   useEffect(
     () => () => {
       cancelHandoff.current?.()
-      if (bundleRetry.current) clearTimeout(bundleRetry.current)
+      stopBundleChecks()
     },
     [],
   )

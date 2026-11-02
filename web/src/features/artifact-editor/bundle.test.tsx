@@ -9,7 +9,10 @@ const shell = (entry: string, island = true) =>
 ${island ? '<script type="module" src="/static/spa/assets/ask-anywhere-9f.js"></script>' : ''}
 </head><body><div id="agnes-spa"></div></body></html>`
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('the bundle the page runs', () => {
   it('is the main entry script of the real shell, whatever else the shell loads', () => {
@@ -64,6 +67,23 @@ describe('asking the server for the current shell', () => {
     expect(await servedBundle()).toBeNull()
     vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('network')))
     expect(await servedBundle()).toBeNull()
+  })
+
+  it('gives up on a shell that does not answer in time, and on an abort', async () => {
+    vi.useFakeTimers()
+    const hang = (_input: unknown, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')))
+      })
+    vi.stubGlobal('fetch', vi.fn(hang))
+    const slow = servedBundle(undefined, 15_000)
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(await slow).toBeNull()
+    const controller = new AbortController()
+    const aborted = servedBundle(controller.signal, 15_000)
+    controller.abort()
+    expect(await aborted).toBeNull()
+    vi.useRealTimers()
   })
 
   it('treats a redirected or non-200 answer as unknown and a plain 200 as the shell', async () => {

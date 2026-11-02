@@ -18,21 +18,32 @@ export function bundleFromHtml(html: string): string {
   return bundleKey(new DOMParser().parseFromString(html, 'text/html'))
 }
 
-export async function servedBundle(): Promise<string | null> {
-  let response: Response
+export async function servedBundle(
+  signal?: AbortSignal,
+  timeoutMs = 15_000,
+): Promise<string | null> {
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  if (signal?.aborted) return null
+  signal?.addEventListener('abort', stop)
+  const timer = setTimeout(stop, timeoutMs)
   try {
-    response = await sessionFetch(window.location.pathname, {
+    const response = await sessionFetch(window.location.pathname, {
       credentials: 'same-origin',
       redirect: 'manual',
       headers: { Accept: 'text/html' },
+      signal: controller.signal,
     })
+    if (response.status >= 500) return null
+    if (response.status !== 200 || response.redirected || response.type === 'opaqueredirect')
+      return ''
+    return bundleFromHtml(await response.text())
   } catch {
     return null
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', stop)
   }
-  if (response.status >= 500) return null
-  if (response.status !== 200 || response.redirected || response.type === 'opaqueredirect')
-    return ''
-  return bundleFromHtml(await response.text())
 }
 
 export function bundleChanged(loaded: string, served: string): boolean {

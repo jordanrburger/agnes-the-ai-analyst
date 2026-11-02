@@ -51,7 +51,10 @@ describe('the editor after the server was updated', () => {
     script.src = '/static/spa/assets/main-aaa.js'
     document.head.append(script)
   })
-  afterEach(() => script.remove())
+  afterEach(() => {
+    vi.useRealTimers()
+    script.remove()
+  })
 
   function serve(servedFile: string) {
     const state = { saves: 0, shells: 0, puts: 0 }
@@ -108,16 +111,18 @@ describe('the editor after the server was updated', () => {
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
   }, 20000)
 
-  it('keeps checking the shell with a growing pause while it answers with a server error', async () => {
+  async function recoverWith(
+    shellAnswer: (shells: number) => Promise<Response> | Response,
+    onShell: () => void,
+  ) {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    let shells = 0
     let saves = 0
+    let shells = 0
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       if (input === '/') {
         shells += 1
-        return shells <= 2
-          ? new Response('down', { status: 503 })
-          : shell('/static/spa/assets/main-bbb.js')
+        onShell()
+        return shellAnswer(shells)
       }
       const req = new Request(input, init)
       const path = new URL(req.url).pathname
@@ -137,29 +142,70 @@ describe('the editor after the server was updated', () => {
       act(async () => {
         await vi.advanceTimersByTimeAsync(ms)
       })
-    try {
-      const client = createApiClient('csrf', 'http://localhost')
-      render(
-        <QueryClientProvider client={new QueryClient()}>
-          <EditorPage client={client} workingCopyId="wc1" userId="u1" />
-        </QueryClientProvider>,
-      )
-      await advance(300)
-      await advance(300)
-      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Docx' } })
-      await advance(1_600)
-      await advance(1_100)
-      expect(saves).toBe(2)
-      expect(shells).toBe(1)
-      expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
-      await advance(15_100)
-      expect(shells).toBe(2)
-      expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
-      await advance(30_100)
-      expect(shells).toBe(3)
-      expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
-    } finally {
-      vi.useRealTimers()
-    }
+    const client = createApiClient('csrf', 'http://localhost')
+    const view = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EditorPage client={client} workingCopyId="wc1" userId="u1" />
+      </QueryClientProvider>,
+    )
+    await advance(300)
+    await advance(300)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Docx' } })
+    await advance(1_600)
+    await advance(1_100)
+    return { advance, view, saves: () => saves, shells: () => shells }
+  }
+
+  it('keeps checking the shell with a growing pause while it answers with a server error', async () => {
+    const run = await recoverWith(
+      (n) =>
+        n <= 2 ? new Response('down', { status: 503 }) : shell('/static/spa/assets/main-bbb.js'),
+      () => undefined,
+    )
+    expect(run.saves()).toBe(2)
+    expect(run.shells()).toBe(1)
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+    await run.advance(15_100)
+    expect(run.shells()).toBe(2)
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull()
+    await run.advance(30_100)
+    expect(run.shells()).toBe(3)
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
   }, 20000)
+
+  it('sends no further shell requests once the editor is closed while one is in flight', async () => {
+    let release: (response: Response) => void = () => undefined
+    const run = await recoverWith(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        }),
+      () => undefined,
+    )
+    expect(run.shells()).toBe(1)
+    run.view.unmount()
+    await act(async () => {
+      release(new Response('down', { status: 503 }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await run.advance(300_000)
+    expect(run.shells()).toBe(1)
+  }, 20000)
+
+  it('stops at ten minutes of real time even when every check is slow', async () => {
+    const started: number[] = []
+    const run = await recoverWith(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(new Response('down', { status: 503 })), 14_000)
+        }),
+      () => started.push(Date.now()),
+    )
+    await run.advance(1_000_000)
+    const count = started.length
+    expect(count).toBeGreaterThan(2)
+    expect(started.at(-1)! - started[0]!).toBeLessThanOrEqual(600_000)
+    await run.advance(600_000)
+    expect(started.length).toBe(count)
+  }, 30000)
 })
