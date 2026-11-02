@@ -929,6 +929,23 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
+def _colleague_rails() -> str:
+    try:
+        from src.agent_exchanges.prompts import colleague_rails
+
+        rails = colleague_rails()
+    except Exception:
+        logger.warning("colleague rails unavailable", exc_info=True)
+        rails = ""
+    try:
+        from src.agent_handoffs.prompts import handoff_rails
+
+        rails += handoff_rails()
+    except Exception:
+        logger.warning("handoff rails unavailable", exc_info=True)
+    return rails
+
+
 def _chief_of_staff_owner_section(agent_row: dict) -> str:
     from src.chief_of_staff.provisioning import owner_section
 
@@ -1042,6 +1059,7 @@ def build_profile(
     claude_md += _cant_answer_rails()
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
+    claude_md += _colleague_rails()
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset)
     claude_md += _chief_of_staff_setup_section(agent_row)

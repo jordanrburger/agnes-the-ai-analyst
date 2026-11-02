@@ -1594,6 +1594,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "action_call_max_bytes",
         "max_working_copies_per_user",
         "max_working_copy_bytes",
+        "max_transfer_bytes",
+        "max_transfer_manifest_bytes",
     }
 )
 
@@ -1605,6 +1607,8 @@ _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copies_per_user": (1, 10000),
     "max_working_copy_bytes": (1024, 104857600),
+    "max_transfer_bytes": (1048576, 4294967296),
+    "max_transfer_manifest_bytes": (1048576, 1073741824),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3550,6 +3554,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
+    "agent_exchanges",
+    "agent_handoffs",
     "standing_instructions",
 )
 
@@ -3583,7 +3589,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
-        "(web editor working-copy caps) and "
+        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3647,6 +3653,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("limits", "max_transfer_bytes"),
+        ("limits", "max_transfer_manifest_bytes"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -3822,6 +3830,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
+    "agent_exchanges": "live",
+    "agent_handoffs": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -5017,7 +5027,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "task_wait_max_days": {
             "kind": "int",
             "default": 30,
-            "hint": "Most days ahead an agent may pause its own task with task_wait. Read on every call.",
+            "hint": (
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
+                "reply from another person's agent or for work it handed off. Read on every call."
+            ),
+        },
+    },
+    "agent_exchanges": {
+        "max_turns_per_thread": {
+            "kind": "int",
+            "default": 6,
+            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
+        },
+        "max_consults_per_run": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
+        },
+        "wait_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
+        },
+        "checkin_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
+        },
+    },
+    "agent_handoffs": {
+        "max_open": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
+        },
+        "wait_hours": {
+            "kind": "int",
+            "default": 12,
+            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
     },
     "chat_channels": {
@@ -5906,6 +5963,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
                         "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_transfer_bytes": {
+                    "kind": "int",
+                    "default": 536870912,
+                    "hint": (
+                        "Largest artifact ZIP export or import, in bytes (1048576 to 4294967296). An export that "
+                        "would exceed it is refused. Read per call."
+                    ),
+                },
+                "max_transfer_manifest_bytes": {
+                    "kind": "int",
+                    "default": 134217728,
+                    "hint": (
+                        "Largest metadata part (comments, replies, decisions, version records) of an artifact "
+                        "ZIP, in bytes (1048576 to 1073741824). An export over it is refused as export_too_large. "
+                        "Read per call."
                     ),
                 },
                 "max_working_copy_bytes": {
@@ -7526,6 +7600,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
                 "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
                 "gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_exchanges_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_exchanges_enabled", False),
+            "hint": (
+                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
+                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
+                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
+                "request."
+            ),
+        },
+        "agent_handoffs_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoffs_enabled", False),
+            "hint": (
+                "An agent hands work to another agent of the same owner and gets the result back where it handed "
+                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
+                "Read on every request."
             ),
         },
         "agent_topics_enabled": {

@@ -150,6 +150,7 @@ export interface ChatPageProps {
   chatId: string | null
   brand: string
   branded: boolean
+  brandMark: string | null
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
@@ -182,6 +183,7 @@ export const ChatPage = ({
   chatId,
   brand,
   branded,
+  brandMark,
   landingPreview,
   viewer,
   embeddedAgent,
@@ -722,7 +724,9 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView])
   const started =
     session.state.items.some(
-      (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
+      (item) =>
+        item.kind === 'notice' ||
+        (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
     !!session.topNotice ||
     session.state.turnInFlight ||
@@ -1327,6 +1331,7 @@ export const ChatPage = ({
                 view={landing.view}
                 brand={brand}
                 branded={branded}
+                brandMark={brandMark}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
                   chatId ? (
