@@ -555,3 +555,82 @@ def test_a_sweep_leaves_an_old_export_whose_lock_is_held(tmp_path, monkeypatch):
     finally:
         os.close(fd)
     assert sweep_stale_exports() == 1 and not held.exists()
+
+
+def _with_zip64_end(path, *, zero_ordinary: bool):
+    data = path.read_bytes()
+    pos = data.rfind(b"PK\x05\x06")
+    entries, cd_size, cd_offset = struct.unpack("<HLL", data[pos + 10 : pos + 20])
+    directory = data[cd_offset : cd_offset + cd_size]
+    record_offset = cd_offset + cd_size
+    record = struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, entries, entries, cd_size, cd_offset)
+    locator = struct.pack("<IIQI", 0x07064B50, 0, record_offset, 1)
+    if zero_ordinary:
+        end = struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 0, 0, 0, 0, 0)
+    else:
+        end = data[pos : pos + 22]
+    path.write_bytes(data[:cd_offset] + directory + record + locator + end)
+    return path
+
+
+def test_zip64_end_records_with_zeroed_ordinary_fields_cannot_hide_a_long_directory(tmp_path, monkeypatch):
+    path = _with_zip64_end(_craft(tmp_path, extra=[(_info(f"f{i}.txt"), b"x") for i in range(58)]), zero_ordinary=True)
+
+    def parsed(*args, **kwargs):
+        raise AssertionError("the central directory was parsed")
+
+    monkeypatch.setattr("src.artifacts.transfer.zipfile.ZipFile", parsed)
+    limits = TransferLimits(max_transfer_bytes=8 << 20, max_file_bytes=1 << 20, max_entries=50)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, limits)
+    assert caught.value.reason == "too_many_entries"
+
+
+def test_optional_zip64_end_records_beside_correct_ordinary_fields_are_accepted(tmp_path):
+    path = _with_zip64_end(_craft(tmp_path), zero_ordinary=False)
+    assert validate_archive(path, LIMITS).counts()["versions"] == 1
+
+
+def test_the_export_temp_file_is_locked_through_its_own_descriptor_and_cleaned_on_failure(tmp_path, monkeypatch):
+    import tempfile
+
+    from src.artifacts import transfer_export
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    path, handle = transfer_export.create_locked_temp()
+    other = os.open(path, os.O_RDONLY)
+    try:
+        with pytest.raises(OSError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(other)
+    transfer_export.remove_export(path, handle)
+    assert handle.closed and not os.path.exists(path)
+
+
+@pytest.mark.parametrize("failing", ["flock", "fdopen"])
+def test_a_failure_while_locking_a_new_export_file_leaks_nothing(tmp_path, monkeypatch, failing):
+    import tempfile
+
+    from src.artifacts import transfer_export
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    opened: list[int] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def tracking(*args, **kwargs):
+        fd, path = real_mkstemp(*args, **kwargs)
+        opened.append(fd)
+        return fd, path
+
+    def boom(*args, **kwargs):
+        raise OSError("injected")
+
+    monkeypatch.setattr(transfer_export.tempfile, "mkstemp", tracking)
+    monkeypatch.setattr(transfer_export.fcntl if failing == "flock" else transfer_export.os, failing, boom)
+    with pytest.raises(OSError):
+        transfer_export.create_locked_temp()
+    monkeypatch.undo()
+    with pytest.raises(OSError):
+        os.fstat(opened[0])
+    assert list(tmp_path.iterdir()) == []

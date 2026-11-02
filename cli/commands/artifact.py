@@ -2201,13 +2201,20 @@ def _publish(partial: Path, target: Path, force: bool) -> None:
     try:
         try:
             os.link(partial, target)
+            return
         except FileExistsError:
             raise
         except OSError:
-            import shutil
+            pass
+        import shutil
 
-            with partial.open("rb") as source, target.open("xb") as out:
+        out = target.open("xb")
+        try:
+            with out, partial.open("rb") as source:
                 shutil.copyfileobj(source, out)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
     except FileExistsError:
         typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
         raise typer.Exit(1) from None

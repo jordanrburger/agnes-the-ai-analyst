@@ -19,16 +19,20 @@ class TempFileResponse(StreamingResponse):
     """
 
     def __init__(
-        self, path: str, *, filename: str, size: int, lock_fd: int = -1, media_type: str = "application/zip"
+        self, path: str, *, filename: str, size: int, lock: Any = None, media_type: str = "application/zip"
     ) -> None:
         self._path = path
-        self._lock_fd = lock_fd
-        self._handle: Any = open(path, "rb")  # noqa: SIM115
-        super().__init__(
-            self._chunks(),
-            media_type=media_type,
-            headers={"Content-Length": str(size), "Content-Disposition": f'attachment; filename="{filename}"'},
-        )
+        self._lock = lock
+        try:
+            self._handle: Any = open(path, "rb")  # noqa: SIM115
+            super().__init__(
+                self._chunks(),
+                media_type=media_type,
+                headers={"Content-Length": str(size), "Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        except BaseException:
+            remove_export(path, lock)
+            raise
 
     def _chunks(self) -> Iterator[bytes]:
         while chunk := self._handle.read(CHUNK):
@@ -39,4 +43,4 @@ class TempFileResponse(StreamingResponse):
             await super().__call__(scope, receive, send)
         finally:
             self._handle.close()
-            remove_export(self._path, self._lock_fd)
+            remove_export(self._path, self._lock)

@@ -74,7 +74,7 @@ class ExportResult:
     filename: str
     size: int
     manifest: Manifest
-    lock_fd: int = -1
+    lock: Any = None
 
 
 def clean_name(name: Any) -> str | None:
@@ -215,6 +215,10 @@ def snapshot(
                 user_ids.update((row.get("decided_by_user_id"), row.get("recorded_by")))
             snap["user_names"] = _names(conn, "users", {i for i in user_ids if i})
             snap["agent_names"] = _names(conn, "agents", {i for i in agent_ids if i})
+            for name in (*snap["user_names"].values(), *snap["agent_names"].values()):
+                budget.add({"name": name})
+            for link in snap["related"]:
+                budget.add(link)
             return snap
 
 
@@ -507,6 +511,25 @@ def _build_manifest(
     )
 
 
+def create_locked_temp() -> tuple[str, Any]:
+    """A new temp export file, exclusively locked through the very descriptor that created it.
+
+    The returned handle owns the lock and must stay open until the export is
+    removed; any failure here closes the descriptor and unlinks the file.
+    """
+    fd, path = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".zip")
+    handle = None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        handle = os.fdopen(fd, "wb")
+    except BaseException:
+        if handle is None:
+            os.close(fd)
+        remove_export(path)
+        raise
+    return path, handle
+
+
 def sweep_stale_exports(older_than_s: int = STALE_EXPORT_SECONDS) -> int:
     """Remove temp exports a killed process left behind; returns how many were removed.
 
@@ -555,19 +578,14 @@ def build_export(
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable)
     export_id = str(uuid.uuid4())
     exported_at = datetime.now(UTC)
-    fd, path = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".zip")
-    lock_fd = os.open(path, os.O_RDONLY)
+    path, handle = create_locked_temp()
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        with (
-            os.fdopen(fd, "wb") as handle,
-            ArchiveWriter(
-                handle,
-                max_bytes=limits.max_transfer_bytes,
-                max_file_bytes=limits.max_file_bytes,
-                max_manifest_bytes=limits.max_manifest_bytes,
-            ) as writer,
-        ):
+        with ArchiveWriter(
+            handle,
+            max_bytes=limits.max_transfer_bytes,
+            max_file_bytes=limits.max_file_bytes,
+            max_manifest_bytes=limits.max_manifest_bytes,
+        ) as writer:
             manifest = _build_manifest(
                 snap,
                 _Builder(store, writer),
@@ -576,18 +594,18 @@ def build_export(
                 source=SourceInfo(base_url=base_url.rstrip("/"), artifact_id=artifact_id, agnes_version=agnes_version),
             )
             writer.add_manifest(manifest)
+        handle.flush()
         verified = transfer.validate_archive(path, limits)
         if verified.export_id != export_id or verified.counts() != manifest.counts():
             raise ExportIncomplete("the finished archive does not match what was read", reason="verify_failed")
+        size = os.path.getsize(path)
     except BaseException:
-        remove_export(path, lock_fd)
+        remove_export(path, handle)
         raise
-    return ExportResult(
-        path=path, filename=f"{artifact_id}.zip", size=os.path.getsize(path), manifest=manifest, lock_fd=lock_fd
-    )
+    return ExportResult(path=path, filename=f"{artifact_id}.zip", size=size, manifest=manifest, lock=handle)
 
 
-def remove_export(path: str, lock_fd: int = -1) -> None:
+def remove_export(path: str, lock: Any = None) -> None:
     try:
         os.unlink(path)
     except FileNotFoundError:
@@ -595,8 +613,8 @@ def remove_export(path: str, lock_fd: int = -1) -> None:
     except OSError:
         log.warning("artifacts: could not remove the temp export %s", path)
     finally:
-        if lock_fd >= 0:
+        if lock is not None:
             try:
-                os.close(lock_fd)
+                lock.close()
             except OSError:
                 pass

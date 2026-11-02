@@ -641,7 +641,7 @@ def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> Non
     The entry counts in the end record are only a claim: the records are
     walked with bounded reads and must agree with it.
     """
-    tail_len = min(size, 65535 + 22 + 20)
+    tail_len = min(size, 65535 + 22 + 20 + 56)
     with open(path, "rb") as fh:
         fh.seek(size - tail_len)
         tail = fh.read(tail_len)
@@ -653,19 +653,13 @@ def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> Non
             "<4s4H2LH", tail[pos : pos + 22]
         )
         directory_end = end_abs
-        if entries == 0xFFFF or cd_size == 0xFFFFFFFF or _cd_offset == 0xFFFFFFFF:
-            loc = tail[pos - 20 : pos] if pos >= 20 else b""
-            if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
-                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
-            z64_offset = struct.unpack("<4sLQL", loc)[2]
-            if z64_offset + 56 > size:
-                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
-            fh.seek(z64_offset)
-            rec = fh.read(56)
-            if len(rec) != 56 or rec[:4] != b"PK\x06\x06":
-                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
-            entries, cd_size = struct.unpack("<QQ", rec[32:48])
-            directory_end = z64_offset
+        if pos >= 20 and tail[pos - 20 : pos - 16] == b"PK\x06\x07":
+            _loc_sig, loc_disk, _loc_offset, loc_disks = struct.unpack("<4sLQL", tail[pos - 20 : pos])
+            if loc_disk != 0 or loc_disks > 1:
+                raise ArchiveInvalid("multi-disk ZIP archives are not supported", reason="bad_directory")
+            if pos >= 76 and tail[pos - 76 : pos - 72] == b"PK\x06\x06":
+                entries, cd_size = struct.unpack("<QQ", tail[pos - 76 : pos - 20][32:48])
+                directory_end = end_abs - 76
         if entries > limits.max_entries or cd_size > limits.max_entries * 1024:
             raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
         if cd_size > directory_end:

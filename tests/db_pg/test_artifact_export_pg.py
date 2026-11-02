@@ -534,3 +534,26 @@ def test_the_cli_never_clobbers_a_file_that_appears_during_the_download(
     else:
         assert result.exit_code == 1 and target.read_bytes() == b"someone else's file"
     assert [p.name for p in download_dir.iterdir()] == ["out.zip"]
+
+
+def test_names_and_related_links_count_against_the_metadata_budget(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_export
+    from src.artifacts.service import service
+
+    seen: list[dict] = []
+
+    class Recording(transfer_export._Budget):
+        def add(self, row):
+            seen.append(row)
+            super().add(row)
+
+    monkeypatch.setattr(transfer_export, "_Budget", Recording)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    other = c.post("/api/artifacts", json={"markdown": "# Other"}, headers=tok).json()["id"]
+    assert c.post(f"/api/artifacts/{aid}/related", json={"target": other}, headers=tok).status_code == 201
+    transfer_export.snapshot(service().repo, aid, manifest_budget=1 << 20, readable=lambda row: True)
+    assert {"name": "Analyst"} in seen
+    assert {"id": other, "title": "Other"} in seen

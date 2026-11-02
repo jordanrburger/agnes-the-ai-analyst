@@ -86,3 +86,16 @@ def test_the_file_is_removed_when_the_request_is_cancelled(tmp_path):
 
     asyncio.run(scenario())
     assert not (tmp_path / "agnes-export-x.zip").exists()
+
+
+def test_a_response_that_cannot_open_its_file_releases_the_lock_it_was_given(tmp_path):
+    class Lock:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    lock = Lock()
+    with pytest.raises(OSError):
+        TempFileResponse(str(tmp_path / "missing.zip"), filename="a.zip", size=1, lock=lock)
+    assert lock.closed
