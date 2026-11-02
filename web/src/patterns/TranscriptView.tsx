@@ -19,6 +19,9 @@ import { StateView } from './StateView'
 import { useLookNext } from './look'
 import { toast } from './toast'
 import { stepKind, StepKindIcon } from './stepKind'
+import { TranscriptPayload } from './transcriptPayload'
+import { TranscriptTimeline } from './transcriptTimeline'
+import { TurnWaterfall } from './turnWaterfall'
 import {
   buildTurns,
   errorEventKeys,
@@ -28,8 +31,9 @@ import {
   isErrorCard,
   isInjected,
   locateEvent,
-  prettyPayload,
+  toolLabel,
   toolRuns,
+  turnTitle,
   type CardLocation,
   type TextCard,
   type ToolCard,
@@ -45,16 +49,6 @@ export interface TranscriptViewProps {
   emptyText?: string
 }
 
-function toolLabel(card: ToolCard): string {
-  return card.call?.tool_name || card.result?.tool_name || 'tool'
-}
-
-function inputText(input: unknown): string {
-  if (input === undefined || input === null) return ''
-  if (typeof input === 'string') return input
-  return JSON.stringify(input, null, 2)
-}
-
 function rawInput(input: unknown): string {
   if (input === undefined || input === null) return ''
   return typeof input === 'string' ? input : JSON.stringify(input)
@@ -67,30 +61,7 @@ function commandOf(input: unknown): string {
 }
 
 const anchorId = (key: number) => `ev-${key}`
-
-function Payload({ label, raw, pretty }: { label: string; raw: string; pretty: string }) {
-  const [showRaw, setShowRaw] = useState(false)
-  const copy = () =>
-    copyToClipboard(raw).then(
-      () => toast.success('Copied'),
-      () => toast.error('Your browser blocked the clipboard. Select the text and copy it.'),
-    )
-  return (
-    <div>
-      <CodeBlock label={label} code={showRaw ? raw : pretty} />
-      <span className="transcript__control-links">
-        {raw !== pretty && (
-          <ButtonInline color="link" onClick={() => setShowRaw((v) => !v)}>
-            {showRaw ? 'Pretty' : 'Raw'}
-          </ButtonInline>
-        )}
-        <ButtonInline color="link" onClick={() => void copy()}>
-          Copy
-        </ButtonInline>
-      </span>
-    </div>
-  )
-}
+const turnAnchorId = (index: number) => `turn-${index}`
 
 function attributeFacts(card: ToolCard): Fact[] {
   const source = card.call ?? card.result
@@ -145,7 +116,7 @@ function Attributes({ card }: { card: ToolCard }) {
 
 function ToolStep({ card }: { card: ToolCard }) {
   const error = isErrorCard(card)
-  const input = inputText(card.call?.input)
+  const input = rawInput(card.call?.input)
   const next = useLookNext()
   const icon = next ? (
     <StepKindIcon kind={stepKind(toolLabel(card), commandOf(card.call?.input))} />
@@ -168,18 +139,11 @@ function ToolStep({ card }: { card: ToolCard }) {
           {card.call === null && (
             <p className="transcript__muted">Result without its call in this transcript.</p>
           )}
-          {input !== '' && (
-            <Payload
-              label={`${toolLabel(card)} input`}
-              raw={rawInput(card.call?.input)}
-              pretty={input}
-            />
-          )}
+          {input !== '' && <TranscriptPayload label={`${toolLabel(card)} input`} raw={input} />}
           {card.result ? (
-            <Payload
+            <TranscriptPayload
               label={`${toolLabel(card)} ${error ? 'error' : 'result'}`}
               raw={card.result.text}
-              pretty={prettyPayload(card.result.text)}
             />
           ) : (
             <p className="transcript__muted">No result: the call was interrupted.</p>
@@ -239,13 +203,16 @@ function TurnBody({
   turn,
   showTools,
   revealRun,
+  onPick,
 }: {
   turn: TranscriptTurn
   showTools: boolean
   revealRun: (runKey: number) => number
+  onPick: (cardKey: number) => void
 }) {
   return (
     <div className="transcript__body">
+      <TurnWaterfall turn={turn} onPick={onPick} />
       {toolRuns(turn.cards).map((run) =>
         run.type === 'card' ? (
           run.card.group === 'text' ? (
@@ -347,9 +314,14 @@ export function TranscriptView({
     setChosen(new Map())
     setAllOpen(next)
   }
+  const openTurn = (turn: TranscriptTurn) => {
+    toggle(turn.key, true)
+    document.getElementById(turnAnchorId(turn.index))?.scrollIntoView({ block: 'start' })
+  }
 
   return (
     <div className="transcript">
+      <TranscriptTimeline turns={turns} onPick={openTurn} />
       <div className="transcript__controls">
         <Switch checked={showTools} onCheckedChange={setShowTools}>
           Show tool calls
@@ -372,21 +344,25 @@ export function TranscriptView({
         {turns.map((turn) => (
           <li
             key={turn.key}
+            id={turnAnchorId(turn.index)}
             className={`transcript__turn${turn.errorCount ? ' transcript__turn--error' : ''}`}
           >
             <Collapsible open={isOpen(turn.key)} onOpenChange={(v) => toggle(turn.key, v)}>
               <Collapsible.Trigger className="transcript__head">
                 <ChevronRight className="transcript__chevron" aria-hidden />
-                <span className="transcript__title">
-                  {turn.index === 0 ? 'Before the first prompt' : `Turn ${turn.index}`}
-                </span>
+                <span className="transcript__title">{turnTitle(turn)}</span>
                 <TurnChips turn={turn} cost={turnCosts[turn.key]} />
                 {(turn.prompt ?? turn.reply) && (
                   <span className="transcript__preview">{turn.prompt ?? turn.reply}</span>
                 )}
               </Collapsible.Trigger>
               <Collapsible.Content>
-                <TurnBody turn={turn} showTools={showTools} revealRun={revealRun} />
+                <TurnBody
+                  turn={turn}
+                  showTools={showTools}
+                  revealRun={revealRun}
+                  onPick={(cardKey) => reveal(locateEvent(turns, cardKey))}
+                />
               </Collapsible.Content>
             </Collapsible>
           </li>
