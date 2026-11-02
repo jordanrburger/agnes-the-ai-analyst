@@ -61715,6 +61715,116 @@
         "title": "LlmCostResponse",
         "type": "object"
       },
+      "LlmRoutePreviewResponse": {
+        "properties": {
+          "cached_input_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Share"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "estimated_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Per Call Usd"
+          },
+          "estimated_cost_usd": {
+            "title": "Estimated Cost Usd",
+            "type": "number"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "no_prompt_cache": {
+            "title": "No Prompt Cache",
+            "type": "boolean"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ok_calls": {
+            "title": "Ok Calls",
+            "type": "integer"
+          },
+          "recorded_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Cost Per Call Usd"
+          },
+          "recorded_cost_usd": {
+            "title": "Recorded Cost Usd",
+            "type": "number"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "target_model": {
+            "title": "Target Model",
+            "type": "string"
+          },
+          "tokens": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tokens",
+            "type": "object"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "boolean"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "window",
+          "target",
+          "target_model",
+          "calls",
+          "ok_calls",
+          "recorded_cost_usd",
+          "recorded_cost_per_call_usd",
+          "estimated_cost_usd",
+          "estimated_cost_per_call_usd",
+          "tokens",
+          "cached_input_share",
+          "no_prompt_cache",
+          "unpriced",
+          "notes"
+        ],
+        "title": "LlmRoutePreviewResponse",
+        "type": "object"
+      },
       "LlmRouteRow": {
         "properties": {
           "calls": {
@@ -158470,6 +158580,96 @@
           }
         },
         "summary": "Llm Routes",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/llm-routes/preview": {
+      "get": {
+        "description": "What one kind of LLM work would have cost on another model: the last ``window`` of its recorded\ntokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the\ntarget model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501\notherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).",
+        "operationId": "llm_route_preview_api_admin_telemetry_llm_routes_preview_get",
+        "parameters": [
+          {
+            "description": "workload or workload/purpose",
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "workload or workload/purpose",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a tier (light, standard, heavy) or a model id",
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "description": "a tier (light, standard, heavy) or a model id",
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "description": "7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "30d",
+              "description": "7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmRoutePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Route Preview",
         "tags": [
           "admin-telemetry"
         ]

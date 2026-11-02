@@ -12482,6 +12482,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/llm-routes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Route Preview
+         * @description What one kind of LLM work would have cost on another model: the last ``window`` of its recorded
+         *     tokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the
+         *     target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
+         *     otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
+         */
+        get: operations["llm_route_preview_api_admin_telemetry_llm_routes_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/next-actions": {
         parameters: {
             query?: never;
@@ -56812,6 +56835,41 @@ export interface components {
             totals: {
                 [key: string]: unknown;
             };
+            /** Window */
+            window: string;
+        };
+        /** LlmRoutePreviewResponse */
+        LlmRoutePreviewResponse: {
+            /** Cached Input Share */
+            cached_input_share: number | null;
+            /** Calls */
+            calls: number;
+            /** Estimated Cost Per Call Usd */
+            estimated_cost_per_call_usd: number | null;
+            /** Estimated Cost Usd */
+            estimated_cost_usd: number;
+            /** Key */
+            key: string;
+            /** No Prompt Cache */
+            no_prompt_cache: boolean;
+            /** Notes */
+            notes: string[];
+            /** Ok Calls */
+            ok_calls: number;
+            /** Recorded Cost Per Call Usd */
+            recorded_cost_per_call_usd: number | null;
+            /** Recorded Cost Usd */
+            recorded_cost_usd: number;
+            /** Target */
+            target: string;
+            /** Target Model */
+            target_model: string;
+            /** Tokens */
+            tokens: {
+                [key: string]: number;
+            };
+            /** Unpriced */
+            unpriced: boolean;
             /** Window */
             window: string;
         };
@@ -101908,6 +101966,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmRoutesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_route_preview_api_admin_telemetry_llm_routes_preview_get: {
+        parameters: {
+            query: {
+                /** @description workload or workload/purpose */
+                key: string;
+                /** @description a tier (light, standard, heavy) or a model id */
+                target: string;
+                /** @description 7d|30d */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmRoutePreviewResponse"];
                 };
             };
             /** @description Not authenticated */

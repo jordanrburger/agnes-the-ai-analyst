@@ -235,8 +235,10 @@ class LlmCallsPgRepository:
         """
         clauses: list[str] = [
             "(purpose IS NULL OR NOT purpose = ANY(:personal_purposes) OR user_id = :viewer)",
-            "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
-            f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))",
+            (
+                "(purpose IS NULL OR NOT purpose = ANY(:owner_only_purposes) OR user_id = :viewer"
+                f" OR (CAST(:reads_transcripts AS BOOLEAN) AND {_TRANSCRIPT_READABLE}))"
+            ),
         ]
         params: dict[str, Any] = {
             "limit": limit,
@@ -415,6 +417,42 @@ class LlmCallsPgRepository:
             entry["models"].sort()
             entry["by_model"] = list(entry.pop("_by_model").values())
         return list(folded.values())
+
+    def token_mix(
+        self, *, workload: str, purpose: str | None, since: datetime | None, long_prompt_tokens: int | None
+    ) -> dict[str, Any]:
+        clauses = ["workload = :workload"]
+        params: dict[str, Any] = {"workload": workload}
+        if purpose is not None:
+            clauses.append(f"{_ROUTE_PURPOSE} = :purpose")
+            params["purpose"] = purpose
+        if since is not None:
+            clauses.append("created_at >= :since")
+            params["since"] = since
+        long_prompt = "FALSE"
+        if long_prompt_tokens is not None:
+            long_prompt = "input_tokens + cache_read_tokens + cache_creation_tokens > :long_prompt_tokens"
+            params["long_prompt_tokens"] = long_prompt_tokens
+        batch = "COALESCE(CAST(priced_as->>'batch_multiplier' AS DOUBLE PRECISION), 1) < 1"
+        filters = {
+            "": "TRUE",
+            "long_prompt_": long_prompt,
+            "batch_": batch,
+            "batch_long_prompt_": f"({batch}) AND ({long_prompt})",
+        }
+        sums = ", ".join(
+            f"COALESCE(SUM({column}) FILTER (WHERE {condition}), 0) AS {prefix}{column}"
+            for prefix, condition in filters.items()
+            for column in _TOKEN_COLUMNS
+        )
+        sql = (
+            "SELECT COUNT(*) AS calls, COUNT(*) FILTER (WHERE status = 'ok') AS ok_calls, "
+            f"COALESCE(SUM(cost_usd), 0) AS cost_usd, {sums} "
+            f"FROM llm_calls WHERE {' AND '.join(clauses)}"
+        )
+        with self._engine.connect() as conn:
+            row = dict(conn.execute(sa.text(sql), params).mappings().one())
+        return {key: float(value) if key == "cost_usd" else int(value) for key, value in row.items()}
 
     def scrub_user_identity(self, user_id: str) -> int:
         """Drop the identity columns from every row this user's id appears

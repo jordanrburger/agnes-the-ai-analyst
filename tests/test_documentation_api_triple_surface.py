@@ -3549,6 +3549,9 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/telemetry/llm-routes": (
         "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
     ),
+    "/api/admin/telemetry/llm-routes/preview": (
+        "admin telemetry, as llm-routes above. CLI surface `agnes admin telemetry llm-route-preview`. No MCP tool."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
