@@ -1,6 +1,6 @@
 """artifact_working_copies: draft pages of a document that is not published yet
 
-Revision ID: 0464_artifact_working_copy_draft_pages
+Revision ID: 0464_wc_draft_pages
 Revises: 0463_artifact_working_copy_page
 Create Date: 2026-11-02
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0464_artifact_working_copy_draft_pages"
+revision: str = "0464_wc_draft_pages"
 down_revision: str | Sequence[str] | None = "0463_artifact_working_copy_page"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
