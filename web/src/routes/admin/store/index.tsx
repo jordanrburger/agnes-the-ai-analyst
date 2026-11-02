@@ -19,10 +19,7 @@ import {
   VERIFICATION_REQUEST_COLUMNS,
   verificationRequestRowActions,
 } from '../../../features/store-moderation/columns'
-import type {
-  ShareRequestItem,
-  VerificationRequestItem,
-} from '../../../features/store-moderation/types'
+import type { ShareRequestItem } from '../../../features/store-moderation/types'
 
 export const Route = createFileRoute('/admin/store/')({ component: StoreModerationRoute })
 
@@ -62,8 +59,6 @@ function StoreModerationRoute() {
   const client = useMemo(() => storeModerationApi(api), [api])
   const queryClient = useQueryClient()
   const [writing, setWriting] = useState<readonly string[]>([])
-  const [shareTerm, setShareTerm] = useState('')
-  const [verificationTerm, setVerificationTerm] = useState('')
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 
@@ -171,17 +166,6 @@ function StoreModerationRoute() {
           <IndexSection
             title="Pending agent shares"
             query={shareQuery}
-            search={{
-              label: 'Search pending agent shares',
-              placeholder: 'Search by agent, requester or group…',
-              value: shareTerm,
-              onChange: setShareTerm,
-              searchText: (r: ShareRequestItem) => [
-                r.resource_name,
-                r.requested_by_email,
-                r.requested_group_name,
-              ],
-            }}
             empty={
               shareRequestsUnavailable ? (
                 <StateView
@@ -214,18 +198,6 @@ function StoreModerationRoute() {
           <IndexSection
             title="Verification requests"
             query={verificationQuery}
-            search={{
-              label: 'Search verification requests',
-              placeholder: 'Search by name, type or owner…',
-              value: verificationTerm,
-              onChange: setVerificationTerm,
-              searchText: (e: VerificationRequestItem) => [
-                e.title ?? '',
-                e.name,
-                e.type,
-                e.owner_username ?? '',
-              ],
-            }}
             empty={
               verificationDisabled ? (
                 <StateView

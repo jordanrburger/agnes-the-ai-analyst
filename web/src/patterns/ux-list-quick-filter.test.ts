@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-quick-filter'
-const DEBT_CEILING = 7
+const DEBT_CEILING = 8
 
 interface Exemption {
   kind: string

@@ -40,6 +40,10 @@
       "kind": "debt",
       "reason": "Issue reports grow without bound; only a status filter exists."
     },
+    "routes/admin/store/index.tsx": {
+      "kind": "debt",
+      "reason": "Pending agent shares and verification requests are fetched 200 at a time; needs a server-side search (server: true)."
+    },
     "routes/documentation/index.tsx": {
       "kind": "debt",
       "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."
