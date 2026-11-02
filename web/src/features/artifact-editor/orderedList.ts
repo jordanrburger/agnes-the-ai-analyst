@@ -1,5 +1,6 @@
 import { OrderedList } from '@tiptap/extension-list'
 
+const FENCE = /^(`{3}|~{3})/
 const ITEM = /^(\s*)(\d+|[ivxlcdmIVXLCDM]+|[a-zA-Z]{1,2})([.)])\s+/
 
 function columnsOf(whitespace: string, from: number): number {
@@ -25,12 +26,6 @@ export function alignOrderedContinuations(src: string): string {
   const lines = src.split('\n')
   const first = ITEM.exec(lines[0] ?? '')
   if (!first || /\t/.test(first[1] ?? '') || (first[1]?.length ?? 0) >= 4) return src
-  let fenced = false
-  for (const line of lines) {
-    const text = line.trim()
-    if (text.startsWith('```') || text.startsWith('~~~')) fenced = true
-    else if (fenced && (ITEM.exec(line)?.[1]?.length ?? 0) > (first[1]?.length ?? 0)) return src
-  }
   const out: string[] = []
   let marked = 0
   let content = 0
@@ -38,6 +33,7 @@ export function alignOrderedContinuations(src: string): string {
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at] ?? ''
     const item = ITEM.exec(line)
+    if (item && FENCE.test(line.slice(item[0].length))) return src
     if (item) {
       const indent = item[1] ?? ''
       const afterMarker = indent.length + (item[2]?.length ?? 0) + 1
@@ -60,6 +56,7 @@ export function alignOrderedContinuations(src: string): string {
       out.push(...lines.slice(at))
       break
     }
+    if (FENCE.test(line.trimStart())) return src
     out.push(
       columnsOf(leading, 0) >= content ? ' '.repeat(marked) + dropColumns(line, content) : line,
     )
