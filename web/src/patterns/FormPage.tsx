@@ -19,6 +19,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -280,6 +281,28 @@ function clearedValue(spec: FormField | undefined, value: FormValue): FormValue 
   return value
 }
 
+interface SectionScope {
+  field: (name: string) => string
+  plain: (values: FormValues) => FormValues
+  scoped: (values: FormValues) => FormValues
+}
+
+function sectionScope(sectionId: string): SectionScope {
+  const prefix = `${sectionId.replace(/[^A-Za-z0-9_-]/g, '-')}__`
+  const field = (name: string) => `${prefix}${name}`
+  return {
+    field,
+    plain: (values) =>
+      Object.fromEntries(
+        Object.entries(values).flatMap(([name, value]) =>
+          name.startsWith(prefix) ? [[name.slice(prefix.length), value]] : [],
+        ),
+      ),
+    scoped: (values) =>
+      Object.fromEntries(Object.entries(values).map(([name, value]) => [field(name), value])),
+  }
+}
+
 function initialValues(section: FormSection): FormValues {
   const values: FormValues = {}
   for (const spec of section.fields.filter(isEditable)) {
@@ -499,10 +522,12 @@ function FieldActionButton({
 function FieldControl({
   spec,
   form,
+  scope,
   values,
 }: {
   spec: FormField
   form: SectionForm
+  scope: SectionScope
   values: FormValues
 }) {
   const help = resolve(spec.help, values)
@@ -522,12 +547,14 @@ function FieldControl({
   }
   return (
     <form.AppField
-      name={spec.name}
+      name={scope.field(spec.name)}
       validators={
         hasLimits(spec)
           ? {
               onChange: ({ value, fieldApi }) =>
-                isVisible(spec, fieldApi.form.state.values) ? textError(spec, value) : undefined,
+                isVisible(spec, scope.plain(fieldApi.form.state.values))
+                  ? textError(spec, value)
+                  : undefined,
             }
           : undefined
       }
@@ -672,29 +699,34 @@ function FieldControl({
   )
 }
 
-function useSectionForm(section: FormSection) {
+function useSectionForm(section: FormSection, scope: SectionScope) {
   return useAppForm({
-    defaultValues: initialValues(section),
+    defaultValues: scope.scoped(initialValues(section)),
     canSubmitWhenInvalid: true,
     listeners: {
-      onChange: ({ formApi }) => section.onValuesChange?.(formApi.state.values),
+      onChange: ({ formApi }) => section.onValuesChange?.(scope.plain(formApi.state.values)),
     },
-    onSubmit: async ({ value, formApi }) => {
+    onSubmit: async ({ value: scopedValue, formApi }) => {
+      const value = scope.plain(scopedValue)
       try {
         await section.onSubmit(submittedValues(section.fields, value))
         const specs = new Map(section.fields.map((spec) => [spec.name, spec]))
-        const current = formApi.state.values
+        const current = scope.plain(formApi.state.values)
         const baseline = Object.fromEntries(
           Object.entries(value).map(([name, v]) => [name, clearedValue(specs.get(name), v)]),
         )
-        formApi.reset(baseline)
+        formApi.reset(scope.scoped(baseline))
         for (const [name, newer] of Object.entries(current)) {
-          if (newer !== value[name]) formApi.setFieldValue(name, newer)
+          if (newer !== value[name]) formApi.setFieldValue(scope.field(name), newer)
         }
       } catch (error) {
         const names = editableNames(section.fields)
         const mapped =
-          error instanceof ApiError ? error.fieldErrors.filter((e) => names.has(e.field)) : []
+          error instanceof ApiError
+            ? error.fieldErrors
+                .filter((e) => names.has(e.field))
+                .map((e) => ({ ...e, field: scope.field(e.field) }))
+            : []
         const reported = error instanceof ApiError ? error.fieldErrors.length : 0
         if (mapped.length > 0) setServerFieldErrors(formApi, mapped)
         if (mapped.length === 0 || mapped.length < reported) setSubmitError(formApi, message(error))
@@ -708,18 +740,20 @@ type SectionForm = ReturnType<typeof useSectionForm>
 function RevisionSync({
   form,
   section,
+  scope,
   dirty,
 }: {
   form: SectionForm
   section: FormSection
+  scope: SectionScope
   dirty: boolean
 }) {
   const synced = useRef(section.revision)
   useEffect(() => {
     if (dirty || synced.current === section.revision) return
     synced.current = section.revision
-    form.reset(initialValues(section))
-  }, [form, section, dirty])
+    form.reset(scope.scoped(initialValues(section)))
+  }, [form, section, scope, dirty])
   return null
 }
 
@@ -747,7 +781,15 @@ function testedState(state: SectionForm['state']): string {
   )
 }
 
-function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
+function TestAction({
+  test,
+  form,
+  scope,
+}: {
+  test: SectionTest
+  form: SectionForm
+  scope: SectionScope
+}) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ tested: string; outcome: TestResult } | null>(null)
   const run = async () => {
@@ -755,7 +797,7 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
     setBusy(true)
     setResult(null)
     try {
-      setResult({ tested, outcome: await test.run(form.state.values) })
+      setResult({ tested, outcome: await test.run(scope.plain(form.state.values)) })
     } catch (error) {
       setResult({ tested, outcome: { ok: false, message: message(error) } })
     } finally {
@@ -832,7 +874,8 @@ function SectionForm({
   section: FormSection
   onDirtyChange: (id: string, dirty: boolean) => void
 }) {
-  const form = useSectionForm(section)
+  const scope = useMemo(() => sectionScope(section.id), [section.id])
+  const form = useSectionForm(section, scope)
   const formId = `${section.id}-form`
   const greyUntilDirty =
     section.disableSubmitUntilDirty === true &&
@@ -847,7 +890,7 @@ function SectionForm({
       event.stopPropagation()
       return
     }
-    if (section.submitDisabled || !confirmFor(form.state.values as FormValues)) return
+    if (section.submitDisabled || !confirmFor(scope.plain(form.state.values))) return
     event.preventDefault()
     event.stopPropagation()
     setConfirming(true)
@@ -859,7 +902,7 @@ function SectionForm({
         {(dirty) => (
           <>
             <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
-            <RevisionSync form={form} section={section} dirty={dirty} />
+            <RevisionSync form={form} section={section} scope={scope} dirty={dirty} />
           </>
         )}
       </form.Subscribe>
@@ -867,27 +910,33 @@ function SectionForm({
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
           {section.fields.map((spec) =>
             isComputed(spec) ? (
-              <form.Subscribe key={spec.name} selector={(state) => state.values}>
+              <form.Subscribe key={spec.name} selector={(state) => scope.plain(state.values)}>
                 {(values) =>
                   isVisible(spec, values) && (
-                    <FieldControl spec={spec} form={form} values={values} />
+                    <FieldControl spec={spec} form={form} scope={scope} values={values} />
                   )
                 }
               </form.Subscribe>
             ) : (
-              <FieldControl key={spec.name} spec={spec} form={form} values={section.values} />
+              <FieldControl
+                key={spec.name}
+                spec={spec}
+                form={form}
+                scope={scope}
+                values={section.values}
+              />
             ),
           )}
           <form.SubmitErrorAlert />
           {!section.hideSubmit && (
             <div className="form-page__actions">
-              {section.test && <TestAction test={section.test} form={form} />}
+              {section.test && <TestAction test={section.test} form={form} scope={scope} />}
               {section.submitDisabled ? (
                 <Button type="button" disabled>
                   {section.submitLabel ?? 'Save'}
                 </Button>
               ) : confirm ? (
-                <form.Subscribe selector={(state) => state.values}>
+                <form.Subscribe selector={(state) => scope.plain(state.values)}>
                   {(values) => {
                     const resolved = confirmFor(values)
                     return resolved ? (
