@@ -107,6 +107,14 @@ export type FormField =
       tools?: CodeTool[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
+  | (FieldBase & { kind: 'custom'; render: (field: CustomFieldProps) => ReactNode })
+
+export interface CustomFieldProps {
+  label: string
+  help?: ReactNode
+  value: string
+  onChange: (value: string) => void
+}
 
 export interface FieldAction {
   label: string
@@ -629,6 +637,13 @@ function FieldControl({
                 />
               </Suspense>
             )
+          case 'custom':
+            return spec.render({
+              label: spec.label,
+              help,
+              value: String(field.state.value ?? ''),
+              onChange: (value) => field.handleChange(value),
+            })
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
           case 'file':

@@ -74,7 +74,7 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
