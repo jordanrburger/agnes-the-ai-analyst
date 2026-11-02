@@ -498,7 +498,7 @@ export function SharePointOps({ source, client, api }: Props) {
       </SidePanelSection>
 
       <SidePanelSection
-        title={`Crawls (${data.runs_total})`}
+        title={data.content_sync ? 'Crawls' : `Crawls (${data.runs_total})`}
         end={
           <>
             <Button
@@ -512,7 +512,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <RunHistory client={client} connectionId={id} />
+        <RunHistory client={client} connectionId={id} recentOnly={data.content_sync !== null} />
       </SidePanelSection>
 
       <DialogShell
@@ -631,12 +631,16 @@ export function SharePointOps({ source, client, api }: Props) {
   )
 }
 
+const RECENT_CRAWL_DAYS = 7
+
 function RunHistory({
   client,
   connectionId,
+  recentOnly,
 }: {
   client: AdminDataSourcesClient
   connectionId: string
+  recentOnly: boolean
 }) {
   const runs = useQuery({
     queryKey: ['admin-data-sources', 'sp-runs', connectionId],
@@ -656,15 +660,28 @@ function RunHistory({
         }
       />
     )
-  if (runs.data.runs.length === 0)
-    return <StateView state="empty" message="No crawls yet — Run now starts the first one." />
-  const older = runs.data.total - runs.data.runs.length
+  const since = Date.now() - RECENT_CRAWL_DAYS * 24 * 60 * 60 * 1000
+  const shown = recentOnly
+    ? runs.data.runs.filter((run) => run.started_at && Date.parse(String(run.started_at)) >= since)
+    : runs.data.runs
+  if (shown.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message={
+          recentOnly
+            ? `No crawls in the last ${RECENT_CRAWL_DAYS} days. Run now starts one.`
+            : 'No crawls yet — Run now starts the first one.'
+        }
+      />
+    )
+  const older = recentOnly ? 0 : runs.data.total - runs.data.runs.length
   return (
     <>
       <CollapsibleList
         label="Runs"
         initialCount={10}
-        items={runs.data.runs.map((run, index) => ({
+        items={shown.map((run, index) => ({
           id: String(run.id ?? index),
           summary: <RunHead run={run} />,
           detail: hasRunDetail(run) ? (

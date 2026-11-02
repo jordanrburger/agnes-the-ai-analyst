@@ -237,7 +237,9 @@ oldest drive's last completed content round (`sp_drives.content_synced_at`),
 "Not synced yet" while any drive has none. The crawl's Last run and Next run
 are hidden there, because in the document model the crawl no longer runs on
 a schedule (`extraction-run-due` skips such a connection) and its date stops
-meaning anything. Run now still starts a crawl by hand.
+meaning anything. Run now still starts a crawl by hand, and the card's
+Crawls list shows the crawls of the last 7 days ("No crawls in the last 7
+days" when there are none).
 
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included
