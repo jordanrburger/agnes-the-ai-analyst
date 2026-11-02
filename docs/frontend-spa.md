@@ -10,6 +10,12 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
   React route inside `<div id="agnes-spa">`. Which paths are SPA pages is
   owned by the server: the `route` records in `web/pages/`, one JSON file per page.
 
+The Artifacts reader host (`artifacts.<host>`) is neither: its pages are
+self-contained documents built in `app/artifacts/pages.py` under their own
+CSP, with no session, rail or shell. It stays server-rendered (decision D65);
+a reader page that needs React mounts an island the way the collection map
+does (`app/artifacts/collection_map_reader.py`).
+
 Questions about SPA pages that have already been answered are logged in
 [`.claude/rules/frontend-decisions.md`](../.claude/rules/frontend-decisions.md);
 read it before asking one, and add the answer there when a PR needs a new one.
