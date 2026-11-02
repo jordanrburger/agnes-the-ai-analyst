@@ -286,6 +286,8 @@ class ChatChannelMessageOut(BaseModel):
     author_kind: str
     author_user_id: str | None = None
     author_name: str | None = None
+    agent_id: str | None = None
+    agent_name: str | None = None
     body: str
     mentions_agent: bool
     turn_id: str | None = None
@@ -341,6 +343,7 @@ class ChatChannelRailChannelOut(BaseModel):
     blocked: bool
     sealed: bool
     mentioned: bool = False
+    agent_channel: bool = False
 
 
 class ChatChannelRailAgentOut(BaseModel):
@@ -493,7 +496,8 @@ def _read_seqs(user_id: str, thread_ids: list[str]) -> dict[str, int]:
     return {r["thread_id"]: r["read_seq"] for r in chat_channel_repo().read_state(user_id, thread_ids=thread_ids)}
 
 
-def _message_view(message: dict, names: dict[str, str | None]) -> dict:
+def _message_view(message: dict, names: dict[str, str | None], agent_names: dict[str, str] | None = None) -> dict:
+    agent_id = message.get("agent_id")
     return {
         "id": message["id"],
         "thread_id": message["thread_id"],
@@ -501,11 +505,40 @@ def _message_view(message: dict, names: dict[str, str | None]) -> dict:
         "author_kind": message["author_kind"],
         "author_user_id": message["author_user_id"],
         "author_name": names.get(message["author_user_id"]) if message["author_user_id"] else None,
+        "agent_id": agent_id,
+        "agent_name": (agent_names or {}).get(agent_id) if agent_id else None,
         "body": message["body"],
         "mentions_agent": bool(message["mentions_agent"]),
         "turn_id": message["turn_id"],
         "created_at": message["created_at"],
     }
+
+
+def _agent_channel_ids(channel_ids: list[str]) -> set[str]:
+    try:
+        from src.agent_exchanges.settings import enabled
+
+        if not enabled() or not channel_ids:
+            return set()
+        from src.repositories import agent_exchanges_repo
+
+        return agent_exchanges_repo().agent_channel_ids(channel_ids)
+    except Exception:
+        logger.warning("channel rail: agent channels unreadable", exc_info=True)
+        return set()
+
+
+def _agent_names(agent_ids: set[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for agent_id in agent_ids:
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is None:
+            continue
+        owner = users_repo().get_by_id(str(agent.get("owner_user_id") or "")) or {}
+        owner_name = owner.get("name") or (owner.get("email") or "").split("@", 1)[0]
+        name = str(agent.get("name") or agent.get("slug") or "Agent")
+        out[agent_id] = f"{name} ({owner_name})" if owner_name else name
+    return out
 
 
 def _names(user_ids: set[str]) -> dict[str, str | None]:
@@ -592,6 +625,7 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
     agents = agents_repo().get_by_ids(sorted({c["agent_id"] for c in channels}))
     rules.prime_agents({agent_id: agents.get(agent_id) for agent_id in {c["agent_id"] for c in channels}})
     runnable_ids = runnable_agent_ids(user["id"], agents)
+    agent_channel_ids = _agent_channel_ids(channel_ids)
     groups: dict[str, dict] = {}
     reach = reach_resolver()
     for channel in channels:
@@ -624,6 +658,7 @@ def channel_rail(user: dict = Depends(_person)) -> dict:
                 "mentioned": readable and mentions_by_channel.get(channel["id"], 0) > 0,
                 "blocked": blocked,
                 "sealed": sealed,
+                "agent_channel": channel["id"] in agent_channel_ids,
             }
         )
     data = sorted(groups.values(), key=lambda g: (g["agent_name"].lower(), g["agent_id"]))
@@ -1009,10 +1044,11 @@ def list_messages(thread_id: str, after_seq: int = 0, limit: int = 100, user: di
     more = len(rows) > limit
     page = rows[:limit]
     names = _names({m["author_user_id"] for m in page if m["author_user_id"]})
+    agent_names = _agent_names({m["agent_id"] for m in page if m.get("agent_id")})
     last_seq = max(int(thread["message_seq"]), int(page[-1]["seq"]) if page else 0)
     return {
         "source": "server",
-        "data": [_message_view(m, names) for m in page],
+        "data": [_message_view(m, names, agent_names) for m in page],
         "has_more": more,
         "next_after_seq": int(page[-1]["seq"]) if more and page else None,
         "last_seq": last_seq,
@@ -1158,6 +1194,13 @@ def _store_message(thread_id: str, user: dict, text: str, mention_flag: bool) ->
             _notify_mentioned(user, channel, thread, stored, list(stored["mentioned_user_ids"]))
         except Exception:
             logger.warning("channel mention notification failed for message %s", stored["id"], exc_info=True)
+    try:
+        from src.agent_exchanges.service import fire_watches, on_person_message
+
+        on_person_message(thread_id, stored, str(user["id"]))
+        fire_watches(thread_id, stored, writer_user_id=str(user["id"]))
+    except Exception:
+        logger.warning("agent thread watches failed for message %s", stored["id"], exc_info=True)
     return channel, _message_view(stored, names), mentions
 
 

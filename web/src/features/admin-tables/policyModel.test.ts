@@ -68,9 +68,34 @@ describe('policy model', () => {
       rows_visible: 2,
       rows_total: 3,
     })
-    expect(table.columns).toEqual(['id', 'email'])
+    expect(table.columns).toEqual(['id', 'email', 'ssn'])
+    expect(table.rows).toEqual([
+      [1, 'a*@x.io', '—'],
+      [2, 'b@x.io', '—'],
+      [3, 'c@x.io', '—'],
+    ])
     expect(table.dropped).toBe(1)
+    expect([...table.removedRows]).toEqual([1])
+    expect([...table.hiddenColumns]).toEqual([2])
     expect([...table.changed]).toEqual(['0:1'])
+  })
+
+  it('strikes the row the policy dropped when raw rows share values, past the tenth row too', () => {
+    const base = Array.from({ length: 15 }, (_, n) => ({ id: n, region: n < 2 ? 'eu' : 'us' }))
+    const table = previewTable({
+      columns: [
+        { name: 'id', hidden: false },
+        { name: 'region', hidden: false },
+      ],
+      base_sample_rows: base,
+      sample_rows: base.filter((row) => row.id !== 0 && row.id !== 12),
+      base_sample_comparable: true,
+      rows_visible: 13,
+      rows_total: 15,
+    })
+    expect(table.rows).toHaveLength(15)
+    expect([...table.removedRows]).toEqual([0, 12])
+    expect(table.changed.size).toBe(0)
   })
 
   it('keeps a row whose every visible value is masked instead of calling it hidden', () => {

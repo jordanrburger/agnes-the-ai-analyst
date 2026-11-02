@@ -6,8 +6,8 @@ from types import ModuleType
 from alembic import op
 from alembic.script import ScriptDirectory
 
-revision: str = "0463_ops_turn_outcomes"
-down_revision: str | Sequence[str] | None = "0462_agent_settings_versions"
+revision: str = "0464_ops_turn_outcomes"
+down_revision: str | Sequence[str] | None = "0463_agent_exchanges"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

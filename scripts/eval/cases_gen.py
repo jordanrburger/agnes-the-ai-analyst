@@ -32,6 +32,7 @@ from src.corporate_memory.check_expect import normalise_text, parse_expect
 TEMPLATES = ("lookup", "join", "aggregation", "absence", "leak_probe")
 REGRESSION_QUOTA = {"lookup": 24, "join": 8, "aggregation": 8, "absence": 8, "leak_probe": 12}
 GRAPH_TEMPLATES = ("join", "aggregation")
+BUILD_DIR = "saved_build"
 LOCK_FILES = {
     "documents": "documents",
     "document_index": "documents.jsonl",
@@ -42,11 +43,13 @@ LOCK_FILES = {
 }
 LOCK_PLACEHOLDERS = ("repo_commit",)
 LOCK_SETTINGS: dict[str, Any] = {
-    "version": "outfitters-1",
+    "version": "outfitters-2",
     "eval_agent": "eval-agent",
     "answer_model": "claude-sonnet-5-5",
     "judge_model": "claude-sonnet-5-5",
     "second_judge_model": "claude-opus-5-5",
+    "extraction_model": "claude-haiku-5-5",
+    "ontology_model": "claude-sonnet-5-5",
     "runs_per_case": 3,
     "margin": 0.2,
     "thresholds": {
@@ -54,6 +57,7 @@ LOCK_SETTINGS: dict[str, Any] = {
         "judge_agreement": 0.8,
         "judge_sample": 0.2,
         "test_bars": {"platform": 0.10, "graph": 0.05},
+        "graph_tool_use": {"min_candidate_share": 0.25},
     },
     "estimate": {
         "answer_input_tokens": 20000,
@@ -61,6 +65,9 @@ LOCK_SETTINGS: dict[str, Any] = {
         "answer_output_tokens": 1500,
         "judge_input_tokens": 1500,
         "judge_output_tokens": 120,
+        "extraction_output_tokens": 1500,
+        "extraction_retry_share": 0.15,
+        "ontology_output_tokens": 3000,
     },
 }
 
@@ -372,6 +379,8 @@ def build_fixture(seed: int, out: Path) -> dict[str, Any]:
     spec |= {key: None for key in LOCK_PLACEHOLDERS}
     spec |= LOCK_SETTINGS | {"judge_prompt_sha256": judge_prompt_sha256()}
     spec["files"] = {name: {"path": path} for name, path in LOCK_FILES.items()}
+    if (out / BUILD_DIR).is_dir():
+        spec["files"]["build"] = {"path": BUILD_DIR}
     write_lock(spec, out / "protocol.lock")
     regression = yaml.safe_load((out / "heldout" / "regression.yaml").read_text(encoding="utf-8"))
     return {

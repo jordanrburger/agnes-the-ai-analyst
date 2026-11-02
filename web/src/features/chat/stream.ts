@@ -117,6 +117,7 @@ export interface StreamDeps {
   onOpenFailure: (error: unknown) => void
   onRefused: (error: unknown) => void
   onTurn: (inFlight: boolean) => void
+  onConnected: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
 }
 
@@ -391,7 +392,7 @@ export const createChatStream = (deps: StreamDeps) => {
   const connect = (id: string, ticket: Ticket) => {
     teardown()
     deps.onTicket(id, ticket)
-    if (pending.size === 0) deps.onTurn(ticket.turnInFlight)
+    if (pending.size === 0) deps.onConnected(ticket.turnInFlight)
     let resolveReady: (ok: boolean) => void = () => {}
     const ready = new Promise<boolean>((resolve) => {
       resolveReady = resolve

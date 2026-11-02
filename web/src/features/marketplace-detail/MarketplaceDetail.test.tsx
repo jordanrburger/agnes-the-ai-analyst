@@ -122,6 +122,7 @@ describe('marketplace detail — flea plugin', () => {
     mount('/marketplace/flea/e1')
     expect(await screen.findByRole('heading', { name: 'Sales kit' })).toBeInTheDocument()
     expect(screen.getByText('Quarantined — review flagged issues')).toBeInTheDocument()
+    expect(screen.getByText('Shell out to curl.')).toBeVisible()
     expect(screen.getByRole('link', { name: /forecast/ })).toHaveAttribute(
       'href',
       '/marketplace/flea/e1/skill/forecast',
@@ -234,6 +235,9 @@ describe('marketplace detail — curated skill', () => {
       '/marketplace/curated/acme/toolbox',
     )
     expect(screen.getByText('/toolbox:lint')).toBeInTheDocument()
+    expect(screen.getByLabelText('Published by your organization')).toHaveTextContent(
+      'Organization',
+    )
     expect(screen.getByText('SKILL.md')).toBeInTheDocument()
   })
 })

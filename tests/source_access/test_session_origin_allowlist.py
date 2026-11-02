@@ -58,7 +58,7 @@ def test_only_web_and_slack_dm_legacy_sessions_read_as_the_person(sessions, surf
 
 @pytest.mark.parametrize("origin", sorted(so.ORIGINS))
 def test_only_the_person_driven_origins_read_as_the_person(sessions, origin):
-    if origin in {"session", "user_pat", "schedule", "slack_dm"}:
+    if origin in {"session", "user_pat", "schedule", "slack_dm", "agent_exchange"}:
         sessions["s"] = _session(origin)
         assert so.assert_session_id_reads_as_person("s", {"id": "u1"}) is None
     else:
