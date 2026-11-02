@@ -613,15 +613,6 @@ class _FixMcpOAuthResourceMetadataMiddleware:
 
 
 class _UnpinnedDiscoveryFromRequestMiddleware:
-    """Answer the sub-app's own discovery paths per request when no origin is pinned.
-
-    The SDK builds its metadata routes once at startup, where there is no
-    request, so with neither ``AGNES_BASE_URL`` nor ``SERVER_URL`` set they
-    advertise ``http://localhost:8000``. Those two paths are served from the
-    same per-request handlers as the root discovery routes instead; a pinned
-    origin passes through to the SDK untouched.
-    """
-
     _PATHS = ("/.well-known/oauth-authorization-server", _MCP_OAUTH_PROTECTED_RESOURCE_PATH)
 
     def __init__(self, app: ASGIApp) -> None:
@@ -634,9 +625,19 @@ class _UnpinnedDiscoveryFromRequestMiddleware:
             tail = scope["path"].removeprefix(root_path)
             if tail in self._PATHS:
                 if self._router is None:
-                    from starlette.routing import Router
+                    from mcp.server.auth.routes import cors_middleware
+                    from starlette.routing import Route, Router
 
-                    self._router = Router(routes=_mcp_oauth_discovery_routes())
+                    self._router = Router(
+                        routes=[
+                            Route(
+                                r.path,
+                                endpoint=cors_middleware(r.endpoint, ["GET", "OPTIONS"]),
+                                methods=["GET", "OPTIONS"],
+                            )
+                            for r in _mcp_oauth_discovery_routes()
+                        ]
+                    )
                 await self._router({**scope, "path": tail, "raw_path": tail.encode(), "root_path": ""}, receive, send)
                 return
         await self._app(scope, receive, send)
