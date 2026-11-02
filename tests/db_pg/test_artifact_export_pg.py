@@ -658,8 +658,9 @@ def test_reading_files_follow_the_pinned_revision_and_have_safe_unique_names(
     )
     home_page = next(p for p in manifest["pages"] if p["id"] == "home")
     assert (home_page["head_mode"], home_page["displayed_revision"], home_page["latest_revision"]) == ("pinned", 1, 2)
-    readme = zf.read("README.md").decode()
-    assert "link_rewrite: none" in readme and "schema" in readme.lower()
+    readme = next(p for p in manifest["projections"] if p["path"] == "README.md")
+    assert readme["kind"] == "readme" and readme["sha256"] == hashlib.sha256(zf.read("README.md")).hexdigest()
+    assert manifest["link_rewrite"] == "none"
     assert len({n.casefold() for n in zf.namelist()}) == len(zf.namelist())
 
 
