@@ -816,3 +816,12 @@ def test_a_reading_file_cannot_live_in_the_machine_part(tmp_path):
     with pytest.raises(ArchiveInvalid) as caught:
         validate_archive(_mutated(inside_history)(tmp_path), LIMITS)
     assert caught.value.reason == "bad_path"
+
+
+def test_revision_properties_are_not_readable_yet(tmp_path):
+    def with_properties(body):
+        body["revisions"][0]["properties"] = {"status": "draft"}
+
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_mutated(with_properties)(tmp_path), LIMITS)
+    assert caught.value.reason == "manifest_schema"
