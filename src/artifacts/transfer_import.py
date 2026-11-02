@@ -995,11 +995,11 @@ class _Replay:
 
     def comments(self) -> None:
         for comment in self.manifest.comments:
-            if comment.id in self.tmap:
-                continue
             self.note_unavailable("comment", comment.id, comment.target.revision)
             if comment.status == "addressed":
                 self.note_unavailable("comment_addressed_in", comment.id, comment.addressed_in_revision)
+            if comment.id in self.tmap:
+                continue
             addressed = self.map_version(comment.addressed_in_revision) if comment.status == "addressed" else None
             replies = [
                 {
@@ -1052,10 +1052,10 @@ class _Replay:
 
     def decisions(self) -> None:
         for decision in self.decision_order():
-            if decision.id in self.dmap:
-                continue
             if decision.target is not None:
                 self.note_unavailable("decision", decision.id, decision.target.revision)
+            if decision.id in self.dmap:
+                continue
             with self.repo.engine.begin() as conn:
                 new_id = self.svc.decisions.repo.import_decision(
                     conn,
