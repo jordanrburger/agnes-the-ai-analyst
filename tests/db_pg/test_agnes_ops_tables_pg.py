@@ -91,10 +91,14 @@ def _call(
     status: str = "ok",
     error_type: str | None = None,
     model: str = "claude-sonnet-5",
+    turn_id: str | None = None,
+    session_id: str | None = None,
 ) -> dict:
     record = build_record(
         kind="completion",
-        context=LlmCallContext(user_id=user_id, workload="chat", purpose=purpose),
+        context=LlmCallContext(
+            user_id=user_id, workload="chat", purpose=purpose, turn_id=turn_id, session_id=session_id
+        ),
         provider="anthropic",
         upstream="anthropic",
         model_requested=model,
@@ -286,6 +290,55 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
     assert personal not in {r[0] for r in calls["rows"]}
     assert len(calls["rows"]) == 2
     assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
+
+
+def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
+    _boot()
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES "
+                "('s-open', 'analyst1@example.com', 'web', NULL), "
+                "('s-private', 'analyst1@example.com', 'web', now())"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, user_email, exec_state, outcome, "
+                "outcome_reason, outcome_at, created_at) VALUES "
+                "('s-open', 't-open', 1, 1, 'analyst1@example.com', 'ended', 'failed', 'engine_error: bob', "
+                "now(), now() - interval '5 seconds'), "
+                "('s-private', 't-private', 1, 1, 'analyst1@example.com', 'ended', 'failed', 'x', now(), now())"
+            )
+        )
+    llm_calls_repo().insert_batch(
+        [
+            _call(user_id="analyst1", purpose="completion", status="error", turn_id="t-open", session_id="s-open"),
+            _call(user_id="analyst1", purpose="completion", turn_id="t-open", session_id="s-open"),
+            _call(user_id="analyst1", purpose="memory_check", status="error"),
+            _call(user_id="analyst1", purpose="completion", status="error", turn_id="t-private", session_id="s-private"),
+        ]
+    )
+    token = _maintainer_token(seeded_app_both)
+
+    turns = _query(
+        seeded_app_both,
+        token,
+        "SELECT turn_id, session_id, outcome, outcome_reason, calls, failed_calls FROM agnes_ops_turn_outcomes_recent",
+    ).json()
+    links = _query(
+        seeded_app_both,
+        token,
+        "SELECT l.turn_id, l.calls_same_purpose_in_turn, l.ok_after FROM agnes_ops_llm_error_links_recent l "
+        "JOIN agnes_ops_llm_errors_recent e ON e.id = l.id ORDER BY e.purpose, l.turn_id",
+    ).json()
+
+    assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1]]
+    assert links["rows"] == [
+        ["t-open", 2, 1],
+        ["t-private", 1, 0],
+        [None, None, None],
+    ]
 
 
 def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):
