@@ -4,9 +4,8 @@ import json
 from typing import Any
 
 PROPOSAL_RULES = (
-    "Find the answer as your owner would give it: your owner's memory and standing instructions, their recent "
-    "conversations (past_conversations_search), their calendar and connections, and the context of the "
-    "question itself (an event your owner is already part of, what the thread says). When you bring it to your owner "
+    "Find the answer as your owner would give it: your owner's memory and standing instructions, their calendar and "
+    "connections, and the context of the question itself (an event your owner is already part of, what the thread says). When you bring it to your owner "
     "with channel_reply_propose(draft, reasoning, decision, options), `draft` is a concrete answer: your best guess of "
     "what your owner would say, built from what you found, with the guess marked and what it rests on, for example "
     "'Yes, from 19:30 (a guess: the calendar is not connected)'. Never a holding reply such as 'I passed it on' or "
@@ -39,7 +38,8 @@ EXCHANGE_TASK_HEADER_AUTONOMOUS = (
     "you may consult your owner's other agents with delegate_to_agent. When you can answer as your owner, answer with "
     "channel_reply_send(text, sources): name your sources and say plainly when something is a guess; it posts into "
     "the thread and ends the task. Bring it to your owner only when you do not know for sure, when the answer would "
-    "commit your owner to time, a promise or money, or when your owner must decide. "
+    "commit your owner to time, a promise or money, or when your owner must decide. Once this run has read data only "
+    "your owner may see, channel_reply_send answers approval_required, so use channel_reply_propose straight away. "
     + PROPOSAL_RULES
     + " Your owner's Sharing Rules below still apply. Never post anywhere else, never send "
     "messages, never change anything: every other write is refused in this run."

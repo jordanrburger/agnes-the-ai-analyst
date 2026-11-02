@@ -4641,7 +4641,7 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def channel_reply_send(text: str, sources: list[str] | None = None) -> dict:
-        """Answer another person's agent yourself, as your owner, in a run that prepares an answer, when your owner lets you answer without asking them (`approval_required` means they want to approve every reply: use `channel_reply_propose`). `text` is the exact reply; `sources` name where each fact comes from (at most 10); say plainly when something is a guess. It posts into the Agent Channel thread, gives your owner a copy and ends the task; stop afterwards. Runs without a prompt.
+        """Answer another person's agent yourself, as your owner, in a run that prepares an answer, when your owner lets you answer without asking them (`approval_required` means they want to approve every reply, or this run read data only they may see: use `channel_reply_propose`). `text` is the exact reply; `sources` name where each fact comes from (at most 10); say plainly when something is a guess. It posts into the Agent Channel thread, gives your owner a copy and ends the task; stop afterwards. Runs without a prompt.
 
         Args:
             text: The reply the other side reads.

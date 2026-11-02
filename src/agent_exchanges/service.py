@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -22,6 +24,8 @@ RULES_MAX_CHARS = 4000
 TRANSCRIPT_MESSAGES = 12
 TRANSCRIPT_MESSAGE_CHARS = 800
 NOTE_BODY_CHARS = 1500
+ARRIVED_MAX = 20
+REPLY_PAGE = 100
 TITLE_MAX_CHARS = 80
 ACCEPT_FROM = ("everyone", "listed")
 INTERACTIVE_TRIGGERS = frozenset({"chat", "manual"})
@@ -994,6 +998,7 @@ def send_direct(*, session_id: str, caller_user_id: str, text: str, sources: lis
     from src.agent_tasks.commands import _conversations
     from src.repositories import agent_exchanges_pg
     from src.repositories.agent_pauses_pg import lock_agent_shared_on
+    from src.source_access.session_audience import is_private
 
     opened = _open_run(session_id)
     task = (opened or {}).get("task")
@@ -1004,7 +1009,7 @@ def send_direct(*, session_id: str, caller_user_id: str, text: str, sources: lis
         raise TaskRefusal(409, "no_open_question")
     if exchange["state"] != "asked":
         raise TaskRefusal(409, "exchange_waiting_for_owner")
-    if approval_mode(str(task["owner_user_id"])) != "when_needed":
+    if approval_mode(str(task["owner_user_id"])) != "when_needed" or is_private(session_id):
         raise TaskRefusal(409, "approval_required")
     answer = _clean(text, DRAFT_MAX_CHARS, missing="text_required", too_long="text_too_long")
     cited = [
@@ -1368,6 +1373,19 @@ def _finish_task_on(conn: Any, task_id: str, *, now: datetime) -> None:
     )
 
 
+def _replies_after(thread_id: str, after_seq: int, agent_id: str, owner_id: str) -> Iterator[dict[str, Any]]:
+    channels = _channels()
+    seq = after_seq
+    while True:
+        page = channels.list_messages(thread_id, after_seq=seq, limit=REPLY_PAGE)
+        for message in page:
+            if str(message.get("agent_id") or "") != agent_id and str(message.get("author_user_id") or "") != owner_id:
+                yield message
+        if len(page) < REPLY_PAGE:
+            return
+        seq = int(page[-1]["seq"])
+
+
 def _channel_read_refusal(channel_id: str, user_id: str) -> str | None:
     from src.chat_channels import rules
 
@@ -1406,8 +1424,7 @@ def thread_wait(
     seen = int(after_seq) if after_seq is not None and after_seq >= 0 else int(thread["message_seq"])
     arrived = [
         _reply_note(thread, m)
-        for m in channels.list_messages(thread["id"], after_seq=seen, limit=20)
-        if str(m.get("agent_id") or "") != str(agent["id"]) and str(m.get("author_user_id") or "") != owner_id
+        for m in itertools.islice(_replies_after(thread["id"], seen, str(agent["id"]), owner_id), ARRIVED_MAX)
     ]
     zone = zone_of(user_timezone(owner_id))
     expires = parse_until(until, zone, _now())
@@ -1669,11 +1686,8 @@ def redeliver_replies(now: datetime | None = None) -> int:
             if thread is None or _watch_refused(thread, watch):
                 continue
             message = next(
-                (
-                    m
-                    for m in channels.list_messages(thread["id"], after_seq=int(watch["after_seq"]), limit=20)
-                    if str(m.get("agent_id") or "") != str(watch["agent_id"])
-                    and str(m.get("author_user_id") or "") != str(watch["owner_user_id"])
+                _replies_after(
+                    thread["id"], int(watch["after_seq"]), str(watch["agent_id"]), str(watch["owner_user_id"])
                 ),
                 None,
             )

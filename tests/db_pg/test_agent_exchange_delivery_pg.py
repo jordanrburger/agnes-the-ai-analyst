@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
+from app.chat.types import Surface
+
 ASKER_ID = "analyst1"
 
 
@@ -149,3 +151,62 @@ def test_only_what_the_owner_wrote_after_the_question_can_be_sent_as_their_own_w
 
     assert service._verbatim_source(row, "session", "My salary is 90k.") is None
     assert service._verbatim_source(row, "session", "Free from eight.") == "owner_words"
+
+
+def test_a_run_that_read_what_only_its_owner_may_see_cannot_answer_alone(world):
+    from src.agent_exchanges import service
+    from src.agent_tasks.commands import TaskRefusal, dispatch_task
+    from src.db_pg import get_engine
+    from src.repositories import agent_tasks_pg as store
+    from src.repositories import chat_session_repo
+    from src.source_access.session_audience import claim_private
+    from src.source_access.session_origin import AGENT_EXCHANGE_ORIGIN
+
+    service.set_policy(
+        owner_user_id="owner1",
+        actor_user_id="owner1",
+        agent_ref=None,
+        agent_id=world.owner_agent,
+        approval="when_needed",
+    )
+    headers = {"Authorization": f"Bearer {world.app['analyst_token']}"}
+    topic = world.app["client"].post(
+        f"/api/v1/agents/{world.asker_agent}/topics", json={"title": "Salaries"}, headers=headers
+    )
+    asked = service.ask(
+        session_id=topic.json()["session_id"],
+        caller_user_id=ASKER_ID,
+        colleague_email="owner@test.com",
+        question="What does Owner earn?",
+        why="benchmarking",
+    )
+    exchange = service._repo().get(asked["exchange_id"])
+    with get_engine().connect() as conn:
+        task = store.get_on(conn, exchange["answer_task_id"])
+    assert dispatch_task(task) == "dispatched"
+    answering = chat_session_repo().create_session(
+        user_email="owner@test.com", surface=Surface.API, agent_id=world.owner_agent, origin=AGENT_EXCHANGE_ORIGIN
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_runs SET session_id = :s, status = 'running' WHERE id = "
+                "(SELECT run_id FROM agent_task_runs WHERE task_id = :t)"
+            ),
+            {"s": answering.id, "t": task["id"]},
+        )
+    claim_private(answering.id, SimpleNamespace(user_id="owner1"))
+
+    with pytest.raises(TaskRefusal) as refused:
+        service.send_direct(
+            session_id=answering.id, caller_user_id="owner1", text="Owner earns 90k.", sources=["payroll"]
+        )
+
+    assert refused.value.status == 409 and refused.value.code == "approval_required"
+    assert service._repo().get(asked["exchange_id"])["state"] == "asked"
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE chat_sessions SET private_since = NULL WHERE id = :s"), {"s": answering.id})
+    sent = service.send_direct(
+        session_id=answering.id, caller_user_id="owner1", text="Rather not say.", sources=["rules"]
+    )
+    assert sent["status"] == "sent"

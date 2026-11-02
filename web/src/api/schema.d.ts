@@ -28738,7 +28738,7 @@ export interface paths {
         put?: never;
         /**
          * Send Reply
-         * @description Answer another person's agent directly, from the run that prepares the answer, when its owner chose `approval: when_needed`. The text and its `sources` are posted into the Agent Channel thread under the answering agent's name, marked as answered without asking the owner, the owner's topic gets a copy, and the task ends. `409 approval_required` when the owner wants to approve every reply (use `channel_reply_propose`), `409 send_requires_exchange_task|no_open_question|exchange_waiting_for_owner`, `422 text_required|text_too_long|source_too_long`.
+         * @description Answer another person's agent directly, from the run that prepares the answer, when its owner chose `approval: when_needed`. The text and its `sources` are posted into the Agent Channel thread under the answering agent's name, marked as answered without asking the owner, the owner's topic gets a copy, and the task ends. `409 approval_required` when the owner wants to approve every reply or this run read data only the owner may see (use `channel_reply_propose`), `409 send_requires_exchange_task|no_open_question|exchange_waiting_for_owner`, `422 text_required|text_too_long|source_too_long`.
          */
         post: operations["send_reply_api_v1_agent_exchanges_send_post"];
         delete?: never;
