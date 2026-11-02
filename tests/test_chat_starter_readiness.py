@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.web import router as web_router
+from app.web import chrome_state
 
 
 class _Repo:
@@ -52,7 +52,7 @@ def gate(monkeypatch):
 
         monkeypatch.setattr(repos, "data_packages_repo", _repo)
         monkeypatch.setattr("app.services.admin_dashboard.readable_connection_ids", _readable)
-        return web_router._chat_ready_packages()
+        return chrome_state.chat_ready_packages()
 
     return run
 

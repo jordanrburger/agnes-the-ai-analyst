@@ -1537,8 +1537,7 @@ clustering on, and is Postgres-only. The scheduler registers its row at
   when the job's previous successful run had already seen the condition
   clear for a full window, so a stretch with the job off never reopens a
   dismissed finding by itself. `acted` is set when a
-  proposal is made from a finding (the skill-proposal slice); this slice
-  never sets it.
+  skill proposal is drafted from a finding (see *Skill proposals* below).
 - **A finding changes nothing by itself.** It is read, routed and
   dismissed; nothing is applied, proposed or filed from it here.
 
@@ -1621,6 +1620,180 @@ workspace prompt, and not a deleted one. Design: spec
 - **Who sees them.** Admins only, on the same list, CLI and MCP tool as Topic
   Findings (`level` `agent`), and only while the switch is on. Nothing is
   drafted from a finding yet.
+
+### Skill proposals
+
+A low-success Topic Finding whose failures are procedural (how to do the
+work, not what is true) becomes a skill proposal: an `improvement_proposals`
+row with `target_kind='skill'`. Design: spec §3.6. It is off by default
+behind the `session_analysis_skill_proposals` rollout switch
+(`session_analysis.skill_proposals.enabled`), needs Topic Findings on, and
+is Postgres-only.
+
+- **When it runs.** Each Topic Findings run that succeeds queues one
+  `skill-draft` job (LIGHT lane). The job reads the open low-success
+  findings on active Conversation Topics that have no routing decision yet,
+  oldest first, and makes at most ten LLM calls per run; findings the rule
+  decides cost no call, so they never wait behind ones that need the model. A Category finding is never drafted from: it
+  has no single Topic, so it stays on the Topic Findings tab as context.
+- **The procedural-or-not decision.** It is recorded on the finding
+  (`routing`: `route`, `reason`, `decided_by`, `decided_at`, `model`,
+  `problem`) and made once per finding.
+  - *By rule, with no LLM call:* when fewer than 3 of the finding's sampled
+    failures, or less than half of them, are misunderstandings, incomplete
+    responses or quality issues, the finding stays with memory
+    (`route=memory`, `decided_by=rule`). Capability gaps and tool errors
+    never count: they become issue reports for the Agnes team (*Recurring
+    failures become issues*), never a skill.
+  - *By the model, otherwise:* one structured call to the instance's
+    configured provider (`session_analysis.model` when set) decides and,
+    when the answer is procedural, drafts one skill (name, description,
+    body). A `not procedural` answer leaves the finding with memory
+    (`route=memory`, `decided_by=model`).
+- **What the drafter reads.** The Topic's name and description; the facets
+  (label, summary, `improvement_suggestion`, failure type) of the finding's
+  sampled failed conversations and of up to five succeeded ones in the
+  Topic; up to ten `knowledge_missing` statements from the Topic, of which
+  only those about how to do something count toward a skill; up to five
+  active memory items that match the Topic and that everyone may read
+  (organisation-wide scope, no memory domain and, while SharePoint access is
+  enforced, no dependency on a SharePoint file); and up to fifteen existing
+  marketplace and Store skills that match it, skipping a marketplace
+  `SKILL.md` that resolves outside its plugin directory. Never a
+  transcript, a conversation key, a person or a group-scoped or
+  domain-restricted memory item.
+  Every sample is fenced as data and the rules sit in the `system` channel.
+- **Overlap.** Existing skills are shown to the model under short refs
+  (`s1`…`s15`). Only a shown skill can become a target: a ref that was not
+  shown is ignored, and a draft named exactly like one shown skill becomes
+  an update of it. A skill that was not shown is never a target, whatever
+  the draft is called.
+  An update names its target: a marketplace's id and the repository path
+  of its `SKILL.md`, or a Store item id. When the marketplace or the Store
+  could not be listed in full, including a marketplace `SKILL.md` that could
+  not be read, the proposal says so (`overlap_checked=false`).
+- **What the draft may contain.** No conversation content, personal data or
+  customer names. The model is told so, and that instruction is the only
+  guard against a name. Mechanically, email addresses and phone numbers are
+  redacted, and a draft that repeats any eight-word run from the
+  conversation summaries, suggestions or questions it read is refused
+  (`route=held`, `problem=copies_conversation`), as is an incomplete one
+  (`problem=incomplete_draft`) or an answer that does not parse
+  (`problem=unusable_output`). A reason that repeats conversation text is
+  replaced by a generic one. A failed call (timeout, rate limit, no LLM)
+  records nothing, so the finding is tried again on a later run.
+- **The proposal.** `action` is `create` or `update`, `target_id` names the
+  existing skill for an update, and the status starts `drafted` (queued for
+  checks) while `session_analysis_skill_apply` is on, `unverified` otherwise. The payload carries the skill,
+  its target, `finding_id`, `node_id`, `topic_name`, the routing reason and
+  `admin_only: true`. It has no evidence rows and `support_distinct_users`
+  is 0: the conversations behind it stay on the finding, which only the
+  admin REST route and the admin CLI return. The finding moves to `acted`
+  with `proposal_id` set, in the same transaction.
+- **Review.** Admins review it on the Improvement page beside memory and
+  semantic-layer proposals, so reviewing needs `corporate_memory_v2` on like
+  the rest of that page; curators and metric owners never see it. It is
+  never applied automatically. While `session_analysis_skill_apply` is off,
+  approving answers `409 skill_apply_unavailable` and the page offers only
+  Reject. Rejecting closes it; the finding stays `acted`.
+
+### Skill checks and apply
+
+Behind the `session_analysis_skill_apply` rollout switch
+(`session_analysis.skill_proposals.apply`, off by default, needs
+`session_analysis_skill_proposals` and corporate memory checks), a skill
+proposal is checked like a memory proposal and an admin can apply it. Design:
+spec §3.6 and §9 (SA2-14).
+
+- **The shadow agent.** A skill check runs the instance's default agent as the
+  check-runner user, the same base memory checks use. It is not a stored
+  agent profile, so a draft never reaches anyone's session. At spawn
+  (`ChatManager`, `src/session_analysis/skill_checks.py::check_session_skill`)
+  the session's attempt row names its arm:
+  - the candidate arm gets the drafted skill;
+  - the baseline arm gets the target skill's current text for an update, and
+    nothing for a new skill.
+
+  For an update both arms use the target skill's own name, so the draft is
+  tried where it would be installed. The skill is written into that session's
+  own `.claude/skills` (the draft-skill preview path, so both chat engines
+  carry it). Its fingerprint is stamped as the attempt's
+  `overlay_fingerprint`, and an attempt without it is discarded: a candidate
+  attempt always, and a baseline attempt for an update. An update whose target
+  text cannot be read is not checked at all; its evaluation ends as `error`, so
+  it can be re-run but not approved. Memory rules are the same in both arms.
+- **The queue.** Skill proposals join the memory check queue only while the
+  switch is on (`checked_target_kinds()`). They share the daily check budget,
+  and memory proposals are claimed first.
+- **Checks.** Two at most per proposal, drafted from the Topic's name, the
+  skill's name and description (never its body) and up to five failed facets
+  from the finding.
+  - Each check is a task and a rubric of two to four criteria (`rubric` in the
+    check's expectations).
+  - The same filters as the drafter apply: data fenced, contact details
+    redacted, and a task or criterion that repeats an eight-word run from the
+    facets is dropped.
+  - The judge (the memory-check judge's extractor, `skill_check_grade`) sees
+    the task, the answer and the tools called, and an attempt passes when
+    every criterion is met.
+  - Regression checks are the two memory items nearest the skill's
+    description, as for memory. A check that got worse makes the verdict
+    *Failed*.
+  - A skill proposal's verdict is shown (`evaluation` in its summary) only
+    while the switch is on, so turning it off returns the review page to its
+    unchecked view; a check run the switch paused mid-way still reads
+    *Checking* until it is turned back on. A skill with no clear gain waits under *Needs your
+    input*, since it may still be approved.
+- **Approve and apply** (`PATCH /api/memory/proposals/{id}` with
+  `decision=approve`, admin only). Approval is refused:
+  - while the checks run (`409 skill_checks_running`);
+  - before any check run, for a proposal drafted while the switch was off
+    (`409 skill_not_checked`: re-run its checks first);
+  - when its last check run did not finish, because the daily budget ran out
+    or a run failed (`409 skill_check_incomplete`: re-run its checks first);
+  - after a check got worse (`409 skill_check_failed`);
+  - while the switch is off.
+
+  Verified and no clear gain may be approved, with the verdict shown; a skill
+  whose checks could not finish is never published. Where the skill goes:
+  - **A new skill** is published to the Store as an organisation skill, owned
+    by the approving admin.
+    - The Store's safety review runs first, as a dry run with the LLM review.
+      A refusal is `409 skill_store_blocked`, with nothing created.
+    - Like every organisation item it is listed for everyone (`access=everyone`)
+      once the Store's review approves it, and it is served to nobody before
+      that.
+    - It is installed (`required` grant) for the `groups` the admin picks,
+      through the Access page's own grant path (`app/api/access.py::create_grant`),
+      so its invariants, audit row and review release all apply. `everyone` is
+      a choice, never a default, and no group is `422 skill_groups_required`.
+    - A grant that fails after publishing is listed in `applied.groups_failed`
+      for an admin to add on the Access page. The proposal still closes, so a
+      retry never publishes a second copy.
+  - **An update to a Store skill** passes the same safety dry run first (a
+    refusal is `409 skill_store_blocked` and the proposal stays open), then
+    becomes a pending Store version. Installers keep the approved version
+    until the Store's review promotes it, and a version already under review
+    is `409 skill_target_pending`.
+  - **An update to a curated-marketplace skill** is not written anywhere.
+    Agnes has no write access to marketplace repositories. Approval records
+    the decision, and the page shows the finished skill with its repository
+    path for the maintainers to apply.
+
+  The proposal moves to `applied` with `payload.applied` (`destination`,
+  `entity_id`, `version`, `groups`, or the marketplace path). The Store's
+  current review state is read live into `skill.applied.store_review`.
+
+Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
+/api/memory/proposals/{id}` (the `skill` field), `routing` on `GET
+/api/admin/session-analysis/taxonomy/findings`, `agnes admin memory
+proposals list --target skill` and `show`, and `agnes admin session-analysis
+findings list`. No MCP tool reads skill proposals or a finding's routing.
+While the switch is off every one of them hides skill proposals: the list
+answers `404 skill_proposals_disabled`, a skill proposal's detail and
+decision answer `404 proposal_not_found`, and Topic Findings leave out
+`routing` and a skill proposal's `proposal_id`. Drafts made while it was on
+are kept and come back when it is turned on again.
 
 ### Impact per node
 

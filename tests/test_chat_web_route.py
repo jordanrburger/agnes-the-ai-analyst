@@ -19,7 +19,7 @@ TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
 
 def _make_app(*, chat_enabled: bool = True) -> FastAPI:
     """Build a minimal FastAPI test app with the web router attached."""
-    from app.web.router import router as web_router
+    from app.web.server_routes import router as web_router
 
     app = FastAPI()
     app.include_router(web_router)
@@ -282,11 +282,11 @@ class TestWebJourneyMetricsFlag:
         ],
     )
     def test_flag_truth_table(self, monkeypatch, switch_on, backend_is_pg, expected):
-        from app.web.router import _web_journey_metrics_enabled
+        from app.web.page_flags import web_journey_metrics_enabled
 
         monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
         monkeypatch.setattr("src.repositories.use_pg", lambda: backend_is_pg)
-        assert _web_journey_metrics_enabled() is expected
+        assert web_journey_metrics_enabled() is expected
 
 
 

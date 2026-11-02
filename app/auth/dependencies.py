@@ -639,6 +639,14 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         # as an interactive session because only Authorization/cookie are
         # inspected here.
         return "a Storage API token"
+    return _non_interactive_token_kind(token, payload)
+
+
+def non_interactive_token_kind(token: str) -> Optional[str]:
+    return _non_interactive_token_kind(token, verify_token_allow_expired(token) or {})
+
+
+def _non_interactive_token_kind(token: Optional[str], payload: dict) -> Optional[str]:
     if token:
         from app.auth.scheduler_token import is_scheduler_token
 

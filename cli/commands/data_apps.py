@@ -117,6 +117,7 @@ import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.error_render import plain_sentence
 from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
@@ -319,22 +320,12 @@ _RUNNER_HINTS = {
 }
 
 
-def _plain_sentence(text: str) -> str:
-    text = text.strip()
-    for prefix in ("Value error, ", "Assertion failed, "):
-        text = text.removeprefix(prefix)
-    if not text:
-        return text
-    text = text[0].upper() + text[1:]
-    return text if text.endswith((".", "!", "?")) else f"{text}."
-
-
 def _validation_message(items: list) -> str:
     first = items[0] if items else None
     if isinstance(first, dict) and isinstance(first.get("msg"), str):
-        return _plain_sentence(first["msg"])
+        return plain_sentence(first["msg"])
     if isinstance(first, str):
-        return _plain_sentence(first)
+        return plain_sentence(first)
     return "The server did not accept that request. Check the values you passed."
 
 
@@ -360,7 +351,7 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         return f"--mode must be one of: {_joined(info['valid'])}."
     if code == "invalid_name":
         if isinstance(info.get("message"), str):
-            return _plain_sentence(info["message"])
+            return plain_sentence(info["message"])
         return f"Use 1 to {info.get('max_length', 100)} characters for the name."
     if code == "invalid_description":
         return f"Keep the description to {info.get('max_length', 500)} characters or fewer."
@@ -373,7 +364,7 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         if info.get("duplicates"):
             parts.append(f"listed twice: {_joined(info['duplicates'])}")
         if parts:
-            return _plain_sentence("; ".join(parts))
+            return plain_sentence("; ".join(parts))
     return _ERROR_MESSAGES.get(code, code)
 
 

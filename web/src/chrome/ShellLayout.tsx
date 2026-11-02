@@ -1,6 +1,7 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import type { Bootstrap } from '../bootstrap'
 import { serverRouteFor } from '../routePattern'
+import { AdminTopbarSplit } from './AdminTopbarSplit'
 
 export function ShellLayout({
   bootstrap,
@@ -29,6 +30,13 @@ export function ShellLayout({
     }
   }, [entry, admin, bootstrap.instance.name])
   if (!admin) return children
+  const nav = bootstrap.nav
+  if (nav?.style === 'topbar' && nav.admin)
+    return (
+      <AdminTopbarSplit admin={nav.admin} instance={nav.brand.instance} pathname={pathname}>
+        {children}
+      </AdminTopbarSplit>
+    )
   return (
     <div className="admin-split admin-split--single">
       <div className="admin-main">{children}</div>

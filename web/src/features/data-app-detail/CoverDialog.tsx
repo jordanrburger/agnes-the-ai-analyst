@@ -142,7 +142,14 @@ export function CoverDialog({
           <Button
             type="button"
             variant={busy || !picked || problem !== null ? 'secondary' : 'primary'}
-            disabled={busy || unavailable || !picked || problem !== null}
+            disabled={busy}
+            disabledReason={
+              unavailable
+                ? 'The app’s files cannot be read right now.'
+                : !picked
+                  ? 'Pick an image first.'
+                  : (problem ?? undefined)
+            }
             onClick={() => picked && save.mutate(picked)}
           >
             {save.isPending ? 'Saving…' : 'Save cover'}

@@ -1024,7 +1024,11 @@ export const ChatPage = ({
         target ? (
           <CallButton
             name={target.name}
-            disabled={voiceCall.view !== null && voiceCall.view.phase !== 'ended'}
+            disabledReason={
+              voiceCall.view !== null && voiceCall.view.phase !== 'ended'
+                ? 'A call is already in progress.'
+                : undefined
+            }
             onCall={() =>
               voiceCall.start(target.slug, target.name, hasTurns && chatId ? chatId : null)
             }

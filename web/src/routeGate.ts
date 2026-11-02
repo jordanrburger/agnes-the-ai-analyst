@@ -1,12 +1,18 @@
 import type { ApiClient } from './api/client'
-import { type Bootstrap, type FeatureOffInfo, routeEntryFor } from './bootstrap'
+import {
+  type Bootstrap,
+  type FeatureOffInfo,
+  type PageError,
+  PageErrorSchema,
+  routeEntryFor,
+} from './bootstrap'
 import { templateParams } from './routePattern'
 
 export type Gate =
   | { state: 'open' }
   | { state: 'off'; off: FeatureOffInfo }
   | { state: 'not_found' }
-  | { state: 'forbidden' }
+  | { state: 'forbidden'; error?: PageError }
   | { state: 'leave'; href: string }
 
 export const OPEN: Gate = { state: 'open' }
@@ -18,6 +24,7 @@ type Answer = Promise<{ response: Response; data?: unknown }>
 interface EntityCheck {
   get: (api: ApiClient, p: Params, search: URLSearchParams) => Answer
   exists?: (data: unknown, p: Params) => boolean
+  allowed?: (data: unknown) => boolean
   forbiddenIsNotFound?: boolean
   searchKeys?: string[]
 }
@@ -61,6 +68,22 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
     get: (api, p) =>
       api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
   },
+  admin_mcp_source_editable: {
+    get: (api, p) =>
+      api.GET('/api/admin/mcp-sources/{source_id}', path({ source_id: p.source_id ?? '' })),
+    allowed: (data) =>
+      !(data as { purchased_access_id?: string | null } | undefined)?.purchased_access_id,
+  },
+  content_system: {
+    get: (api, p) => {
+      const ref = p._splat ?? ''
+      return api.GET('/api/content-systems/{ref}/page', {
+        params: { path: { ref } },
+        pathSerializer: (pathname) =>
+          pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+      })
+    },
+  },
   mcp_tool: {
     get: (api, p) => api.GET('/api/admin/mcp-tools/{tool_id}', path({ tool_id: p.tool_id ?? '' })),
   },
@@ -90,6 +113,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   store_entity: {
     get: (api, p) =>
       api.GET('/api/marketplace/flea/{entity_id}/viewer', path({ entity_id: p.entity_id ?? '' })),
+  },
+  store_entity_edit: {
+    get: (api, p) =>
+      api.GET('/api/marketplace/flea/{entity_id}/edit', path({ entity_id: p.entity_id ?? '' })),
   },
   store_entity_inner: {
     get: (api, p) =>
@@ -324,6 +351,7 @@ export function clientRedirect(
 export function featureGate(bootstrap: Bootstrap, entry: RouteEntry, pathname: string): Gate {
   const flags = bootstrap.flags
   if (!flags) return OPEN
+  if (entry.requires && flags.requires?.[entry.requires] === false) return { state: 'forbidden' }
   if (entry.guard && flags.guards[entry.guard] === false) {
     const off = offFor(bootstrap, entry.guard, pathname)
     if (off) return { state: 'off', off }
@@ -357,6 +385,7 @@ export async function entityGate(
   try {
     const { response, data } = await check.get(api, params, search)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,
       check,
@@ -364,6 +393,22 @@ export async function entityGate(
     )
   } catch {
     return OPEN
+  }
+}
+
+export async function explainRefusal(
+  api: ApiClient,
+  pathname: string,
+  searchStr: string,
+): Promise<Gate> {
+  try {
+    const { data } = await api.GET('/api/page-data/refusal', {
+      params: { query: { path: pathname + searchStr } },
+    })
+    const error = PageErrorSchema.safeParse(data?.error)
+    return error.success ? { state: 'forbidden', error: error.data } : { state: 'forbidden' }
+  } catch {
+    return { state: 'forbidden' }
   }
 }
 
@@ -401,10 +446,13 @@ export async function clientGate(
   const redirect = clientRedirect(bootstrap, entry, search, pathname)
   if (redirect) return { state: 'leave', href: redirect }
   const feature = featureGate(bootstrap, entry, pathname)
+  if (feature.state === 'forbidden') return explainRefusal(api, pathname, searchStr)
   if (feature.state !== 'open') return feature
   const key = gateKey(entry, pathname, search)
   if (memory.key === key) return memory.gate
-  const gate = await entityGate(api, entry, pathname, search)
+  const checked = await entityGate(api, entry, pathname, search)
+  const gate =
+    checked.state === 'forbidden' ? await explainRefusal(api, pathname, searchStr) : checked
   memory.key = key
   memory.gate = gate
   return gate

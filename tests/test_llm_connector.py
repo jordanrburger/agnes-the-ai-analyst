@@ -139,11 +139,11 @@ class TestCreateExtractor:
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_default_model(self, mock_client_cls):
-        """Default model is claude-haiku-4-5-20251001."""
+        """Default model is claude-haiku-5-5."""
         config = {"provider": "anthropic", "api_key": "sk-ant-test"}
         ext = create_extractor(config)
         assert ext._model == DEFAULT_MODEL
-        assert ext._model == "claude-haiku-4-5-20251001"
+        assert ext._model == "claude-haiku-5-5"
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_custom_model(self, mock_client_cls):

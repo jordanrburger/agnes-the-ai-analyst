@@ -450,6 +450,7 @@ class TestContentSystemsSmoke:
         responses = [
             c.get("/api/content-systems", headers=h),
             c.get(f"/api/content-systems/{ref}", headers=h),
+            c.get(f"/api/content-systems/{ref}/page", headers=h),
             c.post("/api/content-systems/check", json={"content_system": ref, "markdown": "# Draft"}, headers=h),
         ]
         for resp in responses:
@@ -2386,6 +2387,14 @@ class TestAdminSessionsSmoke:
     def test_sessions_annotation_write(self, seeded_app_both):
         """PG stores it; the frozen DuckDB backend refuses with a typed 501
         rather than a crash — both are a clean answer, neither is a 500."""
+        if seeded_app_both["backend"] != "duckdb":
+            from src.repositories import usage_repo
+
+            now = datetime.now(UTC)
+            usage_repo().upsert_summary(
+                {"session_file": "d/s.jsonl", "session_id": "s", "username": "d", "started_at": now, "ended_at": now},
+                processor_version=2,
+            )
         r = seeded_app_both["client"].put(
             "/api/admin/sessions/d/s.jsonl/annotation",
             headers=_admin_headers(seeded_app_both),
@@ -3513,7 +3522,15 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap"}
+        assert set(body) == {
+            "data",
+            "count",
+            "truncated",
+            "categorizes",
+            "mirror_gap",
+            "responder_queue",
+            "shared_with_me",
+        }
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
@@ -3538,6 +3555,40 @@ class TestIssueReportsSmoke:
         assert s["client"].get(f"/api/issues/{row['id']}", headers=_admin_headers(s)).status_code == 200
         reply = s["client"].post(f"/api/issues/{row['id']}/comments", json={"body": "on it"}, headers=_admin_headers(s))
         assert reply.status_code == 201 and reply.json()["author_kind"] == "admin", reply.text
+
+    def test_participants(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_participants" or real(name))
+        h = _analyst_headers(s)
+        if s["backend"] != "pg":
+            _assert_issue_501(s["client"].get("/api/issues/shared", headers=h))
+            _assert_issue_501(s["client"].post("/api/issues/iss_x/participants", json={"email": "a@b.c"}, headers=h))
+            _assert_issue_501(s["client"].delete("/api/issues/iss_x/participants/me", headers=h))
+            return
+        row = self._file(s).json()
+        added = s["client"].post(f"/api/issues/{row['id']}/participants", json={"email": "admin@test.com"}, headers=h)
+        assert added.status_code == 200 and added.json()["added"] is True, added.text
+        shared = s["client"].get("/api/issues/shared", headers=_admin_headers(s))
+        assert shared.status_code == 200 and row["id"] in {x["id"] for x in shared.json()["data"]}, shared.text
+        gone = s["client"].delete(f"/api/issues/{row['id']}/participants/admin@test.com", headers=h)
+        assert gone.status_code == 204, gone.text
+
+    def test_duplicate(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        real = switches.switch_value
+        on = {"issue_participants", "issue_duplicates"}
+        monkeypatch.setattr(switches, "switch_value", lambda name: name in on or real(name))
+        body = {"of": "1", "reason": "same", "version": 1}
+        r = s["client"].post("/api/issues/iss_x/duplicate", json=body, headers=_admin_headers(s))
+        if s["backend"] != "pg":
+            _assert_issue_501(r)
+            return
+        assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
 
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both
@@ -3642,6 +3693,13 @@ class TestIssueReportsSmoke:
         assert done.status_code == 200 and done.json()["status"] == "resolved", done.text
         again = s["client"].post(f"/api/admin/issues/{row['id']}/resolve", json={}, headers=_admin_headers(s))
         assert again.status_code == 409 and again.json()["detail"]["error"] == "already_resolved", again.text
+
+    def test_admin_issue_triage_health(self, seeded_app_both):
+        s = seeded_app_both
+        for path in ("/api/admin/issue-triage/health", "/api/admin/issue-triage/history"):
+            assert s["client"].get(path, headers=_analyst_headers(s)).status_code == 403
+            off = s["client"].get(path, headers=_admin_headers(s))
+            assert (off.status_code, off.json()["detail"]["error"]) == (404, "issue_triage_disabled")
 
     def test_admin_unlink_external(self, seeded_app_both):
         """The recovery route, on both backends.

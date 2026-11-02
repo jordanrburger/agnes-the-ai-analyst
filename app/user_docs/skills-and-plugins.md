@@ -37,6 +37,9 @@ Agent templates now live on the [Agents](/agents?from_template=1) page, in the N
 - Search by name or topic, or filter by kind.
 - Open **Filter** and choose **Agents use it**: **Not added** shows what you
   could add, **Added** and **Always on** what you already use.
+- Open **Filter** and choose **Trust**: **Verified** shows what your organization
+  published or checked, **Community** what colleagues shared. **Marketplace**
+  filters by where an item comes from; colleagues' items are under **Flea Market**.
 - Open a row to read what it does, its use cases and what it contains. A
   plugin's panel lists the skills it includes, each with what it does.
 - Use the row's **Add** button to put it in your stack. Removing
@@ -115,7 +118,9 @@ plugin instead, switch the type from the menu next to the Builder's title.
    should do ("how to pull last quarter's revenue by region") or attach a
    file, and it drafts the content, a description and a name. Everything it
    drafts stays editable.
-2. **Check it.** The builder runs an advisory check on the draft. A skill's
+2. **Check it.** The builder runs an advisory check on the draft; what each
+   finding means and how to fix it is in
+   [Skill review findings](/documentation/skill-guidelines). A skill's
    body has a minimum length; shorter drafts are refused when you save.
    For a skill or an agent template, **Preview** runs a real conversation
    with the draft loaded. When it asks you a question or needs your

@@ -54,4 +54,16 @@ describe('PersonPicker', () => {
     expect(onInvite).toHaveBeenCalledWith('linus@example.com')
     expect(invitableEmail('linus@elsewhere.org', ['example.com'])).toBeNull()
   })
+
+  it('still offers the invite when the search fails', async () => {
+    const user = userEvent.setup()
+    const onInvite = vi.fn()
+    const { box } = picker({
+      search: () => Promise.reject(new Error('down')),
+      invite: { domains: [], onInvite },
+    })
+    await user.type(box, 'linus@example.com')
+    await user.click(await screen.findByRole('option', { name: 'Invite linus@example.com' }))
+    expect(onInvite).toHaveBeenCalledWith('linus@example.com')
+  })
 })

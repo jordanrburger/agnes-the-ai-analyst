@@ -13,15 +13,12 @@ export interface PageFragment {
   status?: string
   route?: Record_
   gate?: Record_
-  mirror?: Record_
-  staged?: Record_
 }
 
 export interface RouteRecord {
   path: string
   spa: boolean
   chrome?: string
-  legacy?: boolean
   admin?: boolean
   stylesheets?: string[]
   [key: string]: unknown

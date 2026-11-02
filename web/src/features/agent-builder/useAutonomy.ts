@@ -11,9 +11,11 @@ import {
   knownKeys,
   mutationError,
   sameSet,
+  type AgentFacts,
   type ApprovalItem,
   type ExecForm,
   type FailedSection,
+  type RunReview,
   type Runtime,
 } from './autonomyModel'
 
@@ -127,7 +129,8 @@ function useExecution(
   client: ReturnType<typeof autonomyApi>,
   target: AutonomyTarget | null,
   savedRuntime: Runtime | undefined,
-  onRuntime: (runtime: Runtime) => void,
+  savedRunReview: RunReview | undefined,
+  onFacts: (patch: { runtime?: Runtime; runReview?: RunReview }) => void,
 ) {
   const id = target?.id ?? ''
   const queryClient = useQueryClient()
@@ -138,9 +141,10 @@ function useExecution(
     retry: false,
   })
   const runtime = savedRuntime ?? 'sandbox'
+  const runReview = savedRunReview ?? 'off'
   const baseline = useMemo(
-    () => (data.data ? execFormFrom(data.data.profile, runtime) : null),
-    [data.data, runtime],
+    () => (data.data ? execFormFrom(data.data.profile, runtime, runReview) : null),
+    [data.data, runtime, runReview],
   )
   const [form, setFormState] = useState<{ id: string; form: ExecForm } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -165,16 +169,40 @@ function useExecution(
       queryClient.setQueryData(autonomyKey(id, 'execution'), fresh)
       if (current.runtime !== runtime) {
         try {
-          onRuntime(await client.saveRuntime(id, current.runtime))
+          onFacts({ runtime: await client.saveRuntime(id, current.runtime) })
         } catch (failure) {
           setFormState({
             id,
-            form: { ...execFormFrom(fresh.profile, runtime), runtime: current.runtime },
+            form: {
+              ...execFormFrom(fresh.profile, runtime, runReview),
+              runtime: current.runtime,
+              runReview: current.runReview,
+            },
           })
           setMessage(
             mutationError(
               failure,
               'The limits were saved, but the runtime could not be changed — try again.',
+            ),
+          )
+          return false
+        }
+      }
+      if (current.runReview !== runReview) {
+        try {
+          onFacts({ runReview: await client.saveRunReview(id, current.runReview) })
+        } catch (failure) {
+          setFormState({
+            id,
+            form: {
+              ...execFormFrom(fresh.profile, current.runtime, runReview),
+              runReview: current.runReview,
+            },
+          })
+          setMessage(
+            mutationError(
+              failure,
+              'The other settings were saved, but the answer review could not be changed — try again.',
             ),
           )
           return false
@@ -194,6 +222,7 @@ function useExecution(
     error: data.error,
     form: current,
     runtime,
+    runReview,
     dirty,
     busy,
     message,
@@ -249,10 +278,17 @@ export function useAutonomy(
     retry: false,
   })
   const approvals = useApprovals(client, target, focusTool)
-  const execution = useExecution(client, target, facts.data?.runtime, (runtime) => {
-    if (facts.data)
-      queryClient.setQueryData(autonomyKey(factsId, 'facts'), { ...facts.data, runtime })
-  })
+  const execution = useExecution(
+    client,
+    target,
+    facts.data?.runtime,
+    facts.data?.runReview,
+    (patch) => {
+      queryClient.setQueryData<AgentFacts>(autonomyKey(factsId, 'facts'), (current) =>
+        current ? { ...current, ...patch } : current,
+      )
+    },
+  )
 
   const pending: FailedSection[] = [
     ...(approvals.dirty ? [{ key: 'approvals', title: 'Unattended approvals' }] : []),
@@ -273,7 +309,8 @@ export function useAutonomy(
     (approvals.keys?.length ?? 0) > 0 ||
     (credentials.data?.length ?? 0) > 0 ||
     !!execution.data?.profile ||
-    facts.data?.runtime === 'tools'
+    facts.data?.runtime === 'tools' ||
+    (facts.data?.runReview ?? 'off') !== 'off'
 
   return {
     client,

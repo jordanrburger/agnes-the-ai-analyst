@@ -292,6 +292,9 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_pages_repo",
+    "artifact_agent_content_grants_repo",
+    "artifact_collections_repo",
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
@@ -350,6 +353,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_run_shadows_repo",
     "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
@@ -1156,6 +1160,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # quota counters and the blob-deletion outbox
     # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state tables, no DuckDB backend.
+    "artifact_agent_content_grants": {
+        PG: ("src.repositories.artifact_agent_content_grants_pg", "ArtifactAgentContentGrantsPgRepository")
+    },
+    "artifact_pages": {PG: ("src.repositories.artifact_pages_pg", "ArtifactPagesPgRepository")},
+    "artifact_collections": {PG: ("src.repositories.artifact_collections_pg", "ArtifactCollectionsPgRepository")},
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
     },
@@ -1404,6 +1413,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_run_shadows": {
+        PG: ("src.repositories.agent_run_shadows_pg", "AgentRunShadowsPgRepository"),
     },
     "agent_avatars": {
         PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
@@ -2571,6 +2583,10 @@ def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
 
+def agent_run_shadows_repo() -> Any:
+    return _build("agent_run_shadows")
+
+
 def agent_avatars_repo() -> Any:
     return _build("agent_avatars")
 
@@ -2609,3 +2625,15 @@ def user_phone_pins_repo() -> Any:
 
 def voice_dtmf_failures_repo() -> Any:
     return _build("voice_dtmf_failures")
+
+
+def artifact_pages_repo() -> Any:
+    return _build("artifact_pages")
+
+
+def artifact_collections_repo() -> Any:
+    return _build("artifact_collections")
+
+
+def artifact_agent_content_grants_repo() -> Any:
+    return _build("artifact_agent_content_grants")

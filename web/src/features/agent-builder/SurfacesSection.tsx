@@ -43,7 +43,13 @@ export function SurfacesSection({ number, surfaces, readOnly, onChange }: Surfac
                 onLabel={def.base ? '✓ On' : '✓ Planned'}
                 offLabel="+ Mark planned"
                 name={def.name}
-                disabled={def.base === true || readOnly}
+                disabledReason={
+                  def.base === true
+                    ? 'Every agent has this surface.'
+                    : readOnly
+                      ? 'You can view this agent but not change it.'
+                      : undefined
+                }
                 onClick={() => onChange({ ...surfaces, [def.id]: !on })}
               />
             }

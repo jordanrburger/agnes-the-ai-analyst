@@ -39,6 +39,11 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
+    "artifact_collection_map": (
+        "requires seeded Collections and both parent gates; enabling it exposes direct member titles to existing "
+        "collection audiences while other shared-instance readers run; covered by isolated map acceptance"
+    ),
+    "artifact_collection_reader": "requires seeded Artifact Collections and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -84,6 +89,7 @@ EXCLUDED_FROM_SWEEP = {
     "inprocess_llm_runtime": "changes the client every server-side LLM call runs through while the other tests make them",
     "connection_agent_tool_grants": "adds no route; it only adds a field to the connection tool listing an admin reads",
     "scout_runtime": "a run of a person's own agent while it is on takes their repository's writer lease",
+    "llm_model_routing": "adds no route; it only changes which model a server-side LLM call resolves to while the other tests make them",
 }
 
 
@@ -349,6 +355,13 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "issue_triage"),
         (StatusProbe("admin", "/api/admin/issue-triage/rubric", (404,), (200, 501)),),
     ),
+    "issue_responders": SweptFlag(("features", "issue_responders"), inert_while_off=("issue_triage",)),
+    "issue_withdraw": SweptFlag(("features", "issue_withdraw"), inert_while_off=("issue_triage", "issue_responders")),
+    "issue_relink": SweptFlag(("features", "issue_relink"), inert_while_off=("issue_triage", "issue_responders")),
+    "issue_participants": SweptFlag(("features", "issue_participants")),
+    "issue_duplicates": SweptFlag(
+        ("features", "issue_duplicates"), inert_while_off=("issue_triage", "issue_responders", "issue_participants")
+    ),
     "review_status_column": SweptFlag(("features", "review_status_column")),
     "knowledge_search_relevance_floor": SweptFlag(("features", "knowledge_search_relevance_floor")),
     "library_knowledge_map": SweptFlag(("features", "library_knowledge_map")),
@@ -406,6 +419,14 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "session_analysis_topic_findings": SweptFlag(
         ("session_analysis", "findings", "enabled"), inert_while_off=("session_analysis",)
+    ),
+    "session_analysis_skill_proposals": SweptFlag(
+        ("session_analysis", "skill_proposals", "enabled"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings"),
+    ),
+    "session_analysis_skill_apply": SweptFlag(
+        ("session_analysis", "skill_proposals", "apply"),
+        inert_while_off=("session_analysis", "session_analysis_topic_findings", "session_analysis_skill_proposals"),
     ),
     "agent_instruction_proposals": SweptFlag(
         ("features", "agent_instruction_proposals"),

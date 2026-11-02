@@ -101,7 +101,7 @@ const FeatureOffSchema = z.object({
   setting_href: z.string().nullable(),
 })
 
-const PageErrorSchema = z.object({
+export const PageErrorSchema = z.object({
   code: z.number(),
   title: z.string(),
   explain: z.string(),
@@ -125,6 +125,7 @@ export const FlagsSchema = z.object({
   guards: z.record(z.string(), z.boolean()),
   not_found: z.array(z.string()),
   access: z.record(z.string(), z.boolean()),
+  requires: z.record(z.string(), z.boolean()).optional(),
   off: z.record(z.string(), FeatureOffSchema).optional(),
   off_paths: z.record(z.string(), z.object({ name: z.string(), what: z.string() })).optional(),
 })
@@ -140,6 +141,7 @@ export const BootstrapSchema = z.object({
     name: z.string().nullable(),
     is_admin: z.boolean(),
     can_chat: z.boolean().optional(),
+    can_read_transcripts: z.boolean().optional(),
   }),
   csrf_token: z.string(),
   instance: z.object({
@@ -170,6 +172,7 @@ export const BootstrapSchema = z.object({
       access: z.string().optional(),
       entity: z.string().optional(),
       redirect: z.string().optional(),
+      requires: z.string().optional(),
     }),
   ),
   flags: FlagsSchema.optional(),
@@ -177,6 +180,7 @@ export const BootstrapSchema = z.object({
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      collection_reader_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
@@ -214,6 +218,9 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      skill_proposals: z.boolean().optional(),
+      skill_apply: z.boolean().optional(),
+      questions: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
@@ -224,6 +231,7 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
+  issue_triage: z.boolean().optional(),
   feature_off: FeatureOffSchema.optional(),
   error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),

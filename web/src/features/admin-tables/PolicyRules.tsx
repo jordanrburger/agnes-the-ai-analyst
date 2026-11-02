@@ -335,7 +335,13 @@ export function PolicyRules({
       <div>
         <Button
           type="button"
-          disabled={locked || invalid > 0}
+          disabledReason={
+            locked
+              ? 'Row policies are not available for this table.'
+              : invalid > 0
+                ? 'Fix the highlighted rules first.'
+                : undefined
+          }
           isLoading={building}
           onClick={() => void build()}
         >

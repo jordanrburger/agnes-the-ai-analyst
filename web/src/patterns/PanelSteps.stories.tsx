@@ -1,4 +1,4 @@
-import { Label, TextInput } from '@keboola/design'
+import { FormGroup, Label, TextInput } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { PanelSteps, PanelStepsIndicator } from './PanelSteps'
@@ -21,20 +21,20 @@ function InviteWizard() {
           {
             label: 'Person',
             body: (
-              <>
+              <FormGroup>
                 <Label htmlFor="story-email">Email</Label>
                 <TextInput id="story-email" value={email} onValueChange={setEmail} />
-              </>
+              </FormGroup>
             ),
             validate: () => (email.trim() ? null : 'An email is required.'),
           },
           {
             label: 'Team',
             body: (
-              <>
+              <FormGroup>
                 <Label htmlFor="story-team">Team</Label>
                 <TextInput id="story-team" value={team} onValueChange={setTeam} />
-              </>
+              </FormGroup>
             ),
             validate: () => (team.trim() ? null : 'Pick a team.'),
           },
@@ -75,10 +75,10 @@ function ConnectWizard() {
           submitLabel: 'Connect & validate',
           busyLabel: 'Connecting…',
           body: (
-            <>
+            <FormGroup>
               <Label htmlFor="story-token">Token</Label>
               <TextInput id="story-token" value={token} onValueChange={setToken} />
-            </>
+            </FormGroup>
           ),
           validate: async () => {
             await wait(800)

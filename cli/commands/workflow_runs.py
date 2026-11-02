@@ -9,7 +9,7 @@ import typer
 
 from cli.client import api_get, api_post
 from cli.commands.workflow import _fail, _resolve, workflow_app
-from cli.lib.user_input import read_user_text
+from cli.lib.user_input import read_user_text, unreadable
 
 form_app = typer.Typer(help="Start a workflow from its form.", no_args_is_help=True)
 workflow_app.add_typer(form_app, name="form", rich_help_panel="Run and own")
@@ -23,7 +23,10 @@ def _read_input(text: str) -> dict[str, Any]:
     if text == "-":
         raw = sys.stdin.read()
     elif text.startswith("@"):
-        raw = read_user_text(text[1:])
+        try:
+            raw = read_user_text(text[1:])
+        except OSError as exc:
+            unreadable(text[1:], exc)
     else:
         raw = text
     try:

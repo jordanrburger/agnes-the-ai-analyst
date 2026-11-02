@@ -15,7 +15,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get, api_post, api_put, error_detail_object
-from cli.lib.user_input import read_user_text_or_stdin
+from cli.lib.user_input import read_user_text_or_stdin, unreadable
 
 admin_news_app = typer.Typer(help="Edit the content of the home and news pages.")
 
@@ -61,17 +61,20 @@ def _print_row(row: dict | None, label: str = "news") -> None:
 def _load_from_file(path: str) -> tuple[str, str]:
     """Parse `--from FILE` (or `-` for stdin). YAML or JSON object with
     `intro` + `content` keys. Returns (intro, content)."""
-    text = read_user_text_or_stdin(path)
-    # Try YAML first (it is a superset of JSON). Fall back to JSON only
-    # for YAMLError to avoid swallowing unrelated exceptions like
-    # ImportError or KeyboardInterrupt.
+    try:
+        text = read_user_text_or_stdin(path)
+    except OSError as exc:
+        unreadable(path, exc)
     import yaml
 
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        data = json.loads(text)
-    if not isinstance(data, dict):
+    except yaml.YAMLError as yaml_exc:
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            raise typer.BadParameter(f"{path} is not valid YAML or JSON: {yaml_exc}") from None
+    if not isinstance(data, dict) or not ({"intro", "content"} & data.keys()):
         raise typer.BadParameter("file must contain a mapping with `intro` and `content` keys")
     return str(data.get("intro") or ""), str(data.get("content") or "")
 

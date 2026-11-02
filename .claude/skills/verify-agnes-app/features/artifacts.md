@@ -10,11 +10,18 @@ and its content can be read back.
 - `artifact-list` shows the new artifact in `/artifacts` and in `artifact list`.
 - `artifact-content` reads the stored version back.
 - `artifact-reader` opens the share link on the reader host.
+- `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
+- `artifact-collections` organizes independent artifacts without changing source access.
+- `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
 
 ## How to get to it (user POV)
 
 - `agnes artifact create --markdown <file> --title <title>` in a terminal.
 - The `New` button on `/artifacts`.
+- The `Pages` and `Artifact Collections` sections on `/artifacts/<id>` when
+  the knowledge spaces feature is enabled.
+- `cli artifact page --help`, `cli artifact collection --help` and
+  `cli artifact agent-access --help` for the matching command groups.
 - The share link `http://artifacts.localhost:9100/p/<id>` the CLI prints
   (`https://<artifacts host>/p/<id>` on a deployed instance).
 
@@ -49,7 +56,81 @@ Preconditions:
 - **Side effect.** `find <run dir>/state/artifacts -name source.md` lists
   `.../artifacts/<id>/v1/source.md`.
 
+Knowledge spaces preconditions:
+
+- Enable `features.artifact_knowledge_spaces` through the server-config UI
+  or `POST /api/admin/server-config` with
+  `{"sections":{"features":{"artifact_knowledge_spaces":true}}}`. Keep
+  the feature off for the first refusal check.
+- Use a real-auth disposable run for permissions. Create an owner, a Reader
+  and a second person with no source grant using the persona helper. An Admin
+  alone cannot prove independent visibility. Send each persona's authorization
+  header from its header file; never include token contents in evidence.
+- Keep the published artifact's original content and version as a control.
+  Save request/status/readback evidence under `evidence/artifact-spaces/`.
+
+- **Switch refusal, REST.** With the switch off, `GET
+  /api/artifacts/<id>/pages` and `GET
+  /api/artifacts/<id>/collection-members` answer `404` with
+  `artifact_knowledge_spaces_disabled`; the matching MCP tools are hidden.
+  Enable the switch and repeat the page read; it includes the homepage.
+- **Independent page revisions, REST.** `POST
+  /api/artifacts/<id>/pages` twice with
+  `{"title":"Research","markdown":"# Research\nFirst finding"}` and
+  `{"title":"Plan","markdown":"# Plan\nFirst plan"}`. Both answer `201`
+  with distinct page IDs and version `1`. `POST
+  /api/artifacts/<id>/pages/<page-id>/versions` with
+  `{"markdown":"# Research\nUpdated finding","base_version":1}` updates
+  only that page. Update the other page from its own version `1`; read both
+  `/content` routes and the homepage `/content` to confirm their independence.
+- **Stale page refusal, REST.** Repeat the first page's publish using
+  `base_version: 1`; expect `409`. Read `/content` again: the accepted text is
+  unchanged. `GET /api/artifacts/<id>/pages/<page-id>/versions` returns its
+  published history. `DELETE /api/artifacts/<id>/pages/<page-id>` answers
+  `204`; normal page get becomes unavailable. `POST` its `/restore` route
+  answers `204`; read its content and history again.
+- **Page editing, browser.** As the owner, open `/artifacts/<id>`, find
+  `Pages`, choose `New page`, enter `Title` and `Markdown`, then choose
+  `Publish page`. Reopen the new row and read its text. Choose `Edit page`,
+  change text and publish; reopen to verify the new text and select an older
+  row in `Page history` to verify retained text. Edit again, change text,
+  choose `Cancel`, then `Discard changes`; reopen and confirm no revision
+  was published. Move the page to trash through its row actions, restore it
+  and reopen. Repeat reading as the Reader; editing controls are unavailable
+  and direct writes are refused. Capture desktop, narrow-screen and dark-theme
+  views as separate evidence.
+- **Collection membership, REST.** Create another ordinary artifact as the
+  homepage. `PUT /api/artifacts/<collection-id>/collection` with
+  `{"enabled":true}` answers `204`. `PUT
+  /api/artifacts/<collection-id>/collection-members/<source-id>` with `{}`
+  answers `204`. Read the `/collection-members` list and the source's
+  `/collections` list; each shows the other artifact. `DELETE` membership,
+  then `GET /api/artifacts/<source-id>`: the source still exists with its
+  original content and grants.
+- **Collection access, REST and browser.** Share only the homepage with the
+  second person. Its `/collection-members` read must not reveal the source's
+  title, ID or content; `partial` signals unavailable membership. As the
+  source owner, explicitly share the source with that person through the
+  existing Share controls. Repeat their list/read to see the source; revoke
+  that source grant and repeat to see it disappear. Browser checks: enable a
+  homepage with `Use as a collection homepage`, find and add an artifact,
+  open its link, then remove membership and verify the source still opens.
+- **Explicit agent content access, CLI and REST.** As the human owner,
+  `cli artifact agent-access grant <id> <agent-id>`, then `GET
+  /api/artifacts/<id>/agent-content-grants`: the grant names that agent and
+  owner. An agent with ordinary read access can now edit content; its
+  sharing/settings writes remain refused. An agent without read access still
+  cannot read or publish. A restricted agent's grant/revoke request is
+  refused. `cli artifact agent-access revoke <id> <agent-id>` and list again;
+  the grant is gone and subsequent content publishing is refused. Verify
+  the MCP mirrors with the same owner and restricted credentials separately.
+
 ## Gotchas
+
+- Page revisions, stale refusal, readback/history, trash/restore and collection
+  add/remove without source deletion have been exercised through the real
+  REST API. The browser and explicit-agent-grant steps above are acceptance
+  instructions; running the REST sequence alone does not verify them.
 
 - The Browser pane blocks every request a sandboxed document frame makes
   (`net::ERR_BLOCKED_BY_CLIENT` on `/_static/*.js` and on

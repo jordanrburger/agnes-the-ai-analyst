@@ -71,6 +71,9 @@ FEATURES: dict[str, OffFeature] = {
     "store_moderation": OffFeature(
         "Store moderation", "Review what people submit before it reaches everyone.", "store_moderation"
     ),
+    "issue_triage": OffFeature(
+        "Issue triage", "Which team holds each open report, and how often triage was unsure or failed.", "issue_triage"
+    ),
     "telemetry_health": OffFeature(
         "Telemetry health",
         "Whether session telemetry is being refused, kept up with and complete.",

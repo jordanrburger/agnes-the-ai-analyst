@@ -8,7 +8,7 @@ export interface ChipFieldProps {
   values: readonly string[]
   draft: string
   placeholder: string
-  disabled?: boolean
+  busy?: boolean
   help?: ReactNode
   onChange: (values: string[], draft: string) => void
 }
@@ -18,7 +18,7 @@ export function ChipField({
   values,
   draft,
   placeholder,
-  disabled = false,
+  busy = false,
   help,
   onChange,
 }: ChipFieldProps) {
@@ -41,7 +41,7 @@ export function ChipField({
             suffix={
               <Badge.Button
                 aria-label={`Remove ${value}`}
-                disabled={disabled}
+                disabled={busy}
                 onClick={() =>
                   onChange(
                     values.filter((_, at) => at !== index),
@@ -64,7 +64,7 @@ export function ChipField({
           value={draft}
           placeholder={placeholder}
           autoComplete="off"
-          disabled={disabled}
+          disabled={busy}
           onValueChange={(next) => onChange([...values], next)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter') return
@@ -72,7 +72,7 @@ export function ChipField({
             add()
           }}
         />
-        <Button variant="secondary" size="small" disabled={disabled} onClick={add}>
+        <Button variant="secondary" size="small" disabled={busy} onClick={add}>
           Add
         </Button>
       </div>

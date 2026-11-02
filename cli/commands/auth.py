@@ -108,6 +108,24 @@ def _persist_server(explicit: str | None, resolved: str) -> None:
         save_config({"server": resolved})
 
 
+_PASSWORD_LOGIN_TOKEN_DAYS = 30
+
+
+def _store_personal_token(session_token: str, email: str) -> None:
+    resp = api_post(
+        "/auth/tokens",
+        json={
+            "name": f"Agnes CLI ({socket.gethostname()})"[:80],
+            "expires_in_days": _PASSWORD_LOGIN_TOKEN_DAYS,
+        },
+        headers={"Authorization": f"Bearer {session_token}"},
+    )
+    if resp.status_code != 201:
+        typer.echo(f"Login failed: could not create a personal access token: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    save_token(resp.json()["token"], email)
+
+
 def _login_with_password() -> None:
     """Terminal-only email+password login (no browser).
 
@@ -119,7 +137,7 @@ def _login_with_password() -> None:
     resp = api_post("/auth/token", json=body)
     if resp.status_code == 200:
         data = resp.json()
-        save_token(data["access_token"], data["email"])
+        _store_personal_token(data["access_token"], data["email"])
         typer.echo(f"Logged in as {data['email']}")
         return
     try:

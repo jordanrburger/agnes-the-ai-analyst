@@ -1,4 +1,4 @@
-import { Button, Label, Textarea } from '@keboola/design'
+import { FormGroup, Button, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -138,15 +138,17 @@ function DeclineDialog({
         </>
       }
     >
-      <Label htmlFor={reasonId}>Reason (optional)</Label>
-      <Textarea
-        id={reasonId}
-        minRows={2}
-        maxRows={4}
-        maxLength={500}
-        value={reason}
-        onValueChange={setReason}
-      />
+      <FormGroup>
+        <Label htmlFor={reasonId}>Reason (optional)</Label>
+        <Textarea
+          id={reasonId}
+          minRows={2}
+          maxRows={4}
+          maxLength={500}
+          value={reason}
+          onValueChange={setReason}
+        />
+      </FormGroup>
     </DialogShell>
   )
 }

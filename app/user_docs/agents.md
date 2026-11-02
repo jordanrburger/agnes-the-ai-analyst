@@ -756,6 +756,31 @@ sandbox again until it is turned back on. The same setting is
 `agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
 `runtime` in the agent API; `agnes agent show <slug>` prints it.
 
+Your admin can also turn on **shadow runs**, which measure whether a cheaper
+model would answer as well as the one your agent uses. Some runs of agents on
+tools only, the ones that only read, are then repeated in the background on
+other models after the real answer is delivered, and a model compares the two
+answers. A shadow run can only read: it changes nothing, is never delivered or
+shown to you, and does not count toward your daily spend or the agent's
+budgets. Admins can see its answer and the comparison, and the results per
+model with `agnes admin telemetry shadow-runs`. A private
+conversation, or one that read your Personal Knowledge Repository, is never
+repeated, and when a conversation becomes private later, the answers kept
+from its shadow runs are removed.
+
+Where your admin has turned on **Route AI calls by task**, an agent on tools
+only can also have its answers **reviewed before delivery**. Under **Review answers
+before delivery** in the Execution section, choose Off (the default), Runs
+nobody waits for (schedules, triggers and background API calls) or Every
+run. A reviewer model then checks each answer against what the agent did,
+and the agent fixes it once when the reviewer finds a problem; only the
+final answer is delivered. A run someone waits for takes longer by one or
+two model calls, and the review is paid from the same budgets as the run.
+If the reviewer fails or runs out of time, the answer is delivered
+unreviewed. The same setting is `agnes agent update <slug> --run-review
+background` (`off`, `background` or `always`), and `run_review` in the
+agent API.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see

@@ -76,6 +76,7 @@ from app.instance_config import (
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
+from connectors.llm.routing import route_model
 from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
@@ -4798,7 +4799,7 @@ async def _restore_version_locked(
     reuse_verdict = None
     if schedule_async_llm:
         try:
-            current_model = get_guardrails_review_model()
+            current_model = route_model("store_guardrails", "llm_review", legacy_model=get_guardrails_review_model())
             reuse_verdict = _find_reusable_approved_verdict(
                 entity,
                 new_version,

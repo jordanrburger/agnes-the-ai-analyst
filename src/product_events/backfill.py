@@ -10,6 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from src.agent_runs import TERMINAL_STATUSES
+from src.audit_events import names_owner_only_tool
+from src.observability.llm_context import OWNER_ONLY_PURPOSES
 from src.product_events.emit import STUB_ID_PREFIX, person_id_for, record
 from src.product_events.schema import client_kind_for_surface
 from src.service_accounts import HUMAN_KIND
@@ -192,6 +194,8 @@ _TURNS_WITHOUT_ANSWER_EVENT = """
             AND a.object_id = e.object_id AND a.attrs->>'turn_id' = e.attrs->>'turn_id')
 """
 
+_OWNER_ONLY_PURPOSES = ", ".join(f"'{purpose}'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+
 _ANSWERED_IN_WINDOW = "AND coalesce(t.answered_at, t.asked_at) >= :start AND coalesce(t.answered_at, t.asked_at) < :end"
 
 
@@ -228,6 +232,7 @@ def chat_answers(conn: Connection, start: datetime, end: datetime, *, only_unrec
             SELECT count(*) AS errors,
                    (array_agg(error_type ORDER BY created_at) FILTER (WHERE error_type IS NOT NULL))[1] AS error_type
             FROM llm_calls WHERE turn_id = t.turn_id AND status = 'error'
+              AND (purpose IS NULL OR purpose NOT IN ({_OWNER_ONLY_PURPOSES}))
         ) f ON TRUE
         LEFT JOIN {_USERS_BY_EMAIL} u ON u.email_lc = lower(coalesce(t.sender_email, s.user_email))
         WHERE t.asked_at IS NOT NULL
@@ -631,6 +636,8 @@ def mcp_tool_calls_builder(conn: Connection, start: datetime, end: datetime) -> 
         end=end,
     )
     for row in rows:
+        if names_owner_only_tool(row["tool"]):
+            continue
         ok, error_type = _tool_outcome(row["result"], row["status"])
         yield {
             "event": "tool.called",

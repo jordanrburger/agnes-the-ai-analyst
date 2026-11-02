@@ -2,6 +2,7 @@ import { Button, copyToClipboard, FormGroup, Label, Select } from '@keboola/desi
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import {
@@ -108,6 +109,16 @@ export const PublishFileDialog = ({
           value={designSystem}
           onValueChange={setDesignSystem}
         />
+        {systems.error && !systems.data ? (
+          <Note
+            tone="neutral"
+            icon="danger"
+            details={{ summary: 'Technical details', body: systems.error.message }}
+            actions={[{ label: 'Retry', onClick: () => void systems.refetch() }]}
+          >
+            Could not load design systems, so only None is listed.
+          </Note>
+        ) : null}
       </FormGroup>
     </DialogShell>
   )

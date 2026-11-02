@@ -166,6 +166,7 @@ def _resolve_all(inbox: Any, resolution: str) -> None:
 def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
     from app.instance_config import feature_enabled
     from app.notifications import admin_recipients
+    from connectors.sharepoint.access.gates import all_drives_content_managed
     from connectors.sharepoint.crawler import CRAWL_SCHEDULE_INSTANCE, CRAWL_SCHEDULE_OFF, resolve_crawl_schedule
     from src.repositories import extraction_runs_repo, notifications_inbox_repo, source_connections_repo, use_pg
 
@@ -183,7 +184,7 @@ def run_sharepoint_crawl_watch(payload: dict | None = None) -> dict[str, Any]:
     connections = [
         row
         for row in source_connections_repo().list(source_type="sharepoint")
-        if resolve_crawl_schedule(row)[0] != CRAWL_SCHEDULE_OFF
+        if resolve_crawl_schedule(row)[0] != CRAWL_SCHEDULE_OFF and not all_drives_content_managed(row)
     ]
     configured, sweep, sweep_source = sweep_schedules()
     problem = schedule_problem(configured, sweep, sweep_source)

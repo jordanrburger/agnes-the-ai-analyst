@@ -16,6 +16,7 @@ export interface SectionCardProps {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   divider?: boolean
+  titleAs?: 'h2' | 'h3'
   children: ReactNode
 }
 
@@ -33,6 +34,7 @@ export function SectionCard({
   open: controlledOpen,
   onOpenChange,
   divider = true,
+  titleAs = 'h3',
   children,
 }: SectionCardProps) {
   const [ownOpen, setOwnOpen] = useState(collapsible === 'open')
@@ -55,7 +57,7 @@ export function SectionCard({
     </span>
   ) : null
   const heading = collapsible ? (
-    <Card.Title>
+    <Card.Title as={titleAs}>
       <Collapsible.Trigger className="pattern-section__toggle">
         {mark}
         {title}
@@ -63,7 +65,7 @@ export function SectionCard({
       </Collapsible.Trigger>
     </Card.Title>
   ) : (
-    <Card.Title>
+    <Card.Title as={titleAs}>
       {mark}
       {title}
     </Card.Title>

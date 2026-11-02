@@ -179,8 +179,6 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/artifacts_admin.py:transfer_ownership": "re-check under the lock; the route needs a super admin",
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
     "app/api/collections.py:_maybe_auto_share_admin_upload": "the admin's own upload",
-    "app/api/collections.py:update_collection": "rename or describe, no content returned",
-    "app/api/collections.py:delete_collection": "delete, no content returned",
     "app/api/data_apps.py:_require_owner_or_admin": "delete, no content returned",
     "app/api/data_apps.py:_require_admin_for_size": "runtime size of the caller's app",
     "app/api/data_apps.py:_collaborator_subject": "data identity of an app the caller already edits",

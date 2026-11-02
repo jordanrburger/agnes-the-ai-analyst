@@ -182,7 +182,7 @@ def test_marketplace_reconciles_only_on_drift(monkeypatch, tmp_path):
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     report: list[dict] = []
     upd._step_marketplace(report=report)
-    assert seq == [(True, False), (False, False)]  # check, then full on drift
+    assert seq == [(True, False), (False, True)]
     assert report[0]["status"] == "reconciled"
 
 
@@ -245,6 +245,9 @@ def test_marketplace_reenables_plugins_when_settings_reset_no_drift(monkeypatch,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0", "finance-common": "2.0"})
+    monkeypatch.setattr(
+        rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0", "finance-common": "2.0"}
+    )
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)
@@ -1179,6 +1182,7 @@ def test_marketplace_no_drift_prune_is_silent_under_quiet(monkeypatch, tmp_path,
 
     monkeypatch.setattr(rm, "refresh_marketplace", fake_refresh)
     monkeypatch.setattr(rm, "_read_marketplace_plugin_versions", lambda: {"flea": "1.0"})
+    monkeypatch.setattr(rm, "_list_installed_agnes_plugins", lambda target="project": {"flea": "1.0"})
 
     ws = tmp_path / "ws"
     (ws / ".claude").mkdir(parents=True)

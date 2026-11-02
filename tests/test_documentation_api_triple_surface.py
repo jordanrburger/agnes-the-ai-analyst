@@ -460,6 +460,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/issues": ("admin issue list", "issue_queue_list"),
     "/api/admin/issues/{issue_id}/resolve": ("admin issue resolve", "issue_resolve"),
     "/api/admin/issues/{issue_id}/unlink-external": ("admin issue unlink", "issue_unlink_external"),
+    "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
+    "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
+    "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
+    "/api/issues/shared": ("issue shared", "shared_issues_list"),
+    "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
+    "/api/issues/{issue_id}/participants/{participant}": ("issue participants remove", "issue_participant_remove"),
+    "/api/admin/issue-triage/health": ("admin issue triage-health", "admin_issue_triage_health"),
+    "/api/admin/issue-triage/history": ("admin issue triage-history", "admin_issue_triage_history"),
     # App-owned tables (hosted data apps write-back path, task C) —
     # app/api/data_apps_tables.py. GET (list/show) and PUT (declare/evolve)
     # get one cohort row each; DELETE and the rows-append POST share their
@@ -542,6 +551,29 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/reads": ("artifact reads", "artifact_reads"),
     "/api/artifacts/{artifact_id}/links": ("artifact connections", "artifact_links"),
     "/api/artifacts/{artifact_id}/knowledge": ("artifact knowledge", "artifact_knowledge"),
+    "/api/artifacts/{artifact_id}/collection-curation": ("artifact collection curate", "artifact_collection_curate"),
+    "/api/artifacts/{artifact_id}/collection-index": ("artifact collection index", "artifact_collection_index"),
+    "/api/artifacts/{artifact_id}/collection-map": ("artifact collection map", "artifact_collection_map"),
+    "/api/artifacts/{artifact_id}/collection": ("artifact collection enable", "artifact_collection_set"),
+    "/api/artifacts/{artifact_id}/agent-content-grants": (
+        "artifact agent-access list",
+        "artifact_agent_content_grants",
+    ),
+    "/api/artifacts/{artifact_id}/agent-content-grants/{agent_id}": (
+        "artifact agent-access grant",
+        "artifact_agent_content_grant",
+    ),
+    "/api/artifacts/{artifact_id}/collection-members": ("artifact collection members", "artifact_collection_members"),
+    "/api/artifacts/{artifact_id}/collection-members/{member_id}": (
+        "artifact collection add",
+        "artifact_collection_member_add",
+    ),
+    "/api/artifacts/{artifact_id}/collections": ("artifact collection parents", "artifact_collections"),
+    "/api/artifacts/{artifact_id}/pages": ("artifact page list", "artifact_page_list"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}": ("artifact page show", "artifact_page_get"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/content": ("artifact page read", "artifact_page_read"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/versions": ("artifact page versions", "artifact_page_versions"),
+    "/api/artifacts/{artifact_id}/pages/{page_id}/restore": ("artifact page restore", "artifact_page_restore"),
     "/api/artifacts/{artifact_id}/related": ("artifact link add", "artifact_link_add"),
     "/api/artifacts/{artifact_id}/related/{target_id}": ("artifact link remove", "artifact_link_remove"),
     "/api/artifacts/{artifact_id}/webhooks": ("artifact webhook add", "artifact_webhook_add"),
@@ -634,7 +666,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/library": ("library list", "library_list"),
     "/api/library/{kind}/{item_id}": ("library show", "library_show"),
     "/api/library/{kind}/{item_id}/membership": ("library add", "library_add"),
-    "/api/chat/agents/{agent_ref}/conversation": ("chat conversation", "agent_conversation_get"),
+    "/api/chat/agents/{agent_ref}/conversation": ("chat conversation show", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
     "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
@@ -1394,6 +1426,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/marketplace/flea/{entity_id}/edit": (
+        "the edit page's read of what its form pre-fills for the owner or an admin (metadata, current version, the "
+        "review lock, lint advice); the CLI edits with `agnes store update` and reads the verdict with `agnes store "
+        "status`, and an agent edits with `store_update`, so the page-only pre-fill needs no surface of its own"
+    ),
     "/api/marketplace/flea/{entity_id}/viewer": (
         "the detail page's read of what its own reader may do with a flea item (the owner/admin menu, the review "
         "verdict, the version list); the CLI reads the verdict with `agnes store status` and an agent the item with "
@@ -1452,6 +1489,15 @@ _EXEMPT: dict[str, str] = {
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
         "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
         "and are offered only in a Private Session"
+    ),
+    "/api/me/knowledge-repository/capture": (
+        "how far a person's own repository has been read into their personal notes is shown by "
+        "`agnes knowledge-repo capture status`; no MCP tool, because the notes it counts already reach the "
+        "person's own conversations as memory"
+    ),
+    "/api/me/knowledge-repository/capture/backfill": (
+        "pouring a person's whole repository into their memory is that person's own decision, started with "
+        "`agnes knowledge-repo capture backfill`; no agent tool may start it"
     ),
     "/api/me/knowledge-repository/local-only-paths": (
         "which folders never leave a person's computer is that person's own choice, made with "
@@ -1587,6 +1633,10 @@ _EXEMPT: dict[str, str] = {
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
         "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
+    ),
+    "/api/content-systems/{ref}/page": (
+        "the React content-system page's render model (worked example, showcase, links); a CLI or MCP caller "
+        "reads the same content system through `agnes content-system show` / `content_system_get`"
     ),
     "/api/library/page": (
         "the React Library page's render model: interactive-session only (a token is refused) and made of "
@@ -1736,6 +1786,12 @@ _EXEMPT: dict[str, str] = {
     # second door for.
     "/api/chat/uploads/{upload_id}/attach": (
         "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
+    ),
+    "/api/issues/{issue_id}/participant-search": (
+        "type-ahead behind a report's 'Add a participant' picker, web UI only. "
+        "`agnes issue participants add` and the MCP `issue_participant_add` tool "
+        "take an email directly and have no scriptable use for a name/email "
+        "substring search. Same reasoning as /api/artifacts/people below."
     ),
     # People search (spec 2026-09-25 artifact people sharing, Task 5): backs
     # the "Add person" type-ahead on the artifact sharing panel — one
@@ -2498,6 +2554,7 @@ _EXEMPT: dict[str, str] = {
         "identity binding, session-only"
     ),
     "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
+    "/api/me/home/day/tasks/{key}": "the Home issue panel's detail view (one of the caller's own Linear issues, trimmed for that panel) - the underlying data is already MCP-exposed as the get_issue and list_comments passthrough rows, which agents and CLI call directly",
     "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
     "/api/page-data/settings": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/memory-review": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
@@ -2505,6 +2562,7 @@ _EXEMPT: dict[str, str] = {
     "/api/page-data/chat": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/personal-agent": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/page-data/home": "values one SPA page reads to draw itself (D55: they left the per-route bootstrap) - presentation state of the web page, not data an agent or the CLI reads",
+    "/api/page-data/refusal": "the refusal page client navigation draws, the same one a document load renders (D52) - presentation state of the web page, not data an agent or the CLI reads",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
     "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
     "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
@@ -3446,6 +3504,9 @@ _EXEMPT: dict[str, str] = {
         "llm-cost`. No MCP tool: an agent has no business reading every "
         "user's spend."
     ),
+    "/api/admin/telemetry/llm-routes": (
+        "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
+    ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "
         "llm-cost above. CLI surface `agnes admin telemetry llm-calls`. No MCP "
@@ -3455,6 +3516,11 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/shadow-runs": (
+        "admin-only read of how shadow runs on other models compared with the real agent runs, same reasoning as "
+        "llm-cost above. CLI surface `agnes admin telemetry shadow-runs`. No MCP tool: an agent has no business "
+        "reading every agent's run comparisons and spend."
     ),
     "/api/admin/telemetry/web-journeys": (
         "admin-only web-chat journey timing telemetry read (#2951 phase 1), "

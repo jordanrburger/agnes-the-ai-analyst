@@ -34,6 +34,7 @@ from src.repositories import (
     sync_state_repo,
     table_registry_repo,
 )
+from src.request_memo import request_memo_scope
 from src.table_retirement import catalog_retirement_fields
 
 logger = logging.getLogger(__name__)
@@ -519,7 +520,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
     }
 
 
-@router.get("/catalog")
+@router.get("/catalog", dependencies=[Depends(request_memo_scope)])
 def catalog(
     request: Request,
     user: dict = Depends(get_current_user),

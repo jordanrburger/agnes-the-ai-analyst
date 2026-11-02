@@ -136,6 +136,32 @@ def test_admin_pass_through_to_a_private_collection_needs_a_super_admin(seeded_a
     assert response.status_code in (403, 404), response.text
 
 
+def test_a_content_admin_cannot_rename_or_delete_another_persons_collection(seeded_app, mode):
+    from src.repositories import file_corpora_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    client = seeded_app["client"]
+    private = file_corpora_repo().create(name="Private", slug="private", description=None, created_by="analyst1")
+    shared = file_corpora_repo().create(name="Shared", slug="shared", description=None, created_by="analyst1")
+    group = user_groups_repo().create(name="Readers", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id="admin1", group_id=group["id"], source="admin", added_by="test")
+    resource_grants_repo().create(
+        group_id=group["id"], resource_type=ResourceType.COLLECTION.value, resource_id=shared, assigned_by="test"
+    )
+    assert client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Renamed"}).status_code == 200
+    mode()
+
+    rename = client.patch(f"/api/collections/{private}", headers=ADMIN, json={"name": "Taken"})
+    assert rename.status_code == 404, rename.text
+    assert client.delete(f"/api/collections/{private}", headers=ADMIN).status_code == 404
+    assert client.get("/library/private", headers=ADMIN).status_code == 404
+    rename = client.patch(f"/api/collections/{shared}", headers=ADMIN, json={"name": "Taken"})
+    assert rename.status_code == 403 and rename.json()["detail"] == "collection_not_owned", rename.text
+    assert client.delete(f"/api/collections/{shared}", headers=ADMIN).status_code == 403
+    assert file_corpora_repo().get(private)["name"] == "Renamed"
+    assert client.patch(f"/api/collections/{private}", headers=ROOT, json={"name": "Root"}).status_code == 200
+    assert client.delete(f"/api/collections/{shared}", headers=ROOT).status_code == 204
+
+
 def test_a_content_admin_cannot_share_or_grant_another_persons_item_to_themselves(seeded_app, mode):
     from src.repositories import file_corpora_repo, user_groups_repo
 

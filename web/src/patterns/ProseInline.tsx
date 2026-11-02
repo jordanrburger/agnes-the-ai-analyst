@@ -1,4 +1,5 @@
-import { Markdown, TooltipProvider } from '@keboola/design'
+import { TooltipProvider } from '@keboola/design'
+import { Markdown } from './markdown'
 import type { ComponentProps, ReactNode } from 'react'
 import './patterns.css'
 import './ProseView.css'

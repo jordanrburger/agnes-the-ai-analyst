@@ -56,7 +56,8 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from app.web.router import _LIBRARY_ENTITY_FACET_LIMIT, _LIBRARY_FACET_SEARCH_MAX
+from app.web.library_index import LIBRARY_ENTITY_FACET_LIMIT
+from app.web.router import _LIBRARY_FACET_SEARCH_MAX
 from tests.db_pg._parity_sweep_util import build_seeded_client
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -567,8 +568,8 @@ def test_library_index_facet_menu_is_bounded_and_html_stays_small(tmp_path, monk
 
     counts = _facet_option_counts(_page_rows(resp))
     for key, n in counts.items():
-        assert n <= _LIBRARY_ENTITY_FACET_LIMIT, (
-            f"facet '{key}' rendered {n} options, expected <= {_LIBRARY_ENTITY_FACET_LIMIT}"
+        assert n <= LIBRARY_ENTITY_FACET_LIMIT, (
+            f"facet '{key}' rendered {n} options, expected <= {LIBRARY_ENTITY_FACET_LIMIT}"
         )
     # The menu is not simply empty — real, bounded vocabulary made it through.
     assert sum(counts.values()) > 0

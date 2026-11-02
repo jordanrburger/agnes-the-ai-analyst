@@ -86,7 +86,7 @@ def _grant_plugin_to_analyst(
 
 def test_admin_snapshot_counts_all_registered_tables(seeded_app):
     """Admin (``get_accessible_tables`` -> None) counts every registered table."""
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
     from src.repositories import table_registry_repo
 
@@ -96,7 +96,7 @@ def test_admin_snapshot_counts_all_registered_tables(seeded_app):
     conn = get_system_db()
     try:
         expected_total = len(table_registry_repo().list_all())
-        snap = router._chat_capability_snapshot(conn, {"id": "admin1"})
+        snap = chrome_state.chat_capability_snapshot(conn, {"id": "admin1"})
     finally:
         conn.close()
 
@@ -107,7 +107,7 @@ def test_admin_snapshot_counts_all_registered_tables(seeded_app):
 def test_analyst_snapshot_reflects_grants(seeded_app):
     """Granting a table via a data package increases the analyst's count by
     exactly one — proving the in-memory filter reflects the resolved set."""
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
     from tests.conftest import grant_table_via_package
 
@@ -115,9 +115,9 @@ def test_analyst_snapshot_reflects_grants(seeded_app):
 
     conn = get_system_db()
     try:
-        before = router._chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
+        before = chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
         grant_table_via_package(conn, "cap_an_granted", "analyst1")
-        after = router._chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
+        after = chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
     finally:
         conn.close()
 
@@ -127,15 +127,15 @@ def test_analyst_snapshot_reflects_grants(seeded_app):
 def test_analyst_sees_fewer_tables_than_admin(seeded_app):
     """An ungranted table is counted for admin but not for the analyst —
     fail-closed filtering, not overcounting the empty state."""
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
 
     _register("cap_priv_x", "cap_priv_x")  # ungranted for analyst
 
     conn = get_system_db()
     try:
-        admin_total = router._chat_capability_snapshot(conn, {"id": "admin1"})["tables_total"]
-        analyst_total = router._chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
+        admin_total = chrome_state.chat_capability_snapshot(conn, {"id": "admin1"})["tables_total"]
+        analyst_total = chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})["tables_total"]
     finally:
         conn.close()
 
@@ -146,7 +146,7 @@ def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
     """N+1 regression guard: the snapshot must resolve the accessible set with
     a single ``get_accessible_tables`` call, not one per registered table."""
     import src.rbac as rbac_module
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
 
     for n in range(3):
@@ -165,7 +165,7 @@ def test_snapshot_resolves_accessible_tables_once(seeded_app, monkeypatch):
 
     conn = get_system_db()
     try:
-        router._chat_capability_snapshot(conn, {"id": "analyst1"})
+        chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})
     finally:
         conn.close()
 
@@ -192,13 +192,13 @@ def test_the_snapshot_carries_is_admin(seeded_app):
     web row: no tool on the agent surface can answer them. `is_admin` still
     decides the zero-data split, which is what this pins.)
     """
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
 
     conn = get_system_db()
     try:
-        admin = router._chat_capability_snapshot(conn, {"id": "admin1"})
-        analyst = router._chat_capability_snapshot(conn, {"id": "analyst1"})
+        admin = chrome_state.chat_capability_snapshot(conn, {"id": "admin1"})
+        analyst = chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})
     finally:
         conn.close()
 
@@ -238,14 +238,14 @@ def test_the_zero_data_override_keeps_is_admin(seeded_app, monkeypatch):
     ],
 )
 def test_a_plugin_counts_in_snapshot_only_when_in_the_served_stack(seeded_app, requirement, subscribe, expected_names):
-    from app.web import router
+    from app.web import chrome_state
     from src.db import get_system_db
 
     _grant_plugin_to_analyst("cap-mp", "cap-plugin", requirement=requirement, subscribe=subscribe)
 
     conn = get_system_db()
     try:
-        snap = router._chat_capability_snapshot(conn, {"id": "analyst1"})
+        snap = chrome_state.chat_capability_snapshot(conn, {"id": "analyst1"})
     finally:
         conn.close()
 

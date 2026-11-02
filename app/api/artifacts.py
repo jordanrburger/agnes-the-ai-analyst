@@ -41,6 +41,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
+from app.api._people_search import find_people
 from app.api.artifacts_models import (
     ArtifactAskContext,
     ArtifactPageContext,
@@ -710,33 +711,6 @@ def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_serv
     return {"data": artifact_user_tags_repo().list_tags(uid)}
 
 
-_PEOPLE_SEARCH_PER_MINUTE = 30
-
-
-def _check_people_rate(user_id: str) -> None:
-    """Per-user cap on the "Add person" type-ahead — a fixed one-minute
-    window on the coordination backend, sibling of ``_check_suggest_rate``
-    above. A coordination outage fails OPEN: a search the caller is
-    entitled to is worth more than the cap."""
-    import time
-
-    from app.coordination.factory import coordination
-
-    window = int(time.time() // 60)
-    try:
-        used = coordination().incr(f"artifact-people-search:{user_id}:{window}", ttl_s=120)
-    except Exception:  # noqa: BLE001 — see docstring
-        return
-    if used > _PEOPLE_SEARCH_PER_MINUTE:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error": "rate_limited",
-                "message": f"At most {_PEOPLE_SEARCH_PER_MINUTE} people searches a minute. Try again shortly.",
-            },
-        )
-
-
 @router.get("/people", response_model=ArtifactPeopleSearchResponse, response_model_exclude_unset=True)
 def search_people(
     q: str = Query(...),
@@ -756,20 +730,11 @@ def search_people(
     ``tests/test_documentation_api_triple_surface.py``.
     """
     from app import instance_config
-    from src.repositories import users_repo
 
     if not instance_config.artifacts_config().get("enabled"):
         raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     uid = pub_access.require_person(user)
-    query = q.strip()
-    if len(query) < 2 or len(query) > 64:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "invalid_query", "message": "q must be 2-64 characters"},
-        )
-    _check_people_rate(uid)
-    effective_limit = min(limit, 10)
-    return {"data": users_repo().search_people(query, exclude_user_id=uid, limit=effective_limit)}
+    return {"data": find_people("artifact-people-search", uid, q, limit)}
 
 
 class TagsUpdate(BaseModel):
@@ -870,7 +835,7 @@ def get_artifact_ask_context(
     user: Any = Depends(get_current_user),
 ) -> dict:
     """What the Ask refusal page shows: the title and the ways back, gated as `/artifacts/{ref}/ask` is."""
-    from app.web.router import artifact_ask_refusal, artifact_ask_target
+    from app.web.artifact_page_state import artifact_ask_refusal, artifact_ask_target
 
     pub, _number = artifact_ask_target(artifact_id, user, v)
     return artifact_ask_refusal(request, user, pub)
@@ -1254,7 +1219,16 @@ def get_knowledge(
 
     user, pub, level = ctx
     try:
-        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+        actor = _actor(user, level=level)
+        return knowledge.build(
+            svc,
+            user,
+            pub,
+            level,
+            actor,
+            max_chars=max_chars,
+            space=knowledge.space_context(svc, user, pub, actor),
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

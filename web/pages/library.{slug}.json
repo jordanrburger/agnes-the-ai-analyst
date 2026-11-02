@@ -9,12 +9,9 @@
     "chrome": "app",
     "admin": false,
     "entity": "collection_by_slug",
-    "detail_back": "collection",
-    "legacy": false
+    "detail_back": "collection"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "library-collection"
   }
 }

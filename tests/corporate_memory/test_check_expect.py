@@ -26,7 +26,7 @@ def _raw(**overrides):
 
 
 def test_the_stored_shape_is_the_benchmark_expect_block_plus_the_judged_claim():
-    assert set(EXPECT_KEYS) == CBB_EXPECT_KEYS | {"must_state"}
+    assert set(EXPECT_KEYS) == CBB_EXPECT_KEYS | {"must_state", "rubric"}
     assert set(expect_to_json(parse_expect(_raw()))) == CBB_EXPECT_KEYS
     claimed = parse_expect(_raw(must_contain=[], must_not_contain=[], must_state="Bench is the is_bench flag."))
     assert expect_to_json(claimed)["must_state"] == "Bench is the is_bench flag."

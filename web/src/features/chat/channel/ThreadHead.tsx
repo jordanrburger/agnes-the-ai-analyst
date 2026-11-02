@@ -44,7 +44,13 @@ export const ThreadHead = ({
             value={draft}
             onValueChange={setDraft}
           />
-          <Button type="submit" variant="primary" size="small" disabled={busy || !draft.trim()}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="small"
+            disabled={busy}
+            disabledReason={draft.trim() ? undefined : 'Enter a title.'}
+          >
             Save
           </Button>
           <Button type="button" variant="invisible" size="small" onClick={() => setRenaming(false)}>
@@ -57,7 +63,7 @@ export const ThreadHead = ({
           <Button
             variant="invisible"
             size="small"
-            disabled={archived}
+            disabledReason={archived ? 'This topic is archived.' : undefined}
             onClick={() => {
               setDraft(title)
               setRenaming(true)
@@ -69,7 +75,8 @@ export const ThreadHead = ({
         <Button
           variant="secondary"
           size="small"
-          disabled={archived || busy}
+          disabled={busy}
+          disabledReason={archived ? 'This topic is archived.' : undefined}
           onClick={() => (closed ? void onSetClosed(false) : setConfirming(true))}
         >
           {closed ? 'Reopen' : 'Mark done'}

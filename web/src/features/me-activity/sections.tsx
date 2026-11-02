@@ -525,17 +525,27 @@ function Pager({
   newer,
   older,
 }: {
-  newer?: { disabled: boolean; onClick: () => void }
-  older: { disabled: boolean; onClick: () => void }
+  newer?: { pending: boolean; edge?: string; onClick: () => void }
+  older: { pending: boolean; edge?: string; onClick: () => void }
 }) {
   return (
     <div className="tw:mt-3 tw:flex tw:justify-end tw:gap-2">
       {newer ? (
-        <Button variant="secondary" disabled={newer.disabled} onClick={newer.onClick}>
+        <Button
+          variant="secondary"
+          disabled={newer.pending}
+          disabledReason={newer.edge}
+          onClick={newer.onClick}
+        >
           ‹ Newer
         </Button>
       ) : null}
-      <Button variant="secondary" disabled={older.disabled} onClick={older.onClick}>
+      <Button
+        variant="secondary"
+        disabled={older.pending}
+        disabledReason={older.edge}
+        onClick={older.onClick}
+      >
         Older ›
       </Button>
     </div>
@@ -598,11 +608,14 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
           total > SESSIONS_PAGE ? (
             <Pager
               newer={{
-                disabled: paging || offset === 0,
+                pending: paging,
+                edge: offset === 0 ? 'These are the newest sessions.' : undefined,
                 onClick: () => setOffset(Math.max(0, offset - SESSIONS_PAGE)),
               }}
               older={{
-                disabled: paging || offset + SESSIONS_PAGE >= total,
+                pending: paging,
+                edge:
+                  offset + SESSIONS_PAGE >= total ? 'These are the oldest sessions.' : undefined,
                 onClick: () => setOffset(offset + SESSIONS_PAGE),
               }}
             />
@@ -785,7 +798,7 @@ function EventsRecord({
         pages.hasNextPage ? (
           <Pager
             older={{
-              disabled: pages.isFetchingNextPage,
+              pending: pages.isFetchingNextPage,
               onClick: () => void pages.fetchNextPage(),
             }}
           />

@@ -168,19 +168,19 @@ def document_text(svc: Any, version: dict) -> str:
     return text_of_html(html)[:LLM_INPUT_CHARS]
 
 
-def _extractor() -> Any:
+def _extractor(purpose: str = "artifact_summary") -> Any:
     """The instance's server-side structured-output client — the same
     resolution every background LLM job uses (``ai:`` block, then the
     env-credential fallbacks). Raises ``ValueError`` when none is configured.
     A seam for tests."""
     from app.instance_config import load_instance_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from connectors.llm import create_routed_extractor
 
     try:
         ai_config = (load_instance_config() or {}).get("ai")
     except (ValueError, FileNotFoundError):
         ai_config = None
-    return create_extractor_from_env_or_config(ai_config)
+    return create_routed_extractor("artifacts", purpose=purpose, ai_config=ai_config)
 
 
 def _skipped(reason: str) -> dict:
@@ -262,6 +262,8 @@ def model_info() -> dict:
         extractor = _extractor()
     except ValueError:
         return {"configured": False, "provider": None, "model": None, "endpoint": None}
+    extractor = getattr(extractor, "_inner", extractor)
+    extractor = getattr(extractor, "_primary", extractor)
     endpoint = None
     base_url = getattr(extractor, "_base_url", None) or getattr(getattr(extractor, "_client", None), "base_url", None)
     if base_url:
@@ -305,7 +307,7 @@ def suggest_summary(svc: Any, *, actor: dict, artifact_id: str, number: int, tim
 
     version = svc.require_summary_editor(actor=actor, artifact_id=artifact_id, number=number)
     try:
-        extractor = _extractor()
+        extractor = _extractor("artifact_summary_suggest")
     except ValueError as exc:
         raise SuggestionUnavailable(
             409, "llm_not_configured", "No server-side model is configured — an admin sets one in the AI config."

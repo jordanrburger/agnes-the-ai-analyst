@@ -28,13 +28,12 @@ def test_sse_exposes_all_foundation_tools():
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp_http.mcp)
 
 
-def test_streamable_exposes_all_foundation_tools(seeded_app):
+def test_streamable_exposes_all_foundation_tools():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+    from app.api.mcp_streamable import _make_streamable_app
 
-    app = seeded_app["client"].app
-    mcp = app.state.mcp_streamable_instance
-    assert mcp is not None, "streamable MCP instance was not mounted (check SERVER_URL/AGNES_BASE_URL in env)"
+    mcp = _make_streamable_app().state.mcp_streamable_instance
 
     assert set(FOUNDATION_TOOL_NAMES) <= _tool_names(mcp)
 

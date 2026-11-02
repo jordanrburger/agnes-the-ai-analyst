@@ -62,6 +62,14 @@ function UserMemoriesRoute() {
   const [editing, setEditing] = useState<MemoryRow | null>(null)
   const [deleting, setDeleting] = useState<MemoryRow | null>(null)
   const [promoting, setPromoting] = useState<MemoryRow | null>(null)
+  const [terms, setTerms] = useState({ waiting: '', active: '', removed: '' })
+  const noteSearch = (key: keyof typeof terms, label: string) => ({
+    label,
+    placeholder: 'Search notes…',
+    value: terms[key],
+    onChange: (value: string) => setTerms((current) => ({ ...current, [key]: value })),
+    searchText: (r: MemoryRow) => r.content,
+  })
 
   const agent = useQuery({
     queryKey: [...KEY, 'agent', userId],
@@ -203,6 +211,7 @@ function UserMemoriesRoute() {
           <IndexSection
             title="Waiting for you"
             headless
+            search={noteSearch('waiting', 'Search notes waiting for you')}
             query={slice(pending)}
             body={body('Nothing is waiting for you.')}
           />
@@ -218,6 +227,7 @@ function UserMemoriesRoute() {
           <IndexSection
             title="Active"
             headless
+            search={noteSearch('active', 'Search active notes')}
             query={slice(active)}
             empty={
               <StateView
@@ -242,6 +252,7 @@ function UserMemoriesRoute() {
           <IndexSection
             title="Removed"
             headless
+            search={noteSearch('removed', 'Search removed notes')}
             query={slice(archived)}
             body={body('Nothing removed.')}
           />

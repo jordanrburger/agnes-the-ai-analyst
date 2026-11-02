@@ -86,7 +86,7 @@ def test_facts_page_999_clamps_to_the_last_real_page(seeded_app, monkeypatch):
     """`?facts_page=999` used to render an empty list under the heading
     "Page 999 of 3", with no link back to a real page."""
     fake = _FakeFactsRepo(total=45)  # 3 pages at page_size 20
-    monkeypatch.setattr("app.web.router._facts_repo_if_available", lambda: fake)
+    monkeypatch.setattr("app.web.library_state.facts_repo_if_available", lambda: fake)
 
     corpus_id = _new_corpus("facts-clamp-corpus")
     _seed_file(corpus_id, "a.csv")

@@ -250,6 +250,9 @@ overlapping the SSO allowlist if the offboarding guarantee is to be
 complete. Within its scope the external IdP's MFA/conditional-access
 posture protects the only door these domains have.
 
+Invitations follow the same rule: an invited address in an allowlisted domain
+gets a sign-in link and no setup token, so the email never asks for a password.
+
 **Accepted risks (v1), documented rather than mitigated:** first-login email
 attach itself (same semantics as every Agnes provider); no session revocation
 on unlink/disable (sessions are 30-day stateless JWTs — `users.active` is the

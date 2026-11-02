@@ -1,3 +1,5 @@
+import { sessionFetch } from '../../api/sessionExpiry'
+
 export const MAX_UPLOADS = 5
 export const MAX_UPLOAD_BYTES = 3_500_000
 export const UPLOAD_CONTENT_TYPE = 'application/octet-stream'
@@ -88,7 +90,7 @@ export async function uploadCommentFile(
     encodeURIComponent(file.name) +
     '&media_type=' +
     encodeURIComponent(file.type || '')
-  const response = await fetch(url, {
+  const response = await sessionFetch(url, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': UPLOAD_CONTENT_TYPE },
@@ -102,7 +104,7 @@ export async function deleteCommentUpload(
   issueId: string,
   uploadId: string,
 ): Promise<UploadResult> {
-  const response = await fetch(uploadUrl(issueId, uploadId), {
+  const response = await sessionFetch(uploadUrl(issueId, uploadId), {
     method: 'DELETE',
     credentials: 'include',
   })

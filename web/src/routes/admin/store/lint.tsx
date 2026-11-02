@@ -61,6 +61,7 @@ function StoreLintRoute() {
   // by the first's — React Query's own `isPending` reports only the most
   // recent mutation call, which would disable the wrong row's button.
   const [writing, setWriting] = useState<readonly string[]>([])
+  const [term, setTerm] = useState('')
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
   }, [])
@@ -142,6 +143,19 @@ function StoreLintRoute() {
         isPending: findings.isPending,
         isError: findings.isError,
         error: findings.error,
+      }}
+      search={{
+        label: 'Search findings',
+        placeholder: 'Search by skill, rule or message…',
+        value: term,
+        onChange: setTerm,
+        searchText: (f: LintFinding) => [
+          f.entity_name,
+          f.entity_id,
+          f.rule_id,
+          f.message,
+          f.severity,
+        ],
       }}
       body={{
         columns: LINT_FINDING_COLUMNS,

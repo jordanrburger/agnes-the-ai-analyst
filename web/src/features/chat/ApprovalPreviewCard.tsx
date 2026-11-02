@@ -1,4 +1,4 @@
-import { Markdown } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { CodeBlock } from '../../patterns'
 import type { ApprovalCard } from './approvalPreview'
 import { ApprovalPreviewFrame } from './ApprovalPreviewFrame'

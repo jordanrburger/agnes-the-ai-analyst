@@ -1131,6 +1131,17 @@ class AgentRunsPgRepository:
             )
         return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
 
+    def end_detail_for_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT end_detail FROM agent_runs WHERE session_id = :sid AND turn_id = :tid "
+                    "ORDER BY started_at DESC NULLS LAST, id LIMIT 1"
+                ),
+                {"sid": session_id, "tid": turn_id},
+            ).first()
+        return row.end_detail if row is not None and isinstance(row.end_detail, dict) else None
+
     def record_end_facts(
         self,
         *,

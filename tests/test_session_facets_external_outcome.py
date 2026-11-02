@@ -82,7 +82,7 @@ def test_the_sweep_flips_a_stored_verdict_on_an_external_outcome_without_an_llm_
         def extract_json(self, **_kwargs):  # pragma: no cover - asserting it is never reached
             raise AssertionError("the sweep must not make an LLM call")
 
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: _NoCalls())
+    monkeypatch.setattr(llm_mod, "create_routed_extractor", lambda *_a, **_k: _NoCalls())
     _stored(
         facets,
         "c1",

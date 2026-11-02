@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from connectors.sharepoint.crawler import PLAN_FORMAT_VERSION
+from connectors.sharepoint.drive_paths import scope_kind
 
 BASE = "/api/admin/sharepoint/connections"
 
@@ -1310,6 +1311,27 @@ class TestBulkAddScopesMinModified:
         assert len(body["created"]) == 2
         for entry in body["created"]:
             assert entry["min_modified"] == {"value": "2024-03-01", "source": "scope", "own_value": "2024-03-01"}
+
+    def test_slash_path_adds_the_whole_library_as_a_drive_scope(self, seeded_app, monkeypatch):
+        monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
+        _install_item_resolver(
+            monkeypatch,
+            {"": _folder_item("root-item", "root"), "Folder A": _folder_item("item-a", "Folder A")},
+            drive_id="b!drv1",
+        )
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="bulk-root-conn")
+
+        r = c.post(
+            f"{BASE}/{conn_id}/scopes/bulk",
+            json={"paths": ["/", "Folder A"], "drive_id": "b!drv1"},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+        scope_ids = [e["source_scope_id"] for e in r.json()["created"]]
+        assert scope_ids == ["b!drv1", "item-a"]
+        assert [scope_kind(i) for i in scope_ids] == ["drive", "folder"]
 
     def test_omitted_min_modified_leaves_each_new_scope_uninherited_at_creation(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
@@ -4356,8 +4378,11 @@ def _install_item_resolver(monkeypatch, items: dict, *, drive_id: str = "drv1"):
         if request.url.path.endswith("/oauth2/v2.0/token"):
             return httpx.Response(200, json={"access_token": "tok-bulk"})
         prefix = f"/v1.0/drives/{drive_id}/root:/"
-        assert request.url.path.startswith(prefix), request.url.path
-        path = request.url.path[len(prefix) :]
+        if request.url.path == f"/v1.0/drives/{drive_id}/root":
+            path = ""
+        else:
+            assert request.url.path.startswith(prefix), request.url.path
+            path = request.url.path[len(prefix) :]
         entry = items.get(path)
         if entry is None:
             return httpx.Response(404, json={"error": {"code": "itemNotFound"}})

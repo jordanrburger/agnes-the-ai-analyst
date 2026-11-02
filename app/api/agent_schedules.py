@@ -28,8 +28,6 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
 from __future__ import annotations
 
 import logging
-import re
-import unicodedata
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -47,6 +45,7 @@ from app.chat.structured_output import response_format_error, schema_directive
 from app.worker.registry import job_max_attempts
 from src.agent_runs import RUN_REPORT_DIRECTIVE
 from src.audit_helpers import log_safe
+from src.plain_text import CONTROL_CHAR_RE, has_invisible_format
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -67,6 +66,11 @@ router = APIRouter(
     tags=["agent-schedules"],
     dependencies=[Depends(require_agent_profiles_enabled)],
 )
+admin_router = APIRouter(
+    prefix="/api/v1/agents",
+    tags=["agent-schedules"],
+    dependencies=[Depends(require_admin), Depends(require_agent_profiles_enabled)],
+)
 
 #: Design doc "Storage" — the "unattended fan-out needs a ceiling" cap.
 MAX_SCHEDULES_PER_AGENT = 20
@@ -79,7 +83,6 @@ MAX_SCHEDULES_PER_AGENT = 20
 #: refused (they would break a terminal listing and every rendering of it).
 #: Every name the old rule allowed is still valid.
 _NAME_MAX = 64
-_NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 #: The existing background job kind a schedule fires — see
 #: `app/worker/kinds.py::_run_agent_response` for the payload shape this
@@ -155,14 +158,10 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _has_invisible_format(name: str) -> bool:
-    return any(unicodedata.category(ch) in {"Cf", "Cs"} and ch != "\u200d" for ch in name)
-
-
 def _validate_name(name: str) -> str:
     raw = name or ""
     name = raw.strip()
-    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
+    if not name or len(name) > _NAME_MAX or CONTROL_CHAR_RE.search(raw) or has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
@@ -723,8 +722,8 @@ def _claim_and_enqueue(row: dict[str, Any], agent: dict[str, Any], last_run_at: 
     return True
 
 
-@router.post("/run-due")
-async def run_due_agent_schedules(
+@admin_router.post("/run-due")
+def run_due_agent_schedules(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

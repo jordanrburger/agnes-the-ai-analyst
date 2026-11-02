@@ -4616,6 +4616,13 @@ class ChatManager:
                     )
                 except Exception:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
+            from src.session_analysis.skill_checks import check_session_skill
+
+            check_skill = await asyncio.to_thread(check_session_skill, chat_id, session.user_email)
+            if check_skill is not None:
+                self._workdir_mgr.materialize_preview_skill(
+                    session_dir, session.user_email, check_skill.name, check_skill.text
+                )
 
         standing_version: str | None = None
         narrowed_subject: Any = None

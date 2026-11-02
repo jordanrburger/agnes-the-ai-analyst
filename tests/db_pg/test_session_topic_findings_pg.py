@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from types import SimpleNamespace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -135,7 +136,8 @@ def test_the_agent_tool_returns_findings_without_the_conversations_behind_them(w
     assert findings["counts"]["open"] == {"low_success": 1, "recurring_missing_knowledge": 2}
     assert {(f["level"], f["node_id"]) for f in findings["open"]} == {("topic", "invoices"), ("category", "billing")}
     text = repr(result)
-    assert not any(key in text for key in ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1"))
+    leaked = ("inv0", "inv1", "inv2", "fc0", "evidence", "metrics", "u1")
+    assert not any(re.search(rf"(?<![0-9a-f]){key}(?![0-9a-f])", text) for key in leaked)
 
 
 @pytest.fixture

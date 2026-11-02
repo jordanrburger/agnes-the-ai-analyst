@@ -1,7 +1,7 @@
 import { Badge } from '@keboola/design'
 import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import { checkState } from './check-state'
+import { checkState, skillChecked } from './check-state'
 import { CheckMark } from './CheckMark'
 import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
 import { NextStepCell } from './NextStepCell'
@@ -89,7 +89,7 @@ const TOPIC_COLUMN: Column<ProposalSummary> = {
   header: 'Conversation Topic',
   headTitle: 'The Conversation Topic most of the evidence conversations sit in',
   compact: 'hide',
-  cell: (row) => row.topic?.topic_name ?? '–',
+  cell: (row) => row.topic?.topic_name ?? row.skill?.topic_name ?? '–',
 }
 
 export function proposalColumns(
@@ -119,7 +119,12 @@ export function proposalColumns(
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} showReason={false} />,
+      cell: (row) =>
+        row.skill ? (
+          'Not applied yet'
+        ) : (
+          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+        ),
     },
     {
       id: 'domain',
@@ -133,7 +138,12 @@ export function proposalColumns(
         />
       ),
     },
-    { id: 'check', header: 'Check', cell: (row) => <CheckMark proposal={row} withReason /> },
+    {
+      id: 'check',
+      header: 'Check',
+      cell: (row) =>
+        row.skill && !skillChecked(row) ? '–' : <CheckMark proposal={row} withReason />,
+    },
     {
       id: 'next',
       header: 'Next step',
@@ -188,21 +198,24 @@ export function waitingColumns(
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => (
-        <span className="tw:inline-flex tw:flex-col tw:gap-1">
-          <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
-          {row.domain_ids.length > 0 && (
-            <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
-              <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
-              <DomainCell
-                domainIds={row.domain_ids}
-                unsharedIds={row.shared_with.unshared_domains}
-                domains={domains}
-              />
-            </span>
-          )}
-        </span>
-      ),
+      cell: (row) =>
+        row.skill ? (
+          'Not applied yet'
+        ) : (
+          <span className="tw:inline-flex tw:flex-col tw:gap-1">
+            <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
+            {row.domain_ids.length > 0 && (
+              <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1">
+                <span className="tw:text-xs tw:text-muted-foreground">Domain</span>
+                <DomainCell
+                  domainIds={row.domain_ids}
+                  unsharedIds={row.shared_with.unshared_domains}
+                  domains={domains}
+                />
+              </span>
+            )}
+          </span>
+        ),
     },
   ]
   if (showTopic) columns.splice(3, 0, TOPIC_COLUMN)

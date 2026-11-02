@@ -346,6 +346,7 @@ def provision(ctx: Context) -> None:
             "pass a new --run-dir or remove that directory"
         )
     if not ctx.state.provisioned:
+        ctx.driver.configure(instance_sections(ctx.settings.policy, ctx.settings.check_budget_usd))
         _require_fresh(ctx.driver)
         ctx.state.instance = instance
         ctx.state.started_at = datetime.now(UTC).isoformat()
