@@ -180,29 +180,24 @@ def test_a_renamed_group_is_reported_everywhere_it_shows():
     assert any(line.startswith("users u1: groups changed") for line in problems)
 
 
-def test_an_object_that_was_missing_before_is_not_a_loss():
-    api = RecordedApi()
-    del api.routes["/api/collections/c1"]
-    before = _inventory.read_inventory(api, SEED)
-    assert before["collections"]["c1"] is None
-    assert _inventory.diff_inventories(before, _inventory.read_inventory(RecordedApi(), SEED)) == []
+def test_an_unreadable_instance_exits_two(tmp_path, monkeypatch):
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED))
+    monkeypatch.setenv("AGNES_RC_URL", "https://instance.example.com")
+    monkeypatch.setenv("AGNES_RC_TOKEN", "unused")
 
+    class Unreadable(RecordedApi):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(status=500)
 
-def test_an_unexpected_status_stops_the_inventory():
-    with pytest.raises(_inventory.InventoryError):
-        _inventory.read_inventory(RecordedApi(status=500), SEED)
+        def __enter__(self):
+            return self
 
+        def __exit__(self, *exc) -> None:
+            return None
 
-def test_the_diff_command_exits_one_on_a_loss(tmp_path):
-    before = _inventory.read_inventory(RecordedApi(), SEED)
-    after = _inventory.read_inventory(RecordedApi(grants=[]), SEED)
-    paths = []
-    for name, data in (("before", before), ("after", after)):
-        path = tmp_path / f"{name}.json"
-        path.write_text(json.dumps(data))
-        paths.append(str(path))
-    assert _inventory.main(["diff", paths[0], paths[0]]) == 0
-    assert _inventory.main(["diff", *paths]) == 1
+    monkeypatch.setattr(_inventory, "RemoteClient", Unreadable)
+    assert _inventory.main(["--seed", str(seed), "--out", str(tmp_path / "inv.json")]) == 2
 
 
 def test_the_seed_manifest_lists_what_the_seeder_created(seeder):

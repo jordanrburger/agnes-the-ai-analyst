@@ -127,7 +127,6 @@ class Seeder:
         self._agent_unavailable: str | None = None
         self._grants: list[dict[str, str]] = []
         self._collections: list[dict[str, str]] = []
-        self._packages: list[dict[str, str]] = []
         self._anonymous = RemoteClient(self._base_url, None, cfg.http_timeout_s)
 
     def register_cleanup(self, label: str, action: Callable[[], None]) -> None:
@@ -321,7 +320,6 @@ class Seeder:
             },
         )
         package_id = self._expect(response, 201, what=f"create package {suffix}")["id"]
-        self._packages.append({"id": package_id, "name": f"{self.cfg.prefix}{suffix}"})
         self.register_cleanup(
             f"data package {suffix} ({package_id})",
             self._delete_action(self.admin, f"/api/admin/data-packages/{package_id}"),
@@ -466,9 +464,7 @@ class Seeder:
             ],
             "grants": list(self._grants),
             "collections": list(self._collections),
-            "packages": list(self._packages),
             "tables": table_rows,
-            "skills": [],
         }
 
     def teardown(self) -> list[str]:
@@ -508,25 +504,27 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         seeder = Seeder(cfg, admin)
+        keep = args.keep
+        status = 1
         try:
             seeder.personas()
             seeder.tables()
             seeder.agent()
             with open(args.out, "w", encoding="utf-8") as handle:
                 json.dump(seeder.manifest(), handle, indent=2, sort_keys=True)
+            status = 0
         except SeedError as exc:
             print(f"seed: {exc}", file=sys.stderr)
-            failures = seeder.teardown()
-            for line in failures:
-                print(f"seed: NOT removed {line}", file=sys.stderr)
-            return 1
-        if args.keep:
-            seeder.close()
-            return 0
-        failures = seeder.teardown()
-        for line in failures:
-            print(f"seed: NOT removed {line}", file=sys.stderr)
-        return 1 if failures else 0
+        finally:
+            if keep and status == 0:
+                seeder.close()
+            else:
+                leftovers = seeder.teardown()
+                for line in leftovers:
+                    print(f"seed: NOT removed {line}", file=sys.stderr)
+                if leftovers:
+                    status = 1
+        return status
 
 
 if __name__ == "__main__":

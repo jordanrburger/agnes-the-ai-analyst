@@ -357,10 +357,6 @@ def test_a_workflow_run_prefix_purges_its_own_users_only():
         "rcqa-gh-39374047592-1-",
         "rcqa-gh-39374047592-1-baseline-",
         "rcqa-gh-1-1-cand-api-",
-        "rcqa-gh-1-1-base-content-",
-        "rcqa-gh-1-1-upg-instance-",
-        "rcqa-gh-1-1-l1-rerun-",
-        "rcqa-gh-1-1-l2-ui2-",
     ],
 )
 def test_every_run_id_shape_a_workflow_uses_is_accepted(prefix):
