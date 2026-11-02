@@ -241,8 +241,8 @@ export const KEPT: Kept[] = [
   },
   {
     name: 'page links next to a formula, emphasis and a web link are kept as written',
-    input: '**[a](agnes-page:home)** and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
-    output: '**[a](agnes-page:home)** and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
+    input: '[**a**](agnes-page:home) and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
+    output: '[**a**](agnes-page:home) and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
   },
   {
     name: 'a page link in a list item is kept as written',

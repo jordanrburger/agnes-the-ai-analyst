@@ -86,7 +86,7 @@ export function LinkDialog({
         />
       </FormGroup>
       {current && <Note tone="neutral">{current}</Note>}
-      <GroupHeading>Link to a page</GroupHeading>
+      <GroupHeading label="Link to a page" />
       <div>
         {targets.map((target) => (
           <ListRow
