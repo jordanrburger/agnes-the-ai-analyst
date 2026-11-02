@@ -153,8 +153,8 @@ export function LiveEditor({
   const lockedRef = useRef(false)
   const epochRef = useRef(0)
   const refreshPagesRef = useRef<() => Promise<unknown>>(() => Promise.resolve())
-  const openCreatedRef = useRef<(made: { id: string; title: string }) => Promise<unknown>>(
-    () => Promise.resolve(),
+  const openCreatedRef = useRef<(made: { id: string; title: string }) => Promise<unknown>>(() =>
+    Promise.resolve(),
   )
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
