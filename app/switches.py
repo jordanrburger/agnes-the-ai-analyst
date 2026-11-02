@@ -3751,6 +3751,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="graph_merge_tools",
+        purpose="rollout",
+        issue=6282,
+        introduced="2026-11-02",
+        config_keys=("features", "graph_merge_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Admin tools for repairing the Knowledge Graph by hand: apply a reviewed list of duplicate Node merges, "
+            "list past merges, undo one, and separate evidence that extraction fused onto one Node. A merge keeps "
+            "every relationship and its evidence, and a reader still sees only what their collections allow. Off: "
+            "the routes answer 404; past merges stay recorded. Postgres only."
+        ),
+    ),
+    Switch(
         name="scout_runtime",
         purpose="rollout",
         issue=5117,

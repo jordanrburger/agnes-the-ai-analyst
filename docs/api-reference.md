@@ -7779,6 +7779,56 @@ alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
 
 - /api/admin/graph/alias-provenance/rebuild
 
+**Merging duplicate Nodes.** These routes need the `graph_merge_tools` switch
+(404 while it is off) and admin rights, and are CLI-reachable but not
+MCP-exposed: a person reviews the plan first, and a wrong merge can join evidence
+from different permission groups.
+
+`POST /api/admin/graph/merges/apply` applies up to 100 merges, each in its own
+transaction. Body: `{"merges": [{"canonical_id", "merged_id",
+"allow_disjoint": false, "drop_internal_edges": false}], "dry_run": false}`.
+Response: `{"dry_run", "results": [{"canonical_id", "merged_id", "status":
+"merged" | "skipped" | "refused", "counts" | "reason", "message"}], "totals",
+"extraction_in_flight"}`. A merge moves aliases, claims and edges to the
+canonical Node. An edge the canonical already has collapses into it and keeps
+both sets of claims. A `possible_duplicate_of` edge between the two Nodes is
+dropped. Any other edge between them refuses the merge (`edge_between_nodes`)
+unless `drop_internal_edges` is set, because a relationship between two Nodes
+suggests they are different Entities. Other refusals: `disjoint_evidence`,
+`corrections_differ`, `edge_corrections_differ`, `type_mismatch`,
+`node_not_found`, `same_node`, `would_lose_all_evidence`. `409` while a
+facts-extraction pass or submitted batch is in flight; a dry run reports that
+in `extraction_in_flight` and still returns its counts. Audit:
+`graph.merge.apply` per request, `graph.merge` per merge. CLI: `agnes admin
+graph merge --plan <file> [--dry-run]`. Build the plan with
+`scripts/facts_merge_plan.py`.
+
+- /api/admin/graph/merges/apply
+
+`GET /api/admin/graph/merges?limit=&cursor=` lists past merges and separations,
+newest first: `{"data": [...], "has_more", "next_cursor"}`. Audit:
+`graph.merge.list`. CLI: `agnes admin graph merges`.
+
+- /api/admin/graph/merges
+
+`POST /api/admin/graph/merges/{merge_id}/undo` reverses one entry. A merged Node
+comes back under a new id, because Node ids are never reused. Undo the newest
+change to a Node first; an older one answers `409 later_change_first`. Evidence
+whose document was removed or replaced since is counted as gone. Audit:
+`graph.split`. CLI: `agnes admin graph undo <id>`.
+
+- /api/admin/graph/merges/{merge_id}/undo
+
+`POST /api/admin/graph/nodes/{node_id}/separate` moves chosen claims and aliases
+off a Node onto a new one. Body: `{"aliases": [...], "claim_ids": [...] |
+"file_glob": "...", "dry_run": false}`. Claims on the Node's edges stay on the
+original and are reported as `edge_claims_left`. Refusals: `node_has_correction`,
+`unknown_alias`, `would_strip_aliases`, `unknown_claim`, `nothing_selected`,
+`would_empty_node`, `one_selector`, `no_alias`. Audit: `graph.node.separate`.
+Undo through the merge log. CLI: `agnes admin graph separate <node> --alias ...`.
+
+- /api/admin/graph/nodes/{node_id}/separate
+
 ### `/api/connectors` — Connector manifest
 
 - /api/connectors/manifest

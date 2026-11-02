@@ -10,11 +10,12 @@ in the graph, an operator decision no analyst query needs — see
 from __future__ import annotations
 
 import json as json_lib
-from typing import List
+from pathlib import Path
+from typing import List, Optional
 
 import typer
 
-from cli.client import api_post
+from cli.client import api_get, api_post
 from cli.error_render import render_error
 
 admin_graph_app = typer.Typer(help="Node-graph maintenance (TCRD-296 synthesis E.21)")
@@ -101,3 +102,168 @@ def alias_provenance_rebuild(
         f"{verb} {data.get('rows_written', 0)} alias provenance row(s) across "
         f"{data.get('collections', 0)} collection(s); {data.get('unresolved', 0)} unresolved."
     )
+
+
+MERGE_BATCH_SIZE = 50
+
+
+def _flatten_plan(plan: dict) -> List[dict]:
+    return [
+        {
+            "canonical_id": entry["canonical_id"],
+            "merged_id": merged["id"],
+            "allow_disjoint": bool(merged.get("allow_disjoint")),
+            "drop_internal_edges": bool(merged.get("drop_internal_edges")),
+        }
+        for entry in plan.get("merges", [])
+        for merged in entry.get("merged", [])
+    ]
+
+
+@admin_graph_app.command("merge")
+def graph_merge(
+    plan: Path = typer.Option(..., "--plan", exists=True, dir_okay=False, help="A reviewed plan file"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report what each merge would do, write nothing"),
+    batch_size: int = typer.Option(MERGE_BATCH_SIZE, "--batch-size", min=1, max=100, help="Merges per request"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Merge duplicate Knowledge Graph nodes from a reviewed plan.
+
+    Build the plan with scripts/facts_merge_plan.py and review it first. Each
+    merge runs on its own, so it is safe to stop and run again: merges already
+    applied are skipped. Needs the graph_merge_tools switch on.
+    """
+    try:
+        entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        typer.echo(f"Could not read the plan {plan}: {exc}", err=True)
+        raise typer.Exit(1)
+
+    results: List[dict] = []
+    totals = {"merged": 0, "skipped": 0, "refused": 0}
+    for start in range(0, len(entries), batch_size):
+        resp = api_post(
+            "/api/admin/graph/merges/apply",
+            json={"merges": entries[start : start + batch_size], "dry_run": dry_run},
+            timeout=600.0,
+        )
+        if resp.status_code != 200:
+            typer.echo(render_error(resp.status_code, resp.json()), err=True)
+            raise typer.Exit(1)
+        data = resp.json()
+        results.extend(data["results"])
+        for key, value in data["totals"].items():
+            totals[key] += value
+        if data.get("extraction_in_flight") and start == 0:
+            typer.echo(f"Note: {data['extraction_in_flight']['message']} A real run would stop here.", err=True)
+
+    if as_json:
+        typer.echo(json_lib.dumps({"dry_run": dry_run, "results": results, "totals": totals}, indent=2))
+        return
+    for row in results:
+        label = f"{row['merged_id']} -> {row['canonical_id']}"
+        if row["status"] == "merged":
+            counts = row["counts"]
+            typer.echo(
+                f"{'would merge' if dry_run else 'merged'} {label}: {counts['claims_moved']} claim(s) moved, "
+                f"{counts['edges_moved']} edge(s) moved, {counts['edges_collapsed']} edge(s) collapsed, "
+                f"{counts['internal_edges_dropped']} edge(s) dropped"
+            )
+        elif row["status"] == "skipped":
+            typer.echo(f"skipped {label}: already applied ({row.get('merge_id')})")
+        else:
+            typer.echo(f"refused {label}: {row['reason']}: {row.get('message', '')}")
+    verb = "Would merge" if dry_run else "Merged"
+    typer.echo(f"{verb} {totals['merged']}, skipped {totals['skipped']}, refused {totals['refused']}.")
+
+
+@admin_graph_app.command("merges")
+def graph_merges(
+    limit: int = typer.Option(50, "--limit", min=1, max=200, help="How many to show"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """List past Knowledge Graph merges and separations.
+
+    Merges live on the server and are never pulled locally, so there is
+    nothing to scope. Text output ends with `source: server`.
+    """
+    resp = api_get("/api/admin/graph/merges", params={"limit": limit})
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    for row in data["data"]:
+        state = f"undone by {row['undone_by']}" if row["undone_at"] else "applied"
+        typer.echo(
+            f"{row['id']}  {row['kind']:<8}  {row['merged_id']} -> {row['canonical_id']}  "
+            f"{row['type']}  {row['applied_at']}  {state}"
+        )
+    typer.echo("source: server")
+
+
+@admin_graph_app.command("undo")
+def graph_undo(
+    merge_id: str = typer.Argument(..., help="The id shown by `agnes admin graph merges`"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Undo one Knowledge Graph merge or separation.
+
+    A merged node comes back under a new id. Undo the newest change to a node
+    first. Evidence whose document has since gone is reported, not restored.
+    """
+    resp = api_post(f"/api/admin/graph/merges/{merge_id}/undo", timeout=300.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    typer.echo(
+        f"Undid {merge_id}: {data['aliases_restored']} alias(es), {data['claims_restored']} claim(s) restored, "
+        f"{data['claims_gone']} gone."
+    )
+    if data.get("restored_node_id"):
+        typer.echo(
+            f"Node is back as {data['restored_node_id']}: {data['edges_restored']} edge(s) restored, "
+            f"{data['edges_gone']} gone."
+        )
+
+
+@admin_graph_app.command("separate")
+def graph_separate(
+    node_id: str = typer.Argument(..., help="The node to take evidence off"),
+    alias: List[str] = typer.Option(..., "--alias", help="Alias to move to the new node (repeatable)"),
+    claim_id: List[str] = typer.Option([], "--claim-id", help="Claim to move (repeatable)"),
+    file_glob: Optional[str] = typer.Option(None, "--file-glob", help="Move claims from documents matching this glob"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report what would move, write nothing"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Move chosen claims and aliases off a node onto a new one.
+
+    Choose claims with --claim-id or --file-glob. Claims on the node's edges
+    cannot be divided automatically: they stay on the original and are reported.
+    """
+    body: dict = {"aliases": list(alias), "dry_run": dry_run}
+    if claim_id:
+        body["claim_ids"] = list(claim_id)
+    if file_glob:
+        body["file_glob"] = file_glob
+    resp = api_post(f"/api/admin/graph/nodes/{node_id}/separate", json=body, timeout=300.0)
+    if resp.status_code != 200:
+        typer.echo(render_error(resp.status_code, resp.json()), err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2))
+        return
+    verb = "Would move" if dry_run else "Moved"
+    typer.echo(
+        f"{verb} {data['claims_moved']} claim(s) and {data['aliases_moved']} alias(es); "
+        f"{data['edge_claims_left']} claim(s) on edges left on the original."
+    )
+    if data.get("new_node_id"):
+        typer.echo(f"New node {data['new_node_id']}, undo with {data['id']}.")

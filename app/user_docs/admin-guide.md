@@ -690,6 +690,41 @@ cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
 tier and drop the cheaper first attempt.
 
+## Merge duplicate entities in the knowledge graph
+
+The knowledge graph can hold one client under several spellings, or fuse two
+different things into one entity. With **Knowledge Graph merge tools** on in
+**Server configuration**, you can repair both by hand. A merge keeps every name,
+quote and relationship, and each person still sees only what their collections
+allow.
+
+1. Build a list to review on the server (technical):
+   `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
+   and only uses strict name matches. Add `--anchors <file>`, a list of your real
+   entities, to keep just the groups that match exactly one of them.
+2. Review it. Remove anything that is not the same entity. Each merge says
+   whether the two entities' documents sit in disjoint collections: a wrong merge
+   there joins data from different permission groups, so it stays refused until
+   you set `allow_disjoint` to `true` on that merge.
+3. Try it: `agnes admin graph merge --plan plan.json --dry-run` shows what each
+   merge would move and what it refuses, and changes nothing.
+4. Apply it without `--dry-run`. You can stop and run it again; merges already
+   done are skipped. It refuses to start while a facts-extraction pass or
+   submitted batch is running.
+
+`agnes admin graph merges` lists past merges and `agnes admin graph undo <id>`
+reverses one, newest first. The entity comes back with a new id. Quotes from a
+document removed or replaced since the merge cannot come back; undo tells you how
+many.
+
+To pull apart an entity that fused two things, use `agnes admin graph separate
+<node> --alias <name> --file-glob '<pattern>'` (or `--claim-id`). Quotes on its
+relationships stay on the original, and the command reports how many.
+
+Two entities linked by a relationship are refused, since that suggests they are
+different things; so are entities with different admin corrections, because a
+merge would change what the correction covers.
+
 ## SharePoint read model
 
 This applies only when you have connected SharePoint. The **SharePoint read

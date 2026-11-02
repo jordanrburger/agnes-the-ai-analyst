@@ -8211,6 +8211,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "using them."
             ),
         },
+        "graph_merge_tools": {
+            "kind": "bool",
+            "default": _flag_default("features", "graph_merge_tools", False),
+            "hint": (
+                "Admin tools for merging duplicate Knowledge Graph Nodes from a reviewed list, undoing a merge, "
+                "and separating evidence fused onto one Node. OFF by default. Requires a Postgres-backed instance."
+            ),
+        },
         "personal_memory_capture": {
             "kind": "bool",
             "default": _flag_default("features", "personal_memory_capture", False),

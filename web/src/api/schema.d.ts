@@ -2966,6 +2966,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/merges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Graph Merges List
+         * @description List past merges and separations, newest first, with what each moved.
+         */
+        get: operations["graph_merges_list_api_admin_graph_merges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/merges/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Merges Apply
+         * @description Apply a reviewed list of Node merges, each in its own transaction.
+         *
+         *     Safe to stop and re-run: a merge already applied is skipped. A merge is
+         *     refused when the Nodes differ in type, their evidence sits in disjoint
+         *     collections without `allow_disjoint`, they carry different corrections, or
+         *     a relationship links them without `drop_internal_edges`. `dry_run` runs the
+         *     same checks and returns the same per-merge counts, then writes nothing.
+         *     A real run answers `409` while a facts-extraction pass or submitted batch
+         *     is in flight; a dry run reports it as `extraction_in_flight`.
+         */
+        post: operations["graph_merges_apply_api_admin_graph_merges_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/merges/{merge_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Merges Undo
+         * @description Undo one merge or separation.
+         *
+         *     A merged Node comes back under a new id, because Node ids are never reused.
+         *     Undo the newest change to a Node first; an older one answers `409` and
+         *     names it. Evidence whose document has since been removed or replaced cannot
+         *     come back and is counted as gone.
+         */
+        post: operations["graph_merges_undo_api_admin_graph_merges__merge_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/nodes/{node_id}/separate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Graph Node Separate
+         * @description Move chosen claims and aliases off a Node onto a new one.
+         *
+         *     Choose claims by `claim_ids` or by `file_glob`, matched against each
+         *     document's path and file name. Claims on the Node's edges cannot be divided
+         *     automatically: they stay on the original and are reported as
+         *     `edge_claims_left`. Undo it through the same merge log.
+         */
+        post: operations["graph_node_separate_api_admin_graph_nodes__node_id__separate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -59906,6 +60004,33 @@ export interface components {
              */
             updated_at: string;
         };
+        /** MergeApplyRequest */
+        MergeApplyRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** Merges */
+            merges: components["schemas"]["MergeEntry"][];
+        };
+        /** MergeEntry */
+        MergeEntry: {
+            /**
+             * Allow Disjoint
+             * @default false
+             */
+            allow_disjoint: boolean;
+            /** Canonical Id */
+            canonical_id: string;
+            /**
+             * Drop Internal Edges
+             * @default false
+             */
+            drop_internal_edges: boolean;
+            /** Merged Id */
+            merged_id: string;
+        };
         /** MergeRequest */
         MergeRequest: {
             /** Into Id */
@@ -68189,6 +68314,20 @@ export interface components {
             total: number;
             /** User Sentiment */
             user_sentiment: string | null;
+        };
+        /** SeparateRequest */
+        SeparateRequest: {
+            /** Aliases */
+            aliases: string[];
+            /** Claim Ids */
+            claim_ids?: string[] | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** File Glob */
+            file_glob?: string | null;
         };
         /** ServerConfigHistoryResponse */
         ServerConfigHistoryResponse: {
@@ -83335,6 +83474,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_list_api_admin_graph_merges_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_apply_api_admin_graph_merges_apply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_merges_undo_api_admin_graph_merges__merge_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                merge_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    graph_node_separate_api_admin_graph_nodes__node_id__separate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeparateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Not authenticated */

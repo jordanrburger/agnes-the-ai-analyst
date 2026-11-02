@@ -35,6 +35,14 @@ _Avoid_: Fact, vertex
 The Knowledge Graph's representation of one Relationship. Structural counterpart of Relationship, as Node is of Entity.
 _Avoid_: Link, fact
 
+**Node Merge**:
+Folding a Node that duplicates another into it, so one Entity has one Node. It keeps every name, Claim and Relationship, a reader still sees only what they may read, and an admin can undo it, which brings the Node back under a new id.
+_Avoid_: Dedupe, entity resolution (the wider discipline of deciding two names are one Entity), split (for its undo)
+
+**Node Separation**:
+Moving chosen Claims and names off a Node onto a new one, because Claim Extraction fused different Entities into it. The opposite situation from a Node Merge, and undone the same way.
+_Avoid_: Split, unmerge
+
 **Attribute**:
 A named value an Entity or a Relationship carries, such as a company's revenue or the role in an engagement. Its value always comes from Claims; which Attributes each type carries is defined by the Ontology.
 _Avoid_: Attrs, property, field

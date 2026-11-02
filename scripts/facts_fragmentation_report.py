@@ -68,6 +68,7 @@ import sqlalchemy as sa
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.facts.merge_plan import evidence_collections
 from src.facts.resolution import (
     DEFAULT_MAX_BLOCK,
     TIERS,
@@ -207,43 +208,6 @@ def _load(conn) -> _Graph:
     return _Graph(aliases=list(aliases), fact_counts=fact_counts, proposed=proposed)
 
 
-def _collections_for(conn, fact_ids: Sequence[str]) -> dict[str, frozenset]:
-    """The collections whose evidence touches each fact — own claims plus
-    the claims of every incident edge THAT IS NOT ITSELF WITHHELD, which is
-    the union the read path's existence gate actually uses (see
-    ``src/repositories/graph_pg.py``'s module docstring, "Endpoint
-    evidence").
-
-    The exclusion is the point, not a detail: an edge under a ``wrong`` or
-    ``restricted`` correction is invalid evidence, and counting its claim
-    here let it manufacture an overlap between two facts whose VALID
-    evidence is disjoint — quietly suppressing a real `cross-coll`, the
-    most safety-sensitive number this report produces.
-    """
-    if not fact_ids:
-        return {}
-    rows = conn.execute(
-        sa.text(
-            "SELECT fact_id, corpus_id FROM claims WHERE fact_id = ANY(:ids) "
-            "UNION "
-            "SELECT f.id, c.corpus_id FROM nodes f "
-            "  JOIN edges e ON (e.src = f.id OR e.dst = f.id) "
-            "  JOIN claims c ON c.edge_id = e.id "
-            "WHERE f.id = ANY(:ids) "
-            "  AND NOT EXISTS ("
-            "    SELECT 1 FROM corrections co "
-            "    WHERE co.subject_kind = 'edge' AND co.subject_id = e.id "
-            "      AND co.verdict IN ('wrong', 'restricted')"
-            "  )"
-        ),
-        {"ids": list(fact_ids)},
-    ).all()
-    out: dict[str, set] = defaultdict(set)
-    for fact_id, corpus_id in rows:
-        out[fact_id].add(corpus_id)
-    return {k: frozenset(v) for k, v in out.items()}
-
-
 def _names_by_type(alias_rows) -> dict[str, list[Name]]:
     grouped: dict[str, list[Name]] = defaultdict(list)
     malformed = 0
@@ -302,7 +266,7 @@ def audit(conn, *, tiers: Sequence[str], sample: int, max_block: int) -> dict:
                     missed += 1
 
         fact_ids = [fid for entry in summary["members"] for fid in entry["fact_ids"]]
-        collections = _collections_for(conn, fact_ids)
+        collections = evidence_collections(conn, fact_ids)
         # A fact with no readable evidence has an UNKNOWN collection set, not
         # a disjoint one — an empty set intersects nothing, so treating the
         # two alike would report every unevidenced cluster as a tenant-
