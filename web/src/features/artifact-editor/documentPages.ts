@@ -6,9 +6,45 @@ export interface PanelPreference {
   tab: string
 }
 
+const STORAGE_KEY = 'agnes-editor-panels'
 const preferences = new Map<string, PanelPreference>()
 const aliases = new Map<string, string>()
 const listeners = new Set<() => void>()
+let loaded = false
+
+function load(): void {
+  if (loaded) return
+  loaded = true
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY)
+    if (!raw) return
+    const data = JSON.parse(raw) as {
+      preferences?: Record<string, PanelPreference>
+      aliases?: Record<string, string>
+    }
+    for (const [key, value] of Object.entries(data.preferences ?? {}))
+      if (typeof value?.open === 'boolean' && typeof value.tab === 'string')
+        preferences.set(key, { open: value.open, tab: value.tab })
+    for (const [key, value] of Object.entries(data.aliases ?? {}))
+      if (typeof value === 'string') aliases.set(key, value)
+  } catch {
+    return
+  }
+}
+
+function save(): void {
+  try {
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        preferences: Object.fromEntries(preferences),
+        aliases: Object.fromEntries(aliases),
+      }),
+    )
+  } catch {
+    return
+  }
+}
 
 function resolve(key: string): string {
   let current = key
@@ -21,19 +57,23 @@ function resolve(key: string): string {
 }
 
 function notify(): void {
+  save()
   for (const listener of Array.from(listeners)) listener()
 }
 
 export function readPanel(key: string): PanelPreference | undefined {
+  load()
   return preferences.get(resolve(key))
 }
 
 export function writePanel(key: string, preference: PanelPreference): void {
+  load()
   preferences.set(resolve(key), preference)
   notify()
 }
 
 export function carryPanel(from: string, to: string): void {
+  load()
   if (from === to) return
   const target = resolve(to)
   const source = resolve(from)
@@ -46,6 +86,7 @@ export function carryPanel(from: string, to: string): void {
 }
 
 export function resetPanels(): void {
+  loaded = true
   preferences.clear()
   aliases.clear()
   notify()
@@ -190,4 +231,10 @@ export async function leaveAfterSave(
   if ((await flush()) !== 'saved') return 'unsaved'
   leave()
   return 'left'
+}
+
+export function startHandoff(go: () => void, onStuck: () => void, waitMs: number): () => void {
+  const timer = setTimeout(onStuck, waitMs)
+  go()
+  return () => clearTimeout(timer)
 }

@@ -11,7 +11,9 @@ import {
   readableReason,
   receiptForOpenCopy,
   leaveAfterSave,
+  startHandoff,
   resetPanels,
+  readPanel,
   usePanelPreference,
   writePanel,
 } from './documentPages'
@@ -143,5 +145,49 @@ describe('leaving for the server copy after a publish', () => {
         { parent_working_copy_id: null, artifact_id: 'a1', page_id: null },
       ),
     ).toBe(true)
+  })
+})
+
+describe('the handoff to the server copy', () => {
+  it('navigates at once and reports when the page is still here after the wait', () => {
+    vi.useFakeTimers()
+    const go = vi.fn()
+    const stuck = vi.fn()
+    startHandoff(go, stuck, 10_000)
+    expect(go).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(9_999)
+    expect(stuck).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(stuck).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('stops waiting when cancelled', () => {
+    vi.useFakeTimers()
+    const stuck = vi.fn()
+    startHandoff(vi.fn(), stuck, 10_000)()
+    vi.advanceTimersByTime(20_000)
+    expect(stuck).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+})
+
+describe('the panel preference across a hard navigation', () => {
+  it('is read back by a fresh module instance, with the carried artifact alias', async () => {
+    writePanel('root1', { open: false, tab: 'comments' })
+    carryPanel('root1', 'art1')
+    vi.resetModules()
+    const fresh = await import('./documentPages')
+    expect(fresh.readPanel('art1')).toEqual({ open: false, tab: 'comments' })
+    expect(fresh.readPanel('root1')).toEqual({ open: false, tab: 'comments' })
+  })
+
+  it('falls back to memory when storage throws', async () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full')
+    })
+    writePanel('rootX', { open: true, tab: 'pages' })
+    expect(readPanel('rootX')).toEqual({ open: true, tab: 'pages' })
+    spy.mockRestore()
   })
 })

@@ -47,6 +47,7 @@ import {
   discardBody,
   receiptForOpenCopy,
   leaveAfterSave,
+  startHandoff,
   usePanelPreference,
   writePanel,
 } from './documentPages'
@@ -139,6 +140,8 @@ export function LiveEditor({
   const refreshSeq = useRef(0)
   const appliedSeq = useRef(0)
   const latestFresh = useRef<WorkingCopy | null>(null)
+  const [handingOff, setHandingOff] = useState(false)
+  const cancelHandoff = useRef<(() => void) | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -536,7 +539,7 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const frozen = locked || switchBusy
+  const frozen = locked || switchBusy || handingOff
   lockedRef.current = locked
   frozenRef.current = frozen
 
@@ -685,12 +688,28 @@ export function LiveEditor({
       return false
     const outcome = await leaveAfterSave(
       async () => (await saverRef.current?.flush()) ?? undefined,
-      () => hardNavigate(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
+      () => {
+        const url = `/artifacts/edit/${encodeURIComponent(copy.id)}`
+        editor?.setEditable(false)
+        setHandingOff(true)
+        cancelHandoff.current = startHandoff(
+          () => hardNavigate(url),
+          () => {
+            setHandingOff(false)
+            toast.warning('The published page did not open.', {
+              action: { label: 'Reload', onClick: () => hardNavigate(url) },
+            })
+          },
+          10_000,
+        )
+      },
     )
     if (outcome === 'unsaved')
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
     return true
   }
+
+  useEffect(() => () => cancelHandoff.current?.(), [])
 
   useEffect(() => {
     const onFocus = () => void refreshDrafts()
@@ -1205,11 +1224,18 @@ export function LiveEditor({
                     ? 'This page is read-only.'
                     : switchBusy
                       ? 'Another page is opening.'
-                      : undefined
+                      : handingOff
+                        ? 'Opening the published page…'
+                        : undefined
             }
             onLink={() => setDialog('link')}
             onImage={() => setDialog('image')}
           />
+        </div>
+      )}
+      {handingOff && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">Opening the published page…</Note>
         </div>
       )}
       {freshProblem && (

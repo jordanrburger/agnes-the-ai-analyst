@@ -241,8 +241,20 @@ describe('a draft page whose context changes elsewhere', () => {
     })
     open('c1')
     await publishFromDialog()
+    let editableAtNavigation: string | null = null
+    vi.mocked(hardNavigate).mockImplementationOnce(() => {
+      editableAtNavigation = document
+        .querySelector('[role="textbox"]')
+        ?.getAttribute('contenteditable') ?? null
+    })
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
     await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
+    expect(editableAtNavigation).toBe('false')
+    await screen.findByText('Opening the published page…', { selector: 'p, div, span' })
+    const bold = screen.getByRole('button', { name: 'Bold' })
+    expect(
+      (bold as HTMLButtonElement).disabled || bold.getAttribute('aria-disabled') === 'true',
+    ).toBe(true)
   })
 
   it('decides from the newest check when an older answer arrives last', async () => {
