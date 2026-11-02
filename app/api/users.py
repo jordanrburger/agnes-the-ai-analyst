@@ -26,7 +26,7 @@ from app.auth.super_admin import (
     super_admin_mode,
     with_listed_super_admin_membership,
 )
-from app.auth.token_hash import hash_token
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
 from src.product_events import emit as product_events
@@ -834,7 +834,7 @@ async def reset_password(
     guard_listed_email(target["email"], user, conn)
     _reject_if_sso(target["id"], conn)
     link_withheld = _link_withheld(user, conn)
-    from app.auth.providers.password import ADMIN_RESET_TOKEN_PREFIX, build_reset_url, send_reset_email
+    from app.auth.providers.password import build_reset_url, send_reset_email
 
     token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     repo.update(

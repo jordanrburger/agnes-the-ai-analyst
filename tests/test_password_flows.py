@@ -1017,7 +1017,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
     from src.repositories import users_repo
 
     monkeypatch.delenv("SMTP_HOST", raising=False)
-    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google,password")
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", "google,password,email")
     monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
     monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
     client = seeded_app["client"]
@@ -1083,6 +1083,8 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
     admin_link = client.post("/api/users/no-password/reset-password", headers=headers)
     assert admin_link.status_code == 200
     token = parse_qs(urlsplit(admin_link.json()["reset_url"]).query)["token"][0]
+    as_magic_link = client.post("/auth/email/verify", json={"email": "no-password@corp.example", "token": token})
+    assert as_magic_link.status_code == 401
     confirmed = client.post(
         "/auth/password/reset/confirm",
         data={
