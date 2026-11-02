@@ -55,3 +55,10 @@
   stay visible, turned off, with the reason on hover. In the Inbox, an artifact
   notification shows the artifact in the pane again with the switch on. `include=viewer` adds `viewer.numbers`,
   `viewer.content_system`, `viewer.design_system` and `viewer.sharing`, and `/api/page-data/artifacts` carries `viewer`.
+  The viewer's side panel holds Comments and Decisions only. Details (summary and tags, related artifacts and the
+  map, facts, my labels) and Versions (with Make current, Delete and Compare) are sections of the settings sheet,
+  which readers open as Details…; the version menu ends with Compare versions… and All versions…. Comments filter
+  with one Open ▾ choice. The record bar orders its actions as tools, the panel button, the primary action, then ⋯,
+  in the viewer and the web editor alike, and the panel button's count is quiet text. Compare opens on the page
+  with one toolbar and two full-height columns, Present moves into ⋯, the owner's Share button shows who can open
+  it, and Discard sits next to Publish in the editor and on the viewer's unpublished-changes note.

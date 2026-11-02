@@ -21,10 +21,9 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
-import { CompareView, VersionsBody } from './VersionsPanel'
+import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
-import { DetailsBody } from './DetailsPanel'
 import {
   EditTool,
   Lead,
@@ -79,20 +78,7 @@ function readingVersions(versions: VersionRow[]) {
 
 const PANEL_HASHES: Record<string, string> = {
   'pd-comments-section': 'comments',
-  'pd-versions': 'versions',
   'pd-decisions': 'decisions',
-  'pd-tags': 'details',
-  'pd-summary': 'details',
-  'pd-related': 'details',
-  'pd-details': 'details',
-  'pd-connections-section': 'details',
-}
-
-const DETAIL_FOCUS: Record<string, string> = {
-  'pd-tags': 'pd-tags',
-  'pd-summary': 'pd-summary',
-  'pd-related': 'pd-related',
-  'pd-connections-section': 'pd-related',
 }
 
 function hashKey(hash: string): string {
@@ -102,10 +88,6 @@ function hashKey(hash: string): string {
   } catch {
     return raw
   }
-}
-
-function focusFor(hash: string): string | null {
-  return DETAIL_FOCUS[hashKey(hash)] ?? null
 }
 
 function panelFor(hash: string): string | null {
@@ -181,16 +163,12 @@ export function useArtifactViewer(
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
-  const [detailFocus, setDetailFocus] = useState<string | null>(() =>
-    focusFor(window.location.hash),
-  )
   useEffect(() => {
     const onHash = () => {
       const next = sheetTarget(window.location.hash)
       if (next) setSettings(next)
       const tab = panelFor(window.location.hash)
       if (tab) setPanel(tab)
-      setDetailFocus(focusFor(window.location.hash))
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -477,11 +455,6 @@ export function useArtifactViewer(
         ),
     },
     {
-      value: 'versions',
-      label: 'Versions',
-      body: <VersionsBody ctx={versionsCtx} />,
-    },
-    {
       value: 'decisions',
       label: 'Decisions',
       body: (
@@ -497,27 +470,6 @@ export function useArtifactViewer(
         />
       ),
     },
-    ...(data
-      ? [
-          {
-            value: 'details',
-            label: 'Details',
-            body: (
-              <DetailsBody
-                ctx={{
-                  api,
-                  artifact: data,
-                  viewer,
-                  manage,
-                  head,
-                  focus: detailFocus,
-                  onFocused: () => setDetailFocus(null),
-                }}
-              />
-            ),
-          },
-        ]
-      : []),
   ]
   const panels = allPanels
 
@@ -551,6 +503,7 @@ export function useArtifactViewer(
               setComparing(null)
             }}
             onCompare={(from, to) => setComparing({ from, to })}
+            onAll={() => setSettings('pd-versions')}
           />
         </>
       ),
@@ -781,6 +734,22 @@ export function useArtifactViewer(
               )
           }}
           onShare={() => setSharing(true)}
+          details={data ? { api, artifact: data, viewer, manage, head } : undefined}
+          versions={{
+            ctx: {
+              ...versionsCtx,
+              onView: (n: number) => {
+                versionsCtx.onView(n)
+                setSettings(null)
+              },
+              onCompare: (from: number, to: number) => {
+                versionsCtx.onCompare(from, to)
+                setSettings(null)
+              },
+            },
+            count: versionsCtx.versions.length,
+            head,
+          }}
         />
       )}
 

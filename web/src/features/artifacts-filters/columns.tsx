@@ -668,7 +668,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             {settingsInSheet
               ? canEdit
                 ? 'Settings…'
-                : 'Access and settings…'
+                : 'Details…'
               : (app ? app.can_edit : canEdit)
                 ? 'Open settings'
                 : 'Open details'}

@@ -75,10 +75,6 @@ export function RecordBar({
       <div className="record-bar__actions">
         {secondaryAction && <span className="record-bar__wide">{secondaryAction}</span>}
         {tools && <span className="record-bar__tools record-bar__wide">{tools}</span>}
-        {primaryAction}
-        {menu && menu.length > 0 && (
-          <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
-        )}
         {panel?.text && (
           <Button
             type="button"
@@ -111,6 +107,10 @@ export function RecordBar({
             <PanelRightIcon aria-hidden size={16} />
             {panel.flag && !panel.open && <span className="record-bar__flag" aria-hidden />}
           </IconButton>
+        )}
+        {primaryAction}
+        {menu && menu.length > 0 && (
+          <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
         )}
       </div>
     </header>

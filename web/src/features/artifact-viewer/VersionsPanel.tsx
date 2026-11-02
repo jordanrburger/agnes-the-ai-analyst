@@ -108,7 +108,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           return (
             <ListRow
               key={v.number}
-              title={`v${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
+              title={`Version ${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
               sub={[
                 isHead ? 'Current version' : null,
                 v.author_name,

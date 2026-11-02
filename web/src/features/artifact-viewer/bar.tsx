@@ -134,6 +134,7 @@ export function VersionChip({
   fresh,
   onPick,
   onCompare,
+  onAll,
 }: {
   versions: VersionRow[]
   head: number | null
@@ -141,6 +142,7 @@ export function VersionChip({
   fresh: boolean
   onPick: (n: number) => void
   onCompare: (from: number, to: number) => void
+  onAll: () => void
 }) {
   if (showing === null || versions.length < 2) return null
   const sorted = [...versions].sort((a, b) => b.number - a.number)
@@ -178,6 +180,7 @@ export function VersionChip({
         <DropdownMenu.Item onSelect={() => onCompare(...comparePair(sorted, showing))}>
           Compare versions…
         </DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={onAll}>All versions…</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu>
   )
@@ -341,7 +344,7 @@ export function viewerMenu(
   if (!trashed) manageItems.push({ label: 'Watch…', onSelect: on.watch })
   if (manage && !trashed) manageItems.push({ label: 'Rename…', onSelect: on.rename })
   manageItems.push({
-    label: manage ? 'Settings…' : 'Access and settings…',
+    label: manage ? 'Settings…' : 'Details…',
     onSelect: on.settings,
   })
   if (owner && live) {

@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   threads = []
+  window.history.replaceState(null, '', window.location.pathname)
 })
 
 const ID = 'a1'
@@ -152,7 +153,8 @@ describe('artifact viewer', () => {
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Decisions/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
@@ -167,7 +169,7 @@ describe('artifact viewer', () => {
     expect(await screen.findByRole('menuitem', { name: 'Present' })).toBeInTheDocument()
     await user.keyboard('{Escape}')
     await user.click(screen.getByRole('button', { name: /^(Side panel|Comments)/ }))
-    expect(await screen.findByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
+    expect(await screen.findByRole('radio', { name: /^Decisions/ })).toBeInTheDocument()
   })
 
   it('shows a trashed artifact with Restore and its preview hidden', async () => {
@@ -194,9 +196,10 @@ describe('artifact viewer', () => {
         content: new URL(req.url).searchParams.get('version') === '1' ? 'old line' : 'new line',
       }),
     )
-    mount('owner')
+    mount('read')
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    await openTab(user, 'Versions')
+    await user.click(await screen.findByRole('button', { name: /^Version 2/ }))
+    await user.click(await screen.findByRole('menuitem', { name: 'All versions…' }))
     expect(await screen.findByText(/Added EMEA/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Actions for v1' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Compare with current version' }))
@@ -218,7 +221,7 @@ describe('artifact viewer', () => {
       json({ related: [], references: [], referenced_by: [] }),
     )
     handlers.set('GET /api/artifacts/tags', () => json({ data: [] }))
-    mount('owner')
+    mount('read')
     expect(await screen.findByText('My labels')).toBeInTheDocument()
     window.history.replaceState(null, '', window.location.pathname)
   })
@@ -275,7 +278,13 @@ describe('artifact viewer', () => {
     await openTab(user, 'Decisions')
     expect(await screen.findByText('Report EMEA at constant currency')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Record a decision' })).toBeInTheDocument()
-    await user.click(screen.getByRole('radio', { name: /^Details/ }))
+    expect(screen.queryByRole('radio', { name: /^Details/ })).not.toBeInTheDocument()
+    cleanup()
+    mount('read', { head_summary: 'Q3 by region.', head_keywords: ['revenue'] })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Details…' }))
+    await user.click(await screen.findByRole('button', { name: /^Details/ }))
     expect(await screen.findByText('Q3 by region.')).toBeInTheDocument()
     expect(screen.getByText('Your role')).toBeInTheDocument()
     expect(screen.getByText('Nothing linked to or from it yet.')).toBeInTheDocument()
@@ -331,9 +340,11 @@ describe('artifact viewer', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
     expect(await screen.findByText('Sharing')).toBeInTheDocument()
     expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
-    const sections = screen.getByRole('navigation', { name: 'Settings sections' })
+    const sections = screen.getByRole('navigation', { name: 'Sections' })
     for (const name of [
       'General',
+      'Details',
+      'Versions',
       'Comments',
       'Reader view',
       'Live data',

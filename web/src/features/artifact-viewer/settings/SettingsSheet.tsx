@@ -5,6 +5,8 @@ import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
+import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
+import { VersionsBody, type VersionsContext } from '../VersionsPanel'
 import type { ArtifactWithSettings, DataSettings } from './model'
 import {
   ChatSection,
@@ -28,10 +30,18 @@ export const SHEET_TARGETS = [
   'pd-analytics',
   'pd-notifications',
   'pd-transfer',
+  'pd-details',
+  'pd-summary',
+  'pd-tags',
+  'pd-related',
+  'pd-connections-section',
+  'pd-versions',
 ] as const
 
 type SectionId =
   | 'general'
+  | 'details'
+  | 'versions'
   | 'comments'
   | 'readers'
   | 'data'
@@ -53,6 +63,12 @@ const TARGET_SECTION: Record<string, SectionId> = {
   'pd-analytics': 'activity',
   'pd-notifications': 'automations',
   'pd-transfer': 'ownership',
+  'pd-details': 'details',
+  'pd-summary': 'details',
+  'pd-tags': 'details',
+  'pd-related': 'details',
+  'pd-connections-section': 'details',
+  'pd-versions': 'versions',
 }
 
 export function sectionFor(target: string | null): SectionId {
@@ -68,7 +84,11 @@ const TARGET_FIELD: Record<string, { anchor: string; label: string }> = {
 const FOCUSABLE =
   'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
 
-const TARGET_ANCHOR: Record<string, string> = { 'pd-access': 'pd-reach' }
+const TARGET_ANCHOR: Record<string, string> = {
+  'pd-access': 'pd-reach',
+  'pd-details': 'pd-summary',
+  'pd-connections-section': 'pd-related',
+}
 
 export function focusSheetTarget(target: string, root: ParentNode = document): HTMLElement | null {
   const field = TARGET_FIELD[target]
@@ -96,7 +116,11 @@ export function SettingsSheet({
   target,
   onClose,
   onShare,
+  details,
+  versions,
 }: {
+  details?: DetailsContext
+  versions?: { ctx: VersionsContext; count: number; head: number | null }
   api: ApiClient
   id: string
   me: string | null
@@ -184,6 +208,40 @@ export function SettingsSheet({
         </>
       ),
     })
+    if (details)
+      items.push({
+        id: 'details',
+        label: 'Details',
+        hint: 'Summary, related, labels',
+        body: (
+          <>
+            <div id="sheet-pd-summary">
+              <Summary ctx={details} />
+            </div>
+            <div id="sheet-pd-related">
+              <Related ctx={details} />
+            </div>
+            <About ctx={details} />
+            <div id="sheet-pd-tags">
+              <Tags ctx={details} />
+            </div>
+          </>
+        ),
+      })
+    if (versions)
+      items.push({
+        id: 'versions',
+        label: 'Versions',
+        hint:
+          versions.head === null
+            ? 'None published'
+            : `${versions.count} ${versions.count === 1 ? 'version' : 'versions'}, current v${versions.head}`,
+        body: (
+          <div id="sheet-pd-versions">
+            <VersionsBody ctx={versions.ctx} />
+          </div>
+        ),
+      })
     items.push({
       id: 'comments',
       label: 'Comments',
@@ -272,7 +330,7 @@ export function SettingsSheet({
       <SidePanel
         open
         size="wide"
-        title="Settings"
+        title={manage ? 'Settings' : 'Details'}
         subtitle={a?.title ?? undefined}
         onOpenChange={(open) => !open && onClose()}
       >
@@ -284,8 +342,8 @@ export function SettingsSheet({
           <div className="settings-sheet">
             <div className="settings-sheet__nav">
               <SideNav
-                title="Settings"
-                label="Settings sections"
+                title={manage ? 'Settings' : 'Details'}
+                label="Sections"
                 items={items.map(({ id: key, label, hint }) => ({ id: key, label, hint }))}
                 current={shown?.id ?? 'general'}
                 onSelect={(next) => setSection(next as SectionId)}

@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { SparklesIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -68,37 +68,9 @@ export interface DetailsContext {
   viewer: ViewerContext | null | undefined
   manage: boolean
   head: number | null
-  focus?: string | null
-  onFocused?: () => void
 }
 
-export function DetailsBody({ ctx }: { ctx: DetailsContext }) {
-  const root = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!ctx.focus) return
-    const target = root.current?.querySelector<HTMLElement>(`#${ctx.focus}`)
-    if (!target) return
-    target.scrollIntoView({ block: 'start' })
-    target.querySelector<HTMLElement>('input, textarea, button')?.focus({ preventScroll: true })
-    ctx.onFocused?.()
-  }, [ctx.focus])
-  return (
-    <div ref={root} className="tw:flex tw:flex-col tw:gap-6">
-      <div id="pd-summary">
-        <Summary ctx={ctx} />
-      </div>
-      <div id="pd-related">
-        <Related ctx={ctx} />
-      </div>
-      <About ctx={ctx} />
-      <div id="pd-tags">
-        <Tags ctx={ctx} />
-      </div>
-    </div>
-  )
-}
-
-function Summary({ ctx }: { ctx: DetailsContext }) {
+export function Summary({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   const summaryId = useId()
   const keywordsId = useId()
@@ -260,7 +232,7 @@ export function topicHref(tag: string): string {
   return `/artifacts?topic=${encodeURIComponent(JSON.stringify(joinValues([tag])))}`
 }
 
-function Related({ ctx }: { ctx: DetailsContext }) {
+export function Related({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   const queryClient = useQueryClient()
   const [picking, setPicking] = useState(false)
@@ -482,7 +454,7 @@ function systemFact(
   ]
 }
 
-function About({ ctx }: { ctx: DetailsContext }) {
+export function About({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   return (
     <SidePanelSection title="About">
@@ -504,7 +476,7 @@ function About({ ctx }: { ctx: DetailsContext }) {
   )
 }
 
-function Tags({ ctx }: { ctx: DetailsContext }) {
+export function Tags({ ctx }: { ctx: DetailsContext }) {
   const a = ctx.artifact
   const queryClient = useQueryClient()
   const mine = ctx.viewer?.my_tags

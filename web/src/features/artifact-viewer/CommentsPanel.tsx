@@ -1,4 +1,13 @@
-import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import {
+  Button,
+  DropdownMenu,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
+import { ChevronDown } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -10,10 +19,8 @@ import {
   Note,
   OverflowMenu,
   type OverflowMenuItem,
-  PanelFilter,
   StateView,
   relativeAgo,
-  type Facet,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
@@ -29,25 +36,12 @@ export interface Passage {
   suffix: string
 }
 
-const STATUS_WORDS: Record<string, string> = {
+const FILTERS: Filter[] = ['open', 'addressed', 'dismissed', 'all']
+const FILTER_WORDS: Record<Filter, string> = {
   open: 'Open',
   addressed: 'Resolved',
   dismissed: 'Dismissed',
-}
-
-function statusFacet(counts: Comments['counts'] | undefined): Facet<Thread> {
-  return {
-    key: 'status',
-    label: 'Status',
-    values: (t) => [String(t.status ?? '')],
-    options: ['open', 'addressed', 'dismissed'],
-    order: ['open', 'addressed', 'dismissed'],
-    single: true,
-    display: (v) => STATUS_WORDS[v] ?? v,
-    ...(counts
-      ? { counts: { open: counts.open, addressed: counts.addressed, dismissed: counts.dismissed } }
-      : {}),
-  }
+  all: 'All comments',
 }
 
 export function commentsApi(api: ApiClient, id: string) {
@@ -160,19 +154,29 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
   const { query, counts, filter, setFilter } = state
   const data = query.data
   const scopeOwn = data?.scope === 'own'
-  const rows = data?.data ?? []
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {(filter !== 'open' || (counts?.addressed ?? 0) + (counts?.dismissed ?? 0) > 0) && (
-        <PanelFilter<Thread>
-          filter={{
-            label: 'Filter comments',
-            facets: [statusFacet(counts)],
-            rows,
-            selection: filter === 'all' ? {} : { status: [filter] },
-            onChange: (next) => setFilter((next.status?.[0] as Filter | undefined) ?? 'all'),
-          }}
-        />
+        <div className="tw:flex tw:justify-end">
+          <DropdownMenu>
+            <DropdownMenu.Trigger asChild>
+              <Button type="button" variant="invisible" size="small" aria-label="Show comments">
+                {FILTER_WORDS[filter]}
+                <ChevronDown aria-hidden size={14} />
+              </Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Content align="end">
+              <DropdownMenu.RadioGroup value={filter} onValueChange={(v) => setFilter(v as Filter)}>
+                {FILTERS.map((f) => (
+                  <DropdownMenu.RadioItem key={f} value={f}>
+                    {FILTER_WORDS[f]}
+                    {f !== 'all' && counts ? ` · ${counts[f] ?? 0}` : ''}
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+            </DropdownMenu.Content>
+          </DropdownMenu>
+        </div>
       )}
       {query.isPending ? (
         <StateView state="loading" message="Loading comments…" />
