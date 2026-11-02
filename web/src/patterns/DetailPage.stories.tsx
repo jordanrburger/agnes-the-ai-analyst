@@ -180,7 +180,19 @@ function PackageDetailPage({
                     },
                   ]
                 : []),
-              tablesSection(pkg, onAddTable),
+              rememberSections
+                ? { ...tablesSection(pkg, onAddTable), collapsible: 'open' as const }
+                : tablesSection(pkg, onAddTable),
+              ...(rememberSections
+                ? [
+                    {
+                      id: 'story-remembered-notes',
+                      title: 'Notes',
+                      collapsible: 'closed' as const,
+                      body: <p>Close or open this section, then reload the story.</p>,
+                    },
+                  ]
+                : []),
             ]
       }
       aside={(pkg) =>
