@@ -867,6 +867,20 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
     return "".join(lines).encode("utf-8")
 
 
+def _linked(stream: Iterator[bytes], artifact: dict | None, source_type: str | None) -> Iterator[bytes]:
+    from src.artifacts import page_links
+
+    if source_type != "markdown":
+        return stream
+
+    return page_links.rewrite_stream(stream, page_links.resolver_for(artifact, _service()))
+
+
+def _version_source(ctx: ReaderContext, number: int) -> str | None:
+    row = _service().repo.get_version(ctx.artifact_id, number)
+    return (row or {}).get("source_type")
+
+
 def _document_response(
     iterator: Iterator[bytes],
     *,
@@ -2368,7 +2382,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     index = _collection_index_response(request, ctx)
     if index is not None:
         return index
-    stream = _open_document(ctx, pub["head_version"], source="page")
+    stream = _linked(
+        _open_document(ctx, pub["head_version"], source="page"), pub, _version_source(ctx, pub["head_version"])
+    )
     _follow_on_open(ctx, request)
     return _document_response(
         stream,
@@ -2531,6 +2547,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     stream = _page_stream(ctx, row)
     if raw:
         return _document_response(stream, request=request)
+    stream = _linked(stream, ctx.artifact, row.get("source_type", "markdown"))
     parent = resolve_collection_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
     from src.repositories import artifact_collections_repo
@@ -2829,7 +2846,11 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
-    return _document_response(stream, request=request, tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number))
+    return _document_response(
+        _linked(stream, ctx.artifact, _version_source(ctx, number)),
+        request=request,
+        tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number)
+    )
 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
@@ -2887,7 +2908,7 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
-    stream = _service().read_html(ctx.artifact_id, number)
+    stream = _linked(_service().read_html(ctx.artifact_id, number), ctx.artifact, _version_source(ctx, number))
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -2905,6 +2926,7 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 @router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
+    from src.artifacts import page_links
     from src.artifacts.page_design import render_page
     from src.artifacts.working_copies import page_title, subpage_title
     from src.repositories import artifact_pages_repo, artifacts_repo
@@ -2914,6 +2936,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
         raise NotFound("no such preview")
     parent = main_origin()
     title = row["title"] or ""
+    artifact = None
     if row["artifact_id"] is not None:
         artifact = artifacts_repo().get(row["artifact_id"])
         if artifact is not None and row.get("page_id") is not None:
@@ -2926,7 +2949,8 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
         row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
     )
     svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
-    page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
+    built_html = page_links.rewrite_text(built.html, page_links.resolver_for(artifact, svc))
+    page = built_html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
     apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=False), parent_origin=parent)
@@ -3174,7 +3198,9 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _open_document(ctx, int(number), source="review")
+    stream = _linked(
+        _open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number))
+    )
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     forms_tail = b""
     if ctx.artifact.get("form_responses"):
