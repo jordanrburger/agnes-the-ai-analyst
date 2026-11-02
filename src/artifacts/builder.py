@@ -346,7 +346,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown(*, sized_images: bool = False, math: bool = False) -> MarkdownIt:
+def make_markdown(*, sized_images: bool = False, math: bool = False, page_links: bool = False) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -361,7 +361,56 @@ def make_markdown(*, sized_images: bool = False, math: bool = False) -> Markdown
         math_markdown.install(md)
     if sized_images:
         md.core.ruler.after("inline", "image_width", _image_width_rule)
+    if page_links:
+        _install_page_links(md)
     return md
+
+
+def _install_page_links(md: MarkdownIt) -> None:
+    from src.artifacts import page_links as links
+
+    def mark(state: Any) -> None:
+        for block in state.tokens:
+            if block.type != "inline" or not block.children:
+                continue
+            open_token = None
+            for child in block.children:
+                if child.type == "link_open":
+                    href = str(child.attrGet("href") or "")
+                    target = links.parse_target(href)
+                    open_token = None
+                    if target:
+                        child.meta["agnes_page"] = target
+                        open_token = child
+                    elif href.lower().startswith("agnes-page:"):
+                        child.meta["agnes_page"] = ""
+                        open_token = child
+                elif child.type == "link_close" and open_token is not None:
+                    child.meta["agnes_page"] = open_token.meta["agnes_page"]
+                    open_token = None
+
+    default_open = md.renderer.rules.get("link_open")
+    default_close = md.renderer.rules.get("link_close")
+
+    def link_open(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        target = tokens[idx].meta.get("agnes_page")
+        if target is not None:
+            return links.start_marker(target) if target else "<span>"
+        if default_open is not None:
+            return default_open(tokens, idx, options, env, *args)
+        return md.renderer.renderToken(tokens, idx, options, env)
+
+    def link_close(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
+        target = tokens[idx].meta.get("agnes_page")
+        if target is not None:
+            return links.END_MARKER if target else "</span>"
+        if default_close is not None:
+            return default_close(tokens, idx, options, env, *args)
+        return md.renderer.renderToken(tokens, idx, options, env)
+
+    md.core.ruler.after("inline", "agnes_page_links", mark)
+    md.renderer.rules["link_open"] = link_open
+    md.renderer.rules["link_close"] = link_close
 
 
 _IMAGE_WIDTH_ATTR = re.compile(r"\{width=([1-9][0-9]|100)%\}")
@@ -404,8 +453,10 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
     md.renderer.rules["fence"] = fence
 
 
-def _render_fragment(md_text: str, *, sized_images: bool = False, math: bool = False) -> tuple[str, bool]:
-    md = make_markdown(sized_images=sized_images, math=math)
+def _render_fragment(
+    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: bool = False
+) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math, page_links=page_links)
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
     return md.renderer.render(tokens, md.options, env), math and math_markdown.has_math(tokens)
@@ -492,8 +543,10 @@ def page_settings_of(md_text: str) -> PageSettings:
     return from_agnes(_agnes_header(md_text))
 
 
-def _render_slides_body(md_text: str, *, sized_images: bool = False, math: bool = False) -> tuple[str, bool]:
-    md = make_markdown(sized_images=sized_images, math=math)
+def _render_slides_body(
+    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: bool = False
+) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math, page_links=page_links)
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
     found_math = math and math_markdown.has_math(tokens)
@@ -757,6 +810,7 @@ def build_from_markdown(
     page_settings: bool = False,
     design: Any = None,
     math: bool = False,
+    page_links: bool = False,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -768,9 +822,9 @@ def build_from_markdown(
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
     body, found_math = (
-        _render_slides_body(md, sized_images=sized_images, math=math)
+        _render_slides_body(md, sized_images=sized_images, math=math, page_links=page_links)
         if slides and slides_mode(md)
-        else _render_fragment(md, sized_images=sized_images, math=math)
+        else _render_fragment(md, sized_images=sized_images, math=math, page_links=page_links)
     )
     page_style = ""
     if page_settings:
@@ -800,4 +854,5 @@ def render_markdown(
         page_settings=web_editor,
         design=design,
         math=web_editor,
+        page_links=web_editor,
     )

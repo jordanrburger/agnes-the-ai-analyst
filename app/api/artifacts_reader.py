@@ -870,9 +870,7 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
 def _linked(stream: Iterator[bytes], artifact: dict | None) -> Iterator[bytes]:
     from src.artifacts import page_links
 
-    if not page_links.feature_on():
-        return stream
-    return page_links.resolve_stream(stream, page_links.resolver_for(artifact, _service()))
+    return page_links.rewrite_stream(stream, page_links.resolver_for(artifact, _service()))
 
 
 def _document_response(
@@ -2939,7 +2937,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
         row["markdown"], title or None, design_systems=svc.design_systems, store=svc.store, web_editor=True
     )
     svc.check_built_sizes(built, row["markdown"].encode("utf-8"))
-    built_html = page_links.rewrite(built.html, page_links.resolver_for(artifact, svc))
+    built_html = page_links.rewrite_text(built.html, page_links.resolver_for(artifact, svc))
     page = built_html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))

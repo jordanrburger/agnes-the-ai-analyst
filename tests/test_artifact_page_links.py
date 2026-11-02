@@ -16,13 +16,16 @@ FOREIGN = "ap_" + "c" * 32
 DRAFT = "ap_" + "d" * 32
 SHARE = "sharE1"
 
+def _m(target, label):
+    return page_links.start_marker(target) + label + page_links.END_MARKER
+
+
 DOC = (
     "<html><body>"
-    f'<p><a class="k" href="agnes-page:home">Home</a> <a href="agnes-page:{PAGE}">Live</a> '
-    f'<a href="agnes-page:{TRASHED}">Gone <b>page</b></a> <a href="agnes-page:{FOREIGN}">Other</a> '
-    f'<a href="agnes-page:{DRAFT}">Draft</a></p>'
+    f"<p>{_m('home', 'Home')} {_m(PAGE, 'Live')} {_m(TRASHED, 'Gone <b>page</b>')} "
+    f"{_m(FOREIGN, 'Other')} {_m(DRAFT, 'Draft')}</p>"
     "<pre><code>[x](agnes-page:home)</code></pre>"
-    "<script>var s = \"<a href='agnes-page:home'>\";</script>"
+    '<p><a href="agnes-page:home">authored</a></p>'
     "</body></html>"
 )
 
@@ -46,17 +49,16 @@ class _Pages:
 
 @pytest.fixture
 def linked(reader_state, monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
     state = {"on": True}
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: state["on"] if name == "artifact_web_editor" else real(name)
-    )
-    monkeypatch.setattr("src.artifacts.collections.reader_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.collections.reader_enabled", lambda: state["on"])
     monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: _Pages())
     reader_state["service"].html = DOC.encode()
     return state
+
+
+def _run(data: bytes, resolve, size: int = 7) -> bytes:
+    chunks = [data[i : i + size] for i in range(0, len(data), size)]
+    return b"".join(page_links.rewrite_stream(iter(chunks), resolve))
 
 
 @pytest.mark.parametrize(
@@ -81,18 +83,59 @@ def test_strict_target_parsing(href, expected):
     assert page_links.parse_target(href) == expected
 
 
-def test_a_malformed_link_is_still_recognised_so_it_never_stays_clickable():
-    out = page_links.rewrite('<a href=" AGNES-PAGE:home?x=1">t</a>', lambda target: "https://r")
-    assert out == "t"
+def test_builder_marks_only_valid_targets_and_only_when_asked():
+    from src.artifacts.builder import build_from_markdown
+
+    md = f"[a](agnes-page:home) [b](agnes-page:{PAGE}) [c](agnes-page:home?x=1) [d](https://e.com)"
+    on = build_from_markdown(md, "T", page_links=True).html
+    assert page_links.start_marker("home") + "a" + page_links.END_MARKER in on
+    assert page_links.start_marker(PAGE) + "b" + page_links.END_MARKER in on
+    assert on.count("data-agnes-page") == 2
+    assert 'href="https://e.com"' in on
+    assert "<span>c</span>" in on and "home?x=1" not in on
+    off = build_from_markdown(md, "T").html
+    assert "data-agnes-page" not in off and "/agnes-page" not in off
 
 
-def test_only_anchors_are_rewritten_and_code_and_script_survive():
-    out = page_links.rewrite(DOC, lambda t: "https://r/p/s" if t == "home" else None)
-    assert 'href="https://r/p/s"' in out
+def test_builder_leaves_authored_html_alone():
+    from src.artifacts.builder import build_from_html, build_from_markdown
+
+    raw = '<a href="agnes-page:home">x</a>'
+    assert raw in build_from_markdown(raw, "T", page_links=True).html
+    assert raw in build_from_html(f"<html><body>{raw}</body></html>", "T").html
+
+
+def test_stream_resolves_degrades_and_survives_any_chunking():
+    resolve = {"home": "https://r/p/s", PAGE: "https://r/p/s/pages/" + PAGE}.get
+    out = _run(DOC.encode(), resolve, size=1).decode()
+    assert '<a href="https://r/p/s">Home</a>' in out
+    assert f'<a href="https://r/p/s/pages/{PAGE}">Live</a>' in out
+    assert "<span>Gone <b>page</b></span>" in out
+    assert "data-agnes-page" not in out and "<!--/agnes-page-->" not in out
     assert "[x](agnes-page:home)" in out
-    assert "<a href='agnes-page:home'>" in out
-    assert "Gone <b>page</b>" in out
-    assert 'href="agnes-page:' not in out
+    assert '<a href="agnes-page:home">authored</a>' in out
+    assert _run(DOC.encode(), resolve, size=1000) == _run(DOC.encode(), resolve, size=3)
+
+
+def test_a_document_without_markers_is_identical_and_streamed():
+    data = (b"<p>" + b"x &amp; <b>y</b> " * 200_000 + b"</p>")
+    chunks = [data[i : i + 65536] for i in range(0, len(data), 65536)]
+    pulled = []
+
+    def source():
+        for chunk in chunks:
+            pulled.append(1)
+            yield chunk
+
+    stream = page_links.rewrite_stream(source(), lambda t: None)
+    first = next(stream)
+    assert len(pulled) <= 2 and first
+    assert first + b"".join(stream) == data
+
+
+def test_a_stray_end_marker_is_left_alone():
+    data = b"a" + page_links.END_MARKER.encode() + b"b"
+    assert _run(data, lambda t: None) == data
 
 
 def test_head_resolves_live_targets_and_degrades_the_rest_to_text(reader_client, linked):
@@ -119,15 +162,23 @@ def test_share_rotation_keeps_links_working(reader_client, reader_state, linked)
     assert "sharE1" not in body
 
 
+def test_page_reader_off_turns_page_links_to_text_but_home_resolves(reader_client, linked):
+    linked["on"] = False
+    body = reader_client.get(f"/p/{SHARE}").text
+    assert f'href="{_fx.BASE_URL}/p/{SHARE}"' in body
+    assert "/pages/" not in body
+    assert "<span>Live</span>" in body
+
+
 def test_raw_stays_verbatim(reader_client, linked):
     assert reader_client.get(f"/p/{SHARE}/raw").text == DOC
     assert reader_client.get(f"/p/{SHARE}/v/1?raw=1").text == DOC
 
 
-def test_with_the_switch_off_delivery_is_unchanged(reader_client, linked):
-    linked["on"] = False
-    assert f'href="agnes-page:{PAGE}"' in reader_client.get(f"/p/{SHARE}").text
-    assert reader_client.get(f"/p/{SHARE}/v/1?raw=1").text == DOC
+def test_old_stored_html_without_markers_is_delivered_unchanged(reader_client, reader_state, linked):
+    old = '<html><body><a href="agnes-page:home">x</a><p>plain</p></body></html>'
+    reader_state["service"].html = old.encode()
+    assert old in reader_client.get(f"/p/{SHARE}").text
 
 
 def test_a_draft_only_target_is_plain_text_in_the_resolver(linked):
