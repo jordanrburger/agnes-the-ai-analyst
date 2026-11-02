@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any
 
@@ -201,6 +202,19 @@ def _authorize(svc: Any, user_id: str, working_copy_id: str, *, operate: bool = 
     return svc.operable(user, row) if operate else row
 
 
+def _joins_cluster(char: str, leading: bool = False) -> bool:
+    if char == "\u200d":
+        return True
+    if leading:
+        return False
+    code = ord(char)
+    return (
+        0xFE00 <= code <= 0xFE0F
+        or 0x1F3FB <= code <= 0x1F3FF
+        or unicodedata.category(char) in ("Mn", "Me", "Mc")
+    )
+
+
 def clip_reply(text: str, limit: int | None = None) -> str:
     limit = MAX_REPLY_CHARS if limit is None else limit
     text = text.strip()
@@ -214,6 +228,9 @@ def clip_reply(text: str, limit: int | None = None) -> str:
         cut = max(head.rfind(" "), head.rfind("\n"), head.rfind("\t"))
         if cut > 0:
             head = head[:cut]
+        else:
+            while head and (_joins_cluster(text[len(head)]) or _joins_cluster(head[-1], leading=True)):
+                head = head[:-1]
     return head.rstrip() + "…"
 
 

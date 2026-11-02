@@ -43,3 +43,16 @@ def test_reply_without_any_boundary_is_hard_cut_to_the_limit():
     clipped = core.clip_reply("x" * 2000)
     assert len(clipped) == core.MAX_REPLY_CHARS
     assert clipped.endswith("…")
+
+
+def test_cut_never_splits_a_zwj_emoji_sequence():
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    text = "x" * (core.MAX_REPLY_CHARS - 3) + family + "y" * 50
+    clipped = core.clip_reply(text)
+    assert clipped == "x" * (core.MAX_REPLY_CHARS - 3) + "…"
+
+
+def test_cut_never_separates_a_letter_from_its_combining_accent():
+    text = "x" * (core.MAX_REPLY_CHARS - 2) + "e\u0301" + "y" * 50
+    clipped = core.clip_reply(text)
+    assert clipped == "x" * (core.MAX_REPLY_CHARS - 2) + "…"
