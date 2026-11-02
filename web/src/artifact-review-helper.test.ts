@@ -89,7 +89,9 @@ function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]
   track(window)
   new Function(HELPER)()
   const send = (list: { tid: string; exact: string }[]) =>
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'pub-anchors', anchors: list } }))
+    window.dispatchEvent(
+      new MessageEvent('message', { data: { type: 'pub-anchors', anchors: list } }),
+    )
   send(anchors)
   return send
 }
@@ -114,9 +116,7 @@ describe('artifact review helper highlights', () => {
   })
 
   it('leaves a highlight in ordinary flow unwrapped', () => {
-    loadWithAnchors('<p id="p">Every system connected: ERP</p>', [
-      { tid: 't1', exact: 'system' },
-    ])
+    loadWithAnchors('<p id="p">Every system connected: ERP</p>', [{ tid: 't1', exact: 'system' }])
     expect(document.querySelector('#p')!.innerHTML).toBe(
       'Every <mark data-pub-tid="t1">system</mark> connected: ERP',
     )
