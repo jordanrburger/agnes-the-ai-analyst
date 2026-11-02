@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import json
 import threading
-import time
 from io import BytesIO
 
 import pytest
@@ -13,6 +12,7 @@ from PIL import Image
 
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import AgentPrincipal
+from tests._wait import wait_until
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
 
@@ -1680,7 +1680,7 @@ def test_a_page_publish_takes_the_quota_counter_before_the_artifact_row_like_a_h
         repo.bump_counter(conn, "versions", key, _utc_day())
         worker = threading.Thread(target=publish)
         worker.start()
-        time.sleep(1.0)
+        wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
         assert repo.get_in(conn, pub["id"], for_update=True) is not None
     worker.join(30)
     assert result["r"].status_code == 201, result["r"].text
@@ -1704,6 +1704,18 @@ def test_a_retried_page_publish_does_not_spend_the_daily_quota_again(env, pages_
         )
     assert _publish(env, wc).status_code == 200
     assert artifacts_repo().read_counter("versions", key, _utc_day()) == spent
+
+
+def _a_backend_waits_on_a_lock(engine) -> bool:
+    with engine.connect() as probe:
+        return bool(
+            probe.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            ).scalar_one()
+        )
 
 
 def artifact_working_copies_repo_engine():
@@ -1735,7 +1747,7 @@ def test_a_save_or_rebase_revalidates_the_page_under_lock_when_it_changes_after_
         conn.execute(sa.text("SELECT 1 FROM artifact_pages WHERE id = :p FOR UPDATE"), {"p": page["id"]})
         worker = threading.Thread(target=attempt)
         worker.start()
-        time.sleep(1.0)
+        wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
         assert worker.is_alive()
         if change == "trash":
             conn.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = :p"), {"p": page["id"]})
@@ -1768,10 +1780,12 @@ def test_the_page_switch_is_rechecked_under_the_locks_of_the_page_finalize(env, 
             held["conn"] = conn
 
             def release() -> None:
-                time.sleep(1.0)
-                pages_switch["knowledge"] = False
-                trans.commit()
-                conn.close()
+                try:
+                    wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
+                    pages_switch["knowledge"] = False
+                finally:
+                    trans.commit()
+                    conn.close()
 
             threading.Thread(target=release).start()
         return out
