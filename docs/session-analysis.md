@@ -58,12 +58,16 @@ before anything else happens:
   message queued while the assistant was busy (`queued_command` in prompt
   mode). Claude Code records those only as attachments, so without this a
   correction typed mid-task never reached the facets. A queued message the
-  person typed becomes a `user` message and counts as a turn, unless the same
-  text also appears as a user line, which then stands for it. A queued message from another agent session
+  person typed (origin `human`, or no origin and no leading tag) becomes a
+  `user` message and counts as a turn, including a repeat of an earlier
+  message: no id ties a queued message to a user line, so the two are never
+  treated as one. A queued message from another agent session
   (origin `peer`, or a `<cross-session-message>`) becomes an `other_session`
   message with its wrapper tags removed: it is shown to the model but is not
   the person's words, so it is never a turn and never user evidence for a
-  memory signal. Queued task notifications and system reminders are dropped.
+  memory signal. Anything else is dropped: task notifications and other
+  non-human origins, and harness wrappers such as `<system-reminder>` even
+  when marked human. A person's own text that starts with markup is kept.
   Sessions the telemetry store owns are rebuilt from store events, and
   importing a transcript into the store does not keep attachments yet, so for
   those sessions queued messages are still missing. Every other line Claude Code writes

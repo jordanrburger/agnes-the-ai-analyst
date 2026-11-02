@@ -69,6 +69,9 @@ _ATTACHMENT_TYPE = "attachment"
 _QUEUED_ATTACHMENT = "queued_command"
 _PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message)\b[^>]*>")
 PEER_ROLE = "other_session"
+_HARNESS_TAG = re.compile(
+    r"<(?:system-reminder|task-notification|ci-monitor-event|command-(?:name|message|args)|local-command-[\w-]+)\b"
+)
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -163,21 +166,15 @@ def _queued_message(attachment: Any) -> Message | None:
         return None
     text = _content_text(attachment.get("prompt")).strip()
     origin = attachment.get("origin")
-    if (isinstance(origin, dict) and origin.get("kind") == "peer") or text.startswith("<cross-session-message"):
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if kind == "peer" or text.startswith("<cross-session-message"):
         body = _PEER_WRAPPER.sub("", text).strip()
         return Message(role=PEER_ROLE, content=body) if body else None
-    if attachment.get("isMeta") or not text or text.startswith("<"):
+    if attachment.get("isMeta") or not text or _HARNESS_TAG.match(text):
         return None
-    return Message(role="user", content=text)
-
-
-def _typed_user_texts(turns: list[dict]) -> Counter[str]:
-    texts: Counter[str] = Counter()
-    for turn in turns:
-        message = turn.get("message")
-        if turn.get("type") == "user" and isinstance(message, dict):
-            texts[_content_text(message.get("content")).strip()] += 1
-    return texts
+    if kind == "human" or (kind is None and not text.startswith("<")):
+        return Message(role="user", content=text)
+    return None
 
 
 def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
@@ -192,7 +189,6 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     user_turns = 0
     timestamps: list[datetime] = []
     model: str | None = None
-    unmatched_typed = _typed_user_texts(turns)
 
     for turn in turns:
         # Claude Code session files interleave non-conversational events
@@ -215,9 +211,6 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
         if turn_type == _ATTACHMENT_TYPE:
             queued = _queued_message(turn.get("attachment"))
             if queued is None:
-                continue
-            if queued.role == "user" and unmatched_typed[queued.content] > 0:
-                unmatched_typed[queued.content] -= 1
                 continue
             messages.append(queued)
             if queued.role == "user":

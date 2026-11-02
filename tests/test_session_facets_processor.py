@@ -120,6 +120,8 @@ def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
         ),
         queued("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
         queued("<system-reminder>note</system-reminder>", origin={"kind": "human"}),
+        queued("Background task completed", origin={"kind": "task-notification"}),
+        queued("<table><tr><td>1</td></tr></table> why does this fail?", origin={"kind": "human"}),
         {
             "type": "attachment",
             "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "x"},
@@ -132,11 +134,13 @@ def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
         ("user", "fix the build"),
         ("assistant", "working on it"),
         ("user", "It didn't work"),
+        ("user", "try again"),
         ("other_session", "OK to query"),
+        ("user", "<table><tr><td>1</td></tr></table> why does this fail?"),
         ("user", "try again"),
         ("assistant", "fixed."),
     ]
-    assert rec.turn_count == 3
+    assert rec.turn_count == 5
 
 
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
