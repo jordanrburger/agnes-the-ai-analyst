@@ -1,0 +1,45 @@
+import pytest
+
+from src.artifacts import editor_assistant as core
+from src.artifacts.editor_assistant_message import is_drawing_request
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "popiš mi postup počítání fourierových transformací a maxwellových rovnic",
+        "napiš vysvětlení jak se řeší kvadratická rovnice",
+        "explain how a diagram of the pipeline is read",
+        "o čem je tento dokument?",
+    ],
+)
+def test_explaining_requests_and_questions_are_never_drawing_requests(message):
+    assert is_drawing_request(message) is False
+
+
+def test_a_drawing_request_is_still_recognised():
+    assert is_drawing_request("nakresli schema toku dat") is True
+
+
+def test_short_reply_is_unchanged():
+    assert core.clip_reply("  Hotovo.  ") == "Hotovo."
+
+
+def test_long_reply_is_cut_at_a_sentence_end():
+    text = "První věta je tady. " * 60
+    clipped = core.clip_reply(text)
+    assert len(clipped) <= core.MAX_REPLY_CHARS
+    assert clipped.endswith("tady.…")
+
+
+def test_long_reply_without_sentence_ends_is_cut_at_a_word():
+    text = "neexistující " * 80
+    clipped = core.clip_reply(text)
+    assert len(clipped) <= core.MAX_REPLY_CHARS
+    assert clipped.endswith("neexistující…")
+
+
+def test_reply_without_any_boundary_is_hard_cut_to_the_limit():
+    clipped = core.clip_reply("x" * 2000)
+    assert len(clipped) == core.MAX_REPLY_CHARS
+    assert clipped.endswith("…")

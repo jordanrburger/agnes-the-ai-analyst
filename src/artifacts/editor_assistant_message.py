@@ -39,8 +39,10 @@ SYSTEM_PROMPT = (
     "line says where new content would go. Decide what the request asks for and answer as JSON with `kind`, "
     "`reply`, `markdown` and `drawing_brief`{operations_field}.\n"
     "`reply` is a short plain-text note in the language of the request: what you did, or your answer.\n"
-    "kind `reply`: the request is a question about the document, or it cannot be done in the ways below. Answer in "
-    "`reply`; leave `markdown` and `drawing_brief` empty.\n"
+    "kind `reply`: the request is a question about the document itself or about the editor, or it cannot be done "
+    "in the ways below. Answer in `reply`; leave `markdown` and `drawing_brief` empty. A request to explain, "
+    "describe, outline or write up a topic, in any language, is never a question about the document: it is "
+    "kind `insert`, with the content in `markdown`.\n"
     "kind `rewrite`: there is a <selection> and the request asks to change it. `markdown` is the complete "
     "replacement for the selection, written the way the request asks; leave `drawing_brief` empty. Never use "
     "`rewrite` when there is no <selection>.\n"
@@ -262,7 +264,7 @@ def _parse(result: Any, outlined: bool = False) -> tuple[str, str, str, str, Any
         raise ProposalRejected("the model did not answer in the expected shape")
     return (
         str(kind),
-        reply.strip()[: core.MAX_REPLY_CHARS],
+        core.clip_reply(reply),
         markdown.replace("\r\n", "\n").strip("\n"),
         brief.strip()[: core.MAX_MESSAGE_CHARS],
         result.get("operations"),
