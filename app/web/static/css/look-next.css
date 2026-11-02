@@ -424,7 +424,7 @@
 :root[data-look="next"][data-palette="next"] #agnes-spa#agnes-spa,
 :root[data-look="next"][data-palette="next"] [data-agnes-spa-portal][data-agnes-spa-portal] {
     --radius-lg: 16px;
-    --tw-radius-card: 16px;
+    --radius-card: 16px;
 }
 
 :root[data-look="next"][data-palette="next"] .tw\:rounded-lg:has(> .pattern-section__heading),
@@ -497,16 +497,6 @@
 :root[data-look="next"][data-palette="next"] form[class*="from-[#61E4FF]"] button[aria-label="Send message"]:disabled {
     background: var(--ds-surface-sunken);
     color: var(--ds-text-muted);
-}
-
-:root[data-look="next"][data-palette="next"] .stat-card__label {
-    font-size: var(--ds-fs-small);
-    font-weight: 500;
-    color: var(--ds-text-secondary);
-}
-
-:root[data-look="next"][data-palette="next"] .stat-card__trend {
-    font-size: var(--ds-fs-small);
 }
 
 html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__body {
