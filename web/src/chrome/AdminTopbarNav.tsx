@@ -14,7 +14,7 @@ const linkClass = (...parts: Array<string | false>) => parts.filter(Boolean).joi
 function revealBody(area: HTMLElement, bodyId: string) {
   const body = document.getElementById(bodyId)
   const toggle = body?.previousElementSibling
-  if (!body || !toggle || body.hidden) return
+  if (!body || !toggle || body.hidden || !area.contains(body)) return
   const box = area.getBoundingClientRect()
   const overflow = body.getBoundingClientRect().bottom - box.bottom + 8
   if (overflow <= 0) return

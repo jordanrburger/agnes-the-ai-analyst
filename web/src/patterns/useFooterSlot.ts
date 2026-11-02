@@ -1,6 +1,7 @@
 import { useLayoutEffect, type RefObject } from 'react'
 
 const slots = new Set<HTMLElement>()
+let footer: Element | null = null
 
 function depth(node: Node): number {
   let count = 0
@@ -18,7 +19,7 @@ function innermost(): HTMLElement | undefined {
 }
 
 function placeFooter() {
-  const footer = document.querySelector('footer.site-footer:not(.rail-help-foot)')
+  footer ??= document.querySelector('footer.site-footer:not(.rail-help-foot)')
   if (!footer) return
   const slot = innermost()
   if (slot) {

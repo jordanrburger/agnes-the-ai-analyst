@@ -28,18 +28,23 @@ export function useAdminNavScroll(
   useEffect(() => {
     const area = scroller.current
     if (!area) return
+    try {
+      const saved = parseInt(sessionStorage.getItem(SCROLL_KEY) ?? '0', 10)
+      if (saved > 0 && area.scrollHeight > area.clientHeight) area.scrollTop = saved
+    } catch {
+      area.scrollTop = 0
+    }
+  }, [scroller])
+
+  useEffect(() => {
+    const area = scroller.current
+    if (!area) return
     const sync = () => {
       area.classList.toggle('is-fade-top', area.scrollTop > 2)
       area.classList.toggle(
         'is-fade-bottom',
         area.scrollTop + area.clientHeight < area.scrollHeight - 2,
       )
-    }
-    try {
-      const saved = parseInt(sessionStorage.getItem(SCROLL_KEY) ?? '0', 10)
-      if (saved > 0 && area.scrollHeight > area.clientHeight) area.scrollTop = saved
-    } catch {
-      area.scrollTop = 0
     }
     const persist = () => {
       sync()
