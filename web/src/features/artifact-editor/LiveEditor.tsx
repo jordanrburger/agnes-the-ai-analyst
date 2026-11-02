@@ -41,16 +41,17 @@ import {
 import { DraftPagesPanel, DraftPageRows, draftRows } from './DraftPagesPanel'
 import {
   carryPanel,
-  becameAttached,
+  identityChanged,
   documentKey,
   effectivePanel,
   discardBody,
   receiptForOpenCopy,
-  reloadAfterSave,
+  leaveAfterSave,
   usePanelPreference,
   writePanel,
 } from './documentPages'
 import { downloadMarkdown } from './download'
+import { hardNavigate } from './navigation'
 import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
@@ -106,13 +107,11 @@ export function LiveEditor({
   copy,
   prepared,
   userId,
-  onReload,
 }: {
   api: EditorApi
   copy: WorkingCopy
   prepared: Prepared
   userId: string
-  onReload: () => Promise<boolean>
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -139,8 +138,7 @@ export function LiveEditor({
   const reloadAfterRef = useRef(false)
   const refreshSeq = useRef(0)
   const appliedSeq = useRef(0)
-  const [reloading, setReloading] = useState(false)
-  const [staleIdentity, setStaleIdentity] = useState(false)
+  const latestFresh = useRef<WorkingCopy | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -538,7 +536,7 @@ export function LiveEditor({
   })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
-  const frozen = locked || switchBusy || reloading
+  const frozen = locked || switchBusy
   lockedRef.current = locked
   frozenRef.current = frozen
 
@@ -662,31 +660,27 @@ export function LiveEditor({
       const fresh = await api.get(copy.id)
       if (seq > appliedSeq.current) {
         appliedSeq.current = seq
+        latestFresh.current = fresh
         setDraftList(fresh.draft_pages ?? [])
-        if (becameAttached(copy, fresh)) setStaleIdentity(true)
       }
       return fresh
     } catch {
       return null
     }
-  }, [api, copy])
+  }, [api, copy.id])
 
-  const reloadNow = async (): Promise<boolean> => {
-    editor?.setEditable(false)
-    setReloading(true)
-    const outcome = await reloadAfterSave(
+  const leaveIfIdentityChanged = async (): Promise<boolean> => {
+    const latest = latestFresh.current
+    if (!latest) return false
+    if (!identityChanged({ parent_working_copy_id: copy.parent_working_copy_id, artifact_id: artifactId, page_id: pageId }, latest))
+      return false
+    const outcome = await leaveAfterSave(
       async () => (await saverRef.current?.flush()) ?? undefined,
-      onReload,
+      () => hardNavigate(`/artifacts/edit/${encodeURIComponent(copy.id)}`),
     )
-    if (outcome === 'reloaded') return true
-    setStaleIdentity(true)
-    setReloading(false)
-    toast.error(
-      outcome === 'unsaved'
-        ? 'Your latest changes are not saved yet. Try again in a moment.'
-        : 'The document did not reload. Try again in a moment.',
-    )
-    return false
+    if (outcome === 'unsaved')
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+    return true
   }
 
   useEffect(() => {
@@ -719,11 +713,7 @@ export function LiveEditor({
       setFreshProblem(next)
       return
     }
-    if (next === 'publish' && (staleIdentity || becameAttached(copy, fresh))) {
-      toast.info('This page was published with its document. Reloading it as a page.')
-      await reloadNow()
-      return
-    }
+    if (next === 'publish' && (await leaveIfIdentityChanged())) return
     if (next === 'discard') setDialog('discard')
     else await withSettled(next)
   }
@@ -891,7 +881,7 @@ export function LiveEditor({
       leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
-      if (copy.parent_working_copy_id && !staleIdentity) {
+      if (copy.parent_working_copy_id) {
         await navigate({
           to: '/artifacts/edit/$working_copy_id',
           params: { working_copy_id: copy.parent_working_copy_id },
@@ -1226,7 +1216,7 @@ export function LiveEditor({
           </Note>
         </div>
       )}
-      {copy.parent_working_copy_id && !staleIdentity && (
+      {copy.parent_working_copy_id && (
         <div style={{ padding: '8px 16px' }}>
           <Note tone="neutral">
             Draft page of “{copy.parent_title || 'Untitled document'}”. It is published together
@@ -1421,8 +1411,11 @@ export function LiveEditor({
             const reload = reloadAfterRef.current
             reloadAfterRef.current = false
             void (async () => {
-              if (reload) await reloadNow()
-              else await saverRef.current?.flush()
+              if (reload) {
+                await refreshDrafts()
+                if (await leaveIfIdentityChanged()) return
+              }
+              await saverRef.current?.flush()
             })()
           }}
           onBehind={(deleted) => void openRebase('publish', deleted)}

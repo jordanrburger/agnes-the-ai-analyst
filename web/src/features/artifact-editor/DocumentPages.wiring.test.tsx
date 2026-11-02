@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { EditorPage } from './EditorPage'
 import { readPanel, resetPanels, writePanel } from './documentPages'
+import { hardNavigate } from './navigation'
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
@@ -13,6 +14,8 @@ vi.mock('@tanstack/react-router', () => ({
     bootstrap: { instance: { brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit' } },
   }),
 }))
+
+vi.mock('./navigation', () => ({ hardNavigate: vi.fn() }))
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -82,7 +85,10 @@ const published = {
   ],
 }
 
-beforeEach(() => resetPanels())
+beforeEach(() => {
+  resetPanels()
+  vi.mocked(hardNavigate).mockClear()
+})
 afterEach(() => vi.unstubAllGlobals())
 
 describe('a draft page of a new document in the editor', () => {
@@ -146,6 +152,18 @@ describe('a draft page whose context changes elsewhere', () => {
     parent_working_copy_id: null,
     draft_pages: [],
   })
+  const partial = {
+    ...published,
+    status: 'partial',
+    pages: [
+      {
+        working_copy_id: 'c1',
+        outcome: 'failed',
+        unpublished_changes: true,
+        error: { code: 'invalid_content', message: 'invalid_content' },
+      },
+    ],
+  }
 
   async function pressPublish() {
     const top = await screen.findByRole('button', { name: 'Publish' })
@@ -153,7 +171,13 @@ describe('a draft page whose context changes elsewhere', () => {
     await userEvent.click(top)
   }
 
-  it('does not open the dialog when the check of the document fails, and offers to try again', async () => {
+  async function publishFromDialog() {
+    await pressPublish()
+    const buttons = await screen.findAllByRole('button', { name: 'Publish' })
+    await userEvent.click(buttons[buttons.length - 1]!)
+  }
+
+  it('does not open the dialog when the check of the document fails, and does not call it a change', async () => {
     serve({
       'GET /api/artifacts/working-copies/c1': (n) =>
         n === 1 ? json(child([draft('c1', 'Child', 1)])) : json({ detail: 'down' }, 500),
@@ -163,9 +187,10 @@ describe('a draft page whose context changes elsewhere', () => {
     await screen.findByText('Could not check the document')
     expect(screen.queryByText(/Publishes the document/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(hardNavigate).not.toHaveBeenCalled()
   })
 
-  it('reloads a draft page that was published with its document instead of publishing through the old parent', async () => {
+  it('leaves for the server copy when the draft page was published with its document, instead of publishing through the old parent', async () => {
     const calls = serve({
       'GET /api/artifacts/working-copies/c1': (n) =>
         n === 1 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
@@ -173,53 +198,80 @@ describe('a draft page whose context changes elsewhere', () => {
     })
     open('c1')
     await pressPublish()
-    await waitFor(() =>
-      expect(calls.list.filter((c) => c === 'GET /api/artifacts/working-copies/c1').length).toBe(3),
-    )
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
     expect(calls.list).not.toContain('POST /api/artifacts/working-copies/root1/publish')
     expect(screen.queryByText(/Publishes the document/)).toBeNull()
   })
 
-  it('reloads the copy after Keep editing once everything is saved', async () => {
-    const calls = serve({
+  it('does not leave while the latest text is not saved', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        n === 1 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
+      'PUT /api/artifacts/working-copies/c1': () => json({ detail: 'down' }, 500),
+    })
+    open('c1')
+    const title = await screen.findByLabelText('Title')
+    await waitFor(() => expect((title as HTMLInputElement).disabled).toBe(false))
+    await userEvent.type(title, 'x')
+    await pressPublish()
+    await waitFor(() => expect(screen.getByText(/Save failed/)).toBeTruthy())
+    expect(hardNavigate).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor editable after Keep editing when the page stayed a draft', async () => {
+    serve({
       'GET /api/artifacts/working-copies/c1': () => json(child([draft('c1', 'Child', 1)])),
+      'GET /api/artifacts/working-copies/root1': () => json(copy({ id: 'root1', revision: 9 })),
+      'POST /api/artifacts/working-copies/root1/publish': () => json(partial),
+    })
+    open('c1')
+    await publishFromDialog()
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
+    const document = await screen.findByRole('textbox', { name: 'Document' })
+    await waitFor(() => expect(document.getAttribute('contenteditable')).toBe('true'))
+    expect(hardNavigate).not.toHaveBeenCalled()
+  })
+
+  it('leaves for the server copy after Keep editing once the page became part of the published document', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        n <= 2 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
       'GET /api/artifacts/working-copies/root1': () => json(copy({ id: 'root1', revision: 9 })),
       'POST /api/artifacts/working-copies/root1/publish': () => json(published),
     })
     open('c1')
-    await pressPublish()
-    const buttons = await screen.findAllByRole('button', { name: 'Publish' })
-    await userEvent.click(buttons[buttons.length - 1]!)
+    await publishFromDialog()
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
-    await waitFor(() =>
-      expect(calls.list.filter((c) => c === 'GET /api/artifacts/working-copies/c1').length).toBe(3),
-    )
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
   })
 
-  it('keeps the newest check when an older focus check answers late', async () => {
+  it('decides from the newest check when an older answer arrives last', async () => {
     let release: (response: Response) => void = () => undefined
-    serve({
+    const calls = serve({
       'GET /api/artifacts/working-copies/c1': (n) => {
         if (n === 1) return json(child([draft('c1', 'Child', 1)]))
         if (n === 2)
           return new Promise<Response>((resolve) => {
             release = resolve
           })
-        return json(child([draft('c1', 'Child', 1), draft('c2', 'B', 2), draft('c3', 'C', 3)]))
+        return json(attached)
       },
+      'POST /api/artifacts/working-copies/root1/publish': () => json(published),
     })
     open('c1')
-    const top = await screen.findByRole('button', { name: 'Publish' })
-    await waitFor(() => expect((top as HTMLButtonElement).disabled).toBe(false))
+    await pressPublish()
+    await waitFor(() => expect(calls.list.length).toBeGreaterThan(1))
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
-    await userEvent.click(top)
-    await screen.findByText('Publishes the document and its 3 pages.')
+    await waitFor(() =>
+      expect(calls.list.filter((c) => c === 'GET /api/artifacts/working-copies/c1').length).toBe(3),
+    )
     await act(async () => {
       release(json(child([draft('c1', 'Child', 1)])))
     })
-    expect(screen.getByText('Publishes the document and its 3 pages.')).toBeTruthy()
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
+    expect(calls.list).not.toContain('POST /api/artifacts/working-copies/root1/publish')
   })
 })
 

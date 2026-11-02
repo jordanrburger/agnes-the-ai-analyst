@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Published } from './api'
 import {
-  becameAttached,
+  identityChanged,
   carryPanel,
   documentKey,
   effectivePanel,
@@ -10,7 +10,7 @@ import {
   isAlreadyPublished,
   readableReason,
   receiptForOpenCopy,
-  reloadAfterSave,
+  leaveAfterSave,
   resetPanels,
   usePanelPreference,
   writePanel,
@@ -116,31 +116,28 @@ describe('wording', () => {
   })
 })
 
-describe('reloading after a publish', () => {
-  it('reloads only when the flush saved', async () => {
-    const reload = vi.fn().mockResolvedValue(true)
-    expect(await reloadAfterSave(async () => 'offline', reload)).toBe('unsaved')
-    expect(await reloadAfterSave(async () => 'conflict', reload)).toBe('unsaved')
-    expect(await reloadAfterSave(async () => 'failed', reload)).toBe('unsaved')
-    expect(reload).not.toHaveBeenCalled()
-    expect(await reloadAfterSave(async () => 'saved', reload)).toBe('reloaded')
-    expect(
-      await reloadAfterSave(
-        async () => 'saved',
-        async () => false,
-      ),
-    ).toBe('failed')
+describe('leaving for the server copy after a publish', () => {
+  it('leaves only when the flush saved', async () => {
+    const leave = vi.fn()
+    expect(await leaveAfterSave(async () => 'offline', leave)).toBe('unsaved')
+    expect(await leaveAfterSave(async () => 'conflict', leave)).toBe('unsaved')
+    expect(await leaveAfterSave(async () => 'failed', leave)).toBe('unsaved')
+    expect(leave).not.toHaveBeenCalled()
+    expect(await leaveAfterSave(async () => 'saved', leave)).toBe('left')
+    expect(leave).toHaveBeenCalledTimes(1)
   })
 
-  it('notices a draft page that became a page of the published document', () => {
-    const open = { parent_working_copy_id: 'root1' }
-    expect(becameAttached(open, { parent_working_copy_id: null, artifact_id: 'art1' })).toBe(true)
-    expect(becameAttached(open, { parent_working_copy_id: 'root1', artifact_id: null })).toBe(false)
+  it('notices a changed identity and ignores an unchanged one', () => {
+    const draftPage = { parent_working_copy_id: 'root1', artifact_id: null, page_id: null }
     expect(
-      becameAttached(
-        { parent_working_copy_id: null },
-        { parent_working_copy_id: null, artifact_id: 'a' },
+      identityChanged(draftPage, { parent_working_copy_id: null, artifact_id: 'a1', page_id: 'p1' }),
+    ).toBe(true)
+    expect(identityChanged(draftPage, { ...draftPage })).toBe(false)
+    expect(
+      identityChanged(
+        { parent_working_copy_id: null, artifact_id: null, page_id: null },
+        { parent_working_copy_id: null, artifact_id: 'a1', page_id: null },
       ),
-    ).toBe(false)
+    ).toBe(true)
   })
 })

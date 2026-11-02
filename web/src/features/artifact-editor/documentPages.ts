@@ -173,19 +173,21 @@ export function discardBody(draftPages: number): string {
     : 'Your unpublished text is deleted. Published versions are not affected.'
 }
 
-export function becameAttached(
-  open: Pick<WorkingCopy, 'parent_working_copy_id'>,
-  fresh: Pick<WorkingCopy, 'parent_working_copy_id' | 'artifact_id'>,
-): boolean {
+type Identity = Pick<WorkingCopy, 'parent_working_copy_id' | 'artifact_id' | 'page_id'>
+
+export function identityChanged(open: Identity, fresh: Identity): boolean {
   return (
-    Boolean(open.parent_working_copy_id) && !fresh.parent_working_copy_id && !!fresh.artifact_id
+    (open.parent_working_copy_id ?? null) !== (fresh.parent_working_copy_id ?? null) ||
+    (open.artifact_id ?? null) !== (fresh.artifact_id ?? null) ||
+    (open.page_id ?? null) !== (fresh.page_id ?? null)
   )
 }
 
-export async function reloadAfterSave(
+export async function leaveAfterSave(
   flush: () => Promise<string | undefined>,
-  reload: () => Promise<boolean>,
-): Promise<'reloaded' | 'unsaved' | 'failed'> {
+  leave: () => void,
+): Promise<'left' | 'unsaved'> {
   if ((await flush()) !== 'saved') return 'unsaved'
-  return (await reload()) ? 'reloaded' : 'failed'
+  leave()
+  return 'left'
 }

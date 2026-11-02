@@ -33,7 +33,7 @@ export function EditorPage({
   })
 
   if (copy.isPending) return <StateView state="loading" message="Opening the editor" />
-  if (copy.isError && copy.data === undefined) {
+  if (copy.isError) {
     const missing = copy.error instanceof ApiError && copy.error.status === 404
     return (
       <StateView
@@ -78,17 +78,5 @@ function Opened({
       .catch(() => undefined)
   }, [api, copy.id, discardUnsaved, queryClient])
   if (prepared.refusal) return <RefusedView copy={copy} reason={prepared.refusal} />
-  return (
-    <LiveEditor
-      key={`${copy.id}:${copy.artifact_id ?? ''}:${copy.page_id ?? ''}:${copy.parent_working_copy_id ?? ''}:${copy.revision}`}
-      api={api}
-      copy={copy}
-      prepared={prepared}
-      userId={userId}
-      onReload={async () => {
-        await queryClient.refetchQueries({ queryKey: KEYS.copy(copy.id) })
-        return queryClient.getQueryState(KEYS.copy(copy.id))?.status === 'success'
-      }}
-    />
-  )
+  return <LiveEditor key={copy.id} api={api} copy={copy} prepared={prepared} userId={userId} />
 }
