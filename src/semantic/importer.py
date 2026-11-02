@@ -160,6 +160,10 @@ def _same_name_family(slug: str, name: str, upstream: str) -> bool:
     return slug == name or slug == own or slug.startswith(f"{own}-")
 
 
+def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str]) -> bool:
+    return _same_name_family(slug, name, upstream) or (name in reserved and slug.startswith(f"{name}-"))
+
+
 def allocate_model_slugs(
     candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
     existing_rows: List[Dict[str, Any]],
@@ -179,7 +183,7 @@ def allocate_model_slugs(
     for index, (name, parsed, _content_hash) in enumerate(candidates):
         upstream = _upstream_id(parsed)
         held = slug_by_upstream_id.get(upstream) if upstream is not None else None
-        if held is not None and held not in claimed and _same_name_family(held, name, upstream):
+        if held is not None and held not in claimed and _held_by_name(held, name, upstream, reserved):
             slugs[index] = held
             claimed.add(held)
 
@@ -204,8 +208,8 @@ def _keep_reserved_replacement_slugs(
     for name in reserved:
         pending = [
             index
-            for index, (candidate, parsed, _hash) in enumerate(candidates)
-            if slugs[index] is None and candidate == name and _upstream_id(parsed) is None
+            for index, (candidate, _parsed, _hash) in enumerate(candidates)
+            if slugs[index] is None and candidate == name
         ]
         stored = [
             row
