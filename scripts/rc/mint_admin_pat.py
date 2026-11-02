@@ -22,7 +22,7 @@ TOKEN_PATH = "/auth/tokens"
 TOKEN_NAME = "rc-regression"
 TOKEN_TTL_DAYS = 1
 HTTP_TIMEOUT_S = 30.0
-DEFAULT_URL = "http://localhost:8000"
+PORT_KEY = "AGNES_RC_PORT"
 
 PostJson = Callable[[str, dict[str, Any], dict[str, str], float], dict[str, Any]]
 
@@ -46,6 +46,18 @@ def seeded_credentials(state_file: Path) -> tuple[str, str]:
     values = dict(line.split("=", 1) for line in lines if "=" in line)
     try:
         return values[EMAIL_KEY], values[PASSWORD_KEY]
+    except KeyError as exc:
+        raise MintError(f"{state_file} does not define {exc.args[0]}") from exc
+
+
+def stack_url(state_file: Path) -> str:
+    try:
+        lines = state_file.read_text().splitlines()
+    except OSError as exc:
+        raise MintError(f"cannot read the stack state file {state_file}: run stack.sh up first") from exc
+    values = dict(line.split("=", 1) for line in lines if "=" in line)
+    try:
+        return f"http://127.0.0.1:{values[PORT_KEY]}"
     except KeyError as exc:
         raise MintError(f"{state_file} does not define {exc.args[0]}") from exc
 
@@ -88,7 +100,10 @@ def mint(base_url: str, email: str, password: str, *, post: PostJson = post_json
 
 
 def write_env(path: Path, base_url: str, token: str) -> None:
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise MintError(f"cannot open {path} for writing (a symlink is refused): {exc.strerror}") from exc
     with os.fdopen(descriptor, "w") as handle:
         os.fchmod(handle.fileno(), 0o600)
         handle.truncate(0)
@@ -99,12 +114,14 @@ def main(argv: Sequence[str] | None = None, *, post: PostJson = post_json) -> in
     parser = argparse.ArgumentParser(description="Mint an admin PAT on the ephemeral stack and write an env file.")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--state", type=Path, default=None)
-    parser.add_argument("--url", default=os.environ.get("AGNES_RC_URL") or DEFAULT_URL)
+    parser.add_argument("--url", default=os.environ.get("AGNES_RC_URL") or None)
     args = parser.parse_args(argv)
     try:
-        email, password = seeded_credentials(args.state or state_file_path())
-        token = mint(args.url, email, password, post=post)
-        write_env(args.out, args.url, token)
+        state = args.state or state_file_path()
+        email, password = seeded_credentials(state)
+        url = args.url or stack_url(state)
+        token = mint(url, email, password, post=post)
+        write_env(args.out, url, token)
     except MintError as exc:
         print(f"mint_admin_pat: {exc}", file=sys.stderr)
         return EXIT_FAILED

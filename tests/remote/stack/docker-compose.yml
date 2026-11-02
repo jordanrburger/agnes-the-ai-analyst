@@ -32,6 +32,10 @@ services:
       DATABASE_URL: "postgresql+psycopg://agnes:${AGNES_RC_PG_PASSWORD:?run stack.sh up}@postgres:5432/agnes"
       AGNES_VAULT_KEY: "${AGNES_RC_VAULT_KEY:?run stack.sh up}"
       AGNES_RUNNER_FAKE_AGENT: "1"
+      ANTHROPIC_API_KEY: "fake-agent-never-calls-the-model"
+      AGNES_INTERNAL_URL: "http://agnes:8000"
+      APPS_RUNNER_URL: "http://apps-runner:8600"
+      APPS_RUNNER_TOKEN: "${AGNES_RC_RUNNER_TOKEN:?run stack.sh up}"
       SEED_ADMIN_EMAIL: "${AGNES_RC_ADMIN_EMAIL:?run stack.sh up}"
       SEED_ADMIN_PASSWORD: "${AGNES_RC_ADMIN_PASSWORD:?run stack.sh up}"
       DATA_DIR: "/data"
@@ -40,15 +44,42 @@ services:
     volumes:
       - agnes_data:/data
       - ./instance.yaml:/app/config/instance.yaml:ro
+    networks:
+      - default
+      - sandbox-internal
     depends_on:
       migrate:
         condition: service_completed_successfully
+      apps-runner:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 3s
       timeout: 2s
       retries: 60
 
+  apps-runner:
+    image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
+    command: ["python", "-m", "services.apps_runner"]
+    environment:
+      APPS_RUNNER_TOKEN: "${AGNES_RC_RUNNER_TOKEN:?run stack.sh up}"
+      CHAT_SANDBOX_IMAGE_PREFIX: "agnes-chat-sandbox"
+    volumes:
+      - agnes_data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8600), 2).close()"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
 volumes:
   pg_data:
   agnes_data:
+
+networks:
+  default:
+    name: agnes-rc
+  sandbox-internal:
+    name: agnes-rc-internal
+    internal: true

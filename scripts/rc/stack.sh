@@ -38,6 +38,8 @@ write_state() {
     echo "AGNES_RC_VAULT_KEY=${fernet}"
     echo "AGNES_RC_ADMIN_EMAIL=rc-admin@example.com"
     echo "AGNES_RC_ADMIN_PASSWORD=$(openssl rand -hex 24)"
+    echo "AGNES_RC_RUNNER_TOKEN=$(openssl rand -hex 32)"
+    echo "AGNES_RC_PORT=${PORT}"
   } > "${STATE_FILE}"
   chmod 600 "${STATE_FILE}"
 }
@@ -47,6 +49,7 @@ require_state() {
     echo "no stack state at ${STATE_FILE}; run stack.sh up first" >&2
     exit 1
   fi
+  PORT="$(sed -n 's/^AGNES_RC_PORT=//p' "${STATE_FILE}")"
 }
 
 wait_ready() {
@@ -90,9 +93,10 @@ case "${cmd}" in
   swap)
     require_image "${2:-}"
     require_state
-    compose pull migrate agnes
+    compose pull migrate agnes apps-runner
+    compose stop agnes
     compose run --rm --no-deps migrate
-    compose up -d --no-deps --force-recreate --wait --wait-timeout "${READY_TIMEOUT_S}" agnes
+    compose up -d --force-recreate --wait --wait-timeout "${READY_TIMEOUT_S}" agnes apps-runner
     wait_ready
     ;;
   down)
