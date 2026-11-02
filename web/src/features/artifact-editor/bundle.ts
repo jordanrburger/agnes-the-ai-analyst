@@ -1,3 +1,5 @@
+import { sessionFetch } from '../../api/sessionExpiry'
+
 const BUNDLE_PATH = '/static/spa/'
 
 function bundleKey(scope: ParentNode): string {
@@ -17,7 +19,7 @@ export function bundleFromHtml(html: string): string {
 }
 
 export async function servedBundle(): Promise<string> {
-  const response = await fetch(window.location.pathname, {
+  const response = await sessionFetch(window.location.pathname, {
     credentials: 'same-origin',
     headers: { Accept: 'text/html' },
   })

@@ -56,12 +56,12 @@ describe('the editor after the server was updated', () => {
   function serve(servedFile: string) {
     const state = { saves: 0, shells: 0, puts: 0 }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const req = new Request(input, init)
-      const path = new URL(req.url).pathname
-      if (req.method === 'GET' && path === '/') {
+      if (input === '/') {
         state.shells += 1
         return shell(servedFile)
       }
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
       if (req.method === 'PUT') {
         state.saves += 1
         state.puts += 1
