@@ -13,16 +13,16 @@ from tests.remote._seed import CATALOG_V2_PATH
 EXIT_SAME = 0
 EXIT_DIFFERENT = 1
 EXIT_UNUSABLE = 2
-SECTIONS = ("users", "groups", "grants", "collections", "tables")
+SECTIONS = ("users", "groups", "grants", "collections", "packages", "tables")
 
 
 class InventoryError(RuntimeError):
     pass
 
 
-def _read(admin: Any, path: str, what: str, **kwargs: Any) -> Any:
+def _read(admin: Any, path: str, what: str, *, missing_ok: bool = True, **kwargs: Any) -> Any:
     response = admin.get(path, **kwargs)
-    if response.status_code == 404:
+    if response.status_code == 404 and missing_ok:
         return None
     if response.status_code != 200:
         raise InventoryError(f"{what}: {brief(response)}")
@@ -90,8 +90,18 @@ def _collection(admin: Any, entry: dict) -> dict | None:
     }
 
 
+def _package(admin: Any, entry: dict) -> dict | None:
+    body = _read(admin, f"/api/admin/data-packages/{entry['id']}", f"package {entry['id']}")
+    if not isinstance(body, dict):
+        return None
+    return {
+        "name": body.get("name"),
+        "tables": sorted(str(t.get("id")) for t in body.get("tables") or [] if isinstance(t, dict)),
+    }
+
+
 def _tables(admin: Any, entries: list[dict]) -> dict[str, dict | None]:
-    body = _read(admin, CATALOG_V2_PATH, "catalog")
+    body = _read(admin, CATALOG_V2_PATH, "catalog", missing_ok=False)
     rows = (body or {}).get("tables") or []
     listed = {str(row.get("id")): row for row in rows if isinstance(row, dict)}
     return {
@@ -106,6 +116,7 @@ def read_inventory(admin: Any, seed: dict) -> dict[str, dict[str, dict | None]]:
         "groups": {entry["id"]: _group(admin, entry) for entry in seed.get("groups", [])},
         "grants": _grants(admin, seed.get("grants", [])),
         "collections": {entry["id"]: _collection(admin, entry) for entry in seed.get("collections", [])},
+        "packages": {entry["id"]: _package(admin, entry) for entry in seed.get("packages", [])},
         "tables": _tables(admin, seed.get("tables", [])),
     }
 
@@ -116,6 +127,7 @@ def diff_inventories(before: dict, after: dict) -> list[str]:
         old, new = before.get(section, {}), after.get(section, {})
         for key, record in old.items():
             if record is None:
+                problems.append(f"{section} {key}: missing before the upgrade")
                 continue
             current = new.get(key)
             if current is None:

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
-from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, RUN_PREFIX_RE, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
@@ -54,9 +54,6 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-RUN_PREFIX_RE = re.compile(
-    r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline|-(?:cand|base|upg|l1|l2)-[a-z0-9]+)?)-$"
-)
 
 
 class PurgeError(RuntimeError):

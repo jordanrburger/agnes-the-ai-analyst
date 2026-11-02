@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
 
 from tests.remote._client import RemoteClient, brief, json_or_none
-from tests.remote._config import MISSING_ENV_REASON, RemoteConfig, load_config
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, RUN_PREFIX_RE, RemoteConfig, load_config
 
 INVITED_PERSONAS = ("analyst_a", "analyst_b", "viewer")
 GROUP_A = "A"
@@ -348,6 +348,7 @@ class Seeder:
             if response.status_code == 200 and all(table_id in listed for table_id in table_ids):
                 return
             time.sleep(self.cfg.poll_interval_s)
+        raise SeedError(f"catalog did not list {', '.join(table_ids)} within {self.cfg.catalog_wait_s}s")
 
     def _seed_tables(self) -> SeededTables:
         self.personas()
@@ -451,9 +452,14 @@ class Seeder:
     def manifest(self) -> dict[str, object]:
         personas = self._personas or {}
         table_rows: list[dict[str, str]] = []
+        package_rows: list[dict[str, str]] = []
         if self._tables is not None:
             table_rows = [{"label": label, "id": table_id} for label, table_id in self._tables.by_label().items()]
             table_rows.append({"label": "T4_customers", "id": self._tables.customers})
+            package_rows = [
+                {"id": self._tables.granted_package_id},
+                {"id": self._tables.ungranted_package_id},
+            ]
         return {
             "run_id": self.cfg.run_id,
             "prefix": self.cfg.prefix,
@@ -464,6 +470,7 @@ class Seeder:
             ],
             "grants": list(self._grants),
             "collections": list(self._collections),
+            "packages": package_rows,
             "tables": table_rows,
         }
 
@@ -501,6 +508,13 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config()
     if not cfg.configured or cfg.base_url is None:
         print(f"seed: {MISSING_ENV_REASON}", file=sys.stderr)
+        return 2
+    if args.keep and not RUN_PREFIX_RE.match(cfg.prefix):
+        print(
+            f"seed: --keep needs a purge-compatible {ENV_RUN_ID} (got prefix {cfg.prefix!r}); "
+            "set it so _purge can remove the seed later",
+            file=sys.stderr,
+        )
         return 2
     with RemoteClient(cfg.base_url, cfg.admin_token, cfg.http_timeout_s, label="admin") as admin:
         seeder = Seeder(cfg, admin)
