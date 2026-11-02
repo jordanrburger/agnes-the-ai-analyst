@@ -5591,7 +5591,7 @@ agnes artifact update <id> --html report.html --base-version 2 --no-require-head
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
 agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
-agnes artifact export <id> [-o FILE]       # whole artifact as one ZIP (Editor; switch artifact_knowledge_spaces)
+agnes artifact export <id> [-o FILE] [--scope history|current]   # whole artifact as one ZIP (Editor; switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
@@ -6156,31 +6156,69 @@ a paused delivery is visible only on `/admin/server-config` and in
 (`manage`) access or admin because it carries every comment and form response,
 and sits behind the `artifact_knowledge_spaces` switch (`404
 artifact_knowledge_spaces_disabled` while it is off). CLI: `agnes artifact
-export <id> [-o FILE] [--force] [--json]`. There is no MCP tool: the response is a
+export <id> [-o FILE] [--force] [--scope history|current] [--json]`. There is no MCP tool: the response is a
 binary archive.
 
-- **Format** `agnes-artifact-export`, `schema: 1`, defined in
-  `src/artifacts/transfer.py`: `manifest.json` (strict pydantic models,
-  unknown keys refused) plus `versions/v{n}/index.html|source.md|queries.json|cover.<ext>`,
-  `pages/{page_id}/v{m}/index.html|source.md` and `cover.<ext>`, the only paths
-  a reader accepts. Every file is listed with its sha256 and size. The manifest
-  carries `export_id`, `exported_at`, `source` (base URL, artifact id, Agnes
-  version), the artifact settings and creation time, all retained live versions
-  (original numbers; deleted versions are simply absent), all Pages including
-  trashed ones and Pages that have no live version (`versions: []`), comments
-  with replies (including `origin=form`), decisions, informational related links
-  (title and URL, never recreated as edges), collection settings (members are
-  not exported) and the fixed `excluded` list (everything deliberately not
-  carried, such as sharing, links, passwords, webhooks, live-data settings,
-  actions and expiry).
+- **Format** `agnes-artifact-export`, `schema: 2`, defined in
+  `src/artifacts/transfer.py`. One archive is both a vault you can read in
+  Obsidian and a byte-exact transfer of the whole artifact. At the root: a
+  generated `README.md` (what this is, scope, how to open it),
+  `Home.md` (the home page's DISPLAYED revision, pins respected) and one
+  `<Page title>.md` per live Page (its displayed revision); a revision with no
+  Markdown (HTML-authored, no companion) is written as `<name>.html` instead
+  and labelled in the README. These reading files are generated projections,
+  never authoritative. File names come from the page title: NFC, characters
+  `/\:*?"<>|` and control or format characters replaced or removed, no leading
+  dot or trailing dot or space, at most 120 bytes, device names such as `CON`
+  prefixed, unique case-insensitively with a numeric suffix, and `Home` and
+  `README` reserved for the generated files. `assets/` is reserved and empty
+  (inline `data:` images stay valid). `.agnes/manifest.json` is the machine part
+  (strict pydantic models, unknown keys refused) and
+  `.agnes/history/<page-id>/v<NNNNNN>/index.html|source.md|queries.json|cover.<ext>`
+  holds every exported revision, where `<page-id>` is `home` for the main
+  document (stable on every export) and the Page's `ap_...` id otherwise.
+  Trashed Pages, in the `history` scope, are projected to `.agnes/trash/<name>.md`.
+  Links inside the reading files are not rewritten (`link_rewrite: none` in the
+  manifest and the README). The storage stays as it is (main-document versions
+  separate from Pages); the archive describes the target model of pages and
+  revisions through an adapter, so a later home migration is not an archive
+  migration.
+- **Manifest.** Envelope: `format`, `schema`, `scope`, `export_id`, `exported_at`,
+  `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
+  refuses any it does not know; none today), `link_rewrite`, `complete` and
+  `omissions`. `artifact` holds the settings, system references and cover (access
+  settings are informational and never restored). `pages[]` holds the archive page
+  id, title, position, `trashed`, `displayed_revision`, `latest_revision`, the
+  projection file and, for `home`, `head_mode`. `revisions[]` holds the page id, original
+  number (gaps preserved), `base_revision`, source type, title, note, summary,
+  keywords, `properties` (empty today), system references and digests, author and
+  date claims with their provenance, and the file paths with sha256 and size.
+  `assets[]` is empty today. `comments[]` carry `target` (`page_id`, `revision`,
+  `selector`), replies, status and the revision they were addressed in;
+  `decisions[]` carry an evidence `target`; `links[]` are informational related
+  artifacts (never recreated as edges); `projections[]` lists every generated
+  reading file with its sha256; `excluded` is the fixed list of everything
+  deliberately not carried (sharing, links, passwords, webhooks, live-data
+  settings, actions and expiry). `links[]` also names the collections this
+  artifact belongs to (`collection_member_of`) and, for a collection, its members
+  (`collection_member`), as informational external references.
+- **Two scopes, one format.** `scope=history` (the default) carries every retained
+  revision of every Page including trashed ones, and every comment, reply and
+  decision. `scope=current` carries only each Page's displayed revision (no trash)
+  with every comment and decision; a comment or decision that points at a revision
+  that is not there keeps its original revision number and is listed in `omissions`
+  (`unavailable_reference:comment_version|comment_addressed_in|decision_version:<id>:<n>`);
+  the reader accepts a target the archive does not hold only when it is listed there.
+  A `current` archive is never `complete`.
 - **Gaps are declared.** A reference to something the archive does not hold (a
-  `base_version` or comment version that was deleted, a head that is gone, an
+  base revision or comment revision that was deleted, a head that is gone, an
   unfinished version) is exported as `null` and listed in `omissions`
   (`unavailable_reference:<kind>:<owner>:<value>`, `version_not_finished:v<n>`);
-  `complete` is `true` only while `omissions` is empty. The reader refuses a
-  manifest whose references do not resolve inside it, whose version numbers,
-  page ids, page version numbers or comment, reply and decision ids repeat, or
-  whose decisions supersede each other in a cycle.
+  `complete` is `true` only for the `history` scope while `omissions` is empty.
+  The reader refuses a manifest whose references do not resolve inside it, whose
+  page ids, revision numbers within a page or comment, reply and decision ids
+  repeat, that lacks a live `home` page, or whose decisions supersede each other
+  in a cycle.
 - **People are display names only.** No user, group or agent id or email, no
   sharing grants, share id or link, password, webhooks, reads, follows, watches,
   mentions, data snapshots, working copies, access requests, agent bindings,
@@ -6223,8 +6261,21 @@ binary archive.
   `max_html_bytes`, and accepts only stored or deflate entries. It refuses
   encryption, absolute or `..` paths, backslashes, symlinks and special modes,
   duplicate or case- or normalization-colliding names, undeclared or missing
-  files, files not at their canonical path, bad checksums, and invalid UTF-8 in
-  the HTML, source and queries files by role. The manifest must be strict JSON
+  files in `.agnes/` or `assets/`, files not at their canonical path, bad
+  checksums of the history, and invalid UTF-8 in the HTML, source and queries
+  files by role. Every file outside `.agnes/` and `assets/` must be listed in
+  `projections[]` with a matching sha256: a changed, missing or added reading
+  file is refused as `422 edited_projection` listing the paths (a restore reads only the history, so an
+  edit would be lost; re-export or remove the edits), which stays distinct from
+  `archive_invalid` for corrupted history. A vault zipped again by hand still reads
+  while nothing was edited: the reader ignores directory entries and OS junk
+  (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, `desktop.ini`), strips one wrapper folder,
+  compares names in NFC and reads a name without the UTF-8 flag as UTF-8 when it is
+  valid UTF-8 (a member whose bytes spell a declared name is that name; its content
+  is still checksum-verified); two declared paths that collide after NFC or case
+  folding are refused; entry names come from the raw ZIP name, so a NUL byte cannot
+  hide a different file. A schema 1 archive is refused as `422 unsupported_schema`
+  ("re-export from the source instance"). The manifest must be strict JSON
   (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
   levels deep, `schema` an integer). NUL bytes inside stored documents are
   allowed because the server itself stores them. Checksums prove integrity, not

@@ -771,7 +771,13 @@ server-side model configured.
 
 ## Exporting an artifact
 
-An Editor (or an admin) can download a whole artifact as one ZIP file: every
+An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
+and open the folder as a vault in Obsidian, or read it in any Markdown editor:
+`Home.md` and one file per Page show what each Page displayed when you exported,
+and a `README.md` explains the rest. `--scope current` exports only what each Page
+displays now, without the older versions and the trash; the default
+`--scope history` keeps everything. The hidden `.agnes` folder holds the exact
+history; the other files are copies of it. The file also carries every
 version still kept, its Pages (including trashed ones), all comments, replies
 and form responses, decisions, related links, the cover image and the
 artifact's settings. Run `agnes artifact export <id>`; the file is named
