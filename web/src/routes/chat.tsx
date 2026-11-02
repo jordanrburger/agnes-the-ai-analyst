@@ -7,6 +7,7 @@ import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 import { StreamSealingContext } from '../features/chat/streamSealing'
+import { useOpenChatEvent } from '../features/chat/useOpenChatEvent'
 
 type ChatSearch = DiscussSearch & {
   preview?: string
@@ -82,6 +83,7 @@ function ChatRoute() {
     },
     [channel, thread, navigate],
   )
+  useOpenChatEvent((id) => void navigate({ search: { session: id, ...paneAgent } }))
   if (channel || thread) {
     return (
       <ChannelScreen

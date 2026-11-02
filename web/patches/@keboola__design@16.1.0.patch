@@ -1,3 +1,21 @@
+diff --git a/dist/AIKit-Cf5plya2.js b/dist/AIKit-Cf5plya2.js
+index 199e93188277fedeadb38dfa95f0fedfc65da02b..a891953598bfa49c6d8ff283d4dfa2e5df4f2211 100644
+--- a/dist/AIKit-Cf5plya2.js
++++ b/dist/AIKit-Cf5plya2.js
+@@ -44,7 +44,12 @@ const AnswerCommentInput = ({ placeholder, onSubmit }) => {
+ 		const comment = text.trim();
+ 		if (!comment || comment === lastSubmittedRef.current) return;
+ 		lastSubmittedRef.current = comment;
+-		onSubmit(comment);
++		const forget = () => {
++			if (lastSubmittedRef.current === comment) lastSubmittedRef.current = "";
++		};
++		Promise.resolve(onSubmit(comment)).then((sent) => {
++			if (sent === false) forget();
++		}, forget);
+ 	};
+ 	const handleKeyDown = (event) => {
+ 		if (event.key !== "Enter") return;
 diff --git a/dist/ZoomableSvg-BRPGgaWJ.js b/dist/ZoomableSvg-BRPGgaWJ.js
 index f6305ab7738abf69b2d4e17641771658f083c70c..039a9bdac23e8ff381759840e00fbc4f4264b0c2 100644
 --- a/dist/ZoomableSvg-BRPGgaWJ.js

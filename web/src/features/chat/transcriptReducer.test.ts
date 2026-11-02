@@ -20,6 +20,25 @@ const notices = (state: TranscriptState) =>
   state.items.flatMap((i) => (i.kind === 'notice' ? [i.notice] : []))
 
 describe('transcript reducer', () => {
+  it('sends the question the gap resolver held once, in its own bubble', () => {
+    const at = '2026-11-02T12:00:00Z'
+    const state = run([
+      {
+        type: 'localExchange',
+        clientMsgId: 'q1',
+        text: 'Revenue by region?',
+        reply: 'Add these?',
+        at,
+      },
+      { type: 'localReply', id: 'r1', text: 'Done — added 1 package.', at },
+      { type: 'send', clientMsgId: 'q1', reuse: true, text: 'Revenue by region?', at },
+    ])
+    const questions = messages(state).filter((m) => m.role === 'user')
+    expect(questions).toHaveLength(1)
+    expect(questions[0]?.status).toBe('sending')
+    expect(state.turnInFlight).toBe(true)
+  })
+
   it('loads history parts as text and tool steps', () => {
     const state = run([
       {
