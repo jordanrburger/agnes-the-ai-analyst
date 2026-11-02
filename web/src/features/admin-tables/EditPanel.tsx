@@ -289,7 +289,7 @@ function kbFields(row: RegistryRow): FormField[] {
       kind: 'custom',
       name: 'where_filters',
       label: 'Where filters (optional)',
-      help: 'A JSON list. Operators: eq, ne, gt, ge, lt, le. Date placeholders ({{today}}, {{last_3_months}}) are resolved at sync time. Not compatible with Incremental.',
+      help: 'Filters the export applies; the rows are saved as JSON. Operators: eq, ne, gt, ge, lt, le. Date placeholders ({{today}}, {{last_3_months}}) are resolved at sync time. Not compatible with Incremental.',
       visibleWhen: (v) => direct(v) && strategy(v) !== 'incremental',
       render: (field) => (
         <WhereFiltersEditor

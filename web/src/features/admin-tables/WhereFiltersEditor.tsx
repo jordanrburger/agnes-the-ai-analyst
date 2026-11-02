@@ -1,7 +1,6 @@
-import { ButtonInline, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
-import { X } from '@keboola/design/icons'
+import { ButtonInline, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useId, useState } from 'react'
-import { IconButton, Note } from '../../patterns'
+import { EditableRows, Note, type EditableColumn, type RowValues } from '../../patterns'
 import {
   OPERATORS,
   OPERATOR_LABELS,
@@ -12,12 +11,35 @@ import {
   type Operator,
 } from './whereFilters'
 
-const OPERATOR_WIDTH = { width: 210, flexShrink: 0 }
-
 const OPERATOR_ITEMS = OPERATORS.map((value) => ({ value, label: OPERATOR_LABELS[value] }))
 
 const isOperator = (value: string): value is Operator =>
   (OPERATORS as readonly string[]).includes(value)
+
+interface KeyedRow {
+  key: string
+  values: FilterRow
+}
+
+let nextKey = 0
+const freshKey = () => `filter-${nextKey++}`
+const keyed = (rows: readonly FilterRow[]): KeyedRow[] =>
+  rows.map((values) => ({ key: freshKey(), values }))
+
+const COLUMNS: EditableColumn[] = [
+  { kind: 'text', id: 'column', header: 'Column', placeholder: 'column' },
+  { kind: 'select', id: 'operator', header: 'Operator', options: OPERATOR_ITEMS },
+  { kind: 'text', id: 'values', header: 'Values', placeholder: 'value(s), comma-separated' },
+]
+
+const rowOf = (values: RowValues): FilterRow => {
+  const operator = values.operator ?? 'eq'
+  return {
+    column: values.column ?? '',
+    operator: isOperator(operator) ? operator : 'eq',
+    values: values.values ?? '',
+  }
+}
 
 export interface WhereFiltersEditorProps {
   label: string
@@ -36,21 +58,18 @@ export function WhereFiltersEditor({
 }: WhereFiltersEditorProps) {
   const id = useId()
   const [draft, setDraft] = useState<FilterDraft>(() => draftFromJson(value))
+  const [seed, setSeed] = useState<KeyedRow[]>(() => keyed(draft.rows))
   const [raw, setRaw] = useState(() => draftFromJson(value).rawOnly)
 
   const update = (next: Pick<FilterDraft, 'rows' | 'range'>) => {
     setDraft({ ...next, rawOnly: false })
     onChange(jsonFromDraft(next))
   }
-  const setRow = (index: number, change: Partial<FilterRow>) =>
-    update({
-      ...draft,
-      rows: draft.rows.map((row, i) => (i === index ? { ...row, ...change } : row)),
-    })
   const toggleRaw = () => {
     if (raw) {
       const next = draftFromJson(value)
       setDraft(next)
+      setSeed(keyed(next.rows))
       setRaw(next.rawOnly)
     } else setRaw(true)
   }
@@ -70,57 +89,24 @@ export function WhereFiltersEditor({
         </>
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          {draft.rows.map((row, index) => (
-            <div key={index} className="tw:flex tw:items-center tw:gap-2">
-              <div className="tw:flex-1">
-                <TextInput
-                  aria-label={`Filter ${index + 1} column`}
-                  placeholder="column"
-                  value={row.column}
-                  onValueChange={(column) => setRow(index, { column })}
-                />
-              </div>
-              <div style={OPERATOR_WIDTH}>
-                <Select
-                  aria-label={`Filter ${index + 1} operator`}
-                  items={OPERATOR_ITEMS}
-                  value={row.operator}
-                  onValueChange={(operator) => {
-                    if (isOperator(operator)) setRow(index, { operator })
-                  }}
-                />
-              </div>
-              <div className="tw:flex-1">
-                <TextInput
-                  aria-label={`Filter ${index + 1} values`}
-                  placeholder="value(s), comma-separated"
-                  value={row.values}
-                  onValueChange={(values) => setRow(index, { values })}
-                />
-              </div>
-              <IconButton
-                variant="invisible"
-                size="icon"
-                label={`Remove filter ${index + 1}`}
-                onClick={() => update({ ...draft, rows: draft.rows.filter((_, i) => i !== index) })}
-              >
-                <X aria-hidden size={14} />
-              </IconButton>
-            </div>
-          ))}
-          <div>
-            <ButtonInline
-              color="link"
-              onClick={() =>
-                update({
-                  ...draft,
-                  rows: [...draft.rows, { column: '', operator: 'eq', values: '' }],
-                })
-              }
-            >
-              Add filter
-            </ButtonInline>
-          </div>
+          <EditableRows<KeyedRow>
+            label={`${label} rows`}
+            rows={seed}
+            rowKey={(row) => row.key}
+            rowLabel={(row) => row.values.column || 'new filter'}
+            columns={COLUMNS}
+            initial={(row) => ({ ...row.values })}
+            empty="No filters: the whole table is exported."
+            add={{
+              label: 'Add filter',
+              create: () => ({
+                key: freshKey(),
+                values: { column: '', operator: 'eq', values: '' },
+              }),
+            }}
+            removable
+            onChange={(entries) => update({ ...draft, rows: entries.map((e) => rowOf(e.values)) })}
+          />
           <div className="tw:flex tw:items-center tw:gap-2">
             <TextInput
               aria-label="Date range column"

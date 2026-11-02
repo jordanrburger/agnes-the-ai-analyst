@@ -18,8 +18,8 @@ describe('WhereFiltersEditor', () => {
   it('builds the filter JSON from a row instead of hand-written JSON', async () => {
     render(<Harness />)
     await userEvent.click(screen.getByRole('button', { name: 'Add filter' }))
-    await userEvent.type(screen.getByRole('textbox', { name: 'Filter 1 column' }), 'country')
-    await userEvent.type(screen.getByRole('textbox', { name: 'Filter 1 values' }), 'CZ, SK')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Column for new filter' }), 'country')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Values for new filter' }), 'CZ, SK')
     expect(JSON.parse(screen.getByLabelText('json').textContent ?? '')).toEqual([
       { column: 'country', operator: 'eq', values: ['CZ', 'SK'] },
     ])
@@ -27,7 +27,7 @@ describe('WhereFiltersEditor', () => {
 
   it('opens stored filters as rows and keeps raw JSON one click away', async () => {
     render(<Harness initial='[{"column":"region","operator":"ne","values":["EU"]}]' />)
-    expect(screen.getByRole('textbox', { name: 'Filter 1 column' })).toHaveValue('region')
+    expect(screen.getByRole('textbox', { name: 'Column for region' })).toHaveValue('region')
     await userEvent.click(screen.getByRole('button', { name: 'Edit raw JSON' }))
     expect(screen.getByRole('textbox', { name: 'Row filter' })).toHaveValue(
       '[{"column":"region","operator":"ne","values":["EU"]}]',
