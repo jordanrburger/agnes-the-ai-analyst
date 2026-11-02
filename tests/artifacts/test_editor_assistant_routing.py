@@ -56,3 +56,10 @@ def test_cut_never_separates_a_letter_from_its_combining_accent():
     text = "x" * (core.MAX_REPLY_CHARS - 2) + "e\u0301" + "y" * 50
     clipped = core.clip_reply(text)
     assert clipped == "x" * (core.MAX_REPLY_CHARS - 2) + "…"
+
+
+def test_a_sentence_end_far_before_the_limit_loses_to_a_word_boundary():
+    text = "Krátká věta. " + "slovo " * 200
+    clipped = core.clip_reply(text)
+    assert len(clipped) > core.MAX_REPLY_CHARS * 3 // 4
+    assert clipped.endswith("slovo…")

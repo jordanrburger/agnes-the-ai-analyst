@@ -222,7 +222,7 @@ def clip_reply(text: str, limit: int | None = None) -> str:
         return text
     head = text[: limit - 1]
     ends = [match.end() for match in _SENTENCE_END.finditer(head)]
-    if ends and ends[-1] >= limit // 2:
+    if ends and ends[-1] >= limit * 3 // 4:
         return head[: ends[-1]].rstrip() + "…"
     if not text[limit - 1].isspace():
         cut = max(head.rfind(" "), head.rfind("\n"), head.rfind("\t"))
