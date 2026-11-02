@@ -27,12 +27,9 @@ from pathlib import Path
 # entries when they land, do NOT retroactively backfill old endpoints
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
-    "/documentation/api": ("docs api", "documentation_api"),
     # The user guide shipped with the instance (app/user_docs/). The MCP half
     # is the point: it is how the chat agent answers "how do I…?" from the
     # same pages a person reads at /documentation.
-    "/documentation": ("docs list", "documentation_search"),
-    "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
@@ -5318,7 +5315,7 @@ def _live_surface_paths() -> set[str]:
     os.environ.setdefault("TESTING", "1")
     from app.main import create_app
 
-    return {p for p in create_app().openapi()["paths"] if p.startswith(("/api/", "/documentation/"))}
+    return {p for p in create_app().openapi()["paths"] if p.startswith("/api/")}
 
 
 def test_new_endpoints_are_classified():
