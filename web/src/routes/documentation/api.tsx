@@ -37,8 +37,7 @@ function ApiReferenceRoute() {
                 <strong>Running version:</strong> {version.data} ·{' '}
               </>
             )}
-            Interactive reference: <a href="/docs">Swagger UI</a> ·{' '}
-            <a href="/redoc">ReDoc</a>
+            Interactive reference: <a href="/docs">Swagger UI</a> · <a href="/redoc">ReDoc</a>
           </>
         ),
         back: { href: '/documentation', label: 'All documentation' },
