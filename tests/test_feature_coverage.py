@@ -47,7 +47,7 @@ def register_foundation_tools(mcp):
     async def _helper():
         return None
 """,
-    "app/web/router.py": """
+    "app/web/server_routes.py": """
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse
 
@@ -171,7 +171,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             [],
             ["app/api/mcp/foundation_tools.py::register_foundation_tools.<locals>.get_widget"],
         ),
-        ("page: /widgets", ["app/web/router.py", "web/pages/widgets.json"], [], ["app/web/router.py::widgets_page"]),
+        ("page: /widgets", ["app/web/server_routes.py", "web/pages/widgets.json"], [], ["app/web/server_routes.py::widgets_page"]),
         (
             "page: /admin/widgets/{widget_id}",
             ["web/pages/admin.widgets.{widget_id}.json", "web/src/routes/admin/widgets_.$widget_id.tsx"],

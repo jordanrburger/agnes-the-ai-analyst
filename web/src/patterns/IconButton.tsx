@@ -14,9 +14,25 @@ function hasVisibleText(children: ReactNode): boolean {
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, tooltipPlacement = 'top', type = 'button', children, ...rest },
+  { label, tooltipPlacement = 'top', type = 'button', children, disabledReason, ...rest },
   ref,
 ) {
+  if (disabledReason)
+    return (
+      <Button
+        ref={ref}
+        type={type}
+        aria-label={hasVisibleText(children) ? undefined : label}
+        disabledReason={
+          <>
+            {label}: {disabledReason}
+          </>
+        }
+        {...rest}
+      >
+        {children}
+      </Button>
+    )
   return (
     <TooltipProvider>
       <Tooltip tooltip={label} placement={tooltipPlacement} triggerAsChild>

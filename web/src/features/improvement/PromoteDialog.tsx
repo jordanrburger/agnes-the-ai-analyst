@@ -67,7 +67,11 @@ export function PromoteDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={busy || !ready}>
+          <Button
+            onClick={submit}
+            disabled={busy}
+            disabledReason={ready ? undefined : 'Fill in the text to promote.'}
+          >
             {busy ? 'Promoting…' : 'Promote'}
           </Button>
         </>

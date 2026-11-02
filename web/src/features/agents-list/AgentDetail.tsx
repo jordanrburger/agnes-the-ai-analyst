@@ -1031,21 +1031,22 @@ export function AgentDetail({
   } = agentAccess(agent)
   const ownerName = agent.ownership.owner_name
 
-  const shareSummary = agent.is_default
-    ? null
-    : recipient
-      ? accessEveryone
-        ? 'Shared with everyone'
-        : accessGroups.length
-          ? `Shared with you via ${accessGroups.join(', ')}`
-          : 'Shared with you'
-      : draft
-        ? STATUS_WORDS.draft
-        : accessEveryone
+  const shareSummary =
+    agent.is_default || agent.personal_agent
+      ? null
+      : recipient
+        ? accessEveryone
           ? 'Shared with everyone'
           : accessGroups.length
-            ? `Shared with ${accessGroups.join(', ')}`
-            : SHARING_LABEL.private
+            ? `Shared with you via ${accessGroups.join(', ')}`
+            : 'Shared with you'
+        : draft
+          ? STATUS_WORDS.draft
+          : accessEveryone
+            ? 'Shared with everyone'
+            : accessGroups.length
+              ? `Shared with ${accessGroups.join(', ')}`
+              : SHARING_LABEL.private
   const pendingCount =
     !recipient && pendingGroups.length > 0
       ? `${pendingGroups.length} ${SHARING_PENDING.toLowerCase()}`
@@ -1058,7 +1059,7 @@ export function AgentDetail({
     ? ['Built in', 'Yours']
     : recipient
       ? [ownerName ? possessive(ownerName) : 'Shared with you', draft ? STATUS_WORDS.draft : null]
-      : ['Yours']
+      : [agent.personal_agent ? 'Your personal agent' : 'Yours']
   const meta = [...ownerWords, shareSummary, pendingCount, scheduleCount].filter(
     (part): part is string => Boolean(part),
   )

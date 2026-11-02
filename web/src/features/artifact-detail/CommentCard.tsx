@@ -83,7 +83,8 @@ export function CommentCard({
             <Button
               variant="secondary"
               size="small"
-              disabled={busy || !version}
+              disabled={busy}
+              disabledReason={version ? undefined : 'Pick a version first.'}
               onClick={() => onAddressed(Number(version))}
             >
               Mark addressed in

@@ -36,9 +36,8 @@ work procedure).
   `.claude/rules/frontend-decisions.md`, guarded by
   `patterns/index-exceptions-guard.test.ts` and
   `patterns/modal-imports-guard.test.ts`).
-- **Route record.** `web/pages/<page>.json` with `"spa": true`,
-  `"legacy": false` (no twin, no mirror entry) and no page stylesheet
-  (decision D17). App pages sit on the white sheet by default (decision D18).
+- **Route record.** `web/pages/<page>.json` with `"spa": true` and no page
+  stylesheet (decision D17). App pages sit on the white sheet by default (decision D18).
 - Page-specific parts (columns, API calls) live under
   `web/src/features/<page>/`, built from the patterns and `@keboola/design`
   components, never native `<button>`/`<select>`/`<table>` or a `.css`
@@ -53,26 +52,6 @@ work procedure).
 - The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
   JSON. The React route owns everything inside `#agnes-spa`.
 - Full recipe: `docs/frontend-spa.md`.
-
-## Migrating a Jinja page to React
-
-- What must survive the move is the page's behaviour, not its pixels: every
-  record and field, action, permission, URL and keyboard path of the legacy
-  page (decision D10). The look is meant to change where pages of one kind
-  converge, so the page takes the archetype's layout and the catalogue's
-  patterns, not a copy of the old markup.
-- Pages are built staged (`spa: false`) and flipped in batches (decision D5).
-  A flipped page keeps its Jinja twin at `/_legacy<path>` until its template
-  is deleted, and the structure, a11y and pixel gates diff the two — land a
-  flip only with `frontend-gates` green. The flip also adds a
-  `mirror` record in `web/pages/<page>.json` (both heads and every shared file);
-  `tests/test_frontend_mirrors.py` fails without it, and a `PostToolUse` hook
-  names the twin whenever you edit one of those files.
-- A feature on a page still on Jinja stays in Jinja. Rules: `docs/frontend-spa.md`
-  → *Building a new feature while the migration is running*.
-- Anchors: `app/web/spa.py`, `web/pages/`,
-  `web/src/routes/__root.tsx`, `web/src/patterns/`, the `mirror` and `staged`
-  records in `web/pages/`, `docs/frontend-spa.md`.
 
 ## Changing a page that is still Jinja
 

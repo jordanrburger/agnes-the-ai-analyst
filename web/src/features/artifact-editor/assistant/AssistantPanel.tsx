@@ -747,7 +747,12 @@ export function AssistantPanel({
                       type="button"
                       variant="secondary"
                       size="small"
-                      disabled={!canAsk}
+                      disabled={pending}
+                      disabledReason={
+                        canAsk || pending
+                          ? undefined
+                          : 'Apply or discard the current suggestion first.'
+                      }
                       onClick={() => store.followUp(context, { action: item.value })}
                     >
                       {item.label}
@@ -1037,7 +1042,10 @@ export function AssistantPanel({
                 type="button"
                 variant="secondary"
                 size="small"
-                disabled={!canAsk}
+                disabled={pending}
+                disabledReason={
+                  canAsk || pending ? undefined : 'Apply or discard the current suggestion first.'
+                }
                 onClick={() => store.send(context, { action: item.value })}
               >
                 {item.label}
@@ -1056,7 +1064,12 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={pending || !canSummarize}
+            disabled={pending}
+            disabledReason={
+              canSummarize
+                ? undefined
+                : 'Write a few paragraphs first; there is nothing to summarise yet.'
+            }
             onClick={() => store.sendSummary(context)}
           >
             Add a summary at the top
@@ -1065,7 +1078,12 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={pending || !(message.trim() || reading.ok || hasSelection)}
+            disabled={pending}
+            disabledReason={
+              message.trim() || reading.ok || hasSelection
+                ? undefined
+                : 'Describe the diagram or select the text it should show.'
+            }
             onClick={() => {
               stuck.current = true
               store.sendDiagram(context, { message })

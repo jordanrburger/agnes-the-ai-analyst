@@ -1,6 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
-import { useBuilderConversation, type BuilderTurnRequest } from '../../patterns'
+import {
+  useBuilderConversation,
+  type BuilderMessage,
+  type BuilderTurnRequest,
+} from '../../patterns'
 import { connectionError, type McpSourceBuilderApi } from './api'
 import {
   EMPTY_DRAFT,
@@ -26,7 +30,11 @@ export interface BuilderStoredTools {
 
 const BLANK: BuilderStart = { draft: EMPTY_DRAFT, tools: [], groupIds: [] }
 
-export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart = BLANK) {
+export function useMcpBuilder(
+  client: McpSourceBuilderApi,
+  start: BuilderStart = BLANK,
+  initialMessages: BuilderMessage[] = [],
+) {
   const groups = useQuery({ queryKey: ['admin-groups'], queryFn: client.groups })
   const [draft, setDraft] = useState<McpDraft>(start.draft)
   const [secret, setSecret] = useState('')
@@ -52,7 +60,12 @@ export function useMcpBuilder(client: McpSourceBuilderApi, start: BuilderStart =
     (patch: McpPatch) => setDraft((current) => applyPatch(current, patch, sent.current)),
     [],
   )
-  const conversation = useBuilderConversation<McpDraft, McpPatch>({ draft, send, onPatch })
+  const conversation = useBuilderConversation<McpDraft, McpPatch>({
+    draft,
+    send,
+    onPatch,
+    initialMessages,
+  })
 
   const check = () => {
     const checked = draft

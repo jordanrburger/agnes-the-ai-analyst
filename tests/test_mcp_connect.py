@@ -145,9 +145,6 @@ class TestMcpConnectPage:
         assert seeded_app["analyst_token"] not in r.text
         assert "Bearer ey" not in r.text
 
-    def test_has_no_legacy_twin(self, seeded_app):
-        assert self._get(seeded_app, "/_legacy/mcp-connect").status_code == 404
-
 
 class TestWwwAuthenticate:
     """_AuthMiddleware must send WWW-Authenticate: Bearer on 401."""

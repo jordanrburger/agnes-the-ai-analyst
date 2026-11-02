@@ -145,6 +145,41 @@ def _with_access_policy_hint(detail: dict) -> dict:
     return {**detail, "hint": _ACCESS_POLICY_HINTS[reason]}
 
 
+_VALIDATION_LOC_SOURCES = ("body", "query", "path", "header", "cookie")
+
+
+def plain_sentence(text: str) -> str:
+    text = text.strip()
+    for prefix in ("Value error, ", "Assertion failed, "):
+        text = text.removeprefix(prefix)
+    if not text:
+        return text
+    text = text[0].upper() + text[1:]
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _validation_field(loc: Any) -> str:
+    if not isinstance(loc, (list, tuple)):
+        return ""
+    parts = list(loc)
+    if parts and parts[0] in _VALIDATION_LOC_SOURCES:
+        parts = parts[1:]
+    return ".".join(str(part) for part in parts)
+
+
+def validation_errors_text(detail: Any) -> str | None:
+    if not isinstance(detail, list) or not detail:
+        return None
+    lines = []
+    for item in detail:
+        if not isinstance(item, dict) or not isinstance(item.get("msg"), str):
+            return None
+        message = plain_sentence(item["msg"])
+        field = _validation_field(item.get("loc"))
+        lines.append(f"{field}: {message}" if field else message)
+    return "\n".join(lines)
+
+
 def render_error(status_code: int, body: Any, web_path: str | None = None) -> str:
     """Format an HTTP error body for stderr.
 
@@ -168,6 +203,9 @@ def render_error(status_code: int, body: Any, web_path: str | None = None) -> st
         return _format_validation_failed(status_code, detail)
     if detail is not None and ("kind" in detail or "reason" in detail or "code" in detail):
         return _format_dict(status_code, detail)
+    validation = validation_errors_text(body.get("detail")) if isinstance(body, dict) else None
+    if validation is not None:
+        return f"{_http_prefix(status_code)}{validation}"
     if isinstance(body, dict) and isinstance(body.get("detail"), str):
         return _with_session_only_hint(f"{_http_prefix(status_code)}{body['detail']}", body["detail"])
     text = str(body) if not isinstance(body, str) else body

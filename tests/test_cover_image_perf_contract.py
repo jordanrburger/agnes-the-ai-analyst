@@ -4,24 +4,11 @@ Project: Agnes — platform for analyzing structured data with extraction,
   facts, and semantic search; operates offline, in-app.
 Module: tests/test_cover_image_perf_contract.py
 Deps:   Pillow (PIL), fastapi.testclient
-Tested: covers src/images/variants.py + the ``?w=`` wiring in
-  app/api/marketplace.py and app/api/store.py, plus the ``cover_w`` Jinja
-  filter (app/web/router.py) that points a rendered cover ``<img>`` at those
-  variants. The ``/uploads`` StaticFiles mount's own ``?w=`` wiring (incl.
-  its traversal guard) is tested in tests/test_cover_files.py instead --
-  that mount is frozen to the app's DATA_DIR at construction time, which the
-  session-shared ``seeded_app`` used elsewhere in this file cannot honor.
-
 Key responsibilities:
 - A 480/960 width request returns a resized WebP smaller than the original.
 - Any other width value serves the original bytes untouched.
 - The disk-fill / CPU guards (oversized source, no upscale) hold.
 - The variant is generated once and reused on a second request (cache hit).
-- Server-rendered cover ``<img>``s: the stack-card macro (grid layout,
-  width:100% of its column) carries a 480/960 srcset, and an un-mirrored
-  external cover URL is left without one; the package hero (fixed-size
-  tile, never a fluid grid column) fetches the 480 variant directly and
-  never carries a srcset.
 - The Agnes orb brand mark (``app/web/static/img/agnes-orb.png``, rendered
   on every page via ``macros/_agnes_orb.html``) stays under a fixed byte
   ratchet so it can never silently regress back toward its pre-shrink size.
@@ -225,85 +212,6 @@ def test_curated_mirrored_variant(seeded_app):
     r3 = client.get(f"{url}?w=480", headers=headers)
     assert r3.status_code == 200
     assert variant.stat().st_mtime_ns == mtime_before
-
-
-# --- templates ask for the variants (cover_w Jinja filter) -----------------
-
-
-def test_stack_card_cover_has_srcset_and_perf_attrs():
-    """d1: the shared stack-card macro's cover ``<img>`` carries the full
-    perf contract (lazy, async-decoded, sized) plus a 480/960 srcset built
-    from the ``cover_w`` filter. Rendered through the app's own Jinja
-    environment (``app.web.router.templates``) rather than a bare
-    ``jinja2.Environment`` —
-    ``cover_w`` is registered on the app env only.
-    """
-    from app.web.router import templates
-
-    tmpl = templates.env.from_string('{% from "macros/_stack_card.html" import card %}{{ card(entry) }}')
-    html = tmpl.render(
-        entry={
-            "id": "p1",
-            "name": "Sales bundle",
-            "icon": "📦",
-            "color": "#fce7f3",
-            "requirement": "available",
-            "in_stack": False,
-            "cover_image_url": "/uploads/covers/abc123.png",
-        }
-    )
-    assert 'loading="lazy"' in html
-    assert 'decoding="async"' in html
-    assert 'width="480"' in html
-    assert 'height="240"' in html
-    assert "?w=480 480w" in html
-    assert "?w=960 960w" in html
-    assert "sizes=" in html
-
-
-def test_stack_card_cover_external_url_has_no_srcset():
-    """d3: an un-mirrored external cover URL passes through ``cover_w``
-    unchanged and never grows a ``?w=`` variant request."""
-    from app.web.router import templates
-
-    tmpl = templates.env.from_string('{% from "macros/_stack_card.html" import card %}{{ card(entry) }}')
-    html = tmpl.render(
-        entry={
-            "id": "p1",
-            "name": "Sales bundle",
-            "icon": "📦",
-            "color": "#fce7f3",
-            "requirement": "available",
-            "in_stack": False,
-            "cover_image_url": "https://example.com/cover.png",
-        }
-    )
-    assert "?w=" not in html
-    assert "srcset=" not in html
-    assert 'src="https://example.com/cover.png"' in html
-
-
-def test_stack_card_cover_protocol_relative_url_has_no_srcset():
-    """d4: a protocol-relative ``//host/...`` cover URL is external too --
-    the browser resolves it against a foreign host, so it must not be
-    treated as one of our own ``?w=``-capable serving routes."""
-    from app.web.router import templates
-
-    tmpl = templates.env.from_string('{% from "macros/_stack_card.html" import card %}{{ card(entry) }}')
-    html = tmpl.render(
-        entry={
-            "id": "p1",
-            "name": "Sales bundle",
-            "icon": "📦",
-            "color": "#fce7f3",
-            "requirement": "available",
-            "in_stack": False,
-            "cover_image_url": "//cdn.example.com/cover.png",
-        }
-    )
-    assert "?w=" not in html
-    assert "srcset=" not in html
-    assert 'src="//cdn.example.com/cover.png"' in html
 
 
 # --- Agnes orb brand mark ratchet -------------------------------------------

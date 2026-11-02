@@ -1221,7 +1221,7 @@ deletes the template.
 
 #### Copy to clipboard
 
-- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (ported: `CopyValue` copies through design `copyToClipboard`, async clipboard then select + `execCommand`, for shown and obtained values alike, so a plain-http instance copies too; when both fail an obtained value offers "Show it once" to copy by hand; audit row U6) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 

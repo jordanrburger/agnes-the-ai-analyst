@@ -860,7 +860,9 @@ added (`404 participant_user_not_found`), never the reporter
 (`409 participant_is_reporter`), and on a report from a restricted page only
 someone who holds that page's access right (`409 participant_cannot_see`). A
 report takes at most 20 participants (`409 participants_full`). Adding someone
-already on the report answers `added: false`.
+already on the report answers `added: false`. The web picker finds people by name or email
+through `GET /api/issues/{id}/participant-search`, open to the same people who
+may add, whether artifacts are on or off.
 
 **What a participant gets.** The report as the reporter sees it: its comments,
 the captured context (page, version, browser) and the screenshot, its files,

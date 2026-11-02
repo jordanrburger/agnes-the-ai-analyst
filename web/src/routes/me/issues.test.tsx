@@ -332,7 +332,10 @@ describe('MyIssuesPage', () => {
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
     await waitFor(() =>
-      expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
+      expect(within(panel).getByRole('button', { name: 'Post comment' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
     )
     expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
   })
@@ -625,7 +628,10 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeEnabled()
     await userEvent.click(within(panel).getByRole('button', { name: 'Remove a.txt' }))
     expect(within(panel).queryByText('a.txt')).toBeNull()
-    expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled()
+    expect(within(panel).getByRole('button', { name: 'Post comment' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(postsAndUploads()).toEqual([])
   })
 
@@ -1205,11 +1211,11 @@ describe('Assigned to my teams', () => {
     await within(panel).findByText('With Data team')
     expect(within(panel).getByText('about numbers')).toBeInTheDocument()
     const button = within(panel).getByRole('button', { name: 'Reassign' })
-    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(within(panel).getByRole('combobox', { name: 'Reassign to' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Coordinators' }))
     await userEvent.type(within(panel).getByLabelText('Reason'), 'not numbers')
-    await userEvent.click(button)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Reassign' }))
     await waitFor(() =>
       expect(posted).toEqual({ to: 'default', reason: 'not numbers', version: 3 }),
     )
@@ -1319,10 +1325,10 @@ describe('Assigned to my teams', () => {
     const panel = await screen.findByRole('dialog')
     await userEvent.click(await within(panel).findByRole('button', { name: 'Mark as duplicate…' }))
     const button = within(panel).getByRole('button', { name: 'Mark as duplicate' })
-    expect(button).toBeDisabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
     await userEvent.type(within(panel).getByLabelText('Duplicate of report'), '#7')
     await userEvent.type(within(panel).getAllByLabelText('Reason').at(-1)!, 'same table')
-    await userEvent.click(button)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Mark as duplicate' }))
     await waitFor(() => expect(posted).toEqual({ of: '7', reason: 'same table', version: 3 }))
     await toastShown('Marked #42 a duplicate of #7. 1 person could not join #7.')
     await within(panel).findByText(/duplicate of #7, where it is tracked/)
@@ -1422,13 +1428,17 @@ describe('Shared with me', () => {
     expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
   })
 
-  it('adds someone by email and removes them after a confirmation', async () => {
+  it('finds someone by name, adds them and removes someone after a confirmation', async () => {
     let added: unknown = null
     let removed = ''
+    let searched = ''
     mount(
       {
         'GET /api/issues/i1': () => json({ ...DETAIL, participants: PEOPLE }),
-        'GET /api/artifacts/people': () => json({ data: [] }),
+        'GET /api/issues/i1/participant-search': (req) => {
+          searched = new URL(req.url).searchParams.get('q') ?? ''
+          return json({ data: [{ user_id: 'u3', email: 'carol@example.com', name: 'Carol' }] })
+        },
         'POST /api/issues/i1/participants': async (req) => {
           added = await req.json()
           return json({ added: true, participant: PEOPLE.people[0] })
@@ -1442,9 +1452,10 @@ describe('Shared with me', () => {
     )
     await userEvent.type(
       await screen.findByRole('combobox', { name: 'Add a participant' }),
-      'carol@example.com',
+      'carol',
     )
-    await userEvent.click(await screen.findByRole('option', { name: 'Add carol@example.com' }))
+    await userEvent.click(await screen.findByRole('option', { name: /Carol/ }))
+    expect(searched).toBe('carol')
     await waitFor(() => expect(added).toEqual({ email: 'carol@example.com' }))
     await toastShown('Added carol@example.com to #42.')
 

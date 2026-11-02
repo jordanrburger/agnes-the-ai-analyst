@@ -350,8 +350,15 @@ export function BuildPane(props: BuildPaneProps) {
               variant="invisible"
               size="icon-sm"
               aria-label={attachLabel}
-              title={conv.file ? 'One file at a time' : attachLabel}
-              disabled={state !== 'idle' || !!conv.file || props.readOnly}
+              title={attachLabel}
+              disabled={state !== 'idle'}
+              disabledReason={
+                props.readOnly
+                  ? 'You can view this agent but not change it.'
+                  : conv.file
+                    ? 'One file at a time'
+                    : undefined
+              }
               onClick={() =>
                 pickFile(
                   conv.engineTransport ? `${CHAT_FILE_ACCEPT},${IMAGE_ACCEPT}` : CHAT_FILE_ACCEPT,

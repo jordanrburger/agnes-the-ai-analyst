@@ -8,7 +8,7 @@ from typing import Any, Final
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
 PAGES_DIR: Final = REPO_ROOT / "web" / "pages"
 GATE_CONFIG: Final = REPO_ROOT / "web" / "gates" / "config.json"
-FRAGMENT_KEYS: Final = frozenset({"path", "route", "gate", "mirror", "staged", "status"})
+FRAGMENT_KEYS: Final = frozenset({"path", "route", "gate", "status"})
 _CONVERTER_RE: Final = re.compile(r"\{(\w+):\w+\}")
 STATES: Final = ("blocked", "building", "staged", "jinja", "flipped", "server")
 _STATUS_KEYS: Final = frozenset({"state", "pr", "blocked"})
@@ -72,14 +72,6 @@ def gate_document(pages_dir: Path = PAGES_DIR, config: Path = GATE_CONFIG) -> di
     return {**settings, "pages": pages}
 
 
-def mirrors_document(pages_dir: Path = PAGES_DIR) -> dict[str, Any]:
-    fragments = load_fragments(pages_dir)
-    return {
-        "mirrors": [{"route": f["path"], **f["mirror"]} for f in fragments if "mirror" in f],
-        "staged": [{"route": f["path"], **f["staged"]} for f in fragments if "staged" in f],
-    }
-
-
 def _dump(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
@@ -89,7 +81,7 @@ def write_fragment(fragment: dict[str, Any], pages_dir: Path = PAGES_DIR) -> Pat
     if set(fragment) == {"path"}:
         target.unlink(missing_ok=True)
         return target
-    ordered = {key: fragment[key] for key in ("path", "status", "route", "gate", "mirror", "staged") if key in fragment}
+    ordered = {key: fragment[key] for key in ("path", "status", "route", "gate") if key in fragment}
     pages_dir.mkdir(parents=True, exist_ok=True)
     target.write_text(_dump(ordered), encoding="utf-8")
     return target
@@ -108,7 +100,7 @@ def write_gate_document(document: dict[str, Any], pages_dir: Path = PAGES_DIR, c
             fragment["gate"] = wanted[path]
         elif "gate" in fragment:
             del fragment["gate"]
-            if not fragment.keys() & {"route", "mirror", "staged"}:
+            if "route" not in fragment:
                 fragment.pop("status", None)
         else:
             continue

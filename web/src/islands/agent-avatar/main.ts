@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import '../../patterns/AgentAvatar.css'
 import '../../patterns/aura/aura.css'
 import '../../patterns/gel/gel.css'

@@ -85,12 +85,15 @@ function PageDraft({
             </Button>
             <Button
               variant="primary"
-              disabled={
-                busy ||
-                htmlEditingUnavailable ||
-                !draft.title.trim() ||
-                !draft.markdown.trim() ||
-                (draft.format === 'html' && !draft.html.trim())
+              disabled={busy}
+              disabledReason={
+                htmlEditingUnavailable
+                  ? 'HTML pages can be edited only when the reader is on.'
+                  : !draft.title.trim()
+                    ? 'Enter a title.'
+                    : !draft.markdown.trim() || (draft.format === 'html' && !draft.html.trim())
+                      ? 'Write the page content first.'
+                      : undefined
               }
               onClick={() => !htmlEditingUnavailable && onSave(draft)}
             >
@@ -305,7 +308,11 @@ function PageRead({
           {canEdit && content.data && version === undefined && (
             <Button
               variant={viaEditor ? 'invisible' : 'secondary'}
-              disabled={htmlEditingUnavailable}
+              disabledReason={
+                htmlEditingUnavailable
+                  ? 'HTML pages can be edited only when the reader is on.'
+                  : undefined
+              }
               onClick={() =>
                 content.data &&
                 !htmlEditingUnavailable &&

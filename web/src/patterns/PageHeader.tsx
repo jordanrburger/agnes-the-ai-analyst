@@ -32,6 +32,7 @@ export interface PageHeaderProps {
   actions?: ReactNode
   media?: PageHeaderMedia
   badges?: ReactNode
+  tags?: ReactNode
   kind?: KindTileProps['kind']
   mark?: ReactNode
   facts?: PageHeaderFact[]
@@ -141,6 +142,7 @@ export function PageHeader({
   actions,
   media,
   badges,
+  tags,
   kind,
   mark,
   facts,
@@ -214,6 +216,7 @@ export function PageHeader({
           {subtitle}
         </p>
       )}
+      {tags && <div className="page-header__tags">{tags}</div>}
     </>
   )
   if ((kind || mark) && !media) {
@@ -236,6 +239,7 @@ export function PageHeader({
               )}
             </div>
             {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+            {tags && <div className="page-header__tags">{tags}</div>}
             {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
           </div>
         </div>

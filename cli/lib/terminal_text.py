@@ -18,3 +18,7 @@ def terminal_plain(value: Any) -> str:
 
 def terminal_text(value: Any) -> Text:
     return Text(terminal_plain(value))
+
+
+def terminal_row(*values: Any) -> list[Text]:
+    return [value if isinstance(value, Text) else terminal_text(value) for value in values]

@@ -95,7 +95,7 @@ function TokenFields({
         values={draft.repos}
         draft={draft.reposDraft}
         placeholder="e.g. acme/api"
-        disabled={disabled}
+        busy={disabled}
         onChange={(repos, reposDraft) => onChange({ ...draft, repos, reposDraft })}
       />
       <FormGroup>

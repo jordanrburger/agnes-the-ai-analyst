@@ -91,7 +91,6 @@ function MarkDuplicate({
     )
   }
   const original = of.trim().replace(/^#/, '')
-  const armed = /^\d+$/.test(original) && reason.trim() !== '' && !markingDuplicate
   return (
     <div className="tw:flex tw:flex-col tw:gap-2" id="iss-duplicate">
       <Note tone="neutral" id="iss-duplicate-note">
@@ -122,7 +121,14 @@ function MarkDuplicate({
         <Button
           type="button"
           variant="secondary"
-          disabled={!armed}
+          disabled={markingDuplicate}
+          disabledReason={
+            !/^\d+$/.test(original)
+              ? 'Enter the number of the original issue.'
+              : reason.trim() === ''
+                ? 'Give a reason first.'
+                : undefined
+          }
           onClick={() => onMarkDuplicate(original, reason.trim(), triage.version)}
         >
           Mark as duplicate
@@ -150,7 +156,6 @@ function Reassign({
       </p>
     )
   }
-  const armed = to !== '' && reason.trim() !== '' && !reassigning
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       {triage.withdraws ? (
@@ -187,7 +192,14 @@ function Reassign({
         <Button
           type="button"
           variant="secondary"
-          disabled={!armed}
+          disabled={reassigning}
+          disabledReason={
+            to === ''
+              ? 'Pick who to reassign to.'
+              : reason.trim() === ''
+                ? 'Give a reason first.'
+                : undefined
+          }
           onClick={() => onReassign(to, reason.trim(), triage.version)}
         >
           Reassign

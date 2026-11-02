@@ -200,7 +200,14 @@ export function DataSection({
       <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           size="small"
-          disabled={save.isPending || (redesigned && !dirty) || (form.mode === 'viewer' && locked)}
+          disabled={save.isPending}
+          disabledReason={
+            form.mode === 'viewer' && locked
+              ? 'Only an approved author or an admin can let viewers query live data.'
+              : redesigned && !dirty
+                ? 'Nothing to save yet.'
+                : undefined
+          }
           onClick={() => {
             setProblem(null)
             try {
@@ -231,7 +238,8 @@ export function DataSection({
           <Button
             variant="secondary"
             size="small"
-            disabled={refresh.isPending || waiting !== null}
+            disabled={refresh.isPending}
+            disabledReason={waiting !== null ? 'A refresh is already on its way.' : undefined}
             onClick={() => {
               setProblem(null)
               refresh.mutate()

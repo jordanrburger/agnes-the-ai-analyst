@@ -1,7 +1,7 @@
-import { chatColumn } from '../../patterns'
-import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
+import { ChatThinking, chatColumn } from '../../patterns'
+import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
-import { activityLabel } from './activityLabel'
+import { activityLabel, activityMoment } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
 import {
   AssistantMessage,
@@ -245,7 +245,12 @@ export const Transcript = ({
             </Fragment>
           ))}
           {cardsAt(END)}
-          {thinking && <ThinkingIndicator label={activityLabel(state.activity)} />}
+          {thinking && (
+            <ChatThinking
+              label={activityLabel(state.activity)}
+              moment={activityMoment(state.activity)}
+            />
+          )}
         </div>
       </div>
       <JumpToLatest

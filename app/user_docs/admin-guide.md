@@ -185,6 +185,20 @@ enter their email and optionally send an invitation link, choose
 are more than a handful of groups, a search box above the list narrows it by
 group name or description.
 
+The invitation depends on how that person signs in. It links straight to
+sign-in, with no password to set, when SSO applies to their address, when Google
+or Microsoft sign-in is on and their domain is on the instance's allowed list,
+or when password sign-in is off. Otherwise, it asks them to set a password.
+
+People on those domains who have no password cannot give themselves one: **First
+Time? Sign Up** takes them to sign-in, and **Forgot Password?** sends them no link.
+Anyone who already has a password keeps it. If Google or Microsoft refuses someone
+who should get in, and password sign-in is on, choose **Send reset link** on
+[People](/admin/users) so they can set a password. That is not available for an
+account managed through Google groups or an address that SSO applies to, so fix
+their access at the identity provider instead. A reset link you sent before this
+change has to be sent again.
+
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 
@@ -663,7 +677,11 @@ models actually used in the window, the calls, cost and failed answers, and any
 warning, such as a route that no call has used (a typo), a model whose
 context window is smaller than the largest input it was sent, or a route for a
 workload that only works with Claude whose model is not Claude, or a route
-for a call that always runs its own fixed model (both calls ignore the route).
+for a call that always runs its own fixed model, or for a purpose whose calls
+take the model of their whole workload, such as the chat title and SharePoint
+facts extraction (these calls ignore the route). The store guardrails second
+opinion shows the model it would run now, derived from the first review's
+model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
 
 For a route with a cascade, the view also shows how often the stronger model
 had to step in (the escalation rate), what one completed call cost, and what it
