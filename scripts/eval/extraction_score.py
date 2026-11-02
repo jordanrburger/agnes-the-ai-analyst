@@ -43,24 +43,51 @@ def emitted_facts(extracted: Iterable[Mapping[str, Any]]) -> list[Emitted]:
     return out
 
 
+def _names(emitted: str | None, known: str) -> bool:
+    return emitted is not None and (emitted == known or known.startswith(f"{emitted}-"))
+
+
 def _same_edge(item: Emitted, relation: str, subject: str, target: str) -> bool:
+    forward = _names(item.subject, subject) and _names(item.object_slug, target)
     if item.name == relation:
-        return item.subject == subject and item.object_slug == target
-    return {item.subject, item.object_slug} == {subject, target}
+        return forward
+    return forward or (_names(item.subject, target) and _names(item.object_slug, subject))
 
 
 def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
     subject = _slug(fact["subject"])
     relation = str(fact["relation"])
+    name = str(fact["object_name"])
     if str(fact["object"]).startswith(VALUE_PREFIX):
-        value = normalise_text(str(fact["object_name"]))
         if item.kind == "attr":
-            return item.subject == subject and item.value is not None and value in item.value
-        return _same_edge(item, relation, subject, slugify(str(fact["object_name"])))
+            if not _names(item.subject, subject) or item.value is None:
+                return False
+            return normalise_text(name) in item.value or _names(slugify(item.value), slugify(name))
+        return _same_edge(item, relation, subject, slugify(name))
     target = _slug(fact["object"])
     if item.kind == "edge":
         return _same_edge(item, relation, subject, target)
-    return item.subject == subject and item.value is not None and normalise_text(str(fact["object_name"])) in item.value
+    return _names(item.subject, subject) and item.value is not None and normalise_text(name) in item.value
+
+
+def _split_entities(facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
+    ids = {
+        str(entity_id)
+        for row in extracted
+        for entity_id in [
+            *(node.get("id") for node in row.get("nodes") or []),
+            *(edge.get(side) for edge in row.get("edges") or [] for side in ("src", "dst")),
+        ]
+        if entity_id
+    }
+    entities = {
+        str(fact[side]) for fact in facts for side in ("subject", "object") if not str(fact[side]).startswith(VALUE_PREFIX)
+    }
+    forms = {
+        entity: sorted(i for i in ids if i.split(":", 1)[0] == entity.split(":", 1)[0] and _names(_slug(i), _slug(entity)))
+        for entity in sorted(entities)
+    }
+    return {entity: names for entity, names in forms.items() if len(names) > 1}
 
 
 def _rate(part: int, whole: int) -> float | None:
@@ -71,11 +98,6 @@ def score_extraction(
     facts: Sequence[Mapping[str, Any]], extracted: Sequence[Mapping[str, Any]], heldout: Iterable[str] = ()
 ) -> dict[str, Any]:
     items = emitted_facts(extracted)
-    by_key: dict[str, list[int]] = defaultdict(list)
-    for index, item in enumerate(items):
-        by_key[item.subject].append(index)
-        if item.object_slug:
-            by_key[item.object_slug].append(index)
     held = set(heldout)
     known: Counter[str] = Counter()
     found: Counter[str] = Counter()
@@ -89,7 +111,7 @@ def score_extraction(
         split = "heldout" if fact["id"] in held else "train"
         known[relation] += 1
         split_known[split] += 1
-        hits = {i for i in by_key.get(_slug(fact["subject"]), ()) if _matches(fact, items[i])}
+        hits = {i for i, item in enumerate(items) if _matches(fact, item)}
         correct |= hits
         for index in hits:
             maps_to[items[index].name][relation] += 1
@@ -104,7 +126,9 @@ def score_extraction(
         "note": (
             "Graded against facts.jsonl: a fact counts as found when the document facts.jsonl names for it yields its "
             "subject and object together as an edge or an attribute, whatever name the ontology gave it. An edge that "
-            "uses the fact's own relation name must also point the same way. Anything matching no fact counts against "
+            "uses the fact's own relation name must also point the same way. A shortened name counts when its words start "
+            "the known name, so region:prairie names the Prairie region and 4.5 names 4.5 out of 5; entities_with_split_ids "
+            "lists every entity this let through under more than one id. Anything matching no fact counts against "
             "precision, so a true statement facts.jsonl does not list lowers it."
         ),
         "recall": _rate(sum(found.values()), sum(known.values())),
@@ -132,6 +156,7 @@ def score_extraction(
             for name in sorted(emitted)
         },
         "missed": sorted(missed),
+        "entities_with_split_ids": _split_entities(facts, extracted),
     }
 
 
@@ -142,6 +167,7 @@ def score_markdown(score: Mapping[str, Any]) -> str:
         f"- **Recall:** {score['recall']} ({score['facts_found']} of {score['facts_known']} facts)",
         f"- **Precision:** {score['precision']} ({score['emitted_correct']} of {score['emitted']} emitted)",
         f"- **Recall by split:** {dict(score['recall_by_split'])}",
+        f"- **Entities with split ids:** {len(score['entities_with_split_ids'])}",
         f"- {score['note']}",
         "",
         "| Fact type | Known | Found | Recall |",

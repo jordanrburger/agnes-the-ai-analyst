@@ -56,7 +56,7 @@ run in order; each is a separate decision about spend.
 
 | Step | Command | Model calls | Cost |
 |---|---|---|---|
-| 1. Company build | `run_eval build-company` | ontology once, then every document | about $0.30 estimated, once per lock version |
+| 1. Company build | `run_eval build-company` | ontology once, then every document | $0.09 on `outfitters-3`, about $0.30 estimated, once per lock version |
 | 2. Pin the build | `run_eval pin-build`, then commit | none | free |
 | 3. Load the build on a fresh stack | `run_eval load-build` | none | free |
 | 4. Extraction score | `run_eval score-build` | none | free |
@@ -102,8 +102,11 @@ value that appears only in held-out facts. The manifest records the input docume
 
 **Step 4.** The score names the facts extraction found and the ones it missed, by fact type and by split. A fact counts
 only when the document `facts.jsonl` names for it yields it, and an edge using the fact's own relation name must point
-the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. It is its own
-block and never feeds the Test B verdict.
+the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. A
+shortened name counts when its words start the known name, so `region:prairie` names the Prairie region and `4.5` names
+`4.5 out of 5`. `entities_with_split_ids` lists every entity found under more than one id of the same type, which is
+what that tolerance would otherwise hide. Precision counts a true statement `facts.jsonl` does not list as wrong. The
+score is its own block and never feeds the Test B verdict.
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters/protocol.lock --out <dir>

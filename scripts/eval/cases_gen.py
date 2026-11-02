@@ -43,7 +43,7 @@ LOCK_FILES = {
 }
 LOCK_PLACEHOLDERS = ("repo_commit",)
 LOCK_SETTINGS: dict[str, Any] = {
-    "version": "outfitters-2",
+    "version": "outfitters-3",
     "eval_agent": "eval-agent",
     "answer_model": "claude-sonnet-5-5",
     "judge_model": "claude-sonnet-5-5",
