@@ -169,11 +169,7 @@ export function installMathLexing(): void {
   }
 
   const reflink = tokenizer.reflink
-  tokenizer.reflink = function (
-    this: TokenizerLike,
-    src: string,
-    links: Record<string, unknown>,
-  ) {
+  tokenizer.reflink = function (this: TokenizerLike, src: string, links: Record<string, unknown>) {
     const scope = activeScope(this.lexer ?? current)
     if (!scope?.nonce) return reflink.call(this, src, links)
     const folded = new Proxy(links, {

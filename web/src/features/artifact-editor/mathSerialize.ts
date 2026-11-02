@@ -13,8 +13,7 @@ function isCode(node: JSONContent): boolean {
 function escapeStray(node: JSONContent, stray: string, ordered = false): JSONContent {
   const children = node.content
   if (!children || node.type === 'codeBlock') return node
-  if (!children.some((child) => child.type === 'text' || child.type === 'mathInline'))
-    {
+  if (!children.some((child) => child.type === 'text' || child.type === 'mathInline')) {
     const inOrdered = ordered || node.type === 'orderedList'
     return { ...node, content: children.map((child) => escapeStray(child, stray, inOrdered)) }
   }

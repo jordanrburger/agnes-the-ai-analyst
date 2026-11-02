@@ -323,7 +323,8 @@ export function pickNonce(source: string, length = 12): string {
   }
   let nonce = random()
   for (let attempt = 0; attempt < 8 && source.includes(nonce); attempt += 1) nonce = random()
-  for (let counter = 0; source.includes(nonce); counter += 1) nonce = `${random()}${counter.toString(36)}`
+  for (let counter = 0; source.includes(nonce); counter += 1)
+    nonce = `${random()}${counter.toString(36)}`
   return nonce
 }
 
