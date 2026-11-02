@@ -6211,11 +6211,12 @@ binary archive.
   removes it in a `finally` around the whole send, so a disconnect, a failed
   send or a cancelled request cannot leave it behind (Range requests get the
   whole file), and every export first removes `agnes-export-*` temp files older
-  than an hour left by a killed process. Audit action `artifact.exported`
+  than an hour whose advisory lock is free, left by a killed process (an export still being built or sent holds its lock). Audit action `artifact.exported`
   records the export id, bytes and counts, never content.
 - **Reader safety.** `validate_archive` is the only way an archive is read. It
-  refuses a ZIP whose entry count or central-directory size is over the limit
-  before `ZipFile` allocates the directory, then decompresses each entry with its
+  refuses a ZIP whose real central-directory record count (walked with
+  bounded reads, not taken from the end record) or size is over the limit, or
+  disagrees with the end record, before `ZipFile` allocates the directory, then decompresses each entry with its
   own bounded loop that must end exactly at the declared compressed and
   uncompressed size and CRC (a forged header cannot hide extra bytes), counts
   expanded bytes against `max_transfer_bytes` and each file against

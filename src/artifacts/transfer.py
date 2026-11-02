@@ -396,7 +396,9 @@ class ArchiveWriter:
         self._written = 0
         self._seen: set[str] = set()
 
-    def add_stream(self, path: str, chunks: Iterable[bytes], *, compress: bool = True) -> FileRef:
+    def add_stream(
+        self, path: str, chunks: Iterable[bytes], *, compress: bool = True, file_cap: int | None = None
+    ) -> FileRef:
         check_member_path(path)
         collision = _collision_key(path)
         if collision in self._seen:
@@ -408,12 +410,13 @@ class ArchiveWriter:
         info.create_system = 3
         digest = hashlib.sha256()
         size = 0
+        cap = self._max_file_bytes if file_cap is None else file_cap
         with self._zip.open(info, "w", force_zip64=True) as out:
             for chunk in chunks:
                 size += len(chunk)
-                if size > self._max_file_bytes:
+                if size > cap:
                     raise TooLarge(
-                        f"{path} is over the {self._max_file_bytes} byte file limit",
+                        f"{path} is over the {cap} byte file limit",
                         hint="raise artifacts.limits.max_html_bytes in /admin/server-config",
                     )
                 self._written += len(chunk)
@@ -426,14 +429,14 @@ class ArchiveWriter:
                 out.write(chunk)
         return FileRef(path=path, sha256=digest.hexdigest(), size=size)
 
-    def add_bytes(self, path: str, data: bytes, *, compress: bool = True) -> FileRef:
-        return self.add_stream(path, (data,), compress=compress)
+    def add_bytes(self, path: str, data: bytes, *, compress: bool = True, file_cap: int | None = None) -> FileRef:
+        return self.add_stream(path, (data,), compress=compress, file_cap=file_cap)
 
     def add_manifest(self, manifest: Manifest) -> None:
         data = manifest.dump_json()
         if len(data) > self._max_manifest_bytes:
             raise ExportTooLarge(f"the manifest is {len(data)} bytes, over the {self._max_manifest_bytes} byte limit")
-        self.add_bytes(MANIFEST_NAME, data)
+        self.add_bytes(MANIFEST_NAME, data, file_cap=self._max_manifest_bytes)
 
     def close(self) -> None:
         self._zip.close()
@@ -606,29 +609,72 @@ def _stream_member(
     return digest.hexdigest(), size, b"".join(parts) if keep else None
 
 
+def _find_end_record(tail: bytes) -> int:
+    pos = tail.rfind(b"PK\x05\x06")
+    while pos >= 0:
+        if len(tail) - pos >= 22 and len(tail) - pos - 22 == int.from_bytes(tail[pos + 20 : pos + 22], "little"):
+            return pos
+        pos = tail.rfind(b"PK\x05\x06", 0, pos)
+    return -1
+
+
+def _count_directory_records(fh: BinaryIO, start: int, cd_size: int, limit: int) -> int:
+    offset, end, count = start, start + cd_size, 0
+    while offset < end:
+        fh.seek(offset)
+        head = fh.read(46)
+        if len(head) < 46 or head[:4] != b"PK\x01\x02":
+            raise ArchiveInvalid("the ZIP central directory is damaged", reason="bad_directory")
+        name_len, extra_len, comment_len = struct.unpack("<3H", head[28:34])
+        offset += 46 + name_len + extra_len + comment_len
+        count += 1
+        if count > limit:
+            return count
+    if offset != end:
+        raise ArchiveInvalid("the ZIP central directory is damaged", reason="bad_directory")
+    return count
+
+
 def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> None:
-    """Refuse an over-long central directory before ``ZipFile`` allocates it."""
-    tail_len = min(size, 65535 + 22 + 20 + 64)
+    """Count the real central-directory records before ``ZipFile`` allocates them.
+
+    The entry counts in the end record are only a claim: the records are
+    walked with bounded reads and must agree with it.
+    """
+    tail_len = min(size, 65535 + 22 + 20)
     with open(path, "rb") as fh:
         fh.seek(size - tail_len)
         tail = fh.read(tail_len)
-        pos = tail.rfind(b"PK\x05\x06")
-        if pos < 0 or len(tail) - pos < 22:
+        pos = _find_end_record(tail)
+        if pos < 0:
             raise ArchiveInvalid("this is not a readable ZIP archive", reason="not_a_zip")
-        _sig, _disk, _cd_disk, _n_disk, entries, cd_size, cd_offset, _clen = struct.unpack(
+        end_abs = size - tail_len + pos
+        _sig, _disk, _cd_disk, _n_disk, entries, cd_size, _cd_offset, _clen = struct.unpack(
             "<4s4H2LH", tail[pos : pos + 22]
         )
-        if entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        directory_end = end_abs
+        if entries == 0xFFFF or cd_size == 0xFFFFFFFF or _cd_offset == 0xFFFFFFFF:
             loc = tail[pos - 20 : pos] if pos >= 20 else b""
-            if len(loc) == 20 and loc[:4] == b"PK\x06\x07":
-                z64_offset = struct.unpack("<4sLQL", loc)[2]
-                if z64_offset + 56 <= size:
-                    fh.seek(z64_offset)
-                    rec = fh.read(56)
-                    if len(rec) == 56 and rec[:4] == b"PK\x06\x06":
-                        entries, cd_size = struct.unpack("<QQ", rec[32:48])
-    if entries > limits.max_entries or cd_size > limits.max_entries * 1024:
+            if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
+            z64_offset = struct.unpack("<4sLQL", loc)[2]
+            if z64_offset + 56 > size:
+                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
+            fh.seek(z64_offset)
+            rec = fh.read(56)
+            if len(rec) != 56 or rec[:4] != b"PK\x06\x06":
+                raise ArchiveInvalid("the ZIP64 end record is missing", reason="bad_directory")
+            entries, cd_size = struct.unpack("<QQ", rec[32:48])
+            directory_end = z64_offset
+        if entries > limits.max_entries or cd_size > limits.max_entries * 1024:
+            raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
+        if cd_size > directory_end:
+            raise ArchiveInvalid("the ZIP central directory is damaged", reason="bad_directory")
+        actual = _count_directory_records(fh, directory_end - cd_size, cd_size, limits.max_entries)
+    if actual > limits.max_entries:
         raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
+    if actual != entries:
+        raise ArchiveInvalid("the ZIP entry count does not match its directory", reason="bad_directory")
 
 
 def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limits: TransferLimits) -> Manifest:
@@ -745,14 +791,16 @@ def check_consistency(manifest: Manifest) -> None:
             if decision.supersedes not in decision_ids:
                 raise _inconsistent(f"decision {decision.id} supersedes a decision the archive does not hold")
             supersedes[decision.id] = decision.supersedes
+    finished: set[str] = set()
     for start in supersedes:
-        seen = {start}
-        node = supersedes.get(start)
-        while node is not None:
-            if node in seen:
+        walked: set[str] = set()
+        node: str | None = start
+        while node is not None and node not in finished:
+            if node in walked:
                 raise _inconsistent("decisions supersede each other in a cycle")
-            seen.add(node)
+            walked.add(node)
             node = supersedes.get(node)
+        finished |= walked
 
 
 def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
@@ -778,7 +826,10 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
         by_name: dict[str, zipfile.ZipInfo] = {}
         collisions: set[str] = set()
         declared_total = 0
-        for info in zf.infolist():
+        listed = zf.infolist()
+        if len(listed) > limits.max_entries:
+            raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
+        for info in listed:
             name = check_member_path(info.filename)
             problem = _entry_mode_error(info)
             if problem is not None:

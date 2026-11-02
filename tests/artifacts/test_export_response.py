@@ -57,11 +57,13 @@ def test_the_file_is_removed_after_a_complete_download(tmp_path):
 
 
 @pytest.mark.parametrize("fail_on", [1, 2, 3])
-def test_the_file_is_removed_when_sending_fails_at_any_point(tmp_path, fail_on):
+def test_the_file_is_removed_and_closed_when_sending_fails_at_any_point(tmp_path, fail_on):
     path = _file(tmp_path)
+    response = TempFileResponse(path, filename="a.zip", size=3 << 20)
     with pytest.raises((OSError, ClientDisconnect)):
-        asyncio.run(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), fail_on=fail_on))
+        asyncio.run(_drive(response, fail_on=fail_on))
     assert not (tmp_path / "agnes-export-x.zip").exists()
+    assert response._handle.closed
 
 
 def test_the_file_is_removed_when_the_client_disconnects(tmp_path):

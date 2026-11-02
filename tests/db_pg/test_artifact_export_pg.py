@@ -501,3 +501,36 @@ def test_the_cli_leaves_no_partial_file_behind_whatever_goes_wrong(
     result = CliRunner().invoke(app, ["artifact", "export", "someid", "-o", str(download_dir / "out.zip")])
     assert result.exit_code != 0
     assert list(download_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_the_cli_never_clobbers_a_file_that_appears_during_the_download(
+    state_backend, seeded_app_both, monkeypatch, tmp_path, force
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import cli.commands.artifact as artifact_mod
+    from cli.main import app
+    from src.artifacts import transfer
+    from tests._cli import CliRunner
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    monkeypatch.setattr(artifact_mod, "api_get_stream", _stream_to(c, tok))
+    aid = c.post("/api/artifacts", json={"markdown": "# CLI"}, headers=tok).json()["id"]
+    download_dir = tmp_path / "downloads"
+    download_dir.mkdir()
+    target = download_dir / "out.zip"
+    real_validate = transfer.validate_archive
+
+    def rival_appears(path, limits):
+        target.write_bytes(b"someone else's file")
+        return real_validate(path, limits)
+
+    monkeypatch.setattr(transfer, "validate_archive", rival_appears)
+    args = ["artifact", "export", aid, "-o", str(target)] + (["--force"] if force else [])
+    result = CliRunner().invoke(app, args)
+    if force:
+        assert result.exit_code == 0 and zipfile.is_zipfile(target)
+    else:
+        assert result.exit_code == 1 and target.read_bytes() == b"someone else's file"
+    assert [p.name for p in download_dir.iterdir()] == ["out.zip"]

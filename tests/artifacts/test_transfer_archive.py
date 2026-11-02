@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import os
 import stat
 import struct
+import time
 import warnings
 import zipfile
 import zlib
@@ -464,3 +467,91 @@ def test_the_writer_refuses_a_manifest_over_its_budget(tmp_path):
 )
 def test_display_names_lose_every_email_address(raw, cleaned):
     assert clean_name(raw) == cleaned
+
+
+def _patched_entry_count(tmp_path, claimed: int):
+    path = _craft(tmp_path, extra=[(_info(f"f{i}.txt"), b"x") for i in range(58)])
+    data = bytearray(path.read_bytes())
+    pos = data.rfind(b"PK\x05\x06")
+    data[pos + 8 : pos + 12] = claimed.to_bytes(2, "little") * 2
+    path.write_bytes(bytes(data))
+    return path
+
+
+def test_a_forged_entry_count_cannot_hide_a_long_directory(tmp_path, monkeypatch):
+    path = _patched_entry_count(tmp_path, 1)
+
+    def parsed(*args, **kwargs):
+        raise AssertionError("the central directory was parsed")
+
+    monkeypatch.setattr("src.artifacts.transfer.zipfile.ZipFile", parsed)
+    limits = TransferLimits(max_transfer_bytes=8 << 20, max_file_bytes=1 << 20, max_entries=50)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, limits)
+    assert caught.value.reason == "too_many_entries"
+
+
+def test_an_entry_count_that_disagrees_with_the_directory_is_refused(tmp_path):
+    path = _patched_entry_count(tmp_path, 1)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, TransferLimits(max_transfer_bytes=8 << 20, max_file_bytes=1 << 20, max_entries=100))
+    assert caught.value.reason == "bad_directory"
+
+
+def test_a_long_supersession_chain_is_checked_in_linear_time():
+    from src.artifacts.transfer import check_consistency
+
+    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body["decisions"] = [{**DECISION, "id": f"d{i}", "supersedes": f"d{i - 1}" if i else None} for i in range(100_000)]
+    manifest = Manifest.model_validate(body)
+    started = time.perf_counter()
+    check_consistency(manifest)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_manifest_bigger_than_the_html_limit_fits_under_its_own_budget(tmp_path):
+    limits = TransferLimits(max_transfer_bytes=512 << 20, max_file_bytes=30 << 20)
+    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body["comments"] = [{**COMMENT, "id": f"c{i}", "body": "x" * (200 * 1024)} for i in range(160)]
+    path = tmp_path / "big.zip"
+    with (
+        path.open("wb") as handle,
+        ArchiveWriter(
+            handle,
+            max_bytes=limits.max_transfer_bytes,
+            max_file_bytes=limits.max_file_bytes,
+            max_manifest_bytes=limits.max_manifest_bytes,
+        ) as writer,
+    ):
+        writer.add_bytes("versions/v1/index.html", HTML)
+        writer.add_bytes("versions/v1/source.md", SOURCE)
+        writer.add_manifest(Manifest.model_validate(body))
+    assert len(validate_archive(path, limits).comments) == 160
+
+
+def test_metadata_accounting_counts_real_utf8_json_bytes():
+    from src.artifacts.transfer_export import _Budget
+
+    budget = _Budget(1 << 30)
+    budget.add({"body": "\U0001f600" * 900})
+    assert budget.used >= 3600
+
+
+def test_a_sweep_leaves_an_old_export_whose_lock_is_held(tmp_path, monkeypatch):
+    import tempfile
+
+    from src.artifacts.transfer_export import sweep_stale_exports
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    held, free = tmp_path / "agnes-export-held.zip", tmp_path / "agnes-export-free.zip"
+    for path in (held, free):
+        path.write_bytes(b"x")
+        os.utime(path, (1, 1))
+    fd = os.open(held, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert sweep_stale_exports() == 1
+        assert held.exists() and not free.exists()
+    finally:
+        os.close(fd)
+    assert sweep_stale_exports() == 1 and not held.exists()

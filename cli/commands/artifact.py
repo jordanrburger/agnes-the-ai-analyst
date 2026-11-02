@@ -2189,6 +2189,30 @@ def knowledge(
 
 
 _EXPORT_TIMEOUT_S = 600.0
+
+
+def _publish(partial: Path, target: Path, force: bool) -> None:
+    """Move the finished download to its final name; without ``force`` an existing file is never replaced."""
+    import os
+
+    if force:
+        partial.replace(target)
+        return
+    try:
+        try:
+            os.link(partial, target)
+        except FileExistsError:
+            raise
+        except OSError:
+            import shutil
+
+            with partial.open("rb") as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out)
+    except FileExistsError:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1) from None
+
+
 _EXPORT_READ_LIMIT = 4 * 1024**3
 
 
@@ -2244,7 +2268,7 @@ def export_cmd(
         except transfer.ArchiveInvalid as exc:
             typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
             raise typer.Exit(1) from exc
-        partial.replace(target)
+        _publish(partial, target, force)
     finally:
         partial.unlink(missing_ok=True)
     summary = {

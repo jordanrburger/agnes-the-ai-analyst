@@ -18,8 +18,12 @@ class TempFileResponse(StreamingResponse):
     file; Range requests are not supported and get the whole file.
     """
 
-    def __init__(self, path: str, *, filename: str, size: int, media_type: str = "application/zip") -> None:
+    def __init__(
+        self, path: str, *, filename: str, size: int, lock_fd: int = -1, media_type: str = "application/zip"
+    ) -> None:
         self._path = path
+        self._lock_fd = lock_fd
+        self._handle: Any = open(path, "rb")  # noqa: SIM115
         super().__init__(
             self._chunks(),
             media_type=media_type,
@@ -27,12 +31,12 @@ class TempFileResponse(StreamingResponse):
         )
 
     def _chunks(self) -> Iterator[bytes]:
-        with open(self._path, "rb") as handle:
-            while chunk := handle.read(CHUNK):
-                yield chunk
+        while chunk := self._handle.read(CHUNK):
+            yield chunk
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            remove_export(self._path)
+            self._handle.close()
+            remove_export(self._path, self._lock_fd)

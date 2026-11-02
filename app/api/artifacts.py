@@ -1275,7 +1275,7 @@ def export_artifact(
         resource=pub["id"],
         params={"export_id": result.manifest.export_id, "bytes": result.size, **result.manifest.counts()},
     )
-    return TempFileResponse(result.path, filename=result.filename, size=result.size)
+    return TempFileResponse(result.path, filename=result.filename, size=result.size, lock_fd=result.lock_fd)
 
 
 @router.post(

@@ -11,6 +11,7 @@ appear only as display names with every email address removed.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -73,6 +74,7 @@ class ExportResult:
     filename: str
     size: int
     manifest: Manifest
+    lock_fd: int = -1
 
 
 def clean_name(name: Any) -> str | None:
@@ -89,13 +91,7 @@ class _Budget:
         self.used = 0
 
     def add(self, row: dict[str, Any]) -> None:
-        size = 64
-        for value in row.values():
-            if isinstance(value, str):
-                size += len(value)
-            elif isinstance(value, (dict, list)):
-                size += len(json.dumps(value, default=str))
-        self.used += size
+        self.used += len(json.dumps(row, default=str, ensure_ascii=False).encode("utf-8"))
         if self.used > self.limit:
             raise ExportTooLarge(f"the artifact's metadata is over the {self.limit} byte export limit")
 
@@ -512,16 +508,31 @@ def _build_manifest(
 
 
 def sweep_stale_exports(older_than_s: int = STALE_EXPORT_SECONDS) -> int:
-    """Remove temp exports a killed process left behind; returns how many were removed."""
+    """Remove temp exports a killed process left behind; returns how many were removed.
+
+    A file is removed only when it is old and its advisory lock is free, so an
+    export that is still being built, verified or sent is never touched.
+    """
     removed = 0
     cutoff = time.time() - older_than_s
     for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*.zip"):
         try:
-            if path.stat().st_mtime < cutoff:
-                path.unlink()
-                removed += 1
+            if path.stat().st_mtime >= cutoff:
+                continue
+            fd = os.open(path, os.O_RDONLY)
         except OSError:
             continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue
+            path.unlink()
+            removed += 1
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
     return removed
 
 
@@ -545,7 +556,9 @@ def build_export(
     export_id = str(uuid.uuid4())
     exported_at = datetime.now(UTC)
     fd, path = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".zip")
+    lock_fd = os.open(path, os.O_RDONLY)
     try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
         with (
             os.fdopen(fd, "wb") as handle,
             ArchiveWriter(
@@ -567,15 +580,23 @@ def build_export(
         if verified.export_id != export_id or verified.counts() != manifest.counts():
             raise ExportIncomplete("the finished archive does not match what was read", reason="verify_failed")
     except BaseException:
-        remove_export(path)
+        remove_export(path, lock_fd)
         raise
-    return ExportResult(path=path, filename=f"{artifact_id}.zip", size=os.path.getsize(path), manifest=manifest)
+    return ExportResult(
+        path=path, filename=f"{artifact_id}.zip", size=os.path.getsize(path), manifest=manifest, lock_fd=lock_fd
+    )
 
 
-def remove_export(path: str) -> None:
+def remove_export(path: str, lock_fd: int = -1) -> None:
     try:
         os.unlink(path)
     except FileNotFoundError:
-        return
+        pass
     except OSError:
         log.warning("artifacts: could not remove the temp export %s", path)
+    finally:
+        if lock_fd >= 0:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
