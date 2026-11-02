@@ -1048,6 +1048,8 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
     )
     (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
     (tdir / "spa_shell_bare.html").write_text("BARE|{{ spa_title }}|{{ spa_bootstrap_json }}")
+    (tdir / "spa_document.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
+    (tdir / "spa_document_bare.html").write_text("BARE|{{ spa_title }}|{{ spa_bootstrap_json }}")
     monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
