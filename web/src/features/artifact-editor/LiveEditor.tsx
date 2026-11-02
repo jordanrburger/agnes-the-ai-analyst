@@ -701,11 +701,11 @@ export function LiveEditor({
         ? 'locked'
         : conflict
           ? 'conflict'
-        : dialog === 'rebase' || resolving
-          ? 'rebasing'
-          : status.state === 'saving'
-            ? 'saving'
-            : 'ready'
+          : dialog === 'rebase' || resolving
+            ? 'rebasing'
+            : status.state === 'saving'
+              ? 'saving'
+              : 'ready'
 
   const live = useRef({
     readiness,
@@ -883,12 +883,12 @@ export function LiveEditor({
         isCollection: collection.members !== null,
         homeMode: collection.homeMode,
       }) && (
-          <div style={{ padding: '8px 16px' }}>
-            <Note tone="neutral">
-              Readers see the generated index of this collection instead of this text.
-            </Note>
-          </div>
-        )}
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">
+            Readers see the generated index of this collection instead of this text.
+          </Note>
+        </div>
+      )}
       {behind && dialog !== 'rebase' && (
         <div style={{ padding: '8px 16px' }}>
           <Note

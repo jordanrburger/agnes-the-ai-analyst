@@ -41,7 +41,8 @@ function mount(
   const createPage =
     overrides.createPage ?? vi.fn().mockResolvedValue({ id: 'p9', title: 'Roadmap' })
   const onOpen =
-    overrides.onOpen ?? vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc9' } as SwitchResult)
+    overrides.onOpen ??
+    vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc9' } as SwitchResult)
   render(
     <PageNavigator
       api={{ createPage } as unknown as EditorApi}

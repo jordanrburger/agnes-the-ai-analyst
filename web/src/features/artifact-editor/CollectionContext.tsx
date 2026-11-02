@@ -135,7 +135,9 @@ export function CollectionContext({
               title={item.title}
             />
           ))}
-          {memberships?.partial && <Note tone="neutral">Some collections are hidden from you.</Note>}
+          {memberships?.partial && (
+            <Note tone="neutral">Some collections are hidden from you.</Note>
+          )}
         </>
       )}
       {problem && <Note tone="warn">{problem}</Note>}

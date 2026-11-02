@@ -95,8 +95,7 @@ export function editorApi(api: ApiClient) {
       page_id?: string | null
       title?: string | null
       mode?: EditorMode
-    }) =>
-      unwrap(api.POST('/api/artifacts/working-copies', { body })),
+    }) => unwrap(api.POST('/api/artifacts/working-copies', { body })),
     mine: (cursor?: string) =>
       unwrap(
         api.GET('/api/artifacts/working-copies', {

@@ -113,7 +113,9 @@ export function PublishDialog({
         open
         title="Published"
         body={
-          subpage ? `Version ${done.version} of this page is live.` : `Version ${done.version} is live.`
+          subpage
+            ? `Version ${done.version} of this page is live.`
+            : `Version ${done.version} is live.`
         }
         onDismiss={onKeepEditing}
         actions={
@@ -121,11 +123,7 @@ export function PublishDialog({
             <Button type="button" variant="invisible" onClick={onKeepEditing}>
               Keep editing
             </Button>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => window.location.assign(opened)}
-            >
+            <Button type="button" variant="primary" onClick={() => window.location.assign(opened)}>
               {subpage ? 'Open the page' : 'Open the artifact'}
             </Button>
           </>
@@ -152,8 +150,8 @@ export function PublishDialog({
         subpage
           ? 'This publishes a new version of this page. Readers of the artifact see it right away.'
           : artifactId
-          ? 'This publishes a new version. People with the link see it right away.'
-          : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
+            ? 'This publishes a new version. People with the link see it right away.'
+            : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
       }
       onDismiss={onClose}
       initialFocusId={subpage ? undefined : 'editor-publish-summary'}
@@ -202,32 +200,34 @@ export function PublishDialog({
       )}
       {!subpage && (
         <>
-        <FormGroup>
-          <Label htmlFor="editor-publish-summary">What changed (optional)</Label>
-          <FormGroup.Textarea
-            id="editor-publish-summary"
-            minRows={3}
-            value={summary}
-            onValueChange={(next) => {
-              setSummary(next)
-              setSummaryTouched(true)
-              memo.current = { ...memo.current, summary: next, summaryTouched: true }
-            }}
-          />
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor="editor-publish-keywords">Keywords (optional, separated by commas)</Label>
-          <FormGroup.TextInput
-            id="editor-publish-keywords"
-            value={keywords}
-            autoComplete="off"
-            onValueChange={(next) => {
-              setKeywords(next)
-              setKeywordsTouched(true)
-              memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
-            }}
-          />
-        </FormGroup>
+          <FormGroup>
+            <Label htmlFor="editor-publish-summary">What changed (optional)</Label>
+            <FormGroup.Textarea
+              id="editor-publish-summary"
+              minRows={3}
+              value={summary}
+              onValueChange={(next) => {
+                setSummary(next)
+                setSummaryTouched(true)
+                memo.current = { ...memo.current, summary: next, summaryTouched: true }
+              }}
+            />
+          </FormGroup>
+          <FormGroup>
+            <Label htmlFor="editor-publish-keywords">
+              Keywords (optional, separated by commas)
+            </Label>
+            <FormGroup.TextInput
+              id="editor-publish-keywords"
+              value={keywords}
+              autoComplete="off"
+              onValueChange={(next) => {
+                setKeywords(next)
+                setKeywordsTouched(true)
+                memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
+              }}
+            />
+          </FormGroup>
         </>
       )}
     </DialogShell>

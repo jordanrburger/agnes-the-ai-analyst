@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import type { PageItem } from './api'
-import { creationWarning, draftPages, liveSubpages, pageLock, PAGES_OFF, switchDraft } from './pages'
+import {
+  creationWarning,
+  draftPages,
+  liveSubpages,
+  pageLock,
+  PAGES_OFF,
+  switchDraft,
+} from './pages'
 
 function page(over: Partial<PageItem>): PageItem {
   return {
@@ -80,7 +87,11 @@ describe('a page draft whose page can no longer be changed', () => {
 
   it('is read-only when the page is in the trash or gone', () => {
     expect(
-      pageLock({ pageId: 'p1', pages: [page({ trashed_at: '2026-01-01T00:00:00Z' })], error: null }),
+      pageLock({
+        pageId: 'p1',
+        pages: [page({ trashed_at: '2026-01-01T00:00:00Z' })],
+        error: null,
+      }),
     ).toContain('trash')
     expect(pageLock({ pageId: 'p1', pages: [page({ id: 'p2' })], error: null })).toContain(
       'no longer exists',

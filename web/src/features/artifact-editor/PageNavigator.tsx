@@ -46,7 +46,8 @@ export function PageNavigator({
   const open = async (pageId: string | null, name?: string) => {
     setOpenProblem(null)
     const result = await onOpen(pageId)
-    if (!result.ok) setOpenProblem({ ...result, message: name ? `${name}: ${result.message}` : result.message })
+    if (!result.ok)
+      setOpenProblem({ ...result, message: name ? `${name}: ${result.message}` : result.message })
     return result
   }
 
@@ -104,9 +105,7 @@ export function PageNavigator({
           <ListRow
             key={page.id}
             title={page.title}
-            sub={
-              !markdown ? 'HTML page, edited with Agnes' : marked(page.id) ? 'Draft' : undefined
-            }
+            sub={!markdown ? 'HTML page, edited with Agnes' : marked(page.id) ? 'Draft' : undefined}
             muted={!markdown}
             selected={currentPageId === page.id}
             disabled={busy || !markdown}
@@ -120,7 +119,11 @@ export function PageNavigator({
       {openProblem && (
         <Note
           tone="warn"
-          action={askHref ? { label: 'Edit with Agnes', onClick: () => window.location.assign(askHref) } : undefined}
+          action={
+            askHref
+              ? { label: 'Edit with Agnes', onClick: () => window.location.assign(askHref) }
+              : undefined
+          }
         >
           {openProblem.message}
         </Note>

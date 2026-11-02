@@ -35,7 +35,9 @@ export function pageLock(input: {
 }): string | null {
   if (input.pageId === null) return null
   if (input.error) {
-    return errorCode(input.error) === PAGES_OFF ? `Pages are switched off on this instance. ${KEPT}` : null
+    return errorCode(input.error) === PAGES_OFF
+      ? `Pages are switched off on this instance. ${KEPT}`
+      : null
   }
   if (!input.pages) return null
   const page = input.pages.find((row) => row.id === input.pageId)
@@ -60,7 +62,8 @@ export async function draftPages(api: EditorApi, artifactId: string): Promise<Re
   for (let round = 0; round < 10; round += 1) {
     const list = await api.mine(cursor)
     for (const copy of list.data) {
-      if (copy.artifact_id === artifactId && !copy.access_lost) found.add(draftKey(copy.page_id ?? null))
+      if (copy.artifact_id === artifactId && !copy.access_lost)
+        found.add(draftKey(copy.page_id ?? null))
     }
     if (!list.has_more || !list.next_cursor) break
     cursor = list.next_cursor
