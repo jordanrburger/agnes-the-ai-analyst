@@ -19,4 +19,4 @@
   they lend (connections, data, skills; never memory notes, standing instructions or the Personal
   Knowledge Repository, and no channel accepts a memory note captured from the repository), fixed
   rules refuse any change and any deleting, granting, sending or administering tool before the judge, and when the judge cannot
-  answer only a read inside the picked scope goes ahead. Migration `0407_channel_shared_context`.
+  answer only a read inside the picked scope goes ahead. Migration `0464_channel_shared_context`.
