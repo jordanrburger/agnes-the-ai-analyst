@@ -11,8 +11,5 @@
     "detail_back": "semantics",
     "redirect": "semantic_layer_tabs"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

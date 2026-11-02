@@ -10,8 +10,5 @@
     "guard": "news",
     "admin": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

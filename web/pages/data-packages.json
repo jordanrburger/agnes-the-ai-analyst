@@ -13,8 +13,6 @@
     "redirect": "data_packages_named"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "library-connected"
   }
 }

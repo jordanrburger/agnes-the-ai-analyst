@@ -103,7 +103,6 @@
         "src/_builtin_marketplace/**"
       ],
       "tests": [
-        "tests/test_frontend_mirrors.py",
         "tests/test_web_pages_manifest.py",
         "tests/test_web_asset_reachability.py",
         "tests/test_spa_shell.py",
@@ -214,7 +213,6 @@
     "tests/test_security_audit_20260724.py",
     "tests/test_codex_kit.py",
     "tests/test_dev_agent_kit.py",
-    "tests/test_frontend_mirrors.py",
     "tests/test_design_system_contract.py",
     "tests/test_ui_vocabulary_contract.py",
     "tests/test_ux_principles.py",

@@ -12,8 +12,6 @@
     "detail_back": "memory_domain"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "memory-domain"
   }
 }

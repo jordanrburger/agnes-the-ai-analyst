@@ -11,8 +11,5 @@
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

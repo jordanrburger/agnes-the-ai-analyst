@@ -13,8 +13,6 @@
     "redirect": "artifact_ask"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "artifact-ask"
   }
 }

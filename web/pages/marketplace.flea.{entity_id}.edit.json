@@ -11,8 +11,6 @@
     "entity": "store_entity_edit"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "marketplace-flea-edit"
   }
 }

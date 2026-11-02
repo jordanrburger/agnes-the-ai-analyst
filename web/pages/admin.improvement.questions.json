@@ -12,8 +12,5 @@
     "access": "memory_question_reader",
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

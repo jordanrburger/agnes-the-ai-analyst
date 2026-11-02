@@ -10,8 +10,6 @@
     "admin": false
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Renders correctly, but is too large for the per-page gates: the API reference is ~120,000 px tall. Pixel parity: Chromium drops a raster tile from `fullPage` at random at that size, a capture artifact no `masks` entry can stabilise. Accessibility: axe over the whole reference does not finish inside the 60 s test budget. Unblocked by a capture that does not rasterise the whole document at once and an axe run scoped per section."
+    "skip": "Renders correctly, but is too large for the per-page gates: the API reference is ~120,000 px tall, and axe over the whole reference does not finish inside the 60 s test budget. Unblocked by an axe run scoped per section."
   }
 }

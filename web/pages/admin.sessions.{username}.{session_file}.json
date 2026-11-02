@@ -12,8 +12,6 @@
     "entity": "session_transcript"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "session-transcript"
   }
 }

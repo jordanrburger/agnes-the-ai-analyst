@@ -13,8 +13,6 @@
     "guard": "data_apps"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "data-app",
     "settleMs": 1500
   }

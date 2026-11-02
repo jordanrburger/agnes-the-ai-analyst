@@ -10,8 +10,5 @@
     "guard": "corporate_memory_v2",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

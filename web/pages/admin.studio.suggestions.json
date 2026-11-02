@@ -13,8 +13,5 @@
       "css/icon_btn.css"
     ]
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

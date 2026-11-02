@@ -10,8 +10,5 @@
     "guard": "chat_channels",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

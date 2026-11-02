@@ -10,8 +10,5 @@
     "guard": "company_decisions",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

@@ -13,8 +13,6 @@
     "detail_back": "data_package"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "table"
   }
 }

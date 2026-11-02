@@ -10,8 +10,5 @@
     "admin": false,
     "public": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

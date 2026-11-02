@@ -12,8 +12,6 @@
     "detail_back": "plugin"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "marketplace-flea"
   }
 }

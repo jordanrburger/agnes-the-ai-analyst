@@ -10,8 +10,5 @@
     "admin": true,
     "requires": "transcript_access"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

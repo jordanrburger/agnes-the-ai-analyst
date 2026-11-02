@@ -11,8 +11,6 @@
     "private": true
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "cli-auth-form"
   }
 }

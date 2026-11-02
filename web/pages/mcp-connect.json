@@ -10,8 +10,5 @@
     "guard": "mcp_connector_ui",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

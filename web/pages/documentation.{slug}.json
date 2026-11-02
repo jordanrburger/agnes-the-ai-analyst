@@ -11,8 +11,6 @@
     "entity": "doc_page"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "doc-page"
   }
 }

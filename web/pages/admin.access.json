@@ -11,8 +11,5 @@
     "section_tabs": true,
     "redirect": "access_view"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

@@ -11,8 +11,6 @@
     "entity": "admin_mcp_source"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "mcp-source"
   }
 }

@@ -13,8 +13,5 @@
       "css/filter_toolbar.css"
     ]
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

@@ -11,8 +11,5 @@
     "public": true,
     "redirect": "signed_out_login"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

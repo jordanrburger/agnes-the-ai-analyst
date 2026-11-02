@@ -10,8 +10,5 @@
     "guard": "store_moderation",
     "admin": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

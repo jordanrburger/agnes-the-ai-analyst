@@ -11,8 +11,6 @@
     "entity": "recipe"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "admin-recipe"
   }
 }

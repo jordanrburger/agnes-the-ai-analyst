@@ -12,8 +12,6 @@
     "detail_back": "mcp_source"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "mcp-connection"
   }
 }

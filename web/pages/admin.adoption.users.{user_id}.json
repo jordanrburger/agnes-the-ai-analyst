@@ -11,8 +11,6 @@
     "entity": "user"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "user"
   }
 }

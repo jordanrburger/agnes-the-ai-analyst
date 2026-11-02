@@ -1,8 +1,6 @@
 {
   "path": "/me/profile",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Redirects to /settings/profile; no page of its own. /settings/profile is gated directly.",
     "redirectOnly": true
   }
