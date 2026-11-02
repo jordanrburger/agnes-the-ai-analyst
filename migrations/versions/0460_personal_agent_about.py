@@ -1,7 +1,7 @@
 """personal agents: the About section a person writes for their Chief of Staff
 
-Revision ID: 0459_personal_agent_about
-Revises: 0458_artifact_collection_map
+Revision ID: 0460_personal_agent_about
+Revises: 0459_ops_label_model_only
 Create Date: 2026-10-27
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0459_personal_agent_about"
-down_revision: str | Sequence[str] | None = "0458_artifact_collection_map"
+revision: str = "0460_personal_agent_about"
+down_revision: str | Sequence[str] | None = "0459_ops_label_model_only"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

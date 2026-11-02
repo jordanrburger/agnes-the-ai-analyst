@@ -1,7 +1,7 @@
 """agent self setup: a priorities block per agent and the previous version of its settings for undo
 
-Revision ID: 0461_agent_settings_versions
-Revises: 0460_agent_task_wait
+Revision ID: 0462_agent_settings_versions
+Revises: 0461_agent_task_wait
 Create Date: 2026-10-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0461_agent_settings_versions"
-down_revision: str | Sequence[str] | None = "0460_agent_task_wait"
+revision: str = "0462_agent_settings_versions"
+down_revision: str | Sequence[str] | None = "0461_agent_task_wait"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
