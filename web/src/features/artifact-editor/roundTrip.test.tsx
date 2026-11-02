@@ -150,6 +150,26 @@ describe('what the editor writes back', () => {
     }
   })
 
+  it('keeps escaped dollars escaped in a list without a numbered item', () => {
+    const opened = open('- item\n\n  \\$\\$\n  x\n  \\$\\$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toContain('\\$\\$')
+    expect(save(written)).toBe(written)
+  })
+
+  it('escapes dollars written right after a link, not only inside it', () => {
+    const opened = open('[http://e.test/](https://other.test)\\$x\\$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toContain('\\$x\\$')
+    expect(save(written)).toBe(written)
+  })
+
   it('keeps the marks around a formula, not only the formula', () => {
     const opened = open('**$x$** and [$y$](http://e.test)\n')
     if ('refusal' in opened) throw new Error(opened.refusal)

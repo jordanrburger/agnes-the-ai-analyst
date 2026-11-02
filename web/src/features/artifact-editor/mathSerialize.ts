@@ -11,16 +11,24 @@ function isCode(node: JSONContent): boolean {
   return (node.marks ?? []).some((mark) => mark.type === 'code')
 }
 
+function containsOrdered(node: JSONContent): boolean {
+  if (node.type === 'orderedList') return true
+  return (node.content ?? []).some(containsOrdered)
+}
+
 function escapeStray(node: JSONContent, stray: string, ordered = false): JSONContent {
   const children = node.content
   if (!children || node.type === 'codeBlock') return node
   if (!children.some((child) => child.type === 'text' || child.type === 'mathInline')) {
-    const inOrdered = ordered || LIST_TYPES.has(String(node.type))
+    const inOrdered =
+      ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
     return { ...node, content: children.map((child) => escapeStray(child, stray, inOrdered)) }
   }
   let flat = ''
   const owners: [number, number][] = []
+  const opaque: [number, number][] = []
   children.forEach((child, index) => {
+    const segmentStart = flat.length
     if (child.type !== 'text') {
       flat += child.type === 'hardBreak' ? '\n' : NOT_TEXT
       owners.push([index, 0])
@@ -41,13 +49,17 @@ function escapeStray(node: JSONContent, stray: string, ordered = false): JSONCon
       flat += c
       owners.push([index, at])
     }
+    if (!isCode(child)) {
+      for (const [from, to] of opaqueInline(flat.slice(segmentStart)))
+        opaque.push([segmentStart + from, segmentStart + to])
+    }
   })
   const marked = new Set<string>()
   const mark = (flatIndex: number) => {
     const owner = owners[flatIndex]
     if (owner) marked.add(`${owner[0]}:${owner[1]}`)
   }
-  for (const span of mathSpans(flat, opaqueInline(flat))) {
+  for (const span of mathSpans(flat, opaque)) {
     if (flat[span.from] !== '$') continue
     if (ordered && span.display && flat.slice(span.from, span.to).includes('\n')) continue
     const width = span.display ? 2 : 1
