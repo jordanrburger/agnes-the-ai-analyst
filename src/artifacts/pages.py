@@ -513,9 +513,13 @@ class ArtifactPagesService:
         except ImportAborted:
             raise
         except Exception as exc:
-            with self.repo.engine.begin() as conn:
-                self.repo.abort(conn, page_id, number)
-                self.artifacts.repo.enqueue_blob_deletions(conn, artifact_id, [html_key, source_key])
+            try:
+                with self.repo.engine.begin() as conn:
+                    ctx.fence(conn)
+                    self.repo.abort(conn, page_id, number)
+                    self.artifacts.repo.enqueue_blob_deletions(conn, artifact_id, [html_key, source_key])
+            except ImportAborted:
+                raise
             if isinstance(exc, ArtifactError):
                 raise
             raise StorageFailed("Could not store the imported page version") from exc

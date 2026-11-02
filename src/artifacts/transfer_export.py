@@ -101,8 +101,16 @@ def _provenance(row: dict[str, Any]) -> Provenance | None:
     )
 
 
+def _attributed(row: dict[str, Any], column: str, local: str | None) -> str | None:
+    if row.get("imported_original_id") is not None:
+        return _claimed(row, column)
+    return local
+
+
 def _claimed_time(row: dict[str, Any], column: str) -> datetime | None:
-    return _iso(row.get("imported_created_at")) or _iso(row.get(column))
+    if row.get("imported_original_id") is not None:
+        return _iso(row.get("imported_created_at"))
+    return _iso(row.get(column))
 
 
 class _Budget:
@@ -372,8 +380,7 @@ def _build_manifest(
                 content_system_digest=row.get("content_system_digest"),
                 writing_style_ref=row.get("writing_style_ref"),
                 writing_style_digest=row.get("writing_style_digest"),
-                author_name=_claimed(row, "imported_author_name")
-                or res.author(row.get("author_user_id"), row.get("author_agent_id")),
+                author_name=_attributed(row, "imported_author_name", res.author(row.get("author_user_id"), row.get("author_agent_id"))),
                 reserved_at=_claimed_time(row, "reserved_at"),
                 finalized_at=_claimed_time(row, "finalized_at"),
                 provenance=_provenance(row),
@@ -400,8 +407,7 @@ def _build_manifest(
                         "page_base_version", f"{page['id']}:v{pv['number']}", pv.get("base_version"), page_live
                     ),
                     source_type=pv["source_type"],
-                    author_name=_claimed(pv, "imported_author_name")
-                    or res.author(pv.get("author_user_id"), pv.get("author_agent_id")),
+                    author_name=_attributed(pv, "imported_author_name", res.author(pv.get("author_user_id"), pv.get("author_agent_id"))),
                     reserved_at=_claimed_time(pv, "reserved_at"),
                     finalized_at=_claimed_time(pv, "finalized_at"),
                     provenance=_provenance(pv),
@@ -431,7 +437,7 @@ def _build_manifest(
             ReplyEntry(
                 id=reply["id"],
                 body=reply["body"],
-                author_name=_claimed(reply, "imported_author_name") or res.user(reply.get("author_user_id")),
+                author_name=_attributed(reply, "imported_author_name", res.user(reply.get("author_user_id"))),
                 created_at=_claimed_time(reply, "created_at"),
                 provenance=_provenance(reply),
             )
@@ -447,9 +453,9 @@ def _build_manifest(
             status=t["status"],
             addressed_in_version=res.known("comment_addressed_in", t["id"], t.get("addressed_in_version"), live),
             status_note=t.get("status_note"),
-            status_by_name=_claimed(t, "imported_status_by_name") or res.user(t.get("status_by")),
+            status_by_name=_attributed(t, "imported_status_by_name", res.user(t.get("status_by"))),
             status_at=_iso(t.get("status_at")),
-            author_name=_claimed(t, "imported_author_name") or res.user(t.get("author_user_id")),
+            author_name=_attributed(t, "imported_author_name", res.user(t.get("author_user_id"))),
             created_at=_claimed_time(t, "created_at"),
             provenance=_provenance(t),
             replies=replies.get(t["id"], []),
@@ -478,7 +484,7 @@ def _build_manifest(
                 version_number=res.known("decision_version", d["id"], d.get("version_number"), live),
                 source_thread_ids=[x for x in sources if x in thread_ids],
                 supersedes=supersedes,
-                recorded_by_name=_claimed(d, "imported_recorder_name") or res.user(d.get("recorded_by")),
+                recorded_by_name=_attributed(d, "imported_recorder_name", res.user(d.get("recorded_by"))),
                 created_at=_claimed_time(d, "created_at"),
                 provenance=_provenance(d),
             )

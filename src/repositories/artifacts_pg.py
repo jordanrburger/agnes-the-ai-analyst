@@ -47,6 +47,18 @@ _PUB_COLS = (
     "imported_from, created_at, updated_at"
 )
 
+_REFERENCED_KEYS_SQL = (
+    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
+    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
+    "UNION SELECT html_key AS k FROM artifact_versions "
+    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
+    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+    "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
+    "UNION SELECT html_key AS k FROM artifact_page_versions "
+    "UNION SELECT source_key AS k FROM artifact_page_versions "
+    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
+)
+
 _IMPORT_COLS = f"{_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, import_progress"
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -702,21 +714,23 @@ class ArtifactsPgRepository:
         ).all()
         for row in (*reserved, *pages):
             keys.extend(k for k in row if k)
-        conn.execute(
-            sa.text(
-                "UPDATE artifacts SET next_version = coalesce((SELECT max(number) FROM artifact_versions "
-                "WHERE artifact_id = :id), 0) + 1 WHERE id = :id"
-            ),
-            {"id": artifact_id},
-        )
-        conn.execute(
-            sa.text(
-                "UPDATE artifact_pages p SET latest_version = coalesce((SELECT max(number) "
-                "FROM artifact_page_versions v WHERE v.page_id = p.id), 0) WHERE p.artifact_id = :id"
-            ),
-            {"id": artifact_id},
-        )
         return keys
+
+    def delete_reserved_version(self, conn: Connection, artifact_id: str, number: int) -> bool:
+        result = conn.execute(
+            sa.text("DELETE FROM artifact_versions WHERE artifact_id = :id AND number = :n AND state = 'reserved'"),
+            {"id": artifact_id, "n": number},
+        )
+        return bool(result.rowcount)
+
+    def referenced_among(self, keys: list[str]) -> set[str]:
+        if not keys:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(f"SELECT k FROM ({_REFERENCED_KEYS_SQL}) refs WHERE k = ANY(:keys)"), {"keys": list(keys)}
+            ).scalars()
+            return {k for k in rows if k}
 
     def set_version_import_meta(
         self,
@@ -776,7 +790,18 @@ class ArtifactsPgRepository:
                 },
             )
 
-    def finish_import(self, conn: Connection, artifact_id: str, progress: dict[str, Any]) -> bool:
+    def finish_import(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        progress: dict[str, Any],
+        *,
+        audit: dict[str, Any],
+        finalizer_kind: str,
+    ) -> bool:
+        from src.repositories.audit_pg import insert_audit_row
+        from src.repositories.jobs_pg import insert_job_row
+
         result = conn.execute(
             sa.text(
                 "UPDATE artifacts SET import_state = NULL, import_lease_until = NULL, import_error = NULL, "
@@ -785,7 +810,20 @@ class ArtifactsPgRepository:
             ),
             {"id": artifact_id, "progress": json.dumps(progress)},
         )
-        return bool(result.rowcount)
+        if not result.rowcount:
+            return False
+        insert_audit_row(conn, resource=artifact_id, **audit)
+        insert_job_row(
+            conn,
+            kind=finalizer_kind,
+            payload={"artifact_id": artifact_id},
+            priority=0,
+            run_after=None,
+            max_attempts=5,
+            idempotency_key=f"{finalizer_kind}:{artifact_id}",
+            created_at=datetime.now(UTC),
+        )
+        return True
 
     def list_import_recovery(self, now: datetime, failed_before: datetime, *, limit: int = 100) -> list[str]:
         with self._engine.connect() as conn:
@@ -2339,24 +2377,7 @@ class ArtifactsPgRepository:
         "keep" set, against which an orphan in the bucket is anything else."""
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    # The keep set has to be GLOBAL, not per-table: anything
-                    # the reconcile pass does not see here it treats as an
-                    # orphan and deletes. So the wave-2 blobs — each version's
-                    # queries.json and each stored live-data snapshot — are
-                    # unioned in even though another repository owns the last
-                    # table, because leaving them out would have the GC delete
-                    # live data.
-                    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
-                    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
-                    "UNION SELECT html_key AS k FROM artifact_versions "
-                    "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
-                    "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
-                    "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
-                    "UNION SELECT html_key AS k FROM artifact_page_versions "
-                    "UNION SELECT source_key AS k FROM artifact_page_versions "
-                    "UNION SELECT object_key AS k FROM artifact_data_snapshots"
-                )
+                sa.text(_REFERENCED_KEYS_SQL)
             ).scalars()
             return {k for k in rows if k}
 

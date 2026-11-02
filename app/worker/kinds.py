@@ -1529,7 +1529,24 @@ def _run_artifacts_import(payload: dict) -> dict:
     artifact_id = payload.get("artifact_id")
     if not isinstance(artifact_id, str) or not artifact_id:
         raise RuntimeError("artifacts-import: payload needs an artifact_id")
-    return run_import(artifact_id)
+    result = run_import(artifact_id)
+    if result.get("status") == "busy":
+        from datetime import UTC, datetime, timedelta
+
+        from app.worker.registry import Deferred
+        from src.artifacts.transfer_import import BUSY_RETRY_SECONDS
+
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=BUSY_RETRY_SECONDS))  # type: ignore[return-value]
+    return result
+
+
+def _run_artifacts_import_finalize(payload: dict) -> dict:
+    from src.artifacts.transfer_import import run_finalize
+
+    artifact_id = payload.get("artifact_id")
+    if not isinstance(artifact_id, str) or not artifact_id:
+        raise RuntimeError("artifacts-import-finalize: payload needs an artifact_id")
+    return run_finalize(artifact_id)
 
 
 def _run_knowledge_repository_capture(payload: dict) -> dict:
@@ -3100,8 +3117,17 @@ def register_all_kinds() -> None:
             name="artifacts-import",
             handler=_run_artifacts_import,
             lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S * 2,
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifacts-import-finalize",
+            handler=_run_artifacts_import_finalize,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
         )
     )
     register_kind(

@@ -101,7 +101,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
-from src.artifacts.import_context import ImportContext, ImportedVersion, ImportMismatch
+from src.artifacts.import_context import ImportAborted, ImportContext, ImportedVersion, ImportMismatch
 from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
@@ -1091,6 +1091,7 @@ class ArtifactsService:
             source_key = f"{prefix}/{source_name}" if source_name else None
             queries_key = f"{prefix}/queries.json" if queries else None
             evidence_key = f"{prefix}/imported-queries.json" if imported.queries_evidence is not None else None
+            cover_key = f"{prefix}/cover.{imported.cover.ext}" if imported.cover is not None else None
             self.repo.reserve_version(
                 conn,
                 artifact_id,
@@ -1131,15 +1132,20 @@ class ArtifactsService:
                 self.store.put_bytes(queries_key, queries_bytes, _md5(queries_bytes))
             if evidence_key and imported.queries_evidence is not None:
                 self.store.put_bytes(evidence_key, imported.queries_evidence, _md5(imported.queries_evidence))
+            if cover_key and imported.cover is not None:
+                self.store.put_bytes(cover_key, imported.cover.data, _md5(imported.cover.data))
         except Exception as exc:
-            self._abort_reserved(artifact_id, number, html_key, source_key, queries_key)
-            if evidence_key:
-                self._discard_blob(evidence_key)
+            self._release_replayed(
+                ctx, artifact_id, number, [html_key, source_key, queries_key, evidence_key, cover_key]
+            )
             raise StorageFailed(
                 "could not store the imported document; nothing was published",
                 hint="the object store rejected the upload — retry the import, and check artifacts.object_store",
             ) from exc
-        cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
+        if imported.cover is not None:
+            cover_sha256 = imported.cover.sha256
+        else:
+            cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html)
         try:
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
@@ -1172,6 +1178,17 @@ class ArtifactsService:
         if stored is None or stored.get("html_sha256") != imported.html_sha256:
             raise ImportMismatch(f"v{imported.original_number} was stored with a different checksum than the archive")
         return stored
+
+    def _release_replayed(self, ctx: ImportContext, artifact_id: str, number: int, keys: list[str | None]) -> None:
+        try:
+            with self.repo.engine.begin() as conn:
+                ctx.fence(conn)
+                self.repo.delete_reserved_version(conn, artifact_id, number)
+                self.repo.enqueue_blob_deletions(conn, artifact_id, [k for k in keys if k])
+        except ImportAborted:
+            return
+        except Exception:
+            log.exception("artifacts: could not release the reserved v%s of %s", number, artifact_id)
 
     @staticmethod
     def _record_head_event(

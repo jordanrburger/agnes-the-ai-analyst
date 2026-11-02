@@ -83,8 +83,6 @@ _VERB_PATH_ALLOWLIST = frozenset(
     {
         "/api/admin/product-events/export",
         "/api/artifacts/{artifact_id}/export",
-        "/api/artifacts/import",
-        "/api/artifacts/{artifact_id}/import",
         # Command-bus triggers — fire-and-forget, no idiomatic REST resource
         "/api/sync/trigger",
         "/api/scripts/run",

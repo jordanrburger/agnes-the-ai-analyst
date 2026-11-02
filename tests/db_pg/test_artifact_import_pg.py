@@ -77,7 +77,7 @@ def _run(artifact_id: str) -> dict:
 
 def _post(c, headers: dict, data: bytes, **params):
     return c.post(
-        "/api/artifacts/import", content=data, headers={**headers, "Content-Type": "application/zip"}, params=params
+        "/api/artifacts/imports", content=data, headers={**headers, "Content-Type": "application/zip"}, params=params
     )
 
 
@@ -236,7 +236,7 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 404
     assert _run(new)["status"] == "complete"
 
-    status = c.get(f"/api/artifacts/{new}/import", headers=importer).json()
+    status = c.get(f"/api/artifacts/imports/{new}", headers=importer).json()
     assert status["import_state"] == "complete" and status["report"]["counts"]["versions"] == 3
     assert c.get(f"/api/artifacts/{new}", headers=importer).status_code == 200
     art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
@@ -337,7 +337,7 @@ def test_a_failure_mid_replay_hides_the_artifact_and_the_sweep_purges_rows_and_b
     assert _run(new)["status"] == "failed"
     monkeypatch.setattr(fake_store, "put_bytes", real_put)
 
-    status = c.get(f"/api/artifacts/{new}/import", headers=tok).json()
+    status = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()
     assert status["import_state"] == "failed" and "nothing was published" in status["error"]
     assert c.get(f"/api/artifacts/{new}", headers=tok).status_code == 404
     assert new not in c.get("/api/artifacts", headers=tok).text
@@ -591,7 +591,7 @@ def test_queries_with_approval_pins_stay_inert_and_are_reported(
     assert version["queries_key"] is None and version["queries_hash"] is None
     assert fake_store.objects[version["imported_queries_key"]] == queries
     assert _one("SELECT data_mode FROM artifacts WHERE id = :id", id=new) == "none"
-    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert report["unresolved_queries"] == [{"version": 1, "original": 1, "queries": ["revenue"]}]
 
 
@@ -619,7 +619,7 @@ def test_a_system_reference_that_does_not_match_its_digest_is_detached_and_repor
     new = _import_now(c, tok, _rewrite(archive, pin))
     row = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
     assert row["content_system_ref"] is None and row["design_system_ref"] is None
-    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert {(d["kind"], d["ref"]) for d in report["detached_systems"]} == {
         ("content_system", ref),
         ("design_system", "ds_missing@1"),
@@ -717,12 +717,12 @@ def test_the_import_status_belongs_to_the_person_who_started_it(state_backend, s
     c = seeded_app_both["client"]
     analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
     new = _pending_import(c, analyst)
-    mine = c.get(f"/api/artifacts/{new}/import", headers=analyst)
+    mine = c.get(f"/api/artifacts/imports/{new}", headers=analyst)
     assert mine.status_code == 200 and mine.json()["import_state"] == "importing"
     assert mine.json()["progress"]["versions_total"] == 1
-    assert c.get(f"/api/artifacts/{new}/import", headers=admin).status_code == 404
+    assert c.get(f"/api/artifacts/imports/{new}", headers=admin).status_code == 404
     _knowledge(monkeypatch, False)
-    off = c.get(f"/api/artifacts/{new}/import", headers=analyst)
+    off = c.get(f"/api/artifacts/imports/{new}", headers=analyst)
     assert off.status_code == 404 and off.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
 
 
@@ -733,8 +733,8 @@ def _routed(c, tok, on_status: Callable[[str], None] | None = None):
         return c.post(path, content=body, params=params, headers={**tok, **sent})
 
     def get(path, *, timeout=30.0, **kwargs):
-        if on_status is not None and path.endswith("/import"):
-            on_status(path.rsplit("/", 2)[-2])
+        if on_status is not None and "/imports/" in path:
+            on_status(path.rsplit("/", 1)[-1])
         return c.get(path, headers=tok, **kwargs)
 
     return post, get
@@ -823,5 +823,360 @@ def test_links_to_the_source_instance_do_not_become_local_edges_and_are_reported
     new = _import_now(c, tok, _export(c, tok, source))
     index_artifact(svc, new)
     assert _sql(edges, id=new) == []
-    report = c.get(f"/api/artifacts/{new}/import", headers=tok).json()["report"]
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert report["source_instance_links"] == [f"http://testserver/artifacts/{local}"]
+
+
+
+def _plain_archive(c, tok, markdown: str = "# One") -> bytes:
+    return _export(c, tok, c.post("/api/artifacts", json={"markdown": markdown}, headers=tok).json()["id"])
+
+
+def _accept_without_upload(archive: bytes, owner: str = "analyst1") -> str:
+    from src.artifacts import transfer_import as importer
+
+    spool = importer.UploadSpool(1 << 30)
+    spool.write(archive)
+    try:
+        return importer.accept(
+            svc=_service(), owner_user_id=owner, spool=spool, as_copy=False, idempotency_key=None
+        ).row["id"]
+    finally:
+        spool.discard()
+
+
+def test_a_resumed_import_never_reuses_a_number_and_keeps_every_live_blob(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.gc import drain_blob_deletions
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    new = _post(c, tok, archive).json()["artifact_id"]
+    svc = _service()
+    with svc.repo.engine.begin() as conn:
+        crashed = svc.repo.allocate_version_number(conn, new)
+        stale_key = f"artifacts/{new}/v{crashed}/index.html"
+        svc.repo.reserve_version(
+            conn,
+            new,
+            crashed,
+            author_user_id="analyst1",
+            author_agent_id=None,
+            title="t",
+            note=None,
+            base_version=None,
+            source_type="html",
+            html_key=stale_key,
+            source_key=None,
+            design_system_ref=None,
+        )
+    fake_store.put_bytes(stale_key, b"half written", "x")
+
+    assert _run(new)["status"] == "complete"
+    live = _sql("SELECT number, html_key, html_sha256 FROM artifact_versions WHERE artifact_id = :id", id=new)
+    assert live and crashed not in {r["number"] for r in live}
+    drain_blob_deletions(repo=svc.repo, store=fake_store, limit=1000)
+    for row in live:
+        assert hashlib.sha256(fake_store.objects[row["html_key"]]).hexdigest() == row["html_sha256"]
+    assert stale_key not in fake_store.objects
+
+
+def test_the_deletion_outbox_never_removes_an_object_a_live_row_references(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.gc import drain_blob_deletions
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Live"}, headers=tok).json()["id"]
+    key = _one("SELECT html_key FROM artifact_versions WHERE artifact_id = :id", id=aid)
+    svc = _service()
+    with svc.repo.engine.begin() as conn:
+        svc.repo.enqueue_blob_deletions(conn, aid, [key])
+    drain_blob_deletions(repo=svc.repo, store=fake_store, limit=100)
+    assert key in fake_store.objects
+    assert _one("SELECT done_at IS NOT NULL FROM artifact_blob_deletions WHERE object_key = :k", k=key) is True
+
+
+def test_a_worker_that_lost_its_lease_deletes_nothing_when_its_upload_fails(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.transfer_import import _make_context
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _pending_import(c, tok)
+    svc = _service()
+    row = svc.repo.get_import_row(new)
+    assert svc.repo.take_import_lease(new, "w1", 300) is not None
+    stale = _make_context(svc, row, "w1", 5)
+    real_put = fake_store.put_bytes
+
+    def stalled_then_failing(key, data, md5):
+        if key.endswith("/index.html"):
+            _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :id", id=new)
+            assert svc.repo.take_import_lease(new, "w2", 300) is not None
+            raise RuntimeError("late failure")
+        real_put(key, data, md5)
+
+    monkeypatch.setattr(fake_store, "put_bytes", stalled_then_failing)
+    with pytest.raises(ArtifactError):
+        svc._write_version(
+            artifact_id=new,
+            actor={"id": "analyst1"},
+            built=(BuiltDocument(html="<p>x</p>", title="x", source_type="html"), None, None),
+            note=None,
+            base_version=None,
+            design_system_ref=None,
+            state="live",
+            import_ctx=stale,
+            imported=ImportedVersion(
+                original_number=1,
+                original_id="1",
+                html_sha256=hashlib.sha256(b"<p>x</p>").hexdigest(),
+                author_name=None,
+                created_at=None,
+            ),
+        )
+    assert fake_store.deleted == []
+    assert _sql("SELECT state FROM artifact_versions WHERE artifact_id = :id", id=new)[0]["state"] == "reserved"
+    assert _one("SELECT count(*) FROM artifact_blob_deletions WHERE artifact_id = :id", id=new) == 0
+
+
+def test_retrying_the_file_after_a_crash_before_the_upload_stores_it_and_finishes_the_import(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import upload_key
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    new = _accept_without_upload(archive)
+    assert upload_key(new) not in fake_store.objects
+    retry = _post(c, tok, archive)
+    assert retry.status_code == 202 and retry.json()["artifact_id"] == new
+    assert upload_key(new) in fake_store.objects
+    assert _run(new)["status"] == "complete"
+
+
+def test_a_reclaimed_job_defers_instead_of_dropping_an_import_another_worker_holds(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app.worker.kinds import _run_artifacts_import
+    from app.worker.registry import Deferred
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _pending_import(c, tok)
+    assert _service().repo.take_import_lease(new, "other-worker", 300) is not None
+    result = _run_artifacts_import({"artifact_id": new})
+    assert isinstance(result, Deferred) and result.run_after > datetime.now(UTC)
+    assert _one("SELECT import_state FROM artifacts WHERE id = :id", id=new) == "importing"
+
+
+def test_completion_commits_its_audit_row_and_finalizer_together_and_the_finalizer_is_repeatable(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import run_finalize, upload_key
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _import_now(c, tok, _plain_archive(c, tok))
+    audits = "SELECT count(*) FROM audit_log WHERE action = 'artifact.imported' AND resource = :id"
+    assert _one(audits, id=new) == 1
+    queued = _sql("SELECT kind FROM jobs WHERE payload_json::text LIKE :p", p=f"%{new}%")
+    assert "artifacts-import-finalize" in {r["kind"] for r in queued}
+    assert upload_key(new) in fake_store.objects
+    _sql("DELETE FROM jobs WHERE kind = 'artifacts-index'")
+    assert run_finalize(new)["status"] == "finalized"
+    assert run_finalize(new)["status"] == "finalized"
+    assert upload_key(new) not in fake_store.objects
+    assert _one("SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND payload_json LIKE :p", p=f"%{new}%") == 1
+    assert _one(audits, id=new) == 1
+
+
+def test_imported_content_links_only_to_this_instances_own_hosts_and_reports_the_rest(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app.auth.public_url import public_base_url
+    from src.artifacts.links import index_artifact
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    target = c.post("/api/artifacts", json={"markdown": "# Target"}, headers=tok).json()
+    target["share_id"] = c.get(f"/api/artifacts/{target['id']}", headers=tok).json()["share_id"]
+    foreign = [
+        f"https://reader.source.test/p/{target['share_id']}",
+        f"https://middle.test/artifacts/{target['id']}",
+        f"/artifacts/{target['id']}",
+    ]
+    source = c.post("/api/artifacts", json={"markdown": "# Doc\n\n" + "\n\n".join(foreign)}, headers=tok).json()["id"]
+    svc = _service()
+    new = _import_now(c, tok, _export(c, tok, source))
+    index_artifact(svc, new)
+    edges = "SELECT target_artifact_id FROM artifact_links WHERE source_artifact_id = :id AND kind = 'reference'"
+    assert _sql(edges, id=new) == []
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert set(foreign) <= set(report["source_instance_links"])
+
+    own = f"{public_base_url()}/artifacts/{target['id']}"
+    second = c.post("/api/artifacts", json={"markdown": f"# Own\n\n{own}"}, headers=tok).json()["id"]
+    again = _import_now(c, tok, _export(c, tok, second))
+    index_artifact(svc, again)
+    assert [r["target_artifact_id"] for r in _sql(edges, id=again)] == [target["id"]]
+
+
+def test_control_characters_in_archive_text_never_reach_the_report_or_break_completion(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    queries = b'{"schema": 1, "queries": [{"name": "re\\u0000v\\u001b[2J", "sql": "SELECT 1", "approval_id": "x"}]}'
+
+    def edit(files, manifest):
+        files["versions/v1/queries.json"] = queries
+        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+        manifest["omissions"] = ["unavailable_reference:forged\x1b[2Jline"]
+
+    new = _import_now(c, tok, _rewrite(archive, edit))
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["unresolved_queries"][0]["queries"] == ["rev[2J"]
+    assert report["dropped_references"] == ["unavailable_reference:forged[2Jline"]
+    assert not any(ord(ch) < 32 for ch in json.dumps(report, ensure_ascii=False) if ch != " ")
+
+
+def test_the_cli_prints_archive_text_with_control_characters_escaped(capsys):
+    from cli.commands.artifact import _print_import_report
+
+    _print_import_report(
+        {
+            "report": {
+                "counts": {},
+                "omissions": ["safe\rFORGED\x1b]52;c;c2VjcmV0\x07"],
+                "detached_systems": [{"kind": "design_system", "ref": "\x1b[2Jref", "versions": [1]}],
+            }
+        }
+    )
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\r" not in out and "\x07" not in out
+    assert "\\x1b" in out and "\\x0d" in out
+
+
+def test_exporting_an_imported_object_with_an_unknown_author_does_not_name_the_importer(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    analyst, admin = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    archive = _export(c, analyst, _make_source(c, analyst)["id"])
+
+    def anonymise(files, manifest):
+        for version in manifest["versions"]:
+            version.update(author_name=None, reserved_at=None, finalized_at=None)
+            version.pop("provenance", None)
+        for comment in manifest["comments"]:
+            comment.update(author_name=None, created_at=None)
+            comment.pop("provenance", None)
+            for reply in comment["replies"]:
+                reply.update(author_name=None, created_at=None)
+                reply.pop("provenance", None)
+
+    new = _import_now(c, admin, _rewrite(archive, anonymise))
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(_export(c, admin, new))).read("manifest.json"))
+    assert {v["author_name"] for v in manifest["versions"]} == {None}
+    assert {v["finalized_at"] for v in manifest["versions"]} == {None}
+    assert {cm["author_name"] for cm in manifest["comments"]} == {None}
+    assert {r["author_name"] for cm in manifest["comments"] for r in cm["replies"]} == {None}
+    assert "Admin" not in json.dumps(manifest)
+
+
+def test_an_archived_version_cover_is_replayed_instead_of_derived(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from PIL import Image
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    buffer = io.BytesIO()
+    Image.new("RGB", (640, 360), (200, 30, 30)).save(buffer, "PNG")
+    cover = buffer.getvalue()
+
+    def attach(files, manifest):
+        files["versions/v1/cover.png"] = cover
+        manifest["versions"][0]["files"]["cover"] = _ref("versions/v1/cover.png", cover)
+
+    new = _import_now(c, tok, _rewrite(archive, attach))
+    row = _sql("SELECT cover_key, cover_sha256 FROM artifact_versions WHERE artifact_id = :id", id=new)[0]
+    assert row["cover_key"] and row["cover_sha256"]
+
+
+def test_decision_text_is_stored_verbatim(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# D"}, headers=tok).json()["id"]
+    assert c.post(f"/api/artifacts/{aid}/decisions", json={"title": "Go"}, headers=tok).status_code == 201
+    archive = _export(c, tok, aid)
+
+    def indent(files, manifest):
+        manifest["decisions"][0].update(statement="  indented\n  text\n", rationale="\twhy  ")
+
+    new = _import_now(c, tok, _rewrite(archive, indent))
+    row = _sql("SELECT statement, rationale FROM artifact_decisions WHERE artifact_id = :id", id=new)[0]
+    assert (row["statement"], row["rationale"]) == ("  indented\n  text\n", "\twhy  ")
+
+
+def test_a_completed_import_keeps_every_progress_counter(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    new = _import_now(c, tok, _export(c, tok, _make_source(c, tok)["id"]))
+    progress = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["progress"]
+    for name in ("versions", "page_versions", "comments", "decisions"):
+        assert progress[f"{name}_done"] == progress[f"{name}_total"] > 0, name
+
+
+def test_vendored_assets_missing_on_this_instance_are_reported(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    html = '<script src="/_static/library-only-on-source.js"></script><script src="/_static/highlight.min.js"></script>'
+    aid = c.post("/api/artifacts", json={"html": html, "title": "Assets"}, headers=tok).json()["id"]
+    new = _import_now(c, tok, _export(c, tok, aid))
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["missing_static_assets"] == ["library-only-on-source.js"]
+
+
+def test_stale_import_temp_files_are_swept_but_locked_and_fresh_ones_stay(tmp_path, monkeypatch):
+    import fcntl
+    import os
+    import tempfile
+
+    from src.artifacts.transfer_import import sweep_stale_temp
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    old = tmp_path / "agnes-import-upload-old.zip"
+    locked = tmp_path / "agnes-import-run-locked.zip"
+    fresh = tmp_path / "agnes-import-upload-fresh.zip"
+    for path in (old, locked, fresh):
+        path.write_bytes(b"x")
+    stale = os.stat(old).st_mtime - 7200
+    os.utime(old, (stale, stale))
+    os.utime(locked, (stale, stale))
+    with open(locked, "rb") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert sweep_stale_temp() == 1
+    assert not old.exists() and locked.exists() and fresh.exists()

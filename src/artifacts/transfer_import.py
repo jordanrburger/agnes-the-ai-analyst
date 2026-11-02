@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import re
 import tempfile
+import time
 import uuid
 import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -22,7 +25,6 @@ from src.artifacts.decisions import (
     MAX_DECISION_TITLE_CHARS,
     MAX_DECISIONS_PER_ARTIFACT,
     MAX_SOURCE_THREADS,
-    _text,
 )
 from src.artifacts.errors import ArtifactError, InvalidContent, StorageFailed, TooLarge
 from src.artifacts.import_context import (
@@ -40,6 +42,11 @@ log = logging.getLogger(__name__)
 
 SWITCH = "artifact_knowledge_spaces"
 JOB_KIND = "artifacts-import"
+FINALIZER_KIND = "artifacts-import-finalize"
+TEMP_PREFIX = "agnes-import-"
+STALE_TEMP_SECONDS = 3600
+MAX_TEXT = 300
+BUSY_RETRY_SECONDS = 60
 ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
 FAILED_GRACE_S = 3600
@@ -78,6 +85,43 @@ class ImportDisabled(ArtifactError):
         super().__init__("artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled")
 
 
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_STATIC_REF = re.compile(r"/_static/([A-Za-z0-9._-]+)")
+
+
+def scrub(value: Any) -> Any:
+    if isinstance(value, str):
+        return _CONTROLS.sub("", value)[:MAX_TEXT]
+    if isinstance(value, dict):
+        return {scrub(str(k)): scrub(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [scrub(v) for v in list(value)[:MAX_REPORT_ITEMS]]
+    return value
+
+
+def foreign_references(text: str) -> list[str]:
+    from src.artifacts.links import local_hosts, referenced_candidates
+
+    local = local_hosts()
+    out: list[str] = []
+    for raw in referenced_candidates(text):
+        host = urlsplit(raw).hostname if not raw.startswith("/") else None
+        if host is None or host not in local:
+            out.append(raw)
+    return out
+
+
+def missing_static_assets(text: str) -> list[str]:
+    from app.api.artifacts_reader import _STATIC_FILES, _STATIC_ROOT
+
+    out: list[str] = []
+    for name in dict.fromkeys(_STATIC_REF.findall(text)):
+        entry = _STATIC_FILES.get(name)
+        if entry is None or not (_STATIC_ROOT / entry[0]).is_file():
+            out.append(name)
+    return out
+
+
 def switch_on() -> bool:
     from app.switches import switch_value
 
@@ -88,10 +132,53 @@ def upload_key(artifact_id: str) -> str:
     return IMPORT_KEY.format(artifact_id=artifact_id)
 
 
+class LockedTemp:
+    def __init__(self, kind: str) -> None:
+        fd, self.path = tempfile.mkstemp(prefix=f"{TEMP_PREFIX}{kind}-", suffix=".zip")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.handle = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            _remove(self.path)
+            raise
+
+    def release(self) -> None:
+        if not self.handle.closed:
+            self.handle.close()
+        _remove(self.path)
+
+
+def sweep_stale_temp(older_than_s: int = STALE_TEMP_SECONDS) -> int:
+    removed = 0
+    cutoff = time.time() - older_than_s
+    for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*.zip"):
+        try:
+            if path.stat().st_mtime >= cutoff:
+                continue
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue
+            path.unlink()
+            removed += 1
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+    return removed
+
+
 class UploadSpool:
     def __init__(self, limit: int) -> None:
-        fd, self.path = tempfile.mkstemp(prefix="agnes-import-", suffix=".zip")
-        self._handle = os.fdopen(fd, "wb")
+        sweep_stale_temp()
+        self._temp = LockedTemp("upload")
+        self.path = self._temp.path
+        self._handle = self._temp.handle
         self._sha = hashlib.sha256()
         self._md5 = hashlib.md5(usedforsecurity=False)
         self.size = 0
@@ -110,14 +197,10 @@ class UploadSpool:
 
     def close(self) -> None:
         if not self._handle.closed:
-            self._handle.close()
+            self._handle.flush()
 
     def discard(self) -> None:
-        self.close()
-        try:
-            os.unlink(self.path)
-        except FileNotFoundError:
-            pass
+        self._temp.release()
 
     @property
     def sha256(self) -> str:
@@ -161,6 +244,13 @@ def _guard(member: str, call: Callable[..., Any], *args: Any, **kwargs: Any) -> 
         raise ArchiveInvalid(f"{member}: {exc.message}", reason="unstorable", member=member) from exc
     except ValueError as exc:
         raise ArchiveInvalid(f"{member}: {exc}", reason="unstorable", member=member) from exc
+
+
+def _within(name: str, value: str | None, limit: int, *, required: bool = False) -> None:
+    if required and not (value or "").strip():
+        raise InvalidContent(f"{name} is required")
+    if value is not None and len(value) > limit:
+        raise InvalidContent(f"{name} is over {limit} characters")
 
 
 def validate_importable(svc: Any, manifest: Manifest) -> None:
@@ -232,10 +322,10 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
     superseded: set[str] = set()
     for decision in manifest.decisions:
         where = f"decisions[{decision.id}]"
-        _guard(where, _text, "title", decision.title, limit=MAX_DECISION_TITLE_CHARS, required=True)
-        _guard(where, _text, "statement", decision.statement, limit=MAX_DECISION_TEXT_CHARS)
-        _guard(where, _text, "rationale", decision.rationale, limit=MAX_DECISION_TEXT_CHARS)
-        _guard(where, _text, "decided_by_name", decision.decided_by_name, limit=MAX_DECIDED_BY_CHARS)
+        _guard(where, _within, "title", decision.title, MAX_DECISION_TITLE_CHARS, required=True)
+        _guard(where, _within, "statement", decision.statement, MAX_DECISION_TEXT_CHARS)
+        _guard(where, _within, "rationale", decision.rationale, MAX_DECISION_TEXT_CHARS)
+        _guard(where, _within, "decided_by_name", decision.decided_by_name, MAX_DECIDED_BY_CHARS)
         if len(decision.source_thread_ids) > MAX_SOURCE_THREADS:
             raise ArchiveInvalid("a decision cites too many comments", reason="unstorable", member=where)
         if decision.supersedes is not None:
@@ -372,8 +462,14 @@ def finish_accept(svc: Any, accepted: Accepted, spool: UploadSpool) -> None:
         progress = row.get("import_progress") or {}
         if row.get("import_state") == "importing" and not progress.get("lease"):
             try:
-                if svc.store.last_modified(upload_key(artifact_id)) is not None:
-                    enqueue_job(artifact_id)
+                if svc.store.last_modified(upload_key(artifact_id)) is None:
+                    if progress.get("sha256") != spool.sha256:
+                        return
+                    fresh = svc.repo.get_import_row(artifact_id)
+                    if fresh is None or fresh["import_state"] != "importing" or (fresh["import_progress"] or {}).get("lease"):
+                        return
+                    svc.store.put_file(spool.path, upload_key(artifact_id), spool.md5)
+                enqueue_job(artifact_id)
             except Exception:
                 log.warning("artifacts: could not re-queue the import of %s", artifact_id, exc_info=True)
         return
@@ -454,28 +550,28 @@ class ArchiveReader:
         self._handle.close()
 
 
-def _download_upload(store: Any, artifact_id: str, expected_sha: str, limit: int) -> str:
-    fd, path = tempfile.mkstemp(prefix="agnes-import-run-", suffix=".zip")
+def _download_upload(store: Any, artifact_id: str, expected_sha: str, limit: int) -> LockedTemp:
+    temp = LockedTemp("run")
     digest = hashlib.sha256()
     size = 0
     try:
-        with os.fdopen(fd, "wb") as handle:
-            for chunk in store.iter_bytes(upload_key(artifact_id), UPLOAD_CHUNK):
-                size += len(chunk)
-                if size > limit:
-                    raise TooLarge("the stored upload is over the transfer limit")
-                digest.update(chunk)
-                handle.write(chunk)
+        for chunk in store.iter_bytes(upload_key(artifact_id), UPLOAD_CHUNK):
+            size += len(chunk)
+            if size > limit:
+                raise TooLarge("the stored upload is over the transfer limit")
+            digest.update(chunk)
+            temp.handle.write(chunk)
+        temp.handle.flush()
     except KeyError as exc:
-        _remove(path)
+        temp.release()
         raise ImportMismatch("the uploaded archive is missing from the object store") from exc
     except BaseException:
-        _remove(path)
+        temp.release()
         raise
     if digest.hexdigest() != expected_sha:
-        _remove(path)
+        temp.release()
         raise ImportMismatch("the stored archive changed after it was uploaded")
-    return path
+    return temp
 
 
 def _remove(path: str) -> None:
@@ -584,6 +680,25 @@ class _Replay:
             out[name] = found
         return out
 
+    def archived_cover(self, version: transfer.VersionEntry) -> Any:
+        ref = version.files.cover
+        if ref is None:
+            return None
+        import base64
+
+        from src.artifacts import covers
+
+        mime = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(
+            ref.path.rsplit(".", 1)[-1].lower()
+        )
+        if mime is None:
+            return None
+        data = self.reader.read(ref, text=False)
+        try:
+            return covers.normalize_image(f"data:{mime};base64,{base64.b64encode(data).decode()}")
+        except ArtifactError:
+            return None
+
     def queries_for(self, version: transfer.VersionEntry) -> tuple[bytes | None, Any]:
         if version.files.queries is None:
             return None, None
@@ -606,6 +721,7 @@ class _Replay:
             base = self.vmap.get(version.base_version) if version.base_version is not None else None
             summary = normalize_summary(version.summary)
             imported = ImportedVersion(
+                cover=self.archived_cover(version),
                 original_number=version.number,
                 original_id=_claim_id(str(version.number), version.provenance),
                 html_sha256=version.files.html.sha256,
@@ -765,12 +881,11 @@ class _Replay:
                     conn,
                     self.ctx,
                     self.artifact_id,
-                    title=_text("title", decision.title, limit=MAX_DECISION_TITLE_CHARS, required=True),
-                    statement=_text("statement", decision.statement, limit=MAX_DECISION_TEXT_CHARS),
-                    rationale=_text("rationale", decision.rationale, limit=MAX_DECISION_TEXT_CHARS),
+                    title=decision.title,
+                    statement=decision.statement,
+                    rationale=decision.rationale,
                     outcome=decision.outcome,
-                    decided_by_name=_text("decided_by_name", decision.decided_by_name, limit=MAX_DECIDED_BY_CHARS)
-                    or None,
+                    decided_by_name=decision.decided_by_name or None,
                     decided_at=decision.decided_at,
                     version_number=self.vmap.get(decision.version_number)
                     if decision.version_number is not None
@@ -800,21 +915,23 @@ class _Replay:
                     detached.setdefault((kind, system_ref), []).append(new)
             if version.files.queries is not None and not row.get("queries_key"):
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
-        host = urlsplit(manifest.source.base_url).hostname
         links: list[str] = []
-        if host:
-            pattern = re.compile(r"https?://" + re.escape(host) + r"[^\s\"'<>)\]]*")
-            for version in manifest.versions:
-                for ref in (version.files.html, version.files.source):
-                    if ref is None or len(links) >= MAX_REPORT_ITEMS:
-                        continue
-                    for found in pattern.findall(self.reader.read(ref, text=True).decode("utf-8")):
-                        if found not in links and len(links) < MAX_REPORT_ITEMS:
-                            links.append(found)
+        missing_static: list[str] = []
+        for version in manifest.versions:
+            for ref in (version.files.html, version.files.source):
+                if ref is None:
+                    continue
+                text = self.reader.read(ref, text=True).decode("utf-8")
+                for found in foreign_references(text):
+                    if found not in links and len(links) < MAX_REPORT_ITEMS:
+                        links.append(found)
+                for name in missing_static_assets(text):
+                    if name not in missing_static and len(missing_static) < MAX_REPORT_ITEMS:
+                        missing_static.append(name)
         omissions = list(manifest.omissions)
         counts = dict(manifest.counts())
         counts["page_versions"] = sum(len(p.versions) for p in manifest.pages)
-        return {
+        return scrub({
             "counts": counts,
             "unresolved_queries": unresolved[:MAX_REPORT_ITEMS],
             "detached_systems": [
@@ -824,10 +941,11 @@ class _Replay:
             "dropped_references": [o for o in omissions if o.startswith("unavailable_reference:")][:MAX_REPORT_ITEMS],
             "omissions": omissions[:MAX_REPORT_ITEMS],
             "source_instance_links": links,
+            "missing_static_assets": missing_static,
             "source": {"base_url": manifest.source.base_url, "artifact_id": manifest.source.artifact_id},
             "notes": self.notes(),
             "provenance": PROVENANCE_NOTE,
-        }
+        })
 
     def query_names(self, version: transfer.VersionEntry) -> list[str]:
         try:
@@ -878,6 +996,10 @@ class _Replay:
             "as_copy": self.progress.get("as_copy"),
             "totals": self.progress.get("totals"),
             "versions": {str(k): v for k, v in self.vmap.items()},
+            "pages": self.pmap,
+            "page_versions": self.pvmap,
+            "threads": self.tmap,
+            "decisions": self.dmap,
             "report": report,
         }
         pages = []
@@ -919,7 +1041,16 @@ class _Replay:
                 )
             if art.collection is not None and self.collections_on():
                 self.apply_collection(conn, art.collection)
-            if not self.repo.finish_import(conn, self.artifact_id, final):
+            counts = report["counts"]
+            audit = {
+                "user_id": self.ctx.owner_user_id,
+                "action": "artifact.imported",
+                "params": {"export_id": final["export_id"], "bytes": final["size"], **counts},
+                "client_kind": "worker",
+            }
+            if not self.repo.finish_import(
+                conn, self.artifact_id, final, audit=audit, finalizer_kind=FINALIZER_KIND
+            ):
                 raise ImportAborted("lease_lost", "the import no longer owns its lease")
             self.repo.recompute_head(conn, self.artifact_id)
         return final
@@ -965,7 +1096,7 @@ SILENT_REASONS = frozenset({"lease_lost", "gone", "not_importing"})
 
 def _failure_text(exc: BaseException) -> str:
     if isinstance(exc, ArtifactError):
-        return f"{exc.code}: {exc.message}"
+        return scrub(f"{exc.code}: {exc.message}")
     return "internal_error: the import failed unexpectedly; see the server log"
 
 
@@ -985,15 +1116,15 @@ def run_import(artifact_id: str) -> dict[str, Any]:
     if leased is None:
         return {"status": "busy"}
     limits = TransferLimits.from_config()
-    path: str | None = None
+    temp: LockedTemp | None = None
     reader: ArchiveReader | None = None
     try:
         progress = leased.get("import_progress") or {}
         ctx = _make_context(svc, leased, token, int(svc.limits["max_live_versions"]))
-        path = _download_upload(svc.store, artifact_id, progress.get("sha256", ""), limits.max_transfer_bytes)
-        manifest = transfer.validate_archive(path, limits)
+        temp = _download_upload(svc.store, artifact_id, progress.get("sha256", ""), limits.max_transfer_bytes)
+        manifest = transfer.validate_archive(temp.path, limits)
         validate_importable(svc, manifest)
-        reader = ArchiveReader(path, limits)
+        reader = ArchiveReader(temp.path, limits)
         replay = _Replay(svc=svc, ctx=ctx, manifest=manifest, reader=reader, progress=progress)
         replay.run()
         final = replay.complete()
@@ -1010,33 +1141,23 @@ def run_import(artifact_id: str) -> dict[str, Any]:
     finally:
         if reader is not None:
             reader.close()
-        if path is not None:
-            _remove(path)
-    after_commit(svc, artifact_id, leased["owner_user_id"], final)
+        if temp is not None:
+            temp.release()
     return {"status": "complete", "artifact_id": artifact_id}
 
 
-def after_commit(svc: Any, artifact_id: str, owner_user_id: str, final: dict[str, Any]) -> None:
+def run_finalize(artifact_id: str) -> dict[str, Any]:
     from src.artifacts.links import enqueue_index
-    from src.audit_helpers import log_safe
+    from src.artifacts.service import service
 
-    try:
-        svc.store.delete_object(upload_key(artifact_id))
-    except Exception:
-        log.warning("artifacts: could not delete the upload of %s; the reconcile pass will", artifact_id, exc_info=True)
-    try:
-        enqueue_index(artifact_id)
-        svc._request_code_review(artifact_id)
-    except Exception:
-        log.warning("artifacts: could not queue the follow-up work of the import of %s", artifact_id, exc_info=True)
-    counts = (final.get("report") or {}).get("counts") or {}
-    log_safe(
-        user_id=owner_user_id,
-        action="artifact.imported",
-        resource=artifact_id,
-        params={"export_id": final.get("export_id"), "bytes": final.get("size"), **counts},
-        client_kind="worker",
-    )
+    svc = service()
+    row = svc.repo.get(artifact_id)
+    if row is None:
+        return {"status": "skipped"}
+    svc.store.delete_object(upload_key(artifact_id))
+    enqueue_index(artifact_id)
+    svc._request_code_review(artifact_id)
+    return {"status": "finalized"}
 
 
 def purge_import(svc: Any, artifact_id: str, *, now: datetime, failed_before: datetime) -> bool:
@@ -1055,6 +1176,7 @@ def purge_import(svc: Any, artifact_id: str, *, now: datetime, failed_before: da
 
 
 def sweep_imports(svc: Any, *, failed_grace_seconds: int = FAILED_GRACE_S, limit: int = 100) -> dict[str, int]:
+    sweep_stale_temp()
     now = datetime.now(UTC)
     failed_before = now - timedelta(seconds=failed_grace_seconds)
     purged = 0

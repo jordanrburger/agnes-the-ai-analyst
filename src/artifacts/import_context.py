@@ -30,6 +30,7 @@ class ImportedVersion:
     created_at: datetime | None
     summary_source: str | None = None
     queries_evidence: bytes | None = None
+    cover: Any = None
 
 
 @dataclass(frozen=True)

@@ -1863,11 +1863,11 @@ _EXEMPT: dict[str, str] = {
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
     ),
-    "/api/artifacts/import": (
+    "/api/artifacts/imports": (
         "whole-artifact ZIP upload, reached by `agnes artifact import`; no MCP tool by design: the request "
         "body is a binary archive an agent cannot hand over as a tool argument"
     ),
-    "/api/artifacts/{artifact_id}/import": (
+    "/api/artifacts/imports/{artifact_id}": (
         "status and report of a ZIP import, reached by `agnes artifact import` and `agnes artifact import-status`; "
         "no MCP tool by design: it only exists to follow the binary upload above"
     ),

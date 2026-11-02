@@ -2311,6 +2311,10 @@ class _FileChunks:
                 yield chunk
 
 
+def _safe(value: Any) -> str:
+    return "".join(f"\\x{ord(ch):02x}" if ord(ch) < 32 or 127 <= ord(ch) < 160 else ch for ch in str(value))
+
+
 def _print_import_report(status: dict) -> None:
     report = status.get("report") or {}
     counts = report.get("counts") or {}
@@ -2321,26 +2325,30 @@ def _print_import_report(status: dict) -> None:
     )
     for item in report.get("unresolved_queries") or []:
         names = ", ".join(item.get("queries") or []) or "queries"
-        typer.echo(f"  not runnable: v{item.get('version')} (was v{item.get('original')}) {names}")
+        typer.echo(_safe(f"  not runnable: v{item.get('version')} (was v{item.get('original')}) {names}"))
     for item in report.get("detached_systems") or []:
-        typer.echo(f"  detached {item.get('kind')}: {item.get('ref')} on {len(item.get('versions') or [])} version(s)")
+        typer.echo(
+            _safe(f"  detached {item.get('kind')}: {item.get('ref')} on {len(item.get('versions') or [])} version(s)")
+        )
     for item in report.get("dropped_references") or []:
-        typer.echo(f"  dropped reference: {item}")
+        typer.echo(_safe(f"  dropped reference: {item}"))
     for item in report.get("omissions") or []:
-        typer.echo(f"  omitted by the source: {item}")
+        typer.echo(_safe(f"  omitted by the source: {item}"))
     links = report.get("source_instance_links") or []
     if links:
-        typer.echo(f"  {len(links)} link(s) in the content still point at the source instance")
+        typer.echo(f"  {len(links)} link(s) in the content point at other instances and were not linked")
+    for name in report.get("missing_static_assets") or []:
+        typer.echo(_safe(f"  missing on this instance: /_static/{name}"))
     for note in report.get("notes") or []:
-        typer.echo(f"  note: {note}")
+        typer.echo(_safe(f"  note: {note}"))
     if report.get("provenance"):
-        typer.echo(report["provenance"])
+        typer.echo(_safe(report["provenance"]))
 
 
 def _wait_for_import(artifact_id: str) -> dict:
     deadline = time.monotonic() + _IMPORT_WAIT_S
     while True:
-        resp = api_get(f"{_BASE}/{artifact_id}/import")
+        resp = api_get(f"{_BASE}/imports/{artifact_id}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
         status = resp.json()
@@ -2377,7 +2385,7 @@ def import_cmd(
         headers["Idempotency-Key"] = uuid.uuid4().hex
         params["as_copy"] = "true"
     resp = api_post(
-        f"{_BASE}/import", params=params, content=_FileChunks(file), headers=headers, timeout=_IMPORT_UPLOAD_TIMEOUT_S
+        f"{_BASE}/imports", params=params, content=_FileChunks(file), headers=headers, timeout=_IMPORT_UPLOAD_TIMEOUT_S
     )
     if resp.status_code not in (200, 202):
         _fail(resp)
@@ -2392,7 +2400,7 @@ def import_cmd(
         return
     status = _wait_for_import(artifact_id)
     if status.get("import_state") == "failed":
-        typer.echo(f"Error: the import failed: {status.get('error') or 'unknown error'}", err=True)
+        typer.echo(f"Error: the import failed: {_safe(status.get('error') or 'unknown error')}", err=True)
         raise typer.Exit(1)
     if as_json:
         typer.echo(json.dumps(status, indent=2))
@@ -2405,7 +2413,7 @@ def import_cmd(
 @artifact_app.command("import-status", rich_help_panel=_SECTION_PUBLISH)
 def import_status_cmd(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
     """Show the state, progress and report of an import you started."""
-    resp = api_get(f"{_BASE}/{artifact_id}/import")
+    resp = api_get(f"{_BASE}/imports/{artifact_id}")
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     status = resp.json()
@@ -2414,7 +2422,7 @@ def import_status_cmd(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Op
         return
     typer.echo(f"{artifact_id}: {status['import_state']} ({status.get('phase') or 'done'})")
     if status.get("error"):
-        typer.echo(f"  error: {status['error']}")
+        typer.echo(f"  error: {_safe(status['error'])}")
     if status["import_state"] == "complete":
         _print_import_report(status)
     typer.echo("source: server")

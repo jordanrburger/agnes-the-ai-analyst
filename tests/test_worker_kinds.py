@@ -107,6 +107,7 @@ class TestRegisterAllKinds:
         "artifacts-reserved-expire",
         "artifacts-reconcile",
         "artifacts-import",
+        "artifacts-import-finalize",
         "artifacts-index",
         "artifact-event-sequence",
         "artifact-follow-backfill",

@@ -56,28 +56,46 @@ def highlight_terms(text: str | None, query: str | None) -> str | None:
     return "".join(parts)
 
 
-def source_hosts(artifact: dict) -> frozenset[str]:
+def local_hosts() -> frozenset[str]:
     from app.auth.public_url import public_base_url
+    from app.instance_config import artifacts_config, artifacts_origin
 
-    origin = artifact.get("imported_from") or {}
-    host = urlsplit(str(origin.get("base_url") or "")).hostname
-    if not host or host == urlsplit(public_base_url()).hostname:
-        return frozenset()
-    return frozenset({host})
+    hosts = {urlsplit(public_base_url()).hostname}
+    reader = (artifacts_config().get("host") or "").strip()
+    if reader:
+        hosts.add(urlsplit(artifacts_origin(reader)).hostname)
+    return frozenset(h for h in hosts if h)
 
 
-def referenced_artifact_ids(repo: Any, *texts: str | None, skip_hosts: frozenset[str] = frozenset()) -> list[str]:
+def referenced_candidates(text: str | None) -> list[str]:
+    out: list[str] = []
+    for match in _CANDIDATE.finditer(text or ""):
+        raw = match.group(0).rstrip(_TRAILING)
+        probe = "https://local" + raw if raw.startswith("/") else raw
+        try:
+            kind, _token = parse_artifact_ref(probe)
+        except ArtifactRefError:
+            continue
+        if kind != "bare" and raw not in out:
+            out.append(raw)
+    return out
+
+
+def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = False) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     checked = 0
+    local = local_hosts() if imported else frozenset()
     for text in texts:
         for match in _CANDIDATE.finditer(text or ""):
             if checked >= MAX_CANDIDATES or len(found) >= MAX_REFERENCES:
                 return found
             raw = match.group(0).rstrip(_TRAILING)
             if raw.startswith("/"):
+                if imported:
+                    continue
                 raw = "https://local" + raw
-            elif urlsplit(raw).hostname in skip_hosts:
+            elif imported and urlsplit(raw).hostname not in local:
                 continue
             try:
                 kind, token = parse_artifact_ref(raw)
@@ -125,7 +143,9 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
     )
     targets = [
-        t for t in referenced_artifact_ids(repo, *authored, skip_hosts=source_hosts(artifact)) if t != artifact_id
+        t
+        for t in referenced_artifact_ids(repo, *authored, imported=bool(artifact.get("imported_from")))
+        if t != artifact_id
     ]
     repo.replace_reference_links(artifact_id, number, targets)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp:

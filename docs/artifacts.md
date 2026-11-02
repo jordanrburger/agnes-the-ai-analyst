@@ -6287,14 +6287,14 @@ binary archive.
 
 ## Whole-artifact import
 
-`POST /api/artifacts/import` takes the ZIP made by the export (the request body
+`POST /api/artifacts/imports` takes the ZIP made by the export (the request body
 is the archive itself, `application/zip`, streamed to a temp file and capped by
 `artifacts.limits.max_transfer_bytes`) and creates a NEW artifact owned by the
 caller with the whole history. It sits behind the `artifact_knowledge_spaces`
 switch (checked when the request is accepted and again when the worker starts).
 CLI: `agnes artifact import FILE [--as-copy] [--no-wait] [--json]` and `agnes
 artifact import-status <id>`; there is no MCP tool (binary body). The import runs
-in the `artifacts-import` background job; `GET /api/artifacts/{id}/import`
+in the `artifacts-import` background job; `GET /api/artifacts/imports/{id}`
 returns `{import_state, phase, progress, error, report}` for the person who started it
 only.
 
@@ -6319,7 +6319,10 @@ only.
   whose owner was deactivated fails its next write; progress (old to new numbers and
   ids) is recorded in the same transaction as the write it describes, so a resumed
   worker continues where the last committed write stopped (unfinished reservations are
-  removed and the version counter reset, which keeps numbers contiguous).
+  removed but their numbers and blob keys are never reused, so a resumed import can leave gaps and
+  a cleanup can never delete an object a live row points at; the deletion outbox also skips any
+  object a live row references; cleanup after a failed upload runs under the same fence, so a worker
+  that lost its lease deletes nothing).
 - **Exact bytes.** Each version is built from the saved HTML, its original `source_type`
   and its source bytes, never re-rendered, and goes through `ArtifactsService._write_version`
   with a private `ImportContext` that only the worker creates (it is not a field of any
@@ -6345,15 +6348,18 @@ only.
   resolve the same reference here and, when the archive names one, the digest matches;
   otherwise the version is detached and the report says so.
 - **Content is kept verbatim.** HTML, Markdown, comments and decisions are not rewritten.
-  Reference indexing ignores links to the source instance's host (unless it is this
-  instance), so a source artifact id that happens to exist here is not turned into an
-  edge; the report lists the links that still point at the source instance.
+  Reference indexing of an imported artifact accepts only absolute links whose host is this
+  instance's own API or reader host; relative links and links to any other host (the source,
+  an intermediate instance, a reader host) never become edges, so an id or share id that happens to exist
+  here is not linked by accident. The report lists every such link and every `/_static/` asset the
+  content uses that this instance does not serve.
 - **Completion** is one short transaction: settings, head (`head_mode`/`head_version`
   mapped), Page position, head and trash state, the cover and the collection settings
   are applied, `import_state` is cleared and `import_progress` is replaced by the report.
-  Search and reference indexing and the head's code review are queued afterwards; no
-  version is ever marked reviewed or approved. One audit row, `artifact.imported`, records
-  the export id, size and counts.
+  The one `artifact.imported` audit row (export id, size, counts) and an
+  `artifacts-import-finalize` job are written in that same transaction; the finalizer queues the search and
+  reference indexing and the head's code review and removes the spooled upload, and can run any number of
+  times. No version is ever marked reviewed or approved.
 - **Failure and recovery.** A failed import is marked `failed` (the owner can read the
   error) and stays invisible. The `artifacts-reserved-expire` job (daily, also
   `POST /api/admin/artifacts/gc`) runs the recovery sweep: under a lock on the artifact

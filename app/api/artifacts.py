@@ -1283,7 +1283,7 @@ def export_artifact(
 
 
 @router.post(
-    "/import",
+    "/imports",
     status_code=202,
     response_model=ArtifactImportAccepted,
     responses={
@@ -1305,7 +1305,7 @@ async def import_artifact(
     with the new artifact id, or `200` when this person already imported the identical file. A different file
     carrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which
     needs an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a
-    time (`429 import_in_progress`). Poll `GET /api/artifacts/{id}/import`. Answers
+    time (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers
     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
     """
     from src.artifacts import transfer_import as importer
@@ -1336,7 +1336,7 @@ async def import_artifact(
 
 
 @router.get(
-    "/{artifact_id}/import",
+    "/imports/{artifact_id}",
     response_model=ArtifactImportStatus,
     response_model_exclude_unset=True,
     dependencies=[Depends(_require_knowledge_spaces)],
