@@ -397,10 +397,11 @@ def add_user(
 ):
     """Add a new user, optionally inviting them.
 
-    Without --invite the account exists but carries no way in yet — issue the
-    setup link later with `agnes admin reset-password <email>`. New users also
-    start with no group memberships — to make them admin, add them to the Admin
-    group separately:
+    Without --invite nothing is sent. The person can still sign in with Google,
+    Microsoft or SSO if their email domain is allowed there; for password
+    sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    New users join the Everyone group — to make them admin, add them to the
+    Admin group separately:
 
         agnes admin group add-member <admin-group-id> <email>
     """
