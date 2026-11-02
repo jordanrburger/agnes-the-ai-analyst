@@ -28,8 +28,9 @@ of skills) and **Connections** to your other tools. Each row says what it
 does and has one button: **Add** puts a skill or plugin in your stack, and
 **Added** takes it out again; the row stays where it is either way. Items your
 admin requires say **Always on**. A mark after the name says where it comes
-from: **Verified** (published or checked by your organization), **You**, or
-the person who shared it. Verified ones are listed first. Data,
+from: **Organization** (published by your organization), **Verified** (checked by
+your organization), **You**, or the person who shared it. Organization and Verified
+ones are listed first. An item's page shows the same mark beside its name. Data,
 files and memory stay in the [Library](/library). (Some instances call this page
 Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.

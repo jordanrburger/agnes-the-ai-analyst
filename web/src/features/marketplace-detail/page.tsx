@@ -413,11 +413,7 @@ export function useMarketplaceDetailPage({
         : undefined,
       badges: view.trustLevel ? (
         <TooltipProvider>
-          {view.trustLevel === 'org' ? (
-            <AuthorTrust level="verified" title="Verified: published by your organization" />
-          ) : (
-            <AuthorTrust level={view.trustLevel} />
-          )}
+          <AuthorTrust level={view.trustLevel} />
         </TooltipProvider>
       ) : undefined,
       facts: telemetryFacts(view.telemetry),

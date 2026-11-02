@@ -12,7 +12,7 @@ import {
 } from '../../patterns'
 import { agentsState, stackAnchor } from './AgentsUseIt'
 import { cardDescription, detailsLink, EntryMark, type ColumnContext } from './columns'
-import { displayName } from './display'
+import { displayName, publishedByOrganization } from './display'
 import { signInState, type Entry, type ViewId } from './types'
 
 const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/
@@ -93,14 +93,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
 
 export function Provenance({ entry, iconOnly = false }: { entry: Entry; iconOnly?: boolean }) {
   if (entry.section.key === 'mcp_source') return null
-  if (entry.page.trust_level === 'org' || entry.page.marketplace_builtin)
-    return (
-      <AuthorTrust
-        level="verified"
-        title="Verified: published by your organization"
-        iconOnly={iconOnly}
-      />
-    )
+  if (publishedByOrganization(entry)) return <AuthorTrust level="org" iconOnly={iconOnly} />
   if (entry.page.verified) return <AuthorTrust level="verified" iconOnly={iconOnly} />
   return null
 }
