@@ -3624,7 +3624,7 @@ class _Ingestor:
         so a document deleted at the source leaves nothing behind that a
         hand delete would have cleaned up.
         """
-        from app.api.collections import _purge_file_row, _sweep_facts_orphans_after_delete
+        from app.api.collections import _purge_file_row_with_event, _sweep_facts_orphans_after_delete
         from src.repositories import corpus_files_repo
 
         file_id = self._sources_repo.resolve(collection_id, stable_id)
@@ -3633,7 +3633,7 @@ class _Ingestor:
         row = corpus_files_repo().get(file_id)
         if row is None:
             return False
-        _purge_file_row(collection_id, row)
+        _purge_file_row_with_event(collection_id, row, source_stable_id=stable_id)
         _sweep_facts_orphans_after_delete(trigger="sharepoint_crawl_delete")
         return True
 
