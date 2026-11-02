@@ -140,11 +140,10 @@ def export_usage(
 
 
 def _export_response(format, filters, user) -> tuple[StreamingResponse, int]:
+    masked = not reads_transcript_derived(user)
     cols, source_rows = usage_repo().export_events(filters, timeout_ms=get_usage_export_statement_timeout_ms())
     try:
-        rows = source_rows
-        if not reads_transcript_derived(user):
-            rows = _without_transcript_columns(cols, rows, user.get("id"))
+        rows = _without_transcript_columns(cols, source_rows, user.get("id")) if masked else source_rows
         if format == "parquet":
             materialized = list(rows)
             return _stream_parquet(cols, materialized), len(materialized)
