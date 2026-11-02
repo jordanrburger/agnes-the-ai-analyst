@@ -194,7 +194,9 @@ def allocate_model_slugs(
             slugs[index] = held
             claimed.add(held)
 
-    _keep_reserved_replacement_slugs(candidates, existing_rows, reserved, slugs, claimed)
+    _keep_reserved_replacement_slugs(
+        candidates, existing_rows, reserved, slugs, claimed, frozenset(slug_by_upstream_id)
+    )
 
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
@@ -211,12 +213,13 @@ def _keep_reserved_replacement_slugs(
     reserved: frozenset[str],
     slugs: List[Optional[str]],
     claimed: set[str],
+    known_upstreams: frozenset[str],
 ) -> None:
     for name in reserved:
         pending = [
             index
-            for index, (candidate, _parsed, _hash) in enumerate(candidates)
-            if slugs[index] is None and candidate == name
+            for index, (candidate, parsed, _hash) in enumerate(candidates)
+            if slugs[index] is None and candidate == name and _upstream_id(parsed) not in known_upstreams
         ]
         stored = [
             row
