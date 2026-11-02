@@ -177,7 +177,9 @@ export function becameAttached(
   open: Pick<WorkingCopy, 'parent_working_copy_id'>,
   fresh: Pick<WorkingCopy, 'parent_working_copy_id' | 'artifact_id'>,
 ): boolean {
-  return Boolean(open.parent_working_copy_id) && !fresh.parent_working_copy_id && !!fresh.artifact_id
+  return (
+    Boolean(open.parent_working_copy_id) && !fresh.parent_working_copy_id && !!fresh.artifact_id
+  )
 }
 
 export async function reloadAfterSave(

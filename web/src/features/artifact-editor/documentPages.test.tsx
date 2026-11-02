@@ -124,7 +124,12 @@ describe('reloading after a publish', () => {
     expect(await reloadAfterSave(async () => 'failed', reload)).toBe('unsaved')
     expect(reload).not.toHaveBeenCalled()
     expect(await reloadAfterSave(async () => 'saved', reload)).toBe('reloaded')
-    expect(await reloadAfterSave(async () => 'saved', async () => false)).toBe('failed')
+    expect(
+      await reloadAfterSave(
+        async () => 'saved',
+        async () => false,
+      ),
+    ).toBe('failed')
   })
 
   it('notices a draft page that became a page of the published document', () => {
@@ -132,7 +137,10 @@ describe('reloading after a publish', () => {
     expect(becameAttached(open, { parent_working_copy_id: null, artifact_id: 'art1' })).toBe(true)
     expect(becameAttached(open, { parent_working_copy_id: 'root1', artifact_id: null })).toBe(false)
     expect(
-      becameAttached({ parent_working_copy_id: null }, { parent_working_copy_id: null, artifact_id: 'a' }),
+      becameAttached(
+        { parent_working_copy_id: null },
+        { parent_working_copy_id: null, artifact_id: 'a' },
+      ),
     ).toBe(false)
   })
 })
