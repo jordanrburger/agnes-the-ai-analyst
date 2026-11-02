@@ -3,15 +3,23 @@ import type { JSONContent } from '@tiptap/core'
 import { maskMath, pickNonce, plainKey } from './math'
 
 interface LexerLike {
-  options?: { extensions?: { childTokens?: Record<string, unknown> } | null }
+  blockTokens: (src: string, tokens?: unknown[]) => unknown[]
+  options?: {
+    extensions?: { childTokens?: Record<string, unknown>; block?: BlockTokenizer[] } | null
+  }
   tokens?: unknown
   inlineTokens: (src: string, tokens?: unknown[]) => unknown[]
+}
+
+const ORDERED_WRAPPED = Symbol('orderedWrapped')
+
+type BlockTokenizer = ((this: { lexer?: LexerLike }, src: string, tokens: unknown[]) => unknown) & {
+  [ORDERED_WRAPPED]?: true
 }
 
 interface TokenizerLike {
   lexer?: LexerLike
   url: (src: string) => unknown
-  list: (src: string) => unknown
   reflink: (src: string, links: Record<string, unknown>) => unknown
 }
 
@@ -103,7 +111,6 @@ function unmask(text: string, scope: Scope): string {
 }
 
 export function declinesDisplayInList(raw: string): boolean {
-  console.log('DECLINE?', orderedDepth, !!listLexer, JSON.stringify(raw))
   if (orderedDepth === 0 || !raw.includes('\n') || !listLexer) return false
   scopeOf(listLexer).plain.add(plainKey(raw))
   return true
@@ -141,6 +148,31 @@ export function installMathLexing(): void {
     }
   }
 
+  const blockTokens = lexer.blockTokens
+  lexer.blockTokens = function (this: LexerLike, src: string, tokens?: unknown[]) {
+    const blocks = this.options?.extensions?.block
+    if (blocks) {
+      blocks.forEach((tokenize, index) => {
+        if (tokenize[ORDERED_WRAPPED]) return
+        const wrapped: BlockTokenizer = function (this, text, found) {
+          if (!ORDERED_ITEM.test(text)) return tokenize.call(this, text, found)
+          const previous = listLexer
+          orderedDepth += 1
+          listLexer = this.lexer ?? null
+          try {
+            return tokenize.call(this, text, found)
+          } finally {
+            orderedDepth -= 1
+            listLexer = previous
+          }
+        }
+        wrapped[ORDERED_WRAPPED] = true
+        blocks[index] = wrapped
+      })
+    }
+    return blockTokens.call(this, src, tokens)
+  }
+
   const tokenizer = marked.Tokenizer.prototype
   const url = tokenizer.url
   tokenizer.url = function (this: TokenizerLike, src: string) {
@@ -149,25 +181,6 @@ export function installMathLexing(): void {
     const cut = scope?.nonce ? src.indexOf(`${MARK}${scope.nonce}`) : -1
     if (cut < 0) return url.call(this, src)
     return cut === 0 ? undefined : url.call(this, src.slice(0, cut))
-  }
-
-  const list = tokenizer.list
-  tokenizer.list = function (this: TokenizerLike, src: string) {
-    const ordered = ORDERED_ITEM.test(src)
-    console.log('LIST', ordered, JSON.stringify(src))
-    const previous = listLexer
-    if (ordered) {
-      orderedDepth += 1
-      listLexer = this.lexer ?? null
-    }
-    try {
-      return list.call(this, src)
-    } finally {
-      if (ordered) {
-        orderedDepth -= 1
-        listLexer = previous
-      }
-    }
   }
 
   const reflink = tokenizer.reflink
