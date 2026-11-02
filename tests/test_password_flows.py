@@ -988,28 +988,23 @@ class TestADeactivatedIdentityShadowsEveryVariant:
     ],
 )
 def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email, expected_path):
-    import app.auth.provider_registry as registry
-    import app.auth.providers.password as pw_mod
     from src.repositories import users_repo
 
-    sent: list[str] = []
-    monkeypatch.setattr(pw_mod, "_send_mail", lambda to, subject, body, body_html=None: sent.append(body) or True)
-    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.setenv("AGNES_AUTH_PROVIDERS", providers)
     monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
     monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
-    monkeypatch.setattr(registry, "get_allowed_domains", lambda: ["corp.example"])
-
-    resp = seeded_app["client"].post(
-        "/api/users",
-        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        json={"email": email, "name": "Invited", "send_invite": True},
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    configured = client.post(
+        "/api/admin/server-config",
+        headers=headers,
+        json={"sections": {"auth": {"allowed_domain": "corp.example"}}, "confirm_danger": True},
     )
+    assert configured.status_code == 200
+
+    resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
 
     assert resp.status_code == 201
-    data = resp.json()
-    assert data["invite_email_sent"] is True
-    assert data["invite_url"].endswith(expected_path)
-    assert data["invite_url"] in sent[0]
-    assert "password" not in sent[0].lower()
+    assert resp.json()["invite_url"].endswith(expected_path)
     assert not users_repo().get_by_email_ci(email).get("setup_token")

@@ -192,7 +192,7 @@ or when password sign-in is off. Otherwise, it asks them to set a password.
 
 If Google or Microsoft refuses someone who got a sign-in link and password
 sign-in is on, they can ask for a password link under **First Time? Sign Up** on
-the password sign-in page. You can also choose **Send reset link** on
+the password sign-in page, if email is set up on this server. You can also choose **Send reset link** on
 [People](/admin/users), unless the account is managed through Google groups.
 Otherwise, fix their access at the identity provider.
 
