@@ -378,7 +378,7 @@ export function AppRail({ nav }: { nav: Nav }) {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
         e.stopPropagation()
-        chats.trigger.onClick()
+        chats.trigger.onClick(e)
       }}
     />
   ) : null
@@ -408,7 +408,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const inboxRow = can.can_notifications ? (
     <Row
       id="nav-notifications"
-      href={adminMode ? '/inbox?from=admin' : '/inbox'}
+      href="/inbox"
       on={is('inbox')}
       icon={icon('inbox', is('inbox'))}
       label="Inbox"
@@ -444,11 +444,7 @@ export function AppRail({ nav }: { nav: Nav }) {
       data-brand-short={nav.brand.short}
     >
       <div className="rail-logo-row">
-        <AppLink
-          className="rail-logo"
-          href={adminMode ? '/admin' : nav.home}
-          aria-label={adminMode ? 'Admin overview' : 'Home'}
-        >
+        <AppLink className="rail-logo" href={nav.home} aria-label="Home">
           <RailLogo nav={nav} adminMode={adminMode} />
         </AppLink>
         <button
@@ -548,10 +544,9 @@ export function AppRail({ nav }: { nav: Nav }) {
                 <Glyphs.exit />
                 <span className="rail-i-label">Exit admin</span>
               </AppLink>
-              {inboxRow}
               {searchRow}
             </div>
-            <AdminRailNav admin={nav.admin} path={pathname} docsMenu={menus.menu('docs')} />
+            <AdminRailNav admin={nav.admin} path={pathname} />
           </>
         ) : (
           <>
@@ -757,16 +752,7 @@ export function AppRail({ nav }: { nav: Nav }) {
                 }}
               />
             ) : null}
-            {nav.user.admin ? (
-              <div className="rail-admin">
-                <Row
-                  href="/admin"
-                  on={is('admin')}
-                  icon={<UiIcon name="settings" size={18} />}
-                  label="Admin"
-                />
-              </div>
-            ) : nav.user.admin_paused ? (
+            {!nav.user.admin && nav.user.admin_paused ? (
               <div className="rail-admin">
                 <AppLink
                   className="rail-i rail-i--muted"
@@ -879,7 +865,6 @@ function RailLogo({ nav, adminMode }: { nav: Nav; adminMode: boolean }) {
         {adminMode ? (
           <>
             <span className="rail-logo-name">Admin</span>
-            <span className="rail-logo-sub">{brand.instance || brand.name}</span>
           </>
         ) : (
           <>
