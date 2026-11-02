@@ -2201,11 +2201,12 @@ def export_cmd(
     force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Download a whole artifact as one ZIP: all versions, pages, comments, decisions and settings.
+    """Download a whole artifact and its history as one ZIP file.
 
-    Needs Editor access (or admin). People appear by display name only; sharing, links,
-    passwords, webhooks and live-data settings are never included. The archive is checked
-    before it is written, and prints its path, size and counts.
+    The archive holds all versions, Pages, comments, decisions and settings. Needs
+    Editor access (or admin). People appear by display name only; sharing, links,
+    passwords, webhooks and live-data settings are never included. The archive is
+    checked before it is written, and the command prints its path, size and counts.
 
     Server-only: the archive is built on the server and never assembled locally.
     """
