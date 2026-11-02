@@ -9,6 +9,7 @@ PNG = "data:image/png;base64,iVBORw0KGgo="
     ("mark", "expected"),
     [
         (f'<img src="{PNG}" alt="Acme">', PNG),
+        (f'<!-- mark --><img src="{PNG}" alt="">', PNG),
         ("<svg><rect/></svg>", "data:image/svg+xml;charset=utf-8,%3Csvg%3E%3Crect/%3E%3C/svg%3E"),
     ],
 )

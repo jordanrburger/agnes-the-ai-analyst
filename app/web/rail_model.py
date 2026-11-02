@@ -14,6 +14,7 @@ from app.instance_config import (
     get_instance_name,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    logo_markup_element,
 )
 from app.library_page import data_apps_nav_enabled
 from app.switches import switch_value
@@ -62,10 +63,11 @@ def _logo_image_uri(markup: str | None) -> str | None:
         return None
     if text.lower().startswith("data:image/"):
         return text
-    if text.lower().startswith("<img"):
+    element = logo_markup_element(text)
+    if element == "img":
         found = _IMG_SOURCE.search(text)
         return found.group(1) if found else None
-    return "data:image/svg+xml;charset=utf-8," + quote(text)
+    return "data:image/svg+xml;charset=utf-8," + quote(text) if element == "svg" else None
 
 
 def _entry(entry: Mapping[str, Any]) -> dict[str, Any]:
