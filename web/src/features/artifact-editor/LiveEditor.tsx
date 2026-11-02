@@ -9,8 +9,6 @@ import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import {
-  buildChanged,
-  buildIdentity,
   errorCode,
   KEYS,
   readableError,
@@ -20,6 +18,7 @@ import {
   type WorkingCopy,
 } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
+import { bundleChanged, loadedBundle, servedBundle } from './bundle'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
@@ -146,9 +145,7 @@ export function LiveEditor({
   const [handingOff, setHandingOff] = useState(false)
   const [handoffStuck, setHandoffStuck] = useState(false)
   const [newBuild, setNewBuild] = useState(false)
-  const buildAtOpen = useRef<string | null>(null)
   const recoveredRef = useRef<() => void>(() => undefined)
-  const interruptedRef = useRef(false)
   const cancelHandoff = useRef<(() => void) | null>(null)
   const handoffUrl = useRef('')
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
@@ -343,9 +340,6 @@ export function LiveEditor({
       onStatus: showStatus,
       suspended: () => lockedRef.current,
       onRecovered: () => recoveredRef.current(),
-      onInterrupted: () => {
-        interruptedRef.current = true
-      },
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
@@ -722,47 +716,13 @@ export function LiveEditor({
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
   }
 
-  const checkBuild = useCallback(async (): Promise<void> => {
-    try {
-      const current = await api.serverBuild()
-      if (buildChanged(buildAtOpen.current, current)) setNewBuild(true)
-    } catch {
-      return
-    }
-  }, [api])
-
-  recoveredRef.current = () => void checkBuild()
-
-  useEffect(() => {
-    let live = true
-    let attempts = 0
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const take = async () => {
-      if (!live || buildAtOpen.current !== null || interruptedRef.current) return
-      const cached = queryClient.getQueryData<{ version?: string; build_tag?: string } | null>([
-        'api',
-        'version',
-      ])
-      if (cached) {
-        buildAtOpen.current = buildIdentity(cached)
-        return
-      }
-      try {
-        const current = await api.serverBuild()
-        if (live && buildAtOpen.current === null && !interruptedRef.current)
-          buildAtOpen.current = current
-      } catch {
-        attempts += 1
-        if (live && attempts < 4 && !interruptedRef.current)
-          timer = setTimeout(() => void take(), 15_000)
-      }
-    }
-    void take()
-    return () => {
-      live = false
-      if (timer) clearTimeout(timer)
-    }
-  }, [api, queryClient])
+  recoveredRef.current = () => {
+    void servedBundle()
+      .then((served) => {
+        if (bundleChanged(loadedBundle(), served)) setNewBuild(true)
+      })
+      .catch(() => undefined)
+  }
 
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
     const latest = latestFresh.current

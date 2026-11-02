@@ -158,6 +158,15 @@ from any page publishes the document and all its pages together. The side panel 
 open on the tab you chose when you move between pages. If some pages cannot be published,
 the document is published anyway and the dialog lists those pages with the reason and a
 way to try again. Discarding the document also discards its draft pages.
+While {{ brand }} is updating or restarting, the editor does not give up. Your text stays
+in the editor, the header says {{ brand }} is updating (or that it cannot be reached), and
+the editor tries again by itself, waiting as long as the server asks. Your changes are saved
+as soon as {{ brand }} answers. If it stays unreachable for about two minutes, the header
+asks you to keep the tab open; your changes are also kept in this browser. **Publish** and
+the assistant do not retry on their own; they ask you to try again in a minute. When the
+update brought a new version of the page, a quiet note offers **Reload**; it saves your
+text first and never reloads with unsaved changes.
+
 An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.

@@ -44,7 +44,6 @@ export interface AutosaverOptions {
   onStatus: (status: SaveStatus) => void
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
   onRecovered?: () => void
-  onInterrupted?: () => void
   validate?: (draft: Draft) => string | null
   suspended?: () => boolean
   debounceMs?: number
@@ -228,7 +227,6 @@ export class Autosaver {
     }
     if (isTransient(error)) {
       this.interrupted = true
-      this.options.onInterrupted?.()
       this.lastResult = 'offline'
       const since = this.outageSince ?? Date.now()
       this.outageSince = since
@@ -244,9 +242,12 @@ export class Autosaver {
     }
     if (isNetworkError(error)) {
       this.interrupted = true
-      this.options.onInterrupted?.()
       this.lastResult = 'offline'
-      this.options.onStatus({ state: 'offline' })
+      const since = this.outageSince ?? Date.now()
+      this.outageSince = since
+      if (Date.now() - since >= OUTAGE_WARNING_MS)
+        this.options.onStatus({ state: 'offline', message: STILL_UNREACHABLE })
+      else this.options.onStatus({ state: 'offline' })
       this.hold(this.options.retryMs ?? 5000)
       return 'offline'
     }

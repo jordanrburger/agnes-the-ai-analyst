@@ -105,14 +105,6 @@ export const UNREACHABLE_RETRY = 'Agnes is not reachable right now, try again in
 export const STILL_UNREACHABLE =
   "Still can't reach Agnes. Your changes are kept in this browser; don't close the tab."
 
-export function buildIdentity(info: { version?: string; build_tag?: string }): string {
-  return `${info.version ?? ''}|${info.build_tag ?? ''}`
-}
-
-export function buildChanged(baseline: string | null, current: string): boolean {
-  return baseline === null || baseline !== current
-}
-
 export function errorCode(error: unknown): string {
   return errorBody(error).error ?? ''
 }
@@ -380,13 +372,6 @@ export function editorApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId }, query: { status: 'open' } } as never,
         }),
       ),
-    serverBuild: async (): Promise<string> => {
-      const info = (await unwrap(api.GET('/api/version'))) as {
-        build_tag?: string
-        version?: string
-      }
-      return buildIdentity(info)
-    },
     baseVersion: (artifactId: string, version: number) =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/versions/{number}', {
