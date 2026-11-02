@@ -241,11 +241,12 @@ _ORPHAN_NODES = (
 )
 
 
-def sweep_orphans_chunk(engine: Any, *, limit: int, grace_seconds: int | None = None) -> dict[str, Any]:
+def sweep_orphans_chunk(*, limit: int, grace_seconds: int | None = None, engine: Any = None) -> dict[str, Any]:
+    from src.db_pg import get_engine
     from src.repositories.graph_pg import _ORPHAN_SWEEP_GRACE_S, _SWEEP_LOCK_ID
 
     grace = _ORPHAN_SWEEP_GRACE_S if grace_seconds is None else grace_seconds
-    with engine.begin() as conn:
+    with (engine or get_engine()).begin() as conn:
         if not conn.execute(sa.text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _SWEEP_LOCK_ID}).scalar():
             return {"edges_deleted": 0, "nodes_deleted": 0, "skipped": True}
         edges = conn.execute(
@@ -314,7 +315,7 @@ def prune_excluded_chunk(
     claims_deleted = sum(graph.delete_claims_for_file(file_id) for file_id in batch)
     sweep: dict[str, Any] = {"edges_deleted": 0, "nodes_deleted": 0, "skipped": False}
     if not more_files:
-        sweep = sweep_orphans_chunk(engine, limit=sweep_limit)
+        sweep = sweep_orphans_chunk(limit=sweep_limit, engine=engine)
     swept = sweep["edges_deleted"] + sweep["nodes_deleted"]
     done = not batch and not sweep["skipped"] and swept == 0
     chunk: dict[str, Any] = {
