@@ -1,0 +1,150 @@
+name: Test maintenance inputs
+
+on:
+  schedule:
+    - cron: "30 7 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-maintenance-inputs
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUTS_BRANCH: ci/test-maintenance-inputs
+      FRAGMENT_WINDOW: 3 days ago
+      SWITCH_MAX_AGE_DAYS: "14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Download the newest reports
+        run: |
+          fetch() {
+            workflow=$1; artifact=$2; extra=$3
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --branch main --status success $extra --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact"; then
+              echo "$artifact from run $run_id"
+              echo "$run_id" > "reports/$artifact.run"
+            else
+              echo "::warning title=Test maintenance inputs::no $artifact artifact found"
+            fi
+          }
+          fetch ci.yml feature-coverage "--event push"
+          fetch selection-recall-weekly.yml selection-recall-reports ""
+          fetch test-health.yml test-health ""
+
+      - name: Report rollout switches
+        run: python3 scripts/dev/switch_lifecycle.py --overdue-days 30 --json > reports/switches.json || [ -s reports/switches.json ]
+
+      - name: List new changelog fragments
+        run: |
+          git log --since="$FRAGMENT_WINDOW" --diff-filter=A --name-only --format='commit %H %cs' origin/main -- 'changelog.d/*.md' > reports/fragments.txt
+
+      - name: Build inputs.json
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          reports = Path("reports")
+
+          def load(path):
+              file = reports / path
+              return json.loads(file.read_text()) if file.is_file() else None
+
+          def run_id(name):
+              file = reports / f"{name}.run"
+              return file.read_text().strip() if file.is_file() else None
+
+          coverage = load("feature-coverage/feature-coverage.json") or {}
+          uncovered = [
+              {key: row.get(key) for key in ("name", "area", "files", "method")}
+              for row in coverage.get("features", [])
+              if not row.get("covered")
+          ]
+          recall = load("selection-recall-reports/shadow-recall.json") or {}
+          flaky = load("selection-recall-reports/flakiness-report.json") or {}
+          health = load("test-health/test-health.json") or {}
+          switches = load("switches.json") or {}
+
+          fragments, current = [], None
+          for line in (reports / "fragments.txt").read_text().splitlines():
+              if line.startswith("commit "):
+                  _, sha, day = line.split()
+                  current = {"commit": sha, "date": day}
+              elif line.strip() and current:
+                  fragments.append({**current, "path": line.strip()})
+
+          inputs = {
+              "schema": 1,
+              "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+              "main_sha": os.popen("git rev-parse origin/main").read().strip(),
+              "sources": {
+                  "feature_coverage_run": run_id("feature-coverage"),
+                  "recall_run": run_id("selection-recall-reports"),
+                  "test_health_run": run_id("test-health"),
+              },
+              "feature_coverage": {
+                  "commit": coverage.get("commit"),
+                  "summary": coverage.get("summary"),
+                  "uncovered": uncovered,
+              },
+              "recall": {
+                  "generated_at": recall.get("generated_at"),
+                  "overall": recall.get("overall"),
+                  "misses": recall.get("misses", []),
+              },
+              "flaky": {
+                  "generated_at": flaky.get("generated_at"),
+                  "top": flaky.get("top", []),
+                  "suggested_quarantine": flaky.get("suggested_quarantine", []),
+              },
+              "test_health": {
+                  "summary": health.get("summary"),
+                  "new_uncovered": (health.get("coverage") or {}).get("new_uncovered"),
+                  "lost_coverage": (health.get("coverage") or {}).get("lost_coverage"),
+                  "mutation": health.get("mutation"),
+              },
+              "switches": [
+                  s
+                  for s in switches.get("switches", [])
+                  if s.get("state") == "new" and (s.get("age_days") or 0) <= int(os.environ["SWITCH_MAX_AGE_DAYS"])
+              ],
+              "changelog_fragments": fragments,
+          }
+          Path("inputs.json").write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n")
+          PY
+
+      - name: Check inputs.json for secrets
+        run: python3 scripts/rc/scan_secrets.py inputs.json
+
+      - name: Publish to the inputs branch
+        run: |
+          workdir=$(mktemp -d)
+          cp inputs.json "$workdir/inputs.json"
+          cd "$workdir"
+          git init -q -b "$INPUTS_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add inputs.json
+          git commit -q -m "Test maintenance inputs $(date -u +%F)"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${INPUTS_BRANCH}"
