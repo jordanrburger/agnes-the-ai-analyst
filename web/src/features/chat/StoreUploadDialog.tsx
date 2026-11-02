@@ -65,7 +65,12 @@ export const StoreUploadDialog = ({
           <Button type="button" variant="invisible" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" disabled={!file || busy} onClick={() => void submit()}>
+          <Button
+            type="button"
+            disabled={busy}
+            disabledReason={file ? undefined : 'Choose a file first.'}
+            onClick={() => void submit()}
+          >
             {busy
               ? share
                 ? 'Submitting…'

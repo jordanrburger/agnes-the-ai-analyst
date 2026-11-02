@@ -548,7 +548,8 @@ export function ShareDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={!summary?.dirty || busy}
+              disabled={busy}
+              disabledReason={summary?.dirty ? undefined : 'Nothing to save yet.'}
               onClick={() => void save()}
             >
               {busy ? 'Saving…' : (summary?.saveLabel ?? 'Save')}

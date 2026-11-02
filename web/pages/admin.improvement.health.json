@@ -5,15 +5,11 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Loop health",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
     "admin": true,
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

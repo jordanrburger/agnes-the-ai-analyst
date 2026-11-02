@@ -218,7 +218,7 @@ export function ExecutionSection({
               values={form.hosts}
               draft={form.hostsDraft}
               placeholder="e.g. api.github.com"
-              disabled={execution.busy}
+              busy={execution.busy}
               help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
               onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
             />

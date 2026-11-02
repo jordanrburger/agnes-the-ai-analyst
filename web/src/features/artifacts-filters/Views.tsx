@@ -481,7 +481,14 @@ function ViewHeader({
         <Button type="button" variant="invisible" size="small" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" size="small" disabled={!trimmed || taken}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="small"
+          disabledReason={
+            !trimmed ? 'Enter a name.' : taken ? 'A view with this name already exists.' : undefined
+          }
+        >
           {editing.mode === 'create' ? 'Create view' : 'Save view'}
         </Button>
       </span>

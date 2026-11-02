@@ -78,7 +78,7 @@ from app.marketplace_server.router import (
 from app.resource_types import ResourceType
 from app.api.library_collection import get_collection_facts, get_collection_page
 from app.api.library_collection_file import get_collection_file_graph
-from app.web.router import library_facet_search
+from app.web.server_routes import library_facet_search
 
 
 def test_get_current_user_is_not_a_coroutine_function():

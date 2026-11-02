@@ -493,7 +493,6 @@ export function NewDesignSystemPanel({
   const [description, setDescription] = useState('')
   const effectiveSlug = slugEdited ? slug : slugFrom(name)
   const slugValid = SLUG_PATTERN.test(effectiveSlug)
-  const canCreate = name.trim() !== '' && slugValid && !submitting
   return (
     <SidePanel
       open={open}
@@ -508,7 +507,14 @@ export function NewDesignSystemPanel({
           <Button
             type="button"
             variant="primary"
-            disabled={!canCreate}
+            disabled={submitting}
+            disabledReason={
+              name.trim() === ''
+                ? 'Enter a name.'
+                : slugValid
+                  ? undefined
+                  : 'Enter a valid slug: lowercase letters, digits and hyphens.'
+            }
             onClick={() =>
               onCreate({
                 slug: effectiveSlug,

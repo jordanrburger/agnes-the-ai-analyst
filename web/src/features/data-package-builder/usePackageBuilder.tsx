@@ -264,7 +264,7 @@ export function usePackageBuilder(
         tables={tables.data}
         groups={groupChoices}
         editing={editing}
-        disabled={saving}
+        pending={saving}
       />
       <ConfirmAction
         open={confirming}
@@ -294,7 +294,7 @@ export function usePackageBuilder(
       <SaveButton
         verb={editing ? 'Save changes' : 'Create package'}
         saving={saving}
-        disabled={!draft.name.trim()}
+        disabledReason={draft.name.trim() ? undefined : 'Enter a package name.'}
         onSave={save}
       />
     ) : undefined,

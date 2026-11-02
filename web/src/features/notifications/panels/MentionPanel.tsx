@@ -99,7 +99,13 @@ function ReplyBox({
         </p>
       )}
       <div>
-        <Button type="submit" variant="primary" size="small" disabled={!body || pending}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="small"
+          disabled={pending}
+          disabledReason={body ? undefined : 'Write a reply first.'}
+        >
           {pending ? 'Sending' : 'Reply'}
         </Button>
       </div>

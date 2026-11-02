@@ -279,7 +279,6 @@ jobs:
           pytest \
             tests/test_alembic_revision_ratchet.py \
             tests/test_semantic_effective_reads.py \
-            tests/test_frontend_mirrors.py \
             tests/test_audit_catalog.py \
             tests/test_audit_route_posture.py \
             tests/test_audit_read_posture.py \

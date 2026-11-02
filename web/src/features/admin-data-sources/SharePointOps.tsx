@@ -280,18 +280,17 @@ export function SharePointOps({ source, client, api }: Props) {
     </>
   ) : (
     <Tooltip
-      tooltip={
-        extractionReady
-          ? 'Index what changed since the last crawl'
-          : extractionUnreadyText(fs?.extraction_unready_reason)
-      }
+      tooltip={extractionReady ? 'Index what changed since the last crawl' : undefined}
       triggerAsChild
     >
       <Button
         type="button"
         variant="secondary"
         size="small"
-        disabled={!extractionReady || busy}
+        disabled={busy}
+        disabledReason={
+          extractionReady ? undefined : extractionUnreadyText(fs?.extraction_unready_reason)
+        }
         onClick={() => setRunNowOpen(true)}
       >
         Run now
@@ -438,18 +437,17 @@ export function SharePointOps({ source, client, api }: Props) {
           .join(' · ')}
         end={
           <Tooltip
-            tooltip={
-              factsReady
-                ? 'Extract claims from the documents indexed so far'
-                : factsUnreadyText(fs?.facts_extraction_unready_switch)
-            }
+            tooltip={factsReady ? 'Extract claims from the documents indexed so far' : undefined}
             triggerAsChild
           >
             <Button
               type="button"
               variant="secondary"
               size="small"
-              disabled={!factsReady || factsBusy || busy}
+              disabled={factsBusy || busy}
+              disabledReason={
+                factsReady ? undefined : factsUnreadyText(fs?.facts_extraction_unready_switch)
+              }
               onClick={runFacts}
             >
               Run claim extraction

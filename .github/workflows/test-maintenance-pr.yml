@@ -1,0 +1,74 @@
+name: Test maintenance PR
+
+on:
+  push:
+    branches:
+      - "bot/test-maintenance/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-maintenance-pr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.TEST_MAINTENANCE_BOT_PR_TOKEN }}
+      BRANCH: ${{ github.ref_name }}
+      ALLOWED_DIRS: "tests/ connectors/*/tests/"
+      ALLOWED_FILES: "scripts/ci/selection_rules.json scripts/dev/impacted_tests.py"
+      MAX_FILES: "8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the branch stays in scope
+        run: |
+          base=$(git merge-base origin/main HEAD)
+          commits=$(git rev-list --count "$base"..HEAD)
+          if [ "$commits" != "1" ]; then
+            echo "::error title=Test maintenance PR::expected one commit on $BRANCH, found $commits"
+            exit 1
+          fi
+          mapfile -t files < <(git diff --name-only "$base" HEAD)
+          if [ "${#files[@]}" -gt "$MAX_FILES" ]; then
+            echo "::error title=Test maintenance PR::${#files[@]} files changed, the limit is $MAX_FILES"
+            exit 1
+          fi
+          set -f
+          for file in "${files[@]}"; do
+            ok=no
+            for dir in $ALLOWED_DIRS; do
+              case "$file" in $dir*) ok=yes ;; esac
+            done
+            for allowed in $ALLOWED_FILES; do
+              [ "$file" = "$allowed" ] && ok=yes
+            done
+            case "$file" in */conftest.py|tests/quarantine.json|tests/test_value_ratchet_frozen.json) ok=no ;; esac
+            if [ "$ok" != yes ]; then
+              echo "::error title=Test maintenance PR::$file is outside what the agent may change"
+              exit 1
+            fi
+          done
+
+      - name: Open the pull request
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error title=Test maintenance PR::secret TEST_MAINTENANCE_BOT_PR_TOKEN is not set"
+            exit 1
+          fi
+          if [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "a PR for $BRANCH is already open"
+            exit 0
+          fi
+          title=$(git log -1 --format=%s)
+          { git log -1 --format=%b; echo; echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"; } > "$RUNNER_TEMP/body.md"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md" --label test-maintenance

@@ -118,7 +118,11 @@ export function AgentsWelcome({
             For example, “Every Monday, summarise last week’s pipeline changes for the sales leads.”{' '}
             {brand} drafts the instructions and settings for you to review.
           </p>
-          <Button type="submit" variant="primary" disabled={!brief.trim()}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabledReason={brief.trim() ? undefined : 'Describe the job first.'}
+          >
             Build it
           </Button>
         </div>

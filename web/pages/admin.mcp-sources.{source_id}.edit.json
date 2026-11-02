@@ -8,12 +8,9 @@
     "title": "Edit MCP source",
     "chrome": "admin",
     "admin": true,
-    "entity": "admin_mcp_source_editable",
-    "legacy": false
+    "entity": "admin_mcp_source_editable"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "mcp-source-edit"
   }
 }

@@ -326,7 +326,7 @@ describe('ShareDialog on an artifact that edits its own people', () => {
   it('counts added people and role changes as changes and saves them in one request', async () => {
     const { onSaved } = mountArtifact()
     await screen.findByText('Ana as contribute')
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true')
     await userEvent.click(screen.getByRole('button', { name: 'Add Bo' }))
     await userEvent.click(screen.getByRole('button', { name: 'Make Bo a commenter' }))
     expect(screen.getByText('Saving adds 1 person.')).toBeInTheDocument()

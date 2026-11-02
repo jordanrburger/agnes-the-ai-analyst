@@ -112,7 +112,8 @@ export const PreviousUploadsDialog = ({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={already || attaching !== null}
+                disabled={attaching !== null}
+                disabledReason={already ? 'Already attached to this chat.' : undefined}
                 onClick={() => void use(row)}
               >
                 {already ? 'Already here' : attaching === row.id ? 'Attaching…' : 'Use here'}

@@ -7,7 +7,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "0999_shared_knowledge_reads"
-down_revision = "0458_artifact_collection_map"
+down_revision = "0459_ops_label_model_only"
 branch_labels = None
 depends_on = None
 

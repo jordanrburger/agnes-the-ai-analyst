@@ -53,14 +53,15 @@ from __future__ import annotations
 import functools
 import hashlib
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
-from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
-from src.semantic.projection import ProjectionReport, _model_key, project_document
 from src.semantic.document_validation import validate_document
+from src.semantic.projection import ProjectionReport, _agnes_payload, project_document
+from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
 logger = logging.getLogger(__name__)
@@ -70,10 +71,10 @@ MODEL_PAGE_PREFIX = "/semantic-layer/"
 
 @functools.cache
 def reserved_model_slugs() -> frozenset[str]:
-    from app.web.router import router as web_router
-    from app.web.spa import spa_router
+    from app.web.server_routes import router as web_router
+    from app.web.spa import SPA_ROUTES
 
-    paths = (getattr(route, "path", "") for route in [*spa_router.routes, *web_router.routes])
+    paths = [*(route.path for route in SPA_ROUTES), *(getattr(route, "path", "") for route in web_router.routes)]
     first_segments = (
         path.removeprefix(MODEL_PAGE_PREFIX).split("/")[0] for path in paths if path.startswith(MODEL_PAGE_PREFIX)
     )
@@ -84,9 +85,9 @@ def reserved_model_slugs() -> frozenset[str]:
 class ImportReport:
     models_written: int = 0
     models_unchanged: int = 0
-    models_pruned: List[str] = field(default_factory=list)
-    invalid: List[dict] = field(default_factory=list)
-    projection: Optional[ProjectionReport] = None
+    models_pruned: list[str] = field(default_factory=list)
+    invalid: list[dict] = field(default_factory=list)
+    projection: ProjectionReport | None = None
     #: F3: this run carried a document for a DETACHED model and deliberately
     #: held it back, so the merged projection is a knowingly incomplete
     #: picture of this (source, source_ref). Reported, not just used locally,
@@ -95,14 +96,14 @@ class ImportReport:
     #: `src/semantic/legacy_migration.py` — has to ask the same question, and
     #: `invalid` alone answers only half of it.
     detached_excluded: bool = False
-    prune_skipped: Optional[str] = None
+    prune_skipped: str | None = None
 
 
 def _content_hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _model_name(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
+def _model_name(parsed: dict[str, Any] | None) -> str | None:
     """The document's own identity: its first ``semantic_model`` entry's
     ``name``. A document that is schema-valid but declares no models at all
     has nothing to key storage on, so it is treated the same as a
@@ -116,7 +117,7 @@ def _model_name(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
     return models[0].get("name") or None
 
 
-def _model_description(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
+def _model_description(parsed: dict[str, Any] | None) -> str | None:
     """The document's own first ``semantic_model`` entry's ``description``,
     projected onto the stored row's ``description`` column (#1955) so a
     freshly-synced model is never blank at the source — mirrors
@@ -132,16 +133,15 @@ def _model_description(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
     return models[0].get("description") or None
 
 
-def _upstream_id(parsed: Optional[Dict[str, Any]]) -> Optional[str]:
+def _upstream_id(parsed: dict[str, Any] | None) -> str | None:
     models = (parsed or {}).get("semantic_model") or []
     if not models:
         return None
-    model = models[0]
-    key = _model_key(model)
-    return key if key and key != (model.get("name") or "") else None
+    raw = _agnes_payload(models[0]).get("metastore_id")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
 
 
-def _stable_suffix(parsed: Optional[Dict[str, Any]], content_hash: str) -> str:
+def _stable_suffix(parsed: dict[str, Any] | None, content_hash: str) -> str:
     """The suffix that tells two same-named models apart, stably across runs.
 
     Prefers the model's own upstream identifier — the same
@@ -160,18 +160,18 @@ def _same_name_family(slug: str, name: str, upstream: str) -> bool:
     return slug == name or slug == own or slug.startswith(f"{own}-")
 
 
-def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str], stored_name: Optional[str]) -> bool:
+def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str], stored_name: str | None) -> bool:
     if _same_name_family(slug, name, upstream):
         return True
     return name in reserved and stored_name == name and slug.startswith(f"{name}-")
 
 
 def allocate_model_slugs(
-    candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
-    existing_rows: List[Dict[str, Any]],
-) -> List[str]:
-    slug_by_upstream_id: Dict[str, str] = {}
-    detached_holder: Dict[str, str] = {}
+    candidates: list[tuple[str, dict[str, Any] | None, str]],
+    existing_rows: list[dict[str, Any]],
+) -> list[str]:
+    slug_by_upstream_id: dict[str, str] = {}
+    detached_holder: dict[str, str] = {}
     for row in existing_rows:
         upstream = _upstream_id(row.get("document_json"))
         if upstream is not None:
@@ -181,7 +181,7 @@ def allocate_model_slugs(
 
     reserved = reserved_model_slugs()
     name_by_slug = {row["slug"]: _model_name(row.get("document_json")) for row in existing_rows}
-    slugs: List[Optional[str]] = [None] * len(candidates)
+    slugs: list[str | None] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
         upstream = _upstream_id(parsed)
@@ -208,10 +208,10 @@ def allocate_model_slugs(
 
 
 def _keep_reserved_replacement_slugs(
-    candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
-    existing_rows: List[Dict[str, Any]],
+    candidates: list[tuple[str, dict[str, Any] | None, str]],
+    existing_rows: list[dict[str, Any]],
     reserved: frozenset[str],
-    slugs: List[Optional[str]],
+    slugs: list[str | None],
     claimed: set[str],
     known_upstreams: frozenset[str],
 ) -> None:
@@ -247,14 +247,41 @@ def _keep_reserved_replacement_slugs(
             claimed.add(stored[0]["slug"])
 
 
+def stored_upstream_ids(rows: Iterable[dict[str, Any]]) -> frozenset[str]:
+    return upstream_ids(row.get("document_json") for row in rows)
+
+
+def upstream_ids(documents: Iterable[dict[str, Any] | None]) -> frozenset[str]:
+    return frozenset(upstream for parsed in documents if (upstream := _upstream_id(parsed)) is not None)
+
+
+def _is_another_model(
+    held_by: str | None,
+    incoming: str | None,
+    stored_upstreams: frozenset[str],
+    incoming_upstreams: frozenset[str],
+) -> bool:
+    if held_by == incoming:
+        return False
+    if held_by is None:
+        return incoming in stored_upstreams
+    if incoming is None:
+        return held_by in incoming_upstreams
+    return True
+
+
 def release_repurposed_access(
-    existing: Optional[Dict[str, Any]], parsed: Optional[Dict[str, Any]], model_id: str
+    existing: dict[str, Any] | None,
+    parsed: dict[str, Any] | None,
+    model_id: str,
+    stored_upstreams: frozenset[str],
+    incoming_upstreams: frozenset[str],
 ) -> None:
     if existing is None:
         return
     held_by = _upstream_id(existing.get("document_json"))
     incoming = _upstream_id(parsed)
-    if held_by is None or incoming is None or held_by == incoming:
+    if not _is_another_model(held_by, incoming, stored_upstreams, incoming_upstreams):
         return
     repo = semantic_model_repo()
     resource_grants_repo().delete_by_resource("semantic_model", model_id)
@@ -269,7 +296,7 @@ def release_repurposed_access(
 
 def _disambiguated_slug(
     slug: str,
-    parsed: Optional[Dict[str, Any]],
+    parsed: dict[str, Any] | None,
     content_hash: str,
     seen_slugs: set[str],
     detached_slugs: frozenset[str] = frozenset(),
@@ -318,7 +345,7 @@ def _disambiguated_slug(
     return candidate
 
 
-def prune_orphan_model_grants(source: str, source_ref: Optional[str]) -> None:
+def prune_orphan_model_grants(source: str, source_ref: str | None) -> None:
     prefix = "/".join([source, source_ref or "_", ""])
     repo = semantic_model_repo()
     grants = resource_grants_repo()
@@ -330,7 +357,7 @@ def prune_orphan_model_grants(source: str, source_ref: Optional[str]) -> None:
             grants.delete_by_resource("semantic_model", model_id)
 
 
-def import_documents(source: dict, documents: List[str]) -> ImportReport:
+def import_documents(source: dict, documents: list[str]) -> ImportReport:
     report = ImportReport()
     repo = semantic_model_repo()
     src_name = source["source"]
@@ -352,9 +379,9 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         existing_rows = [m for m in existing_rows if not m.get("source_ref")]
     existing_by_slug = {m["slug"]: m for m in existing_rows}
 
-    keep_slugs: List[str] = []
-    valid_documents: List[Dict[str, Any]] = []
-    valid_model_ids: List[str] = []
+    keep_slugs: list[str] = []
+    valid_documents: list[dict[str, Any]] = []
+    valid_model_ids: list[str] = []
 
     validated = [(text, validate_document(text), _content_hash(text)) for text in documents]
     named = [
@@ -362,6 +389,8 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         for index, (_text, result, _hash) in enumerate(validated)
         if result.ok and (name := _model_name(result.parsed)) is not None
     ]
+    stored_upstreams = stored_upstream_ids(existing_rows)
+    incoming_upstreams = upstream_ids(validated[index][1].parsed for index, _name in named)
     allocated = dict(
         zip(
             (index for index, _name in named),
@@ -379,8 +408,8 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             slug_key = slug
             name = slug
             status = "valid"
-            errors: Optional[List[str]] = None
-            document_json: Optional[Dict[str, Any]] = result.parsed
+            errors: list[str] | None = None
+            document_json: dict[str, Any] | None = result.parsed
             keep_slugs.append(slug_key)
         else:
             slug_key = content_hash
@@ -425,7 +454,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             continue
 
         model_id = "/".join([src_name, src_ref or "_", slug_key])
-        release_repurposed_access(existing, document_json, model_id)
+        release_repurposed_access(existing, document_json, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
             id=model_id,
             slug=slug_key,
@@ -439,7 +468,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             source_ref=src_ref,
             status=status,
             validation_errors=errors,
-            validated_at=datetime.now(timezone.utc),
+            validated_at=datetime.now(UTC),
         )
         if status == "valid":
             report.models_written += 1

@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Memory",
     "chrome": "app",
     "admin": false,
@@ -13,8 +12,5 @@
     "access": "user_memory",
     "private": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }
