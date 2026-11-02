@@ -39,9 +39,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, SkipValidation
-from starlette.background import BackgroundTask
 
 from app.api._people_search import find_people
 from app.api.artifacts_models import (
@@ -81,6 +79,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
+from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
@@ -1237,13 +1236,14 @@ def get_knowledge(
 
 @router.get(
     "/{artifact_id}/export",
-    response_class=FileResponse,
+    response_class=TempFileResponse,
+    status_code=200,
     responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},
     dependencies=[Depends(_require_knowledge_spaces)],
 )
 def export_artifact(
     request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
-) -> FileResponse:
+) -> TempFileResponse:
     """Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
     all comments, replies and form responses, decisions, related links, the cover and the settings.
 
@@ -1257,7 +1257,6 @@ def export_artifact(
     """
     from app.auth.public_url import public_base_url
     from app.version import APP_VERSION
-    from src.artifacts import transfer_export
 
     user, pub, _level = ctx
     try:
@@ -1266,7 +1265,7 @@ def export_artifact(
             client_key=human_id(user),
             base_url=public_base_url(request=request),
             agnes_version=APP_VERSION,
-            related=links_view.visible_links(svc.repo, user, pub["id"])["related"],
+            readable=lambda other: links_view.readable(user, other),
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -1276,12 +1275,7 @@ def export_artifact(
         resource=pub["id"],
         params={"export_id": result.manifest.export_id, "bytes": result.size, **result.manifest.counts()},
     )
-    return FileResponse(
-        result.path,
-        media_type="application/zip",
-        filename=result.filename,
-        background=BackgroundTask(transfer_export.remove_export, result.path),
-    )
+    return TempFileResponse(result.path, filename=result.filename, size=result.size)
 
 
 @router.post(

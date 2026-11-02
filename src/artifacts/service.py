@@ -3214,23 +3214,30 @@ class ArtifactsService:
         client_key: str,
         base_url: str,
         agnes_version: str,
-        related: list[dict],
+        readable: Any,
     ) -> Any:
         """The whole-artifact ZIP (``src.artifacts.transfer_export``) as a verified
-        temp file the caller removes after sending. One unit of the hourly
-        export counter per ZIP, charged before any blob is read."""
+        temp file the caller removes after sending. One unit of the caller's
+        hourly ZIP budget (all artifacts together), charged before any blob is read."""
         from src.artifacts import transfer_export
 
         self._require(artifact_id)
-        self.charge_export(artifact_id, client_key)
+        self.charge_transfer(client_key)
         return transfer_export.build_export(
             repo=self.repo,
             store=self.store,
             artifact_id=artifact_id,
             base_url=base_url,
             agnes_version=agnes_version,
-            related=related,
+            readable=readable,
         )
+
+    def charge_transfer(self, client_key: str) -> None:
+        """One unit of the person's hourly whole-artifact ZIP budget, ``QuotaExceeded`` once spent."""
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "transfer", client_key, _utc_hour())
+            if used > self.limits["max_exports_per_hour"]:
+                raise QuotaExceeded(f"hourly ZIP export limit ({self.limits['max_exports_per_hour']}) reached")
 
     def reader_urls(self, artifact: dict) -> dict:
         """The five reader-host URLs for one artifact — see

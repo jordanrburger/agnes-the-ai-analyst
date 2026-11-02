@@ -27,7 +27,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
 from cli.lib import auth_header as auth_header_lib
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
@@ -2210,26 +2210,43 @@ def export_cmd(
 
     Server-only: the archive is built on the server and never assembled locally.
     """
+    import os
+    import tempfile
+
     from src.artifacts import transfer
 
     target = output or Path(f"{artifact_id}.zip")
     if target.exists() and not force:
         typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
         raise typer.Exit(1)
-    resp = api_get(f"{_BASE}/{artifact_id}/export", timeout=_EXPORT_TIMEOUT_S)
-    if resp.status_code != 200:
-        _fail(resp, ref=artifact_id)
-    partial = target.with_name(target.name + ".part")
-    partial.write_bytes(resp.content)
+    fd, partial_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=target.parent)
+    partial = Path(partial_name)
     try:
-        manifest = transfer.validate_archive(
-            partial, transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT)
-        )
-    except transfer.ArchiveInvalid as exc:
+        with (
+            os.fdopen(fd, "wb") as handle,
+            api_get_stream(f"{_BASE}/{artifact_id}/export", timeout=_EXPORT_TIMEOUT_S) as resp,
+        ):
+            if resp.status_code != 200:
+                resp.read()
+                _fail(resp, ref=artifact_id)
+            received = 0
+            for chunk in resp.iter_bytes(1 << 20):
+                received += len(chunk)
+                if received > _EXPORT_READ_LIMIT:
+                    typer.echo("Error: the archive is larger than the 4 GiB limit; aborting the download", err=True)
+                    raise typer.Exit(1)
+                handle.write(chunk)
+        try:
+            manifest = transfer.validate_archive(
+                partial,
+                transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT),
+            )
+        except transfer.ArchiveInvalid as exc:
+            typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
+            raise typer.Exit(1) from exc
+        partial.replace(target)
+    finally:
         partial.unlink(missing_ok=True)
-        typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
-        raise typer.Exit(1) from exc
-    partial.replace(target)
     summary = {
         "path": str(target),
         "bytes": target.stat().st_size,

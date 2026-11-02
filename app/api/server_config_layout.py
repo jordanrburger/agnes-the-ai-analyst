@@ -1111,6 +1111,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The most bytes one artifact ZIP export or import may hold, 1 MiB to 4 GiB. An export over it "
         "is refused.",
     },
+    "artifacts.limits.max_transfer_manifest_bytes": {
+        "label": "Largest artifact ZIP metadata",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes the metadata part of one artifact ZIP (comments, replies, decisions, version "
+        "records) may hold, 1 MiB to 1 GiB. An export over it is refused.",
+    },
     "artifacts.limits.max_working_copy_bytes": {
         "label": "Largest working copy",
         "area": "server",

@@ -1,23 +1,27 @@
 """Build the whole-artifact export ZIP (format: :mod:`src.artifacts.transfer`).
 
-The relational rows are read in one ``REPEATABLE READ`` transaction, the
-blob inventory comes from those rows, and the blobs are then streamed into a
-temp file under ``artifacts.limits.max_transfer_bytes``. The finished file is
-validated by the same reader an importer uses before it is handed back, so a
-missing blob or a mismatch fails the export and never yields a partial ZIP.
-People appear only as display names.
+Every relational fact (rows, related links, display names) is read in one
+``REPEATABLE READ`` transaction, the blob inventory comes from those rows,
+and the blobs are then streamed into a temp file under
+``artifacts.limits.max_transfer_bytes``. The finished file is validated by
+the same reader an importer uses before it is handed back, so a missing
+blob or a mismatch fails the export and never yields a partial ZIP. People
+appear only as display names with every email address removed.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
@@ -31,6 +35,7 @@ from src.artifacts.transfer import (
     CommentEntry,
     DecisionEntry,
     ExportIncomplete,
+    ExportTooLarge,
     FileRef,
     Manifest,
     PageEntry,
@@ -47,13 +52,18 @@ from src.artifacts.transfer import (
 log = logging.getLogger(__name__)
 
 STREAM_CHUNK = 1 << 20
-_EMAIL = re.compile(r"\S+@\S+")
+STALE_EXPORT_SECONDS = 3600
+TEMP_PREFIX = "agnes-export-"
+FETCH_BATCH = 500
+MAX_RELATED = 200
+_EMAIL = re.compile(r"[^\s<>()\[\],;:\"']+@[^\s<>()\[\],;:\"']+")
+_EMPTY_BRACKETS = re.compile(r"<\s*>|\(\s*\)|\[\s*\]")
 _EXT = re.compile(r"^[a-z0-9]{1,5}$")
 
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
-    "cover_key FROM artifacts WHERE id = :id"
+    "cover_key, cover_sha256, created_at FROM artifacts WHERE id = :id"
 )
 
 
@@ -65,103 +75,170 @@ class ExportResult:
     manifest: Manifest
 
 
-class _Names:
-    def __init__(self) -> None:
-        self._users: dict[str, str | None] = {}
-        self._agents: dict[str, str | None] = {}
-
-    @staticmethod
-    def _clean(name: Any) -> str | None:
-        text = str(name or "").strip()
-        if not text:
-            return None
-        if _EMAIL.fullmatch(text):
-            text = text.split("@", 1)[0]
-        return text[:200] or None
-
-    def user(self, user_id: str | None) -> str | None:
-        if not user_id:
-            return None
-        if user_id not in self._users:
-            try:
-                from src.repositories import users_repo
-
-                row = users_repo().get_by_id(user_id) or {}
-            except Exception:  # noqa: BLE001
-                row = {}
-            self._users[user_id] = self._clean(row.get("name"))
-        return self._users[user_id]
-
-    def agent(self, agent_id: str | None) -> str | None:
-        if not agent_id:
-            return None
-        if agent_id not in self._agents:
-            try:
-                from src.repositories import agents_repo
-
-                row = agents_repo().get_by_id(agent_id) or {}
-            except Exception:  # noqa: BLE001
-                row = {}
-            self._agents[agent_id] = self._clean(row.get("name"))
-        return self._agents[agent_id]
-
-    def author(self, user_id: str | None, agent_id: str | None) -> str | None:
-        return self.user(user_id) or self.agent(agent_id)
+def clean_name(name: Any) -> str | None:
+    """A display name with every email address removed, or ``None`` when nothing is left."""
+    text = _EMAIL.sub("", str(name or ""))
+    text = _EMPTY_BRACKETS.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip(" \t,;:-")
+    return text[:200] or None
 
 
-def _rows(conn: Any, sql: str, **params: Any) -> list[dict[str, Any]]:
-    return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
+class _Budget:
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.used = 0
+
+    def add(self, row: dict[str, Any]) -> None:
+        size = 64
+        for value in row.values():
+            if isinstance(value, str):
+                size += len(value)
+            elif isinstance(value, (dict, list)):
+                size += len(json.dumps(value, default=str))
+        self.used += size
+        if self.used > self.limit:
+            raise ExportTooLarge(f"the artifact's metadata is over the {self.limit} byte export limit")
 
 
-def snapshot(engine: Any, artifact_id: str) -> dict[str, Any]:
-    """Every relational fact of one artifact, read in a single snapshot."""
-    with engine.connect() as raw:
+def _rows(conn: Any, budget: _Budget, sql: str, **params: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    result = conn.execute(sa.text(sql), params, execution_options={"stream_results": True, "yield_per": FETCH_BATCH})
+    try:
+        for mapping in result.mappings():
+            row = dict(mapping)
+            budget.add(row)
+            out.append(row)
+    finally:
+        result.close()
+    return out
+
+
+def _names(conn: Any, table: str, ids: set[str]) -> dict[str, str | None]:
+    if not ids:
+        return {}
+    rows = conn.execute(sa.text(f"SELECT id, name FROM {table} WHERE id = ANY(:ids)"), {"ids": sorted(ids)}).all()
+    return {r[0]: clean_name(r[1]) for r in rows}
+
+
+def snapshot(
+    repo: Any,
+    artifact_id: str,
+    *,
+    manifest_budget: int,
+    readable: Callable[[dict[str, Any]], bool],
+) -> dict[str, Any]:
+    """Every relational fact of one artifact, display names and related links included, in a single snapshot."""
+    budget = _Budget(manifest_budget)
+    with repo.engine.connect() as raw:
         conn = raw.execution_options(isolation_level="REPEATABLE READ")
         with conn.begin():
-            artifact = _rows(conn, _ARTIFACT_SQL, id=artifact_id)
+            artifact = _rows(conn, budget, _ARTIFACT_SQL, id=artifact_id)
             if not artifact:
                 raise NotFound("no such artifact")
-            return {
+            snap: dict[str, Any] = {
                 "artifact": artifact[0],
                 "versions": _rows(
                     conn,
+                    budget,
                     "SELECT * FROM artifact_versions WHERE artifact_id = :id AND state = 'live' ORDER BY number",
                     id=artifact_id,
                 ),
+                "unfinished_versions": [
+                    r["number"]
+                    for r in _rows(
+                        conn,
+                        budget,
+                        "SELECT number FROM artifact_versions WHERE artifact_id = :id AND state <> 'live' "
+                        "ORDER BY number",
+                        id=artifact_id,
+                    )
+                ],
                 "pages": _rows(
                     conn,
+                    budget,
                     "SELECT * FROM artifact_pages WHERE artifact_id = :id ORDER BY position, created_at, id",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
                     conn,
+                    budget,
                     "SELECT pv.* FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
                     "WHERE p.artifact_id = :id AND pv.state = 'live' ORDER BY pv.page_id, pv.number",
                     id=artifact_id,
                 ),
+                "unfinished_page_versions": [
+                    f"{r['page_id']}:v{r['number']}"
+                    for r in _rows(
+                        conn,
+                        budget,
+                        "SELECT pv.page_id, pv.number FROM artifact_page_versions pv "
+                        "JOIN artifact_pages p ON p.id = pv.page_id "
+                        "WHERE p.artifact_id = :id AND pv.state <> 'live' ORDER BY pv.page_id, pv.number",
+                        id=artifact_id,
+                    )
+                ],
                 "threads": _rows(
                     conn,
+                    budget,
                     "SELECT * FROM artifact_comment_threads WHERE artifact_id = :id ORDER BY created_at, id",
                     id=artifact_id,
                 ),
                 "replies": _rows(
                     conn,
+                    budget,
                     "SELECT r.* FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
                     "WHERE t.artifact_id = :id ORDER BY r.created_at, r.id",
                     id=artifact_id,
                 ),
                 "decisions": _rows(
                     conn,
+                    budget,
                     "SELECT * FROM artifact_decisions WHERE artifact_id = :id ORDER BY decided_at, id",
                     id=artifact_id,
                 ),
                 "collection": _rows(
                     conn,
+                    budget,
                     "SELECT home_mode, index_layout, navigation_enabled, map_initially_open "
                     "FROM artifact_collections WHERE artifact_id = :id",
                     id=artifact_id,
                 ),
             }
+            snap["related"] = _related(conn, repo, artifact_id, readable)
+            user_ids: set[str] = set()
+            agent_ids: set[str] = set()
+            for key in ("versions", "page_versions"):
+                for row in snap[key]:
+                    user_ids.add(row.get("author_user_id"))
+                    agent_ids.add(row.get("author_agent_id"))
+            for row in snap["threads"]:
+                user_ids.update((row.get("author_user_id"), row.get("status_by")))
+            for row in snap["replies"]:
+                user_ids.add(row.get("author_user_id"))
+            for row in snap["decisions"]:
+                user_ids.update((row.get("decided_by_user_id"), row.get("recorded_by")))
+            snap["user_names"] = _names(conn, "users", {i for i in user_ids if i})
+            snap["agent_names"] = _names(conn, "agents", {i for i in agent_ids if i})
+            return snap
+
+
+def _related(
+    conn: Any, repo: Any, artifact_id: str, readable: Callable[[dict[str, Any]], bool]
+) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END AS other_id "
+            "FROM artifact_links WHERE kind = 'related' AND (source_artifact_id = :id OR target_artifact_id = :id) "
+            "ORDER BY created_at DESC, id LIMIT :limit"
+        ),
+        {"id": artifact_id, "limit": MAX_RELATED},
+    ).all()
+    out: list[dict[str, Any]] = []
+    for (other_id,) in rows:
+        other = repo.get_in(conn, other_id)
+        if other is not None and readable(other):
+            out.append({"id": other["id"], "title": other["title"]})
+    return out
 
 
 def _extension(key: str) -> str:
@@ -202,21 +279,44 @@ def _iso(value: Any) -> datetime | None:
     return None
 
 
+class _Resolver:
+    def __init__(self, snap: dict[str, Any]) -> None:
+        self.users: dict[str, str | None] = snap["user_names"]
+        self.agents: dict[str, str | None] = snap["agent_names"]
+        self.omissions: list[str] = []
+
+    def user(self, user_id: str | None) -> str | None:
+        return self.users.get(user_id) if user_id else None
+
+    def author(self, user_id: str | None, agent_id: str | None) -> str | None:
+        if agent_id:
+            return self.agents.get(agent_id)
+        return self.user(user_id)
+
+    def known(self, kind: str, owner: str, value: int | None, valid: set[int]) -> int | None:
+        if value is None or value in valid:
+            return value
+        self.omissions.append(f"unavailable_reference:{kind}:{owner}:{value}")
+        return None
+
+
 def _build_manifest(
     snap: dict[str, Any],
     builder: _Builder,
-    names: _Names,
     *,
     export_id: str,
     exported_at: datetime,
     source: SourceInfo,
-    related: list[RelatedLink],
 ) -> Manifest:
     art = snap["artifact"]
-    head_summary: dict[str, Any] = {}
+    res = _Resolver(snap)
     by_number = {v["number"]: v for v in snap["versions"]}
-    if art.get("head_version") in by_number:
-        head_summary = by_number[art["head_version"]]
+    live = set(by_number)
+    head_row = by_number.get(art.get("head_version"), {})
+    for number in snap["unfinished_versions"]:
+        res.omissions.append(f"version_not_finished:v{number}")
+    for token in snap["unfinished_page_versions"]:
+        res.omissions.append(f"page_version_not_finished:{token}")
 
     versions: list[VersionEntry] = []
     for row in snap["versions"]:
@@ -225,7 +325,12 @@ def _build_manifest(
         source_ref = builder.put(f"{base}/source.md", row["source_key"]) if row.get("source_key") else None
         queries_ref = builder.put(f"{base}/queries.json", row["queries_key"]) if row.get("queries_key") else None
         cover_ref = (
-            builder.put(f"{base}/cover.{_extension(row['cover_key'])}", row["cover_key"], compress=False)
+            builder.put(
+                f"{base}/cover.{_extension(row['cover_key'])}",
+                row["cover_key"],
+                compress=False,
+                expect_sha=row.get("cover_sha256"),
+            )
             if row.get("cover_key")
             else None
         )
@@ -234,18 +339,19 @@ def _build_manifest(
                 number=row["number"],
                 title=row["title"],
                 note=row.get("note"),
-                base_version=row.get("base_version"),
+                base_version=res.known("base_version", f"v{row['number']}", row.get("base_version"), live),
                 source_type=row["source_type"],
                 summary=row.get("summary"),
                 keywords=row.get("keywords"),
                 summary_source=row.get("summary_source"),
+                cover_sha256=row.get("cover_sha256") if cover_ref else None,
                 design_system_ref=row.get("design_system_ref"),
                 design_system_ref_state=row.get("design_system_ref_state"),
                 content_system_ref=row.get("content_system_ref"),
                 content_system_digest=row.get("content_system_digest"),
                 writing_style_ref=row.get("writing_style_ref"),
                 writing_style_digest=row.get("writing_style_digest"),
-                author_name=names.author(row.get("author_user_id"), row.get("author_agent_id")),
+                author_name=res.author(row.get("author_user_id"), row.get("author_agent_id")),
                 reserved_at=_iso(row.get("reserved_at")),
                 finalized_at=_iso(row.get("finalized_at")),
                 files=VersionFiles(html=html, source=source_ref, queries=queries_ref, cover=cover_ref),
@@ -257,17 +363,21 @@ def _build_manifest(
         page_versions.setdefault(pv["page_id"], []).append(pv)
     pages: list[PageEntry] = []
     for page in snap["pages"]:
+        rows = page_versions.get(page["id"], [])
+        page_live = {pv["number"] for pv in rows}
         entries: list[PageVersionEntry] = []
-        for pv in page_versions.get(page["id"], []):
+        for pv in rows:
             base = f"pages/{page['id']}/v{pv['number']}"
             entries.append(
                 PageVersionEntry(
                     number=pv["number"],
                     title=pv["title"],
                     note=pv.get("note"),
-                    base_version=pv.get("base_version"),
+                    base_version=res.known(
+                        "page_base_version", f"{page['id']}:v{pv['number']}", pv.get("base_version"), page_live
+                    ),
                     source_type=pv["source_type"],
-                    author_name=names.author(pv.get("author_user_id"), pv.get("author_agent_id")),
+                    author_name=res.author(pv.get("author_user_id"), pv.get("author_agent_id")),
                     reserved_at=_iso(pv.get("reserved_at")),
                     finalized_at=_iso(pv.get("finalized_at")),
                     files=PageVersionFiles(
@@ -276,81 +386,107 @@ def _build_manifest(
                     ),
                 )
             )
-        if not entries:
-            continue
         pages.append(
             PageEntry(
                 id=page["id"],
                 title=page["title"],
                 position=page["position"],
                 trashed=page.get("trashed_at") is not None,
-                head_version=page.get("head_version"),
+                trashed_at=_iso(page.get("trashed_at")),
+                latest_version=page.get("latest_version"),
+                head_version=res.known("page_head_version", page["id"], page.get("head_version"), page_live),
                 versions=entries,
             )
         )
 
+    thread_ids = {t["id"] for t in snap["threads"]}
     replies: dict[str, list[ReplyEntry]] = {}
     for reply in snap["replies"]:
         replies.setdefault(reply["thread_id"], []).append(
             ReplyEntry(
                 id=reply["id"],
                 body=reply["body"],
-                author_name=names.user(reply.get("author_user_id")),
+                author_name=res.user(reply.get("author_user_id")),
                 created_at=_iso(reply.get("created_at")),
             )
         )
     comments = [
         CommentEntry(
             id=t["id"],
-            version_number=t["version_number"],
+            version_number=res.known("comment_version", t["id"], t["version_number"], live),
             selector=t.get("selector"),
             title=t.get("title"),
             body=t["body"],
             origin=t.get("origin") or "comment",
             status=t["status"],
-            addressed_in_version=t.get("addressed_in_version"),
+            addressed_in_version=res.known("comment_addressed_in", t["id"], t.get("addressed_in_version"), live),
             status_note=t.get("status_note"),
-            status_by_name=names.user(t.get("status_by")),
+            status_by_name=res.user(t.get("status_by")),
             status_at=_iso(t.get("status_at")),
-            author_name=names.user(t.get("author_user_id")),
+            author_name=res.user(t.get("author_user_id")),
             created_at=_iso(t.get("created_at")),
             replies=replies.get(t["id"], []),
         )
         for t in snap["threads"]
     ]
-    decisions = [
-        DecisionEntry(
-            id=d["id"],
-            title=d["title"],
-            statement=d.get("statement") or "",
-            rationale=d.get("rationale") or "",
-            outcome=d["outcome"],
-            decided_by_name=(d.get("decided_by_name") or names.user(d.get("decided_by_user_id"))),
-            decided_at=_iso(d["decided_at"]) or exported_at,
-            version_number=d.get("version_number"),
-            source_thread_ids=[str(x) for x in (d.get("source_thread_ids") or [])],
-            supersedes=d.get("supersedes_id"),
-            recorded_by_name=names.user(d.get("recorded_by")),
-            created_at=_iso(d.get("created_at")),
+    decision_ids = {d["id"] for d in snap["decisions"]}
+    decisions: list[DecisionEntry] = []
+    for d in snap["decisions"]:
+        sources = [str(x) for x in (d.get("source_thread_ids") or [])]
+        for missing in (x for x in sources if x not in thread_ids):
+            res.omissions.append(f"unavailable_reference:decision_source:{d['id']}:{missing}")
+        supersedes = d.get("supersedes_id")
+        if supersedes is not None and supersedes not in decision_ids:
+            res.omissions.append(f"unavailable_reference:decision_supersedes:{d['id']}:{supersedes}")
+            supersedes = None
+        decisions.append(
+            DecisionEntry(
+                id=d["id"],
+                title=d["title"],
+                statement=d.get("statement") or "",
+                rationale=d.get("rationale") or "",
+                outcome=d["outcome"],
+                decided_by_name=clean_name(d.get("decided_by_name")) or res.user(d.get("decided_by_user_id")),
+                decided_at=_iso(d["decided_at"]) or exported_at,
+                version_number=res.known("decision_version", d["id"], d.get("version_number"), live),
+                source_thread_ids=[x for x in sources if x in thread_ids],
+                supersedes=supersedes,
+                recorded_by_name=res.user(d.get("recorded_by")),
+                created_at=_iso(d.get("created_at")),
+            )
         )
-        for d in snap["decisions"]
-    ]
 
     cover = (
-        builder.put(f"cover.{_extension(art['cover_key'])}", art["cover_key"], compress=False)
+        builder.put(
+            f"cover.{_extension(art['cover_key'])}",
+            art["cover_key"],
+            compress=False,
+            expect_sha=art.get("cover_sha256"),
+        )
         if art.get("cover_key")
         else None
     )
+    head_version = res.known("artifact_head_version", art["id"], art.get("head_version"), live)
     collection = CollectionSettings(**snap["collection"][0]) if snap["collection"] else None
+    related = [
+        RelatedLink(
+            target_id=str(item["id"]),
+            title=str(item.get("title") or ""),
+            url=f"{source.base_url}/artifacts/{item['id']}",
+        )
+        for item in snap["related"]
+    ]
     return Manifest(
         export_id=export_id,
         exported_at=exported_at,
         source=source,
+        complete=not res.omissions,
+        omissions=res.omissions,
         artifact=ArtifactEntry(
             title=art["title"],
             status=art["status"],
-            summary=head_summary.get("summary"),
-            keywords=head_summary.get("keywords"),
+            summary=head_row.get("summary"),
+            keywords=head_row.get("keywords"),
             presentation=art["presentation"],
             comments_open=art["comments_open"],
             comments_visible=art["comments_visible"],
@@ -358,12 +494,14 @@ def _build_manifest(
             reader_menu_hidden=list(art.get("reader_menu_hidden") or []),
             form_responses=art["form_responses"],
             head_mode=art["head_mode"],
-            head_version=art.get("head_version"),
+            head_version=head_version,
             design_system_ref=art.get("design_system_ref"),
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
             collection=collection,
+            created_at=_iso(art.get("created_at")),
             cover=cover,
+            cover_sha256=art.get("cover_sha256") if cover else None,
         ),
         versions=versions,
         pages=pages,
@@ -373,8 +511,18 @@ def _build_manifest(
     )
 
 
-def _filename(artifact_id: str) -> str:
-    return f"{artifact_id}.zip"
+def sweep_stale_exports(older_than_s: int = STALE_EXPORT_SECONDS) -> int:
+    """Remove temp exports a killed process left behind; returns how many were removed."""
+    removed = 0
+    cutoff = time.time() - older_than_s
+    for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*.zip"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def build_export(
@@ -384,57 +532,50 @@ def build_export(
     artifact_id: str,
     base_url: str,
     agnes_version: str,
-    related: list[dict[str, Any]],
+    readable: Callable[[dict[str, Any]], bool],
     limits: TransferLimits | None = None,
-    clock: Callable[[], datetime] | None = None,
 ) -> ExportResult:
     """Build, verify and return the export of one artifact as a temp file.
 
     The caller owns the returned file and removes it after sending.
     """
     limits = limits or TransferLimits.from_config()
-    snap = snapshot(repo.engine, artifact_id)
+    sweep_stale_exports()
+    snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable)
     export_id = str(uuid.uuid4())
-    exported_at = (clock or (lambda: datetime.now(UTC)))()
-    related_links = [
-        RelatedLink(
-            target_id=str(item["id"]),
-            title=str(item.get("title") or ""),
-            url=f"{base_url.rstrip('/')}/artifacts/{item['id']}",
-        )
-        for item in related
-    ]
-    fd, path = tempfile.mkstemp(prefix="agnes-export-", suffix=".zip")
+    exported_at = datetime.now(UTC)
+    fd, path = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".zip")
     try:
         with (
             os.fdopen(fd, "wb") as handle,
-            ArchiveWriter(handle, max_bytes=limits.max_transfer_bytes, max_file_bytes=limits.max_file_bytes) as writer,
+            ArchiveWriter(
+                handle,
+                max_bytes=limits.max_transfer_bytes,
+                max_file_bytes=limits.max_file_bytes,
+                max_manifest_bytes=limits.max_manifest_bytes,
+            ) as writer,
         ):
             manifest = _build_manifest(
                 snap,
                 _Builder(store, writer),
-                _Names(),
                 export_id=export_id,
                 exported_at=exported_at,
                 source=SourceInfo(base_url=base_url.rstrip("/"), artifact_id=artifact_id, agnes_version=agnes_version),
-                related=related_links,
             )
             writer.add_manifest(manifest)
         verified = transfer.validate_archive(path, limits)
         if verified.export_id != export_id or verified.counts() != manifest.counts():
             raise ExportIncomplete("the finished archive does not match what was read", reason="verify_failed")
     except BaseException:
-        _remove(path)
+        remove_export(path)
         raise
-    return ExportResult(path=path, filename=_filename(artifact_id), size=os.path.getsize(path), manifest=manifest)
-
-
-def _remove(path: str) -> None:
-    try:
-        os.unlink(path)
-    except OSError:
-        log.warning("artifacts: could not remove the temp export %s", path)
+    return ExportResult(path=path, filename=f"{artifact_id}.zip", size=os.path.getsize(path), manifest=manifest)
 
 
 def remove_export(path: str) -> None:
-    _remove(path)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        log.warning("artifacts: could not remove the temp export %s", path)

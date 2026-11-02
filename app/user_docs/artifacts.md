@@ -784,8 +784,8 @@ sharing, reader link, password, webhooks or live-data settings, so it is safe
 to keep as a record of the artifact but is not a backup of who may open it.
 The archive is built from one consistent read and checked before you get it;
 if a stored file is missing the export stops with an error instead of handing
-you an incomplete ZIP. One export counts as one of your hourly exports for
-that artifact.
+you an incomplete ZIP. One export counts as one of your hourly ZIP exports, across all
+artifacts.
 
 ## Live data
 

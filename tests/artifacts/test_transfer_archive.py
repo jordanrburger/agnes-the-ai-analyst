@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
+import struct
 import warnings
 import zipfile
+import zlib
 from datetime import UTC, datetime
 
 import pytest
@@ -14,6 +16,7 @@ from src.artifacts.transfer import (
     ArchiveInvalid,
     ArchiveWriter,
     ArtifactEntry,
+    ExportTooLarge,
     FileRef,
     Manifest,
     SourceInfo,
@@ -22,6 +25,7 @@ from src.artifacts.transfer import (
     VersionFiles,
     validate_archive,
 )
+from src.artifacts.transfer_export import clean_name
 
 HTML = b"<h1>Hi</h1>"
 SOURCE = b"# Hi\n"
@@ -217,3 +221,246 @@ def test_the_writer_stops_at_its_byte_budget(tmp_path):
         pytest.raises(TooLarge),
     ):
         writer.add_bytes("versions/v1/index.html", b"x" * 11)
+
+
+def _forged_size(tmp_path):
+    one = b"x"
+    body = _manifest_dict({"versions/v1/index.html": one, "versions/v1/source.md": SOURCE})
+    path = tmp_path / "x.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(body))
+        zf.writestr("versions/v1/index.html", b"x" * (4 << 20))
+        zf.writestr("versions/v1/source.md", SOURCE)
+    data = bytearray(path.read_bytes())
+    pos = data.find(b"PK\x01\x02")
+    while pos != -1:
+        name_len = int.from_bytes(data[pos + 28 : pos + 30], "little")
+        if bytes(data[pos + 46 : pos + 46 + name_len]) == b"versions/v1/index.html":
+            data[pos + 16 : pos + 20] = zlib.crc32(one).to_bytes(4, "little")
+            data[pos + 24 : pos + 28] = (1).to_bytes(4, "little")
+        pos = data.find(b"PK\x01\x02", pos + 4)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _craft_raw(tmp_path, text: str):
+    path = tmp_path / "raw.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", text.encode("utf-8", "surrogatepass"))
+        zf.writestr("versions/v1/index.html", HTML)
+        zf.writestr("versions/v1/source.md", SOURCE)
+    return path
+
+
+def _base_text() -> str:
+    return json.dumps(_manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE}))
+
+
+def _mutated(change):
+    def build(tmp_path):
+        body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+        change(body)
+        return _craft(tmp_path, manifest=body)
+
+    return build
+
+
+COMMENT = {"id": "c1", "version_number": 1, "body": "b", "origin": "comment", "status": "open", "replies": []}
+DECISION = {"id": "d1", "title": "t", "outcome": "accepted", "decided_at": "2026-01-01T00:00:00Z"}
+REF = {"sha256": "0" * 64, "size": 0}
+
+
+def _page(page_id="pg1", numbers=(), head=None):
+    return {
+        "id": page_id,
+        "title": "t",
+        "position": 0,
+        "trashed": False,
+        "head_version": head,
+        "versions": [
+            {
+                "number": n,
+                "title": "t",
+                "source_type": "markdown",
+                "files": {
+                    "html": {"path": f"pages/{page_id}/v{n}/index.html", **REF},
+                    "source": {"path": f"pages/{page_id}/v{n}/source.md", **REF},
+                },
+            }
+            for n in numbers
+        ],
+    }
+
+
+def _set(path, key, value):
+    def change(body):
+        node = body
+        for part in path:
+            node = node[part]
+        node[key] = value
+
+    return _mutated(change)
+
+
+def _append_version(body):
+    body["versions"].append(dict(body["versions"][0]))
+
+
+def _two_pages(body):
+    body["pages"] = [_page(), _page()]
+
+
+def _two_page_versions(body):
+    body["pages"] = [_page(numbers=(1, 1))]
+
+
+def _two_comments(body):
+    body["comments"] = [COMMENT, COMMENT]
+
+
+def _two_replies(body):
+    reply = {"id": "r1", "body": "b"}
+    body["comments"] = [{**COMMENT, "replies": [reply, reply]}]
+
+
+def _two_decisions(body):
+    body["decisions"] = [DECISION, DECISION]
+
+
+def _cycle(body):
+    body["decisions"] = [{**DECISION, "supersedes": "d2"}, {**DECISION, "id": "d2", "supersedes": "d1"}]
+
+
+def _with_comment(**changes):
+    def change(body):
+        body["comments"] = [{**COMMENT, **changes}]
+
+    return _mutated(change)
+
+
+def _with_decision(**changes):
+    def change(body):
+        body["decisions"] = [{**DECISION, **changes}]
+
+    return _mutated(change)
+
+
+def _source_bin(body):
+    body["versions"][0]["files"]["source"]["path"] = "versions/v1/source.bin"
+
+
+INCONSISTENT = {
+    "duplicate_version_number": _mutated(_append_version),
+    "duplicate_page_id": _mutated(_two_pages),
+    "duplicate_page_version_number": _mutated(_two_page_versions),
+    "duplicate_comment_id": _mutated(_two_comments),
+    "duplicate_reply_id": _mutated(_two_replies),
+    "duplicate_decision_id": _mutated(_two_decisions),
+    "dangling_artifact_head": _set(["artifact"], "head_version", 9),
+    "dangling_base_version": _set(["versions", 0], "base_version", 7),
+    "dangling_comment_version": _with_comment(version_number=9),
+    "dangling_addressed_in": _with_comment(status="addressed", addressed_in_version=9),
+    "dangling_decision_version": _with_decision(version_number=9),
+    "dangling_supersedes": _with_decision(supersedes="nope"),
+    "dangling_source_thread": _with_decision(source_thread_ids=["nope"]),
+    "superseding_cycle": _mutated(_cycle),
+    "dangling_page_head": _mutated(lambda body: body.update(pages=[_page(head=3)])),
+}
+
+
+@pytest.mark.parametrize("case", sorted(INCONSISTENT))
+def test_a_manifest_with_ambiguous_identities_or_dangling_references_is_refused(tmp_path, case):
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(INCONSISTENT[case](tmp_path), LIMITS)
+    assert caught.value.reason == "inconsistent_manifest"
+
+
+RAW_CASES = {
+    "deeply_nested": (
+        lambda: _base_text().replace('"comments": []', '"comments": [{"selector": ' + "[" * 20000 + "]" * 20000 + "}]"),
+        "too_deep",
+    ),
+    "moderately_nested": (
+        lambda: _base_text().replace('"comments": []', '"comments": [{"x": ' + "[" * 200 + "]" * 200 + "}]"),
+        "too_deep",
+    ),
+    "not_a_number": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": NaN}]'), "manifest_json"),
+    "infinity": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": Infinity}]'), "manifest_json"),
+    "lone_surrogate": (lambda: _base_text().replace('"title": "T"', '"title": "a\\ud800b"', 1), "invalid_unicode"),
+    "boolean_schema": (lambda: _base_text().replace('"schema": 1', '"schema": true'), "unsupported_schema"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(RAW_CASES))
+def test_a_manifest_that_cannot_be_stored_as_json_is_refused_without_a_crash(tmp_path, case):
+    text, reason = RAW_CASES[case]
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_craft_raw(tmp_path, text()), LIMITS)
+    assert caught.value.reason == reason
+
+
+def test_a_forged_uncompressed_size_is_caught_by_the_actual_stream(tmp_path):
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_forged_size(tmp_path), TransferLimits(max_transfer_bytes=8 << 20, max_file_bytes=1024))
+    assert caught.value.reason == "size_mismatch"
+
+
+def test_a_source_declared_under_another_name_is_refused(tmp_path):
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_mutated(_source_bin)(tmp_path), LIMITS)
+    assert caught.value.reason == "bad_path"
+
+
+def test_the_entry_count_is_checked_before_the_directory_is_parsed(tmp_path, monkeypatch):
+    count = 200
+    directory = bytearray()
+    for i in range(count):
+        name = b"f%d" % i
+        directory += struct.pack(
+            "<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, 0, 0, 0, 0x21, 0, 0, 0, len(name), 0, 0, 0, 0, 0o100644 << 16, 0
+        )
+        directory += name
+    record = struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, count, count, len(directory), 0)
+    locator = struct.pack("<IIQI", 0x07064B50, 0, len(directory), 1)
+    eocd = struct.pack("<IHHHHIIH", 0x06054B50, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    path = tmp_path / "many.zip"
+    path.write_bytes(bytes(directory) + record + locator + eocd)
+
+    def parsed(*args, **kwargs):
+        raise AssertionError("the central directory was parsed")
+
+    monkeypatch.setattr("src.artifacts.transfer.zipfile.ZipFile", parsed)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, LIMITS)
+    assert caught.value.reason == "too_many_entries"
+
+
+def test_nul_bytes_inside_a_stored_markdown_file_are_kept(tmp_path):
+    source = b"# t\x00x"
+    path = _craft(tmp_path, files={"versions/v1/source.md": source})
+    assert validate_archive(path, LIMITS).versions[0].files.source.size == len(source)
+
+
+def test_the_writer_refuses_a_manifest_over_its_budget(tmp_path):
+    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    with (
+        (tmp_path / "w.zip").open("wb") as handle,
+        ArchiveWriter(handle, max_bytes=1 << 20, max_file_bytes=1 << 20, max_manifest_bytes=100) as writer,
+        pytest.raises(ExportTooLarge),
+    ):
+        writer.add_manifest(Manifest.model_validate(body))
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        ("Alice <alice@example.com>", "Alice"),
+        ("alice@example.com", None),
+        ("Alice (alice@example.com) Smith", "Alice Smith"),
+        ("CEO", "CEO"),
+        ("a@b.c, d@e.f", None),
+        (None, None),
+    ],
+)
+def test_display_names_lose_every_email_address(raw, cleaned):
+    assert clean_name(raw) == cleaned

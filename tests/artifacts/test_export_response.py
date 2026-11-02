@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.artifacts.export_response import TempFileResponse
+
+SCOPE = {"type": "http", "method": "GET", "path": "/export", "headers": [], "asgi": {"spec_version": "2.4"}}
+
+
+def _file(tmp_path, size=3 << 20):
+    path = tmp_path / "agnes-export-x.zip"
+    path.write_bytes(b"z" * size)
+    return str(path)
+
+
+async def _drive(response, *, fail_on: int | None = None, disconnect: bool = False, block_after: int | None = None):
+    sent: list[dict] = []
+    gone = asyncio.Event()
+
+    async def receive():
+        if disconnect:
+            await gone.wait()
+            return {"type": "http.disconnect"}
+        await asyncio.sleep(3600)
+
+    async def send(message):
+        sent.append(message)
+        if fail_on is not None and len(sent) >= fail_on:
+            raise OSError("client went away")
+        if disconnect and len(sent) >= 3:
+            gone.set()
+        if block_after is not None and len(sent) >= block_after:
+            await asyncio.sleep(3600)
+        await asyncio.sleep(0)
+
+    await response(SCOPE, receive, send)
+    return sent
+
+
+def test_the_file_is_removed_after_a_complete_download(tmp_path):
+    path = _file(tmp_path)
+    sent = asyncio.run(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20)))
+    assert sum(len(m.get("body", b"")) for m in sent) == 3 << 20
+    assert not (tmp_path / "agnes-export-x.zip").exists()
+
+
+@pytest.mark.parametrize("fail_on", [1, 2, 3])
+def test_the_file_is_removed_when_sending_fails_at_any_point(tmp_path, fail_on):
+    path = _file(tmp_path)
+    with pytest.raises(OSError):
+        asyncio.run(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), fail_on=fail_on))
+    assert not (tmp_path / "agnes-export-x.zip").exists()
+
+
+def test_the_file_is_removed_when_the_client_disconnects(tmp_path):
+    path = _file(tmp_path)
+    asyncio.run(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), disconnect=True))
+    assert not (tmp_path / "agnes-export-x.zip").exists()
+
+
+def test_the_file_is_removed_when_the_request_is_cancelled(tmp_path):
+    path = _file(tmp_path)
+
+    async def scenario():
+        task = asyncio.ensure_future(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), block_after=2))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert not (tmp_path / "agnes-export-x.zip").exists()

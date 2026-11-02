@@ -13,7 +13,9 @@ import codecs
 import hashlib
 import json
 import os
+import re
 import stat
+import struct
 import unicodedata
 import zipfile
 import zlib
@@ -29,7 +31,8 @@ from src.artifacts.errors import ArtifactError, TooLarge
 FORMAT_NAME = "agnes-artifact-export"
 SCHEMA_VERSION = 1
 MANIFEST_NAME = "manifest.json"
-MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES = 128 * 1024 * 1024
+MAX_JSON_DEPTH = 64
 MAX_ENTRIES = 100_000
 MAX_PATH_CHARS = 255
 READ_CHUNK = 1 << 20
@@ -67,10 +70,22 @@ EXCLUDED: tuple[str, ...] = (
     "share_generations",
     "collection_membership",
     "user_group_agent_ids_and_emails",
+    "queries_metrics",
+    "actions",
+    "expires_at",
+    "expiry_reminder_days",
+    "chat_enabled",
+    "chat_suggested_questions",
+    "public_snapshot_allowed",
+    "readership_enabled",
+    "data_mode",
+    "certified_usage",
+    "data_generations",
 )
 
-_TEXT_SUFFIXES = (".html", ".md", ".json")
-_NUL_SUFFIXES = (".md", ".json")
+_TEXT_ROLES = ("html", "source", "queries")
+_COVER_PATH = r"cover\.[a-z0-9]{1,5}"
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _ALLOWED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -142,6 +157,7 @@ class VersionEntry(_Model):
     summary: str | None = None
     keywords: list[str] | None = None
     summary_source: str | None = None
+    cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None
     content_system_ref: str | None = None
@@ -178,6 +194,8 @@ class PageEntry(_Model):
     title: str
     position: int
     trashed: bool
+    trashed_at: AwareDatetime | None = None
+    latest_version: int | None = None
     head_version: int | None = None
     versions: list[PageVersionEntry]
 
@@ -192,7 +210,7 @@ class ReplyEntry(_Model):
 
 class CommentEntry(_Model):
     id: str
-    version_number: int
+    version_number: int | None = None
     selector: dict[str, Any] | None = None
     title: str | None = None
     body: str
@@ -254,7 +272,9 @@ class ArtifactEntry(_Model):
     content_system_ref: str | None = None
     writing_style_ref: str | None = None
     collection: CollectionSettings | None = None
+    created_at: AwareDatetime | None = None
     cover: FileRef | None = None
+    cover_sha256: str | None = None
     imported_from: ImportedFrom | None = None
 
 
@@ -264,7 +284,7 @@ class Manifest(_Model):
     export_id: str
     exported_at: AwareDatetime
     source: SourceInfo
-    complete: Literal[True] = True
+    complete: bool = True
     omissions: list[str] = Field(default_factory=list)
     artifact: ArtifactEntry
     versions: list[VersionEntry]
@@ -274,17 +294,22 @@ class Manifest(_Model):
     related_links: list[RelatedLink] = Field(default_factory=list)
     excluded: list[str] = Field(default_factory=lambda: list(EXCLUDED))
 
-    def file_refs(self) -> Iterator[FileRef]:
+    def file_entries(self) -> Iterator[tuple[str, FileRef]]:
         if self.artifact.cover is not None:
-            yield self.artifact.cover
+            yield "cover", self.artifact.cover
         for version in self.versions:
-            for ref in (version.files.html, version.files.source, version.files.queries, version.files.cover):
+            yield "html", version.files.html
+            for role, ref in (
+                ("source", version.files.source),
+                ("queries", version.files.queries),
+                ("cover", version.files.cover),
+            ):
                 if ref is not None:
-                    yield ref
+                    yield role, ref
         for page in self.pages:
             for page_version in page.versions:
-                yield page_version.files.html
-                yield page_version.files.source
+                yield "html", page_version.files.html
+                yield "source", page_version.files.source
 
     def counts(self) -> dict[str, int]:
         return {
@@ -297,6 +322,18 @@ class Manifest(_Model):
 
     def dump_json(self) -> bytes:
         return self.model_dump_json(by_alias=True, indent=2).encode("utf-8")
+
+
+class ExportTooLarge(ArtifactError):
+    """The metadata of the artifact alone is over the manifest budget."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            "export_too_large",
+            413,
+            message,
+            hint="raise artifacts.limits.max_transfer_manifest_bytes in /admin/server-config",
+        )
 
 
 @dataclass(frozen=True)
@@ -314,6 +351,7 @@ class TransferLimits:
         return cls(
             max_transfer_bytes=int(limits["max_transfer_bytes"]),
             max_file_bytes=int(limits["max_html_bytes"]),
+            max_manifest_bytes=int(limits["max_transfer_manifest_bytes"]),
         )
 
 
@@ -343,10 +381,18 @@ class ArchiveWriter:
     instead of filling the disk.
     """
 
-    def __init__(self, fileobj: BinaryIO, *, max_bytes: int, max_file_bytes: int) -> None:
+    def __init__(
+        self,
+        fileobj: BinaryIO,
+        *,
+        max_bytes: int,
+        max_file_bytes: int,
+        max_manifest_bytes: int = MAX_MANIFEST_BYTES,
+    ) -> None:
         self._zip = zipfile.ZipFile(fileobj, "w", allowZip64=True)
         self._max_bytes = max_bytes
         self._max_file_bytes = max_file_bytes
+        self._max_manifest_bytes = max_manifest_bytes
         self._written = 0
         self._seen: set[str] = set()
 
@@ -385,8 +431,8 @@ class ArchiveWriter:
 
     def add_manifest(self, manifest: Manifest) -> None:
         data = manifest.dump_json()
-        if len(data) > MAX_MANIFEST_BYTES:
-            raise TooLarge(f"the manifest is over the {MAX_MANIFEST_BYTES} byte limit")
+        if len(data) > self._max_manifest_bytes:
+            raise ExportTooLarge(f"the manifest is {len(data)} bytes, over the {self._max_manifest_bytes} byte limit")
         self.add_bytes(MANIFEST_NAME, data)
 
     def close(self) -> None:
@@ -399,17 +445,31 @@ class ArchiveWriter:
         self.close()
 
 
-def _scan_nul(value: Any, where: str) -> None:
+def _scan_json(value: Any, where: str, depth: int = 0) -> None:
+    if depth > MAX_JSON_DEPTH:
+        raise ArchiveInvalid("the manifest is nested too deeply", reason="too_deep", member=where)
     if isinstance(value, str):
         if "\x00" in value:
             raise ArchiveInvalid("the manifest holds a NUL character", reason="nul_character", member=where)
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ArchiveInvalid(
+                "the manifest holds an unpaired surrogate", reason="invalid_unicode", member=where
+            ) from exc
     elif isinstance(value, dict):
         for key, item in value.items():
-            _scan_nul(key, where)
-            _scan_nul(item, where)
+            _scan_json(key, where, depth + 1)
+            _scan_json(item, where, depth + 1)
     elif isinstance(value, list):
         for item in value:
-            _scan_nul(item, where)
+            _scan_json(item, where, depth + 1)
+
+
+def _reject_constant(name: str) -> Any:
+    raise ArchiveInvalid(
+        f"the manifest holds {name}, which is not valid JSON", reason="manifest_json", member=MANIFEST_NAME
+    )
 
 
 def _entry_mode_error(info: zipfile.ZipInfo) -> str | None:
@@ -425,55 +485,153 @@ def _entry_mode_error(info: zipfile.ZipInfo) -> str | None:
     return None
 
 
+def _corrupt(name: str, why: str = "cannot be read from the archive") -> ArchiveInvalid:
+    return ArchiveInvalid(f"{name} {why}", reason="corrupt", member=name)
+
+
+def _entry_chunks(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int) -> Iterator[bytes]:
+    """The entry's content, decompressed by our own bounded loop.
+
+    The compressed stream must end exactly where the central directory says
+    and produce exactly the declared size and CRC, so nothing in a header is
+    taken on trust.
+    """
+    name = info.filename
+    fh.seek(info.header_offset)
+    head = fh.read(30)
+    if len(head) < 30:
+        raise _corrupt(name)
+    sig, _ver, flags, method, _t, _d, _crc, _cs, _us, name_len, extra_len = struct.unpack("<4s5H3L2H", head)
+    if sig != b"PK\x03\x04" or method != info.compress_type:
+        raise _corrupt(name)
+    local_name = fh.read(name_len).decode("utf-8" if flags & 0x800 else "cp437", "replace")
+    if local_name != info.orig_filename:
+        raise _corrupt(name, "has a different name in its local header")
+    start = info.header_offset + 30 + name_len + extra_len
+    if start + info.compress_size > archive_size:
+        raise _corrupt(name)
+    fh.seek(start)
+    remaining = info.compress_size
+    produced = 0
+    crc = 0
+
+    def account(out: bytes) -> None:
+        nonlocal produced, crc
+        produced += len(out)
+        if produced > info.file_size:
+            raise ArchiveInvalid(f"{name} expands past its declared size", reason="size_mismatch", member=name)
+        crc = zlib.crc32(out, crc)
+
+    if info.compress_type == zipfile.ZIP_STORED:
+        if info.compress_size != info.file_size:
+            raise ArchiveInvalid(
+                f"{name} stored size differs from its declared size", reason="size_mismatch", member=name
+            )
+        while remaining > 0:
+            raw = fh.read(min(READ_CHUNK, remaining))
+            if not raw:
+                raise _corrupt(name)
+            remaining -= len(raw)
+            account(raw)
+            yield raw
+    else:
+        inflater = zlib.decompressobj(-15)
+        try:
+            while remaining > 0 and not inflater.eof:
+                raw = fh.read(min(READ_CHUNK, remaining))
+                if not raw:
+                    raise _corrupt(name)
+                remaining -= len(raw)
+                buf = raw
+                while buf and not inflater.eof:
+                    out = inflater.decompress(buf, READ_CHUNK)
+                    buf = inflater.unconsumed_tail
+                    if out:
+                        account(out)
+                        yield out
+            if not inflater.eof:
+                raise _corrupt(name, "ends before its compressed stream does")
+            tail = inflater.flush()
+            if tail:
+                account(tail)
+                yield tail
+        except zlib.error as exc:
+            raise _corrupt(name) from exc
+        if remaining > 0 or inflater.unused_data:
+            raise ArchiveInvalid(
+                f"{name} compressed data does not end where its header says", reason="size_mismatch", member=name
+            )
+    if produced != info.file_size:
+        raise ArchiveInvalid(f"{name} is shorter than its declared size", reason="size_mismatch", member=name)
+    if crc & 0xFFFFFFFF != info.CRC:
+        raise _corrupt(name, "fails its CRC check")
+
+
 def _stream_member(
-    zf: zipfile.ZipFile,
+    fh: BinaryIO,
     info: zipfile.ZipInfo,
+    archive_size: int,
     *,
     file_cap: int,
     budget: list[int],
+    text: bool,
     keep: bool,
 ) -> tuple[str, int, bytes | None]:
     name = info.filename
     digest = hashlib.sha256()
     size = 0
     parts: list[bytes] = []
-    text = name.endswith(_TEXT_SUFFIXES)
     decoder = codecs.getincrementaldecoder("utf-8")() if text else None
-    nul = name.endswith(_NUL_SUFFIXES)
     try:
-        with zf.open(info) as handle:
-            while chunk := handle.read(READ_CHUNK):
-                size += len(chunk)
-                budget[0] -= len(chunk)
-                if size > file_cap:
-                    raise ArchiveInvalid(
-                        f"{name} is over the {file_cap} byte file limit", reason="file_too_large", member=name
-                    )
-                if budget[0] < 0:
-                    raise ArchiveInvalid(
-                        "the archive expands past the transfer limit", reason="expanded_too_large", member=name
-                    )
-                if nul and b"\x00" in chunk:
-                    raise ArchiveInvalid(f"{name} holds a NUL byte", reason="nul_character", member=name)
-                if decoder is not None:
-                    try:
-                        decoder.decode(chunk)
-                    except UnicodeDecodeError as exc:
-                        raise ArchiveInvalid(f"{name} is not valid UTF-8", reason="invalid_utf8", member=name) from exc
-                digest.update(chunk)
-                if keep:
-                    parts.append(chunk)
+        for chunk in _entry_chunks(fh, info, archive_size):
+            size += len(chunk)
+            budget[0] -= len(chunk)
+            if size > file_cap:
+                raise ArchiveInvalid(
+                    f"{name} is over the {file_cap} byte file limit", reason="file_too_large", member=name
+                )
+            if budget[0] < 0:
+                raise ArchiveInvalid(
+                    "the archive expands past the transfer limit", reason="expanded_too_large", member=name
+                )
             if decoder is not None:
-                try:
-                    decoder.decode(b"", final=True)
-                except UnicodeDecodeError as exc:
-                    raise ArchiveInvalid(f"{name} is not valid UTF-8", reason="invalid_utf8", member=name) from exc
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError) as exc:
-        raise ArchiveInvalid(f"{name} cannot be read from the archive", reason="corrupt", member=name) from exc
+                decoder.decode(chunk)
+            digest.update(chunk)
+            if keep:
+                parts.append(chunk)
+        if decoder is not None:
+            decoder.decode(b"", final=True)
+    except UnicodeDecodeError as exc:
+        raise ArchiveInvalid(f"{name} is not valid UTF-8", reason="invalid_utf8", member=name) from exc
     return digest.hexdigest(), size, b"".join(parts) if keep else None
 
 
-def read_manifest_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limits: TransferLimits) -> Manifest:
+def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> None:
+    """Refuse an over-long central directory before ``ZipFile`` allocates it."""
+    tail_len = min(size, 65535 + 22 + 20 + 64)
+    with open(path, "rb") as fh:
+        fh.seek(size - tail_len)
+        tail = fh.read(tail_len)
+        pos = tail.rfind(b"PK\x05\x06")
+        if pos < 0 or len(tail) - pos < 22:
+            raise ArchiveInvalid("this is not a readable ZIP archive", reason="not_a_zip")
+        _sig, _disk, _cd_disk, _n_disk, entries, cd_size, cd_offset, _clen = struct.unpack(
+            "<4s4H2LH", tail[pos : pos + 22]
+        )
+        if entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+            loc = tail[pos - 20 : pos] if pos >= 20 else b""
+            if len(loc) == 20 and loc[:4] == b"PK\x06\x07":
+                z64_offset = struct.unpack("<4sLQL", loc)[2]
+                if z64_offset + 56 <= size:
+                    fh.seek(z64_offset)
+                    rec = fh.read(56)
+                    if len(rec) == 56 and rec[:4] == b"PK\x06\x06":
+                        entries, cd_size = struct.unpack("<QQ", rec[32:48])
+    if entries > limits.max_entries or cd_size > limits.max_entries * 1024:
+        raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
+
+
+def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limits: TransferLimits) -> Manifest:
     if info.file_size > limits.max_manifest_bytes:
         raise ArchiveInvalid(
             f"{MANIFEST_NAME} is over the {limits.max_manifest_bytes} byte limit",
@@ -481,25 +639,29 @@ def read_manifest_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limits: Tra
             member=MANIFEST_NAME,
         )
     _digest, _size, data = _stream_member(
-        zf, info, file_cap=limits.max_manifest_bytes, budget=[limits.max_manifest_bytes], keep=True
+        fh,
+        info,
+        archive_size,
+        file_cap=limits.max_manifest_bytes,
+        budget=[limits.max_manifest_bytes],
+        text=True,
+        keep=True,
     )
     try:
-        raw = json.loads(data or b"")
-    except ValueError as exc:
-        raise ArchiveInvalid(
-            f"{MANIFEST_NAME} is not valid JSON", reason="manifest_json", member=MANIFEST_NAME
-        ) from exc
-    if not isinstance(raw, dict) or raw.get("format") != FORMAT_NAME:
-        raise ArchiveInvalid("this is not an Agnes artifact export", reason="wrong_format", member=MANIFEST_NAME)
-    if raw.get("schema") != SCHEMA_VERSION:
-        raise ArchiveInvalid(
-            f"unsupported export schema {raw.get('schema')!r}; this server reads schema {SCHEMA_VERSION}",
-            reason="unsupported_schema",
-            member=MANIFEST_NAME,
-        )
-    _scan_nul(raw, MANIFEST_NAME)
-    try:
+        raw = json.loads(data or b"", parse_constant=_reject_constant)
+        if not isinstance(raw, dict) or raw.get("format") != FORMAT_NAME:
+            raise ArchiveInvalid("this is not an Agnes artifact export", reason="wrong_format", member=MANIFEST_NAME)
+        schema = raw.get("schema")
+        if type(schema) is not int or schema != SCHEMA_VERSION:
+            raise ArchiveInvalid(
+                f"unsupported export schema {schema!r}; this server reads schema {SCHEMA_VERSION}",
+                reason="unsupported_schema",
+                member=MANIFEST_NAME,
+            )
+        _scan_json(raw, MANIFEST_NAME)
         return Manifest.model_validate(raw)
+    except RecursionError as exc:
+        raise ArchiveInvalid("the manifest is nested too deeply", reason="too_deep", member=MANIFEST_NAME) from exc
     except ValidationError as exc:
         found = exc.errors()
         where = ".".join(str(p) for p in found[0]["loc"]) if found else ""
@@ -508,14 +670,98 @@ def read_manifest_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limits: Tra
             reason="manifest_schema",
             member=MANIFEST_NAME,
         ) from exc
+    except ValueError as exc:
+        raise ArchiveInvalid(
+            f"{MANIFEST_NAME} is not valid JSON", reason="manifest_json", member=MANIFEST_NAME
+        ) from exc
+
+
+def _inconsistent(message: str) -> ArchiveInvalid:
+    return ArchiveInvalid(message, reason="inconsistent_manifest", member=MANIFEST_NAME)
+
+
+def _unique(kind: str, values: list[Any]) -> set[Any]:
+    seen: set[Any] = set()
+    for value in values:
+        if value in seen:
+            raise _inconsistent(f"{kind} {value!r} appears more than once")
+        seen.add(value)
+    return seen
+
+
+def _canonical(ref: FileRef | None, path: str) -> None:
+    if ref is not None and ref.path != path:
+        raise ArchiveInvalid(f"{ref.path} is not at its canonical path", reason="bad_path", member=ref.path)
+
+
+def _canonical_cover(ref: FileRef | None, prefix: str) -> None:
+    if ref is not None and not re.fullmatch(f"{prefix}{_COVER_PATH}", ref.path):
+        raise ArchiveInvalid(f"{ref.path} is not at its canonical path", reason="bad_path", member=ref.path)
+
+
+def check_consistency(manifest: Manifest) -> None:
+    """Identities are unique, references resolve, and every file sits at its canonical path."""
+    numbers = _unique("version number", [v.number for v in manifest.versions])
+    art = manifest.artifact
+    if art.head_version is not None and art.head_version not in numbers:
+        raise _inconsistent("the artifact head_version is not one of its versions")
+    _canonical_cover(art.cover, "")
+    for version in manifest.versions:
+        base = f"versions/v{version.number}"
+        files = version.files
+        _canonical(files.html, f"{base}/index.html")
+        _canonical(files.source, f"{base}/source.md")
+        _canonical(files.queries, f"{base}/queries.json")
+        _canonical_cover(files.cover, f"{base}/")
+        if version.base_version is not None and version.base_version not in numbers:
+            raise _inconsistent(f"version {version.number} is based on a version the archive does not hold")
+    _unique("page id", [p.id for p in manifest.pages])
+    for page in manifest.pages:
+        if not _SAFE_ID.match(page.id):
+            raise _inconsistent("a page id is not a plain identifier")
+        page_numbers = _unique(f"page {page.id} version number", [v.number for v in page.versions])
+        if page.head_version is not None and page.head_version not in page_numbers:
+            raise _inconsistent(f"page {page.id} head_version is not one of its versions")
+        for pv in page.versions:
+            base = f"pages/{page.id}/v{pv.number}"
+            _canonical(pv.files.html, f"{base}/index.html")
+            _canonical(pv.files.source, f"{base}/source.md")
+            if pv.base_version is not None and pv.base_version not in page_numbers:
+                raise _inconsistent(f"page {page.id} version {pv.number} is based on a version the archive lacks")
+    thread_ids = _unique("comment id", [c.id for c in manifest.comments])
+    _unique("reply id", [r.id for c in manifest.comments for r in c.replies])
+    for comment in manifest.comments:
+        for number in (comment.version_number, comment.addressed_in_version):
+            if number is not None and number not in numbers:
+                raise _inconsistent(f"comment {comment.id} points at a version the archive does not hold")
+    decision_ids = _unique("decision id", [d.id for d in manifest.decisions])
+    supersedes: dict[str, str] = {}
+    for decision in manifest.decisions:
+        if decision.version_number is not None and decision.version_number not in numbers:
+            raise _inconsistent(f"decision {decision.id} points at a version the archive does not hold")
+        if any(t not in thread_ids for t in decision.source_thread_ids):
+            raise _inconsistent(f"decision {decision.id} cites a comment the archive does not hold")
+        if decision.supersedes is not None:
+            if decision.supersedes not in decision_ids:
+                raise _inconsistent(f"decision {decision.id} supersedes a decision the archive does not hold")
+            supersedes[decision.id] = decision.supersedes
+    for start in supersedes:
+        seen = {start}
+        node = supersedes.get(start)
+        while node is not None:
+            if node in seen:
+                raise _inconsistent("decisions supersede each other in a cycle")
+            seen.add(node)
+            node = supersedes.get(node)
 
 
 def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
     """Fully validate an artifact ZIP on disk and return its manifest.
 
-    Nothing is trusted from headers: expanded bytes are counted while
-    decompressing, every declared file is hashed, and the archive must hold
-    exactly the files its manifest declares.
+    Nothing is trusted from headers: entries are decompressed by a bounded
+    loop that must end exactly at the declared size and CRC, every declared
+    file is hashed, and the archive must hold exactly the files its manifest
+    declares at their canonical paths.
     """
     size = os.path.getsize(path)
     if size > limits.max_transfer_bytes:
@@ -523,18 +769,16 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
             f"the archive is {size} bytes, over the {limits.max_transfer_bytes} byte limit",
             hint="raise artifacts.limits.max_transfer_bytes in /admin/server-config",
         )
+    _check_directory(path, size, limits)
     try:
         zf = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError, EOFError) as exc:
         raise ArchiveInvalid("this is not a readable ZIP archive", reason="not_a_zip") from exc
-    with zf:
-        infos = zf.infolist()
-        if len(infos) > limits.max_entries:
-            raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
+    with zf, open(path, "rb") as fh:
         by_name: dict[str, zipfile.ZipInfo] = {}
         collisions: set[str] = set()
         declared_total = 0
-        for info in infos:
+        for info in zf.infolist():
             name = check_member_path(info.filename)
             problem = _entry_mode_error(info)
             if problem is not None:
@@ -553,15 +797,16 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
             )
         if MANIFEST_NAME not in by_name:
             raise ArchiveInvalid(f"{MANIFEST_NAME} is missing", reason="no_manifest", member=MANIFEST_NAME)
-        manifest = read_manifest_member(zf, by_name[MANIFEST_NAME], limits)
-        refs: dict[str, FileRef] = {}
-        for ref in manifest.file_refs():
+        manifest = _load_manifest(fh, by_name[MANIFEST_NAME], size, limits)
+        check_consistency(manifest)
+        refs: dict[str, tuple[str, FileRef]] = {}
+        for role, ref in manifest.file_entries():
             check_member_path(ref.path)
             if ref.path == MANIFEST_NAME:
                 raise ArchiveInvalid("the manifest cannot declare itself", reason="bad_path", member=ref.path)
             if ref.path in refs:
                 raise ArchiveInvalid(f"{ref.path} is declared twice", reason="duplicate", member=ref.path)
-            refs[ref.path] = ref
+            refs[ref.path] = (role, ref)
         present = set(by_name) - {MANIFEST_NAME}
         undeclared = sorted(present - set(refs))
         if undeclared:
@@ -572,22 +817,24 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
         if missing:
             raise ArchiveInvalid(f"{missing[0]} is declared but missing", reason="missing_file", member=missing[0])
         budget = [limits.max_transfer_bytes]
-        for file_path, ref in refs.items():
+        for file_path, (role, ref) in refs.items():
             digest, read_size, _data = _stream_member(
-                zf, by_name[file_path], file_cap=limits.max_file_bytes, budget=budget, keep=False
+                fh,
+                by_name[file_path],
+                size,
+                file_cap=limits.max_file_bytes,
+                budget=budget,
+                text=role in _TEXT_ROLES,
+                keep=False,
             )
             if read_size != ref.size:
                 raise ArchiveInvalid(
-                    f"{file_path} has a different size than the manifest says", reason="size_mismatch", member=file_path
+                    f"{file_path} has a different size than the manifest says",
+                    reason="size_mismatch",
+                    member=file_path,
                 )
             if digest != ref.sha256:
                 raise ArchiveInvalid(
                     f"{file_path} does not match its checksum", reason="checksum_mismatch", member=file_path
                 )
     return manifest
-
-
-def open_member(path: str | Path, member: str) -> bytes:
-    """One validated archive file's bytes (call after :func:`validate_archive`)."""
-    with zipfile.ZipFile(path) as zf:
-        return zf.read(member)

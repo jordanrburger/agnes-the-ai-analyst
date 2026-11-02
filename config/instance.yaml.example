@@ -2592,6 +2592,7 @@ studio:
 #     max_working_copies_per_user: 100
 #     max_working_copy_bytes: 31457280
 #     max_transfer_bytes: 536870912
+#     max_transfer_manifest_bytes: 134217728
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20
