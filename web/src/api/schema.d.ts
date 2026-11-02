@@ -45108,6 +45108,12 @@ export interface components {
         };
         /** CollectionItem */
         CollectionItem: {
+            /**
+             * Can Edit
+             * @description True when the viewer may open this artifact in the web editor: Editor level, editor switched on, not frozen.
+             * @default false
+             */
+            can_edit: boolean;
             /** Group Label */
             group_label?: string | null;
             /** Id */
@@ -76088,6 +76094,11 @@ export interface components {
             artifact_id?: string | null;
             /** Mode */
             mode?: ("document" | "slides") | null;
+            /**
+             * Page Id
+             * @description Edit this page of the artifact instead of its home page. Needs artifact_id. home or omitted: the home page.
+             */
+            page_id?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -76111,6 +76122,11 @@ export interface components {
              * @enum {string}
              */
             mode: "document" | "slides";
+            /**
+             * Page Id
+             * @description The page of the artifact this draft edits; null is the home page.
+             */
+            page_id?: string | null;
             /**
              * Pinned
              * @description True when the artifact's link serves a pinned version, so the text was taken from the newest live one.
@@ -76151,6 +76167,11 @@ export interface components {
              * @enum {string}
              */
             mode: "document" | "slides";
+            /**
+             * Page Id
+             * @description The page of the artifact this draft edits; null is the home page.
+             */
+            page_id?: string | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
@@ -76197,6 +76218,11 @@ export interface components {
             artifact_id: string;
             /** Head Version */
             head_version?: number | null;
+            /**
+             * Page Id
+             * @description The page that was published; null when the home page (the artifact) was.
+             */
+            page_id?: string | null;
             /** Pinned */
             pinned: boolean;
             /** Share Id */
@@ -76241,6 +76267,11 @@ export interface components {
              * @enum {string}
              */
             mode: "document" | "slides";
+            /**
+             * Page Id
+             * @description The page of the artifact this draft edits; null is the home page.
+             */
+            page_id?: string | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
@@ -76265,6 +76296,11 @@ export interface components {
             access_lost: boolean;
             /** Artifact Id */
             artifact_id?: string | null;
+            /**
+             * Artifact Title
+             * @description The title of the artifact the draft belongs to; null for an unpublished document or when access was lost.
+             */
+            artifact_title?: string | null;
             /** Base Version */
             base_version?: number | null;
             /**
@@ -76279,6 +76315,11 @@ export interface components {
              * @enum {string}
              */
             mode: "document" | "slides";
+            /**
+             * Page Id
+             * @description The page of the artifact this draft edits; null is the home page.
+             */
+            page_id?: string | null;
             /** Published Revision */
             published_revision?: number | null;
             /** Published Version */
