@@ -1681,6 +1681,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     f0 = files[0]
                     turn_marks.note_files([f0.get("id")])
                     first_file = {
+                        "id": f0.get("id"),
                         "filename": f0.get("filename"),
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
@@ -1740,7 +1741,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 kind="artifact",
                 title=c.get("title") or "",
                 description=c.get("description") or "",
-                href=f"/library/{col.get('slug')}",
+                href=(
+                    f"{library_file_href(col.get('slug') or '', first_file['id'])}?from=library"
+                    if first_file and first_file.get("id")
+                    else f"/library/{col.get('slug')}"
+                ),
                 # A collection sits beside loose files in the Files table, so it
                 # wears a FOLDER glyph there — the container it actually is, and
                 # the shape that reads as "you can drop a file on me". Its own
