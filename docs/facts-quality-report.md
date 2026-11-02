@@ -162,7 +162,8 @@ Cost and data:
   `ai.tiers`. The default is the instance's `ai.model`, which may be a costly one,
   so read the model it prints, or use `--dry-run` first. A model the provider
   doesn't have, such as one not enabled in Vertex Model Garden, stops the run at the
-  first call, at no cost.
+  first call, at no cost. Compare runs only when they use the same model and `--seed`,
+  because a different judge can answer differently about the same Claim.
 - Replies get up to 1,500 tokens, because a Claude 5 model spends the same limit on
   thinking first, and a reply cut off there gives no answer at all.
 - It calls the instance's own `ai:` provider through `connectors/llm`, or the
