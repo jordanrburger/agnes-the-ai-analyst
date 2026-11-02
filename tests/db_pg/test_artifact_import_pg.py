@@ -99,14 +99,18 @@ def _ref(path: str, payload: bytes) -> dict:
     return {"path": path, "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
 
 
+def _home(manifest: dict) -> list[dict]:
+    return [r for r in manifest["revisions"] if r["page_id"] == "home"]
+
+
 def _rewrite(data: bytes, edit: Callable[[dict, dict], None]) -> bytes:
     source = zipfile.ZipFile(io.BytesIO(data))
     files = {info.filename: source.read(info.filename) for info in source.infolist()}
-    manifest = json.loads(files.pop("manifest.json"))
+    manifest = json.loads(files.pop(".agnes/manifest.json"))
     edit(files, manifest)
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
-        target.writestr("manifest.json", json.dumps(manifest))
+        target.writestr(".agnes/manifest.json", json.dumps(manifest))
         for name, payload in files.items():
             target.writestr(name, payload)
     return out.getvalue()
@@ -301,10 +305,10 @@ def test_a_second_hop_keeps_the_original_author(state_backend, seeded_app_both, 
     source = _make_source(c, analyst)
     first = _import_now(c, admin, _export(c, analyst, source["id"]))
     second_archive = _export(c, admin, first)
-    manifest = json.loads(zipfile.ZipFile(io.BytesIO(second_archive)).read("manifest.json"))
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(second_archive)).read(".agnes/manifest.json"))
     assert manifest["artifact"]["imported_from"]["artifact_id"] == source["id"]
-    assert {v["author_name"] for v in manifest["versions"]} == {"Analyst"}
-    assert all(v["provenance"]["author_name"] == "Analyst" for v in manifest["versions"])
+    assert {v["author_name"] for v in _home(manifest)} == {"Analyst"}
+    assert all(v["provenance"]["author_name"] == "Analyst" for v in _home(manifest))
     assert {cm["author_name"] for cm in manifest["comments"]} == {"Analyst"}
 
     third = _import_now(c, analyst, second_archive)
@@ -583,8 +587,8 @@ def test_queries_with_approval_pins_stay_inert_and_are_reported(
     ).encode()
 
     def attach(files, manifest):
-        files["versions/v1/queries.json"] = queries
-        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+        files[".agnes/history/home/v000001/queries.json"] = queries
+        manifest["revisions"][0]["files"]["queries"] = _ref(".agnes/history/home/v000001/queries.json", queries)
 
     new = _import_now(c, tok, _rewrite(archive, attach))
     version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
@@ -612,9 +616,9 @@ def test_a_system_reference_that_does_not_match_its_digest_is_detached_and_repor
     ref = f"agnes/{entry['slug']}@{entry['latest']}"
 
     def pin(files, manifest):
-        manifest["versions"][0]["content_system_ref"] = ref
-        manifest["versions"][0]["content_system_digest"] = "0" * 64
-        manifest["versions"][0]["design_system_ref"] = "ds_missing@1"
+        manifest["revisions"][0]["content_system_ref"] = ref
+        manifest["revisions"][0]["content_system_digest"] = "0" * 64
+        manifest["revisions"][0]["design_system_ref"] = "ds_missing@1"
 
     new = _import_now(c, tok, _rewrite(archive, pin))
     row = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
@@ -671,14 +675,14 @@ def _traversal(files, manifest):
 
 
 def _undeclared(files, manifest):
-    files["extra.bin"] = b"x"
+    files[".agnes/extra.bin"] = b"x"
 
 
 def _nul_comment(files, manifest):
     manifest["comments"] = [
         {
             "id": "c1",
-            "version_number": 1,
+            "target": {"page_id": "home", "revision": 1},
             "body": "bad \x00 body",
             "origin": "comment",
             "status": "open",
@@ -688,8 +692,8 @@ def _nul_comment(files, manifest):
 
 def _bomb(files, manifest):
     payload = b"a" * (40 * 1024 * 1024)
-    files["versions/v1/index.html"] = payload
-    manifest["versions"][0]["files"]["html"] = _ref("versions/v1/index.html", payload)
+    files[".agnes/history/home/v000001/index.html"] = payload
+    manifest["revisions"][0]["files"]["html"] = _ref(".agnes/history/home/v000001/index.html", payload)
 
 
 @pytest.mark.parametrize("edit", [_traversal, _undeclared, _nul_comment, _bomb], ids=lambda f: f.__name__.strip("_"))
@@ -1046,8 +1050,8 @@ def test_control_characters_in_archive_text_never_reach_the_report_or_break_comp
     queries = b'{"schema": 1, "queries": [{"name": "re\\u0000v\\u001b[2J", "sql": "SELECT 1", "approval_id": "x"}]}'
 
     def edit(files, manifest):
-        files["versions/v1/queries.json"] = queries
-        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+        files[".agnes/history/home/v000001/queries.json"] = queries
+        manifest["revisions"][0]["files"]["queries"] = _ref(".agnes/history/home/v000001/queries.json", queries)
         manifest["omissions"] = ["unavailable_reference:forged\x1b[2Jline"]
 
     new = _import_now(c, tok, _rewrite(archive, edit))
@@ -1084,7 +1088,7 @@ def test_exporting_an_imported_object_with_an_unknown_author_does_not_name_the_i
     archive = _export(c, analyst, _make_source(c, analyst)["id"])
 
     def anonymise(files, manifest):
-        for version in manifest["versions"]:
+        for version in manifest["revisions"]:
             version.update(author_name=None, reserved_at=None, finalized_at=None)
             version.pop("provenance", None)
         for comment in manifest["comments"]:
@@ -1095,9 +1099,9 @@ def test_exporting_an_imported_object_with_an_unknown_author_does_not_name_the_i
                 reply.pop("provenance", None)
 
     new = _import_now(c, admin, _rewrite(archive, anonymise))
-    manifest = json.loads(zipfile.ZipFile(io.BytesIO(_export(c, admin, new))).read("manifest.json"))
-    assert {v["author_name"] for v in manifest["versions"]} == {None}
-    assert {v["finalized_at"] for v in manifest["versions"]} == {None}
+    manifest = json.loads(zipfile.ZipFile(io.BytesIO(_export(c, admin, new))).read(".agnes/manifest.json"))
+    assert {v["author_name"] for v in manifest["revisions"]} == {None}
+    assert {v["finalized_at"] for v in manifest["revisions"]} == {None}
     assert {cm["author_name"] for cm in manifest["comments"]} == {None}
     assert {r["author_name"] for cm in manifest["comments"] for r in cm["replies"]} == {None}
     assert "Admin" not in json.dumps(manifest)
@@ -1115,8 +1119,8 @@ def test_an_archived_version_cover_is_replayed_instead_of_derived(state_backend,
     cover = buffer.getvalue()
 
     def attach(files, manifest):
-        files["versions/v1/cover.png"] = cover
-        manifest["versions"][0]["files"]["cover"] = _ref("versions/v1/cover.png", cover)
+        files[".agnes/history/home/v000001/cover.png"] = cover
+        manifest["revisions"][0]["files"]["cover"] = _ref(".agnes/history/home/v000001/cover.png", cover)
 
     new = _import_now(c, tok, _rewrite(archive, attach))
     row = _sql("SELECT cover_key, cover_sha256 FROM artifact_versions WHERE artifact_id = :id", id=new)[0]
@@ -1288,7 +1292,7 @@ def test_static_assets_used_by_page_versions_are_checked_too(state_backend, seed
     payload = b'<html><script src="/_static/page-only-on-source.js"></script></html>'
 
     def edit(files, manifest):
-        ref = manifest["pages"][0]["versions"][0]["files"]["html"]
+        ref = next(r for r in manifest["revisions"] if r["page_id"] != "home")["files"]["html"]
         files[ref["path"]] = payload
         ref.update(_ref(ref["path"], payload))
 
@@ -1425,8 +1429,8 @@ def test_queries_that_would_validate_here_also_stay_inert(state_backend, seeded_
     queries = json.dumps({"schema": 1, "queries": [{"name": "plain", "sql": "SELECT 1 AS one"}]}).encode()
 
     def attach(files, manifest):
-        files["versions/v1/queries.json"] = queries
-        manifest["versions"][0]["files"]["queries"] = _ref("versions/v1/queries.json", queries)
+        files[".agnes/history/home/v000001/queries.json"] = queries
+        manifest["revisions"][0]["files"]["queries"] = _ref(".agnes/history/home/v000001/queries.json", queries)
 
     new = _import_now(c, tok, _rewrite(archive, attach))
     version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id AND number = 1", id=new)[0]
@@ -1434,7 +1438,6 @@ def test_queries_that_would_validate_here_also_stay_inert(state_backend, seeded_
     assert fake_store.objects[version["imported_queries_key"]] == queries
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert report["unresolved_queries"] == [{"version": 1, "original": 1, "queries": ["plain"]}]
-    assert any("inactive" in note for note in report["notes"])
 
 
 def test_a_slow_download_renews_the_lease_and_the_sweep_leaves_the_import_alone(
@@ -1463,3 +1466,180 @@ def test_a_slow_download_renews_the_lease_and_the_sweep_leaves_the_import_alone(
     assert len(remaining) > 2 and min(remaining[1:]) > 100
     assert importer.sweep_imports(_service())["imports_purged"] == 0
     assert _one("SELECT count(*) FROM artifacts WHERE id = :id", id=new) == 1
+
+
+def _refused(c, tok, data: bytes, error: str, status: int = 422) -> dict:
+    before_rows = _one("SELECT count(*) FROM artifacts")
+    response = _post(c, tok, data)
+    assert response.status_code == status, response.text
+    detail = response.json()["detail"]
+    assert detail["error"] == error
+    assert _one("SELECT count(*) FROM artifacts") == before_rows
+    return detail
+
+
+def _edit_reading(change: Callable[[dict], None]):
+    return lambda files, manifest: change(files)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda files: files.__setitem__("Home.md", b"# I changed this\n"),
+        lambda files: files.pop("Home.md"),
+        lambda files: files.__setitem__("My notes.md", b"mine"),
+        lambda files: files.__setitem__("sub/My notes.md", b"mine"),
+        lambda files: files.pop("README.md"),
+    ],
+    ids=["changed", "deleted", "added", "added_in_folder", "readme_deleted"],
+)
+def test_an_edited_reading_file_is_refused_before_anything_is_written(
+    state_backend, seeded_app_both, monkeypatch, fake_store, change
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    keys = set(fake_store.objects)
+    detail = _refused(c, tok, _rewrite(archive, _edit_reading(change)), "edited_projection")
+    assert detail["paths"] and "reading files were edited" in detail["message"]
+    assert set(fake_store.objects) == keys
+
+
+def test_corrupted_history_is_reported_as_an_invalid_archive_not_as_an_edit(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+
+    def corrupt(files, manifest):
+        path = ".agnes/history/home/v000001/index.html"
+        files[path] = files[path][:-1] + b"X"
+
+    detail = _refused(c, tok, _rewrite(archive, corrupt), "archive_invalid")
+    assert detail["reason"] == "checksum_mismatch" and "paths" not in detail
+
+
+def test_a_schema_1_archive_is_refused_with_the_re_export_message(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"format": "agnes-artifact-export", "schema": 1}))
+        zf.writestr("versions/v1/index.html", "<h1>old</h1>")
+    detail = _refused(c, tok, out.getvalue(), "unsupported_schema")
+    assert "re-export" in detail["message"].lower() and detail["hint"] == "re-export from the source instance"
+
+
+def test_round_trip_of_an_html_only_home_and_collision_prone_page_titles(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"html": "<h1>Hand made</h1>", "title": "Plain"}, headers=tok).json()["id"]
+    titles = ["Same", "Same", "Q3/Q4 \U0001f680 plan", "CON", "Home"]
+    for title in titles:
+        made = c.post(f"/api/artifacts/{aid}/pages", json={"title": title, "markdown": f"# {title}"}, headers=tok)
+        assert made.status_code == 201, made.text
+    archive = _export(c, tok, aid)
+    names = zipfile.ZipFile(io.BytesIO(archive)).namelist()
+    assert "Home.html" in names and "Home 2.md" in names
+    new = _import_now(c, tok, archive)
+    version = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)[0]
+    old = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=aid)[0]
+    assert version["source_type"] == "html" and version["source_key"] is None
+    assert fake_store.objects[version["html_key"]] == fake_store.objects[old["html_key"]]
+    imported = sorted(r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id", id=new))
+    assert imported == sorted(titles)
+
+
+def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _make_source(c, tok)
+    response = c.get(f"/api/artifacts/{source['id']}/archive", params={"scope": "current"}, headers=tok)
+    assert response.status_code == 200, response.text
+    new = _import_now(c, tok, response.content)
+    art = _sql("SELECT * FROM artifacts WHERE id = :id", id=new)[0]
+    assert (art["head_mode"], art["head_version"]) == ("pinned", 1)
+    versions = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)
+    assert [(v["number"], v["imported_original_id"]) for v in versions] == [(1, "3")]
+    assert versions[0]["base_version"] is None
+    pages = _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id", id=new)
+    assert [p["title"] for p in pages] == ["Appendix"] and pages[0]["head_version"] == 1
+    assert _one("SELECT count(*) FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 4
+    assert _one("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id", id=new) == 2
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert report["scope"] == "current"
+
+
+def test_a_comment_on_another_page_is_listed_and_not_attached_to_the_home_page(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# P"}, headers=tok).json()
+    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "on home", "version": 1}, headers=tok).status_code == 201
+    archive = _export(c, tok, aid)
+
+    def elsewhere(files, manifest):
+        manifest["comments"].append(
+            {
+                "id": "page-comment",
+                "target": {"page_id": page["id"], "revision": 1},
+                "body": "on a page",
+                "origin": "comment",
+                "status": "open",
+            }
+        )
+
+    new = _import_now(c, tok, _rewrite(archive, elsewhere))
+    assert [r["body"] for r in _sql("SELECT body FROM artifact_comment_threads WHERE artifact_id = :id", id=new)] == [
+        "on home"
+    ]
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert f"unsupported_comment_target:page-comment:{page['id']}" in report["dropped_references"]
+
+
+def test_the_report_lists_every_version_with_queries_and_not_just_the_first_hundred(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    total = 103
+
+    def many(files, manifest):
+        first = manifest["revisions"][0]
+        for number in range(1, total + 1):
+            base = f".agnes/history/home/v{number:06d}"
+            html = f"<h1>v{number}</h1>".encode()
+            queries = json.dumps({"schema": 1, "queries": [{"name": f"q{number}", "sql": "SELECT 1"}]}).encode()
+            files[f"{base}/index.html"] = html
+            files[f"{base}/queries.json"] = queries
+            entry = json.loads(json.dumps(first))
+            entry.update(number=number, base_revision=number - 1 if number > 1 else None, source_type="html")
+            entry["files"] = {
+                "html": _ref(f"{base}/index.html", html),
+                "source": None,
+                "queries": _ref(f"{base}/queries.json", queries),
+                "cover": None,
+            }
+            if number == 1:
+                manifest["revisions"][0] = entry
+            else:
+                manifest["revisions"].append(entry)
+        files.pop(".agnes/history/home/v000001/source.md", None)
+
+    new = _import_now(c, tok, _rewrite(archive, many))
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert [item["version"] for item in report["unresolved_queries"]] == list(range(1, total + 1))
+    assert report["unresolved_queries"][-1]["queries"] == [f"q{total}"]

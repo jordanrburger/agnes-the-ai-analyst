@@ -38,7 +38,7 @@ from src.artifacts.import_context import (
 )
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.summaries import normalize_keywords, normalize_summary
-from src.artifacts.transfer import ArchiveInvalid, FileRef, Manifest, TransferLimits
+from src.artifacts.transfer import HOME_PAGE_ID, ArchiveInvalid, FileRef, Manifest, TransferLimits
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def scrub(value: Any) -> Any:
     if isinstance(value, dict):
         return {scrub(str(k)): scrub(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
-        return [scrub(v) for v in list(value)[:MAX_REPORT_ITEMS]]
+        return [scrub(v) for v in value]
     return value
 
 
@@ -270,60 +270,70 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
     _unstorable(manifest)
     art = manifest.artifact
     cap = int(svc.limits["max_live_versions"])
+    pages = {p.id: p for p in manifest.pages}
+    home = pages[HOME_PAGE_ID]
     _guard("artifact.title", Svc._check_title, art.title)
     if art.status not in STATUSES:
         raise ArchiveInvalid(f"unknown artifact status {art.status!r}", reason="unstorable", member="artifact.status")
     if art.presentation not in PRESENTATIONS:
         raise ArchiveInvalid("unknown presentation mode", reason="unstorable", member="artifact.presentation")
-    if art.head_mode not in HEAD_MODES:
-        raise ArchiveInvalid("unknown head mode", reason="unstorable", member="artifact.head_mode")
+    if home.head_mode is not None and home.head_mode not in HEAD_MODES:
+        raise ArchiveInvalid("unknown head mode", reason="unstorable", member="pages[home].head_mode")
     _guard("artifact.reader_menu_hidden", normalize_reader_menu_hidden, list(art.reader_menu_hidden))
-    if not manifest.versions:
-        raise ArchiveInvalid("the archive holds no version", reason="unstorable", member="versions")
-    if len(manifest.versions) > cap:
+    home_revisions = manifest.home_revisions()
+    if not home_revisions:
+        raise ArchiveInvalid("the archive holds no version", reason="unstorable", member="revisions")
+    if len(home_revisions) > cap:
         raise ArchiveInvalid(
-            f"the archive holds {len(manifest.versions)} versions; this instance keeps {cap} per artifact",
+            f"the archive holds {len(home_revisions)} versions; this instance keeps {cap} per artifact",
             reason="too_many_versions",
-            member="versions",
+            member="revisions",
         )
-    for version in manifest.versions:
-        where = f"versions[v{version.number}]"
-        _guard(where, Svc._check_title, version.title)
-        _guard(where, Svc._check_note, version.note)
-        _guard(where, normalize_summary, version.summary)
-        _guard(where, normalize_keywords, version.keywords, allow_generic=True)
-        if version.source_type not in SOURCE_TYPES:
+    for revision in home_revisions:
+        where = f"revisions[home:v{revision.number}]"
+        _guard(where, Svc._check_title, revision.title)
+        _guard(where, Svc._check_note, revision.note)
+        _guard(where, normalize_summary, revision.summary)
+        _guard(where, normalize_keywords, revision.keywords, allow_generic=True)
+        if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
-    for page in manifest.pages:
-        where = f"pages[{page.id}]"
-        if not page.title.strip() or len(page.title) > 500:
-            raise ArchiveInvalid("a page title must hold 1 to 500 characters", reason="unstorable", member=where)
-        if len(page.versions) > cap:
+    per_page: dict[str, int] = {}
+    for revision in manifest.page_revisions():
+        where = f"revisions[{revision.page_id}:v{revision.number}]"
+        per_page[revision.page_id] = per_page.get(revision.page_id, 0) + 1
+        if per_page[revision.page_id] > cap:
             raise ArchiveInvalid(
                 "a page holds more versions than the instance keeps", reason="too_many_versions", member=where
             )
-        for pv in page.versions:
-            _guard(where, Svc._check_title, pv.title)
-            _guard(where, Svc._check_note, pv.note)
-            if pv.source_type not in SOURCE_TYPES:
-                raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
-            if pv.source_type == "html":
-                from src.artifacts.collections import reader_enabled
+        _guard(where, Svc._check_title, revision.title)
+        _guard(where, Svc._check_note, revision.note)
+        if revision.files.source is None:
+            raise ArchiveInvalid("a page revision needs its Markdown source", reason="unstorable", member=where)
+        if revision.source_type not in SOURCE_TYPES:
+            raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
+        if revision.source_type == "html":
+            from src.artifacts.collections import reader_enabled
 
-                if not reader_enabled():
-                    raise ArchiveInvalid(
-                        "the archive holds HTML pages, which need the Artifact Collection reader switched on",
-                        reason="unsupported",
-                        member=where,
-                    )
+            if not reader_enabled():
+                raise ArchiveInvalid(
+                    "the archive holds HTML pages, which need the Artifact Collection reader switched on",
+                    reason="unsupported",
+                    member=where,
+                )
+    for page in manifest.pages:
+        if page.id == HOME_PAGE_ID:
+            continue
+        where = f"pages[{page.id}]"
+        if not page.title.strip() or len(page.title) > 500:
+            raise ArchiveInvalid("a page title must hold 1 to 500 characters", reason="unstorable", member=where)
     for comment in manifest.comments:
         where = f"comments[{comment.id}]"
         _guard(
             where,
             Svc.validate_comment_input,
             body=comment.body,
-            selector=comment.selector,
-            version_number=comment.version_number if comment.version_number is not None else 0,
+            selector=comment.target.selector,
+            version_number=comment.target.revision if comment.target.revision is not None else 0,
             title=comment.title,
         )
         for reply in comment.replies:
@@ -347,7 +357,6 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
 
 def _initial_progress(manifest: Manifest, *, sha256: str, size: int, key: str | None, as_copy: bool) -> dict[str, Any]:
     counts = manifest.counts()
-    counts["page_versions"] = sum(len(p.versions) for p in manifest.pages)
     return {
         "phase": "queued",
         "sha256": sha256,
@@ -669,6 +678,7 @@ class _Replay:
         self.tmap: dict[str, str] = dict(progress.get("threads") or {})
         self.dmap: dict[str, str] = dict(progress.get("decisions") or {})
         self._systems: dict[tuple[str, str | None, str | None], tuple[str | None, str | None]] = {}
+        self.skipped: list[str] = []
 
     def renew(self) -> None:
         with self.repo.engine.begin() as conn:
@@ -698,7 +708,7 @@ class _Replay:
         self.set_phase("decisions")
         self.decisions()
 
-    def resolve_systems(self, version: transfer.VersionEntry) -> dict[str, Any]:
+    def resolve_systems(self, version: transfer.RevisionEntry) -> dict[str, Any]:
         from src.artifacts.service import RefChange
 
         viewer = self.ctx.owner_user_id
@@ -730,7 +740,7 @@ class _Replay:
             out[name] = found
         return out
 
-    def archived_cover(self, version: transfer.VersionEntry) -> Any:
+    def archived_cover(self, version: transfer.RevisionEntry) -> Any:
         ref = version.files.cover
         if ref is None:
             return None
@@ -749,20 +759,20 @@ class _Replay:
         except ArtifactError:
             return None
 
-    def queries_evidence(self, version: transfer.VersionEntry) -> bytes | None:
+    def queries_evidence(self, version: transfer.RevisionEntry) -> bytes | None:
         if version.files.queries is None:
             return None
         return self.reader.read(version.files.queries, text=True)
 
     def versions(self) -> None:
-        for version in sorted(self.manifest.versions, key=lambda v: v.number):
+        for version in sorted(self.manifest.home_revisions(), key=lambda v: v.number):
             if version.number in self.vmap:
                 continue
             html = self.reader.read(version.files.html, text=True).decode("utf-8")
             source = self.reader.read(version.files.source, text=True) if version.files.source else None
             evidence = self.queries_evidence(version)
             systems = self.resolve_systems(version)
-            base = self.vmap.get(version.base_version) if version.base_version is not None else None
+            base = self.vmap.get(version.base_revision) if version.base_revision is not None else None
             summary = normalize_summary(version.summary)
             imported = ImportedVersion(
                 cover=self.archived_cover(version),
@@ -797,17 +807,23 @@ class _Replay:
             )
             self.vmap[version.number] = int(written["number"])
 
+    def import_pages(self) -> list[transfer.PageEntry]:
+        return sorted((p for p in self.manifest.pages if p.id != HOME_PAGE_ID), key=lambda p: (p.position, p.id))
+
     def pages(self) -> None:
-        for page in sorted(self.manifest.pages, key=lambda p: (p.position, p.id)):
-            for pv in sorted(page.versions, key=lambda v: v.number):
+        by_page: dict[str, list[transfer.RevisionEntry]] = {}
+        for revision in self.manifest.page_revisions():
+            by_page.setdefault(revision.page_id, []).append(revision)
+        for page in self.import_pages():
+            for pv in sorted(by_page.get(page.id, []), key=lambda v: v.number):
                 token = f"{page.id}:{pv.number}"
                 if token in self.pvmap:
                     continue
                 create = page.id not in self.pmap
                 page_id = self.pmap.get(page.id) or "ap_" + uuid.uuid4().hex
                 html = self.reader.read(pv.files.html, text=True).decode("utf-8")
-                source = self.reader.read(pv.files.source, text=True)
-                base = self.pvmap.get(f"{page.id}:{pv.base_version}") if pv.base_version is not None else None
+                source = self.reader.read(pv.files.source, text=True) if pv.files.source else b""
+                base = self.pvmap.get(f"{page.id}:{pv.base_revision}") if pv.base_revision is not None else None
                 written = self.svc._write_version(
                     artifact_id=self.artifact_id,
                     actor=self.actor,
@@ -866,7 +882,10 @@ class _Replay:
         for comment in self.manifest.comments:
             if comment.id in self.tmap:
                 continue
-            addressed = self.map_version(comment.addressed_in_version) if comment.status == "addressed" else None
+            if comment.target.page_id != HOME_PAGE_ID:
+                self.skipped.append(f"unsupported_comment_target:{comment.id}:{comment.target.page_id}")
+                continue
+            addressed = self.map_version(comment.addressed_in_revision) if comment.status == "addressed" else None
             replies = [
                 {
                     "body": reply.body,
@@ -881,8 +900,8 @@ class _Replay:
                     conn,
                     self.ctx,
                     artifact_id=self.artifact_id,
-                    version_number=self.map_version(comment.version_number),
-                    selector=comment.selector,
+                    version_number=self.map_version(comment.target.revision),
+                    selector=comment.target.selector,
                     title=comment.title,
                     body=comment.body,
                     origin=comment.origin,
@@ -931,8 +950,10 @@ class _Replay:
                     outcome=decision.outcome,
                     decided_by_name=decision.decided_by_name or None,
                     decided_at=decision.decided_at,
-                    version_number=self.vmap.get(decision.version_number)
-                    if decision.version_number is not None
+                    version_number=self.vmap.get(decision.target.revision)
+                    if decision.target is not None
+                    and decision.target.page_id == HOME_PAGE_ID
+                    and decision.target.revision is not None
                     else None,
                     source_thread_ids=[self.tmap[t] for t in decision.source_thread_ids if t in self.tmap],
                     supersedes_id=self.dmap.get(decision.supersedes) if decision.supersedes is not None else None,
@@ -947,7 +968,7 @@ class _Replay:
         manifest = self.manifest
         detached: dict[tuple[str, str], list[int]] = {}
         unresolved: list[dict[str, Any]] = []
-        for version in manifest.versions:
+        for version in sorted(manifest.home_revisions(), key=lambda v: v.number):
             new = self.vmap[version.number]
             row = self.repo.get_version(self.artifact_id, new) or {}
             for kind, system_ref, key in (
@@ -961,8 +982,7 @@ class _Replay:
                 unresolved.append({"version": new, "original": version.number, "queries": self.query_names(version)})
         links: list[str] = []
         missing_static: list[str] = []
-        refs = [r for v in manifest.versions for r in (v.files.html, v.files.source)]
-        refs += [r for p in manifest.pages for pv in p.versions for r in (pv.files.html, pv.files.source)]
+        refs = [r for v in manifest.revisions for r in (v.files.html, v.files.source)]
         seen_links: set[str] = set()
         seen_static: set[str] = set()
         for index, ref in enumerate(refs):
@@ -980,16 +1000,16 @@ class _Replay:
                     seen_static.add(name)
                     missing_static.append(name)
         omissions = list(manifest.omissions)
-        counts = dict(manifest.counts())
-        counts["page_versions"] = sum(len(p.versions) for p in manifest.pages)
+        dropped = [o for o in omissions if o.startswith("unavailable_reference:")] + self.skipped
         return scrub({
-            "counts": counts,
-            "unresolved_queries": unresolved[:MAX_REPORT_ITEMS],
+            "counts": dict(manifest.counts()),
+            "scope": manifest.scope,
+            "unresolved_queries": unresolved,
             "detached_systems": [
                 {"kind": kind, "ref": ref, "versions": numbers[:MAX_REPORT_ITEMS]}
                 for (kind, ref), numbers in list(detached.items())[:MAX_REPORT_ITEMS]
             ],
-            "dropped_references": [o for o in omissions if o.startswith("unavailable_reference:")][:MAX_REPORT_ITEMS],
+            "dropped_references": dropped[:MAX_REPORT_ITEMS],
             "omissions": omissions[:MAX_REPORT_ITEMS],
             "source_instance_links": links,
             "missing_static_assets": missing_static,
@@ -998,7 +1018,7 @@ class _Replay:
             "provenance": PROVENANCE_NOTE,
         })
 
-    def query_names(self, version: transfer.VersionEntry) -> list[str]:
+    def query_names(self, version: transfer.RevisionEntry) -> list[str]:
         try:
             document = json.loads(self.reader.read(version.files.queries, text=True)) if version.files.queries else None
         except ValueError:
@@ -1013,13 +1033,15 @@ class _Replay:
     def notes(self) -> list[str]:
         notes: list[str] = []
         art = self.manifest.artifact
+        home = self.home_page()
         if art.status == "trashed":
             notes.append("the source artifact was in the bin; it is imported as a draft")
-        if art.head_mode == "pinned" and art.head_version is None:
+        if home.head_mode == "pinned" and home.displayed_revision is None:
             notes.append("the source head pin pointed at a version that is not in the archive; the newest is used")
         if art.collection is not None and not self.collections_on():
             notes.append("collection settings were not applied because Artifact Collections are off here")
-        empty = sum(1 for page in self.manifest.pages if not page.versions)
+        with_revisions = {r.page_id for r in self.manifest.page_revisions()}
+        empty = sum(1 for page in self.import_pages() if page.id not in with_revisions)
         if empty:
             notes.append(f"{empty} page(s) without a published version were not imported")
         notes.append(
@@ -1027,6 +1049,9 @@ class _Replay:
         )
         notes.append("data mode is off; the source data settings, sharing, links and webhooks were not imported")
         return notes
+
+    def home_page(self) -> transfer.PageEntry:
+        return next(p for p in self.manifest.pages if p.id == HOME_PAGE_ID)
 
     @staticmethod
     def collections_on() -> bool:
@@ -1039,8 +1064,9 @@ class _Replay:
         art = manifest.artifact
         report = self.report()
         status = "draft" if art.status == "trashed" else art.status
-        head_version = self.vmap.get(art.head_version) if art.head_version is not None else None
-        head_mode = "pinned" if art.head_mode == "pinned" and head_version is not None else "latest"
+        home = self.home_page()
+        head_version = self.vmap.get(home.displayed_revision) if home.displayed_revision is not None else None
+        head_mode = "pinned" if home.head_mode == "pinned" and head_version is not None else "latest"
         final = {
             "phase": "complete",
             "sha256": self.progress.get("sha256"),
@@ -1057,8 +1083,8 @@ class _Replay:
             "report": report,
         }
         pages = []
-        for page in manifest.pages:
-            if not page.versions:
+        for page in self.import_pages():
+            if page.id not in self.pmap:
                 continue
             new_id = self.pmap[page.id]
             pages.append(
@@ -1066,8 +1092,8 @@ class _Replay:
                     "id": new_id,
                     "title": page.title,
                     "position": page.position,
-                    "head_version": self.pvmap.get(f"{page.id}:{page.head_version}")
-                    if page.head_version is not None
+                    "head_version": self.pvmap.get(f"{page.id}:{page.displayed_revision}")
+                    if page.displayed_revision is not None
                     else max(v for k, v in self.pvmap.items() if k.startswith(f"{page.id}:")),
                     "trashed_at": (page.trashed_at or datetime.now(UTC)) if page.trashed else None,
                 }
