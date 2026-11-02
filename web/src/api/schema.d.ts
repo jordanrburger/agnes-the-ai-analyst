@@ -12222,7 +12222,10 @@ export interface paths {
          *     always-DuckDB request connection (#513/#518 bug class).
          *
          *     CSV: standard library `csv.writer`, one row per event with all columns.
-         *     JSON: streaming NDJSON (one JSON object per line) — easier to pipe + tail.
+         *     JSON: NDJSON (one JSON object per line) — easier to pipe + tail.
+         *     Both are written to an anonymous temporary file before the response starts,
+         *     so a failed read answers an error and never a short body. The Postgres
+         *     backend feeds that file from a server-side cursor.
          *     Parquet: pyarrow table written to an in-memory buffer (engine-agnostic).
          */
         get: operations["export_usage_api_admin_telemetry_export_get"];

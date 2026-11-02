@@ -3453,6 +3453,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "telemetry",
     "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
@@ -3763,6 +3764,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "workflows": "live",
     "knowledge": "live",
     "certified_queries": "live",
+    "telemetry": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -5446,6 +5448,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "artifact uses. Only a daily time is accepted. A check counts as overdue after 26 hours, "
                 "so moving the time later can leave a check overdue until the sweep next runs. Read on "
                 "every scheduler reconcile (about a minute), no restart."
+            ),
+        },
+    },
+    "telemetry": {
+        "export_statement_timeout_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Bound in seconds on each database statement of the telemetry export: the "
+                "scan and sort, then each later fetch. A read over it answers 504. "
+                "0 = no bound. Read on every export, so a save applies without a restart."
             ),
         },
     },
