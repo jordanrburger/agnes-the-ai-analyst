@@ -71,10 +71,10 @@ const replay = (sealing: boolean) => {
   observer.takeRecords().forEach((record) => (removed += record.removedNodes.length))
   observer.disconnect()
   const nodes = container.querySelectorAll('*').length
-  const streamed = container.innerHTML
+  const streamed = container.textContent
   unmount()
   const fresh = render(view(text, false))
-  const expected = fresh.container.innerHTML
+  const expected = fresh.container.textContent
   fresh.unmount()
   return { parse: parsed.chars / text.length, churn: removed / nodes, streamed, expected }
 }
