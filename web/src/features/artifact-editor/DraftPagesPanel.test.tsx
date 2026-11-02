@@ -75,9 +75,9 @@ describe('creating a draft page when the answer is lost', () => {
     expect(onOpen).not.toHaveBeenCalled()
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Fresh')
     await vi.waitFor(() =>
-      expect((screen.getByRole('button', { name: 'Create page' }) as HTMLButtonElement).disabled).toBe(
-        false,
-      ),
+      expect(
+        (screen.getByRole('button', { name: 'Create page' }) as HTMLButtonElement).disabled,
+      ).toBe(false),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Create page' }))
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
