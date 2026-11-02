@@ -101,7 +101,7 @@ export const MarkdownOrderedList = OrderedList.extend({
       const aligned = alignOrderedContinuations(src)
       const token = baseTokenizer.tokenize(aligned, tokens, lexer)
       if (!token) return token
-      if (aligned.includes(MASK)) unmask(token)
+      if (!src.includes(MASK) && aligned.includes(MASK)) unmask(token)
       const count = String(token.raw ?? '').split('\n').length
       return { ...token, raw: src.split('\n', count).join('\n') }
     },
