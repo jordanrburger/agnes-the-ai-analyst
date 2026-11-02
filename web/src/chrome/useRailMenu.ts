@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 
-export type RailMenuKey = 'account' | 'help' | 'docs' | 'chats'
+export type RailMenuKey = 'account' | 'help' | 'chats'
 
 const ITEMS = '[role="menuitem"]:not([hidden]), [role="radio"][aria-checked="true"]'
 const FIRST: Partial<Record<RailMenuKey, string>> = {
@@ -26,7 +26,13 @@ export function useRailMenu(navRef: RefObject<HTMLElement | null>, location: str
   const close = useCallback((restoreFocus: boolean) => {
     const current = openRef.current
     setOpen(null)
-    if (current && restoreFocus) triggers.current.get(current)?.focus()
+    const trigger = current && restoreFocus ? triggers.current.get(current) : null
+    if (!trigger) return
+    trigger.setAttribute('data-quiet-focus', '')
+    trigger.addEventListener('blur', () => trigger.removeAttribute('data-quiet-focus'), {
+      once: true,
+    })
+    trigger.focus({ focusVisible: false } as FocusOptions)
   }, [])
 
   useEffect(() => {

@@ -3,10 +3,8 @@ import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
 import { adminActiveHref, adminActiveSection, adminHomeActive } from './railActive'
 import { Glyphs, UiIcon } from './railIcons'
-import type { useRailMenu } from './useRailMenu'
 
 type AdminNav = NonNullable<Nav['admin']>
-type Menu = ReturnType<ReturnType<typeof useRailMenu>['menu']>
 
 const SECTIONS_KEY = 'agnes.adminNav.sections'
 const SCROLL_KEY = 'agnes.adminNav.scrollTop'
@@ -41,15 +39,7 @@ function Waiting({ count, hint, className }: { count: number; hint?: string; cla
 const waitingLabel = (label: string, count: number) =>
   count ? `${label} — ${count} waiting for you` : undefined
 
-export function AdminRailNav({
-  admin,
-  path,
-  docsMenu,
-}: {
-  admin: AdminNav
-  path: string
-  docsMenu: Menu
-}) {
+export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string }) {
   const activeHref = adminActiveHref(admin, path)
   const activeSection = adminActiveSection(admin, path)
   const homeOn = adminHomeActive(path)
@@ -195,44 +185,6 @@ export function AdminRailNav({
             </Fragment>
           )
         })}
-      </div>
-      <div className={`rail-admin-docs${docsMenu.rootClass}`} id="railDocsMenu">
-        <button
-          type="button"
-          className="rail-i"
-          id="railDocsTrigger"
-          aria-haspopup="menu"
-          aria-controls="railDocsPanel"
-          {...docsMenu.trigger}
-        >
-          <UiIcon name="doc" size={16} />
-          <span className="rail-i-label">API docs</span>
-          <Glyphs.docsChevron />
-        </button>
-        <div
-          className="rail-help-panel"
-          id="railDocsPanel"
-          role="menu"
-          aria-label="API docs"
-          {...docsMenu.panel}
-        >
-          {admin.docs.map((doc) => (
-            <a
-              key={doc.href}
-              className="rail-help-item"
-              role="menuitem"
-              href={doc.href}
-              target="_blank"
-              rel="noopener"
-            >
-              <span>{doc.label}</span>
-              <span className="rail-admin-docs__out" aria-hidden="true">
-                ↗
-              </span>
-              <span className="rail-admin-docs__sr">(opens in a new tab)</span>
-            </a>
-          ))}
-        </div>
       </div>
     </div>
   )

@@ -142,7 +142,13 @@
         // put focus where the user aimed it, and a route change is leaving the
         // page — stealing focus in either case is the bug app.js's own Escape
         // handler was narrowed to avoid.
-        if (restoreFocus && trigger.isConnected) trigger.focus();
+        if (restoreFocus && trigger.isConnected) {
+          trigger.setAttribute("data-quiet-focus", "");
+          trigger.addEventListener("blur", function () {
+            trigger.removeAttribute("data-quiet-focus");
+          }, { once: true });
+          trigger.focus({ focusVisible: false });
+        }
         if (typeof surface.onClosed === "function") surface.onClosed();
       }
     }
@@ -530,13 +536,6 @@
       root: document.getElementById("railHelpMenu"),
       trigger: document.getElementById("railHelpTrigger"),
       panel: document.getElementById("railHelpPanel"),
-      roving: true,
-    });
-
-    wire({
-      root: document.getElementById("railDocsMenu"),
-      trigger: document.getElementById("railDocsTrigger"),
-      panel: document.getElementById("railDocsPanel"),
       roving: true,
     });
 
