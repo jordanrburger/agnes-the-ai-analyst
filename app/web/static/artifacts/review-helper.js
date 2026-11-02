@@ -41,6 +41,7 @@
   var CTX = 32;
   var ATTR = "data-pub-tid";
   var RUN_TAG = "pub-run";
+  var runs = [];
   var SCROLL_THROTTLE_MS = 200;
   var SELECTION_DEBOUNCE_MS = 350;
 
@@ -258,8 +259,7 @@
     return null;
   }
 
-  function unwrapAll(selector) {
-    var nodes = document.querySelectorAll(selector);
+  function unwrapAll(nodes) {
     for (var i = 0; i < nodes.length; i++) {
       var node = nodes[i];
       var parent = node.parentNode;
@@ -271,8 +271,8 @@
   }
 
   function clearMarks() {
-    unwrapAll("mark[" + ATTR + "]");
-    unwrapAll(RUN_TAG);
+    unwrapAll(document.querySelectorAll("mark[" + ATTR + "]"));
+    unwrapAll(runs.splice(0));
   }
 
   function isRunPiece(node) {
@@ -291,6 +291,7 @@
     var last = mark;
     while (last.nextSibling && isRunPiece(last.nextSibling)) { last = last.nextSibling; }
     var run = document.createElement(RUN_TAG);
+    runs.push(run);
     parent.insertBefore(run, first);
     var node = first;
     while (node) {

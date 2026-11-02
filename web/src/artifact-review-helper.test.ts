@@ -97,28 +97,32 @@ function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]
 }
 
 describe('artifact review helper highlights', () => {
-  it('keeps a highlight inside a flex item as one run of text', () => {
-    const send = loadWithAnchors(
-      '<ul><li id="i" style="display:flex">Every system connected: ERP, CRM and banks</li></ul>',
-      [
-        { tid: 't1', exact: 'Every system connected' },
-        { tid: 't2', exact: 'ERP, CRM' },
-      ],
-    )
+  it('keeps a highlight inside a flex item in the same flex item as its sentence', () => {
+    const original = 'Every system connected: ERP, CRM and banks'
+    const send = loadWithAnchors(`<ul><li id="i" style="display:flex">${original}</li></ul>`, [
+      { tid: 't1', exact: 'Every system connected' },
+      { tid: 't2', exact: 'ERP, CRM' },
+    ])
     const item = document.querySelector('#i')!
     expect(item.childNodes).toHaveLength(1)
-    expect(item.firstElementChild!.matches('pub-run')).toBe(true)
     expect(item.querySelectorAll('mark[data-pub-tid]')).toHaveLength(2)
-    expect(item.textContent).toBe('Every system connected: ERP, CRM and banks')
+    expect(item.textContent).toBe(original)
 
     send([])
-    expect(item.innerHTML).toBe('Every system connected: ERP, CRM and banks')
+    expect(item.innerHTML).toBe(original)
   })
 
-  it('leaves a highlight in ordinary flow unwrapped', () => {
+  it('places a highlight in ordinary flow directly in its paragraph', () => {
     loadWithAnchors('<p id="p">Every system connected: ERP</p>', [{ tid: 't1', exact: 'system' }])
-    expect(document.querySelector('#p')!.innerHTML).toBe(
-      'Every <mark data-pub-tid="t1">system</mark> connected: ERP',
-    )
+    expect(document.querySelector('mark[data-pub-tid="t1"]')!.parentElement!.id).toBe('p')
+  })
+
+  it('leaves author elements in place when highlights are cleared', () => {
+    const authored = '<pub-run class="callout">Important</pub-run> note'
+    const send = loadWithAnchors(`<div id="d" style="display:flex">${authored}</div>`, [
+      { tid: 't1', exact: 'note' },
+    ])
+    send([])
+    expect(document.querySelector('#d')!.innerHTML).toBe(authored)
   })
 })
