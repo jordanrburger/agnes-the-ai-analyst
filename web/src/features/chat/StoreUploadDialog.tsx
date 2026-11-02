@@ -59,8 +59,9 @@ export const StoreUploadDialog = ({
       error={error}
       body={
         <p>
-          Drop a ZIP (or .skill file) and it lands in your {home.name}, private to you. It goes through
-          the same automated validation as <Link href="/store/new">the full upload page</Link>.
+          Drop a ZIP (or .skill file) and it lands in your {home.name}, private to you. It goes
+          through the same automated validation as{' '}
+          <Link href="/store/new">the full upload page</Link>.
         </p>
       }
       actions={
