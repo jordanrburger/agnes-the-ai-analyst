@@ -1,5 +1,4 @@
 import katex from 'katex'
-import 'katex/dist/katex.min.css'
 import { MAX_FORMULA_CHARS, texOf } from './math'
 
 const OPTIONS = {

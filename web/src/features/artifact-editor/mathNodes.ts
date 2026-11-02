@@ -74,7 +74,7 @@ function view(tag: 'span' | 'div', kind: FormulaKind, options: MathOptions) {
         return true
       },
       ignoreMutation: () => true,
-      stopEvent: (event: Event) => event.type === 'keydown' && event.target === dom,
+      stopEvent: (event: Event) => event instanceof KeyboardEvent && event.target === dom,
     }
   }
 }

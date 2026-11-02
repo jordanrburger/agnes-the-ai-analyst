@@ -64,7 +64,7 @@ export function blockType(node: PmNode): SlideBlockType {
 }
 
 function plainText(node: PmNode): string {
-  return node.textBetween(0, node.content.size, ' ', leafTextOf).replace(/\s+/g, leafTextOf).trim()
+  return node.textBetween(0, node.content.size, ' ', leafTextOf).replace(/\s+/g, ' ').trim()
 }
 
 function escapedSize(text: string): number {
