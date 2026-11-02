@@ -5,7 +5,7 @@ services:
     image: "${AGNES_RC_POSTGRES_IMAGE:?set AGNES_RC_POSTGRES_IMAGE to the agnes-releases postgres reference}"
     environment:
       POSTGRES_USER: agnes
-      POSTGRES_PASSWORD: rc-stack-postgres-password
+      POSTGRES_PASSWORD: "${AGNES_RC_PG_PASSWORD:?run stack.sh up}"
       POSTGRES_DB: agnes
     volumes:
       - pg_data:/var/lib/postgresql/data
@@ -19,7 +19,7 @@ services:
     image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
     command: ["python", "-m", "app.db_migrate"]
     environment:
-      DATABASE_URL: "postgresql+psycopg://agnes:rc-stack-postgres-password@postgres:5432/agnes"
+      DATABASE_URL: "postgresql+psycopg://agnes:${AGNES_RC_PG_PASSWORD:?run stack.sh up}@postgres:5432/agnes"
     depends_on:
       postgres:
         condition: service_healthy
@@ -28,12 +28,12 @@ services:
   agnes:
     image: "${AGNES_RC_IMAGE:?set AGNES_RC_IMAGE to the app image reference}"
     environment:
-      JWT_SECRET_KEY: "rc-stack-secret-at-least-32-chars-long-aaaa"
-      DATABASE_URL: "postgresql+psycopg://agnes:rc-stack-postgres-password@postgres:5432/agnes"
-      AGNES_VAULT_KEY: "N8vxga3qOXBQGMMPknoPpoQsR9ipPxISA5_YgWlcFLk="
+      JWT_SECRET_KEY: "${AGNES_RC_JWT_SECRET:?run stack.sh up}"
+      DATABASE_URL: "postgresql+psycopg://agnes:${AGNES_RC_PG_PASSWORD:?run stack.sh up}@postgres:5432/agnes"
+      AGNES_VAULT_KEY: "${AGNES_RC_VAULT_KEY:?run stack.sh up}"
       AGNES_RUNNER_FAKE_AGENT: "1"
-      SEED_ADMIN_EMAIL: "e2e@example.com"
-      SEED_ADMIN_PASSWORD: "E2eSmokePass!"
+      SEED_ADMIN_EMAIL: "${AGNES_RC_ADMIN_EMAIL:?run stack.sh up}"
+      SEED_ADMIN_PASSWORD: "${AGNES_RC_ADMIN_PASSWORD:?run stack.sh up}"
       DATA_DIR: "/data"
     ports:
       - "127.0.0.1:${AGNES_RC_PORT:-8000}:8000"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
 import json
 import os
 import sys
@@ -15,7 +14,9 @@ from typing import Any
 
 EXIT_OK = 0
 EXIT_FAILED = 1
-SEED_SCRIPT = Path(__file__).resolve().parent.parent / "seed_e2e_user.py"
+STATE_FILE_NAME = "stack.env"
+EMAIL_KEY = "AGNES_RC_ADMIN_EMAIL"
+PASSWORD_KEY = "AGNES_RC_ADMIN_PASSWORD"
 LOGIN_PATH = "/auth/password/login"
 TOKEN_PATH = "/auth/tokens"
 TOKEN_NAME = "rc-regression"
@@ -30,17 +31,23 @@ class MintError(Exception):
     pass
 
 
-def seeded_credentials(seed_script: Path = SEED_SCRIPT) -> tuple[str, str]:
-    values: dict[str, str] = {}
-    for node in ast.parse(seed_script.read_text()).body:
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    values[target.id] = str(node.value.value)
+def state_file_path() -> Path:
+    base = os.environ.get("AGNES_RC_STATE_DIR") or os.path.join(
+        os.environ.get("RUNNER_TEMP") or os.environ.get("TMPDIR") or "/tmp", "agnes-rc-stack"
+    )
+    return Path(base) / STATE_FILE_NAME
+
+
+def seeded_credentials(state_file: Path) -> tuple[str, str]:
     try:
-        return values["E2E_USER_EMAIL"], values["E2E_USER_PASSWORD"]
+        lines = state_file.read_text().splitlines()
+    except OSError as exc:
+        raise MintError(f"cannot read the stack state file {state_file}: run stack.sh up first") from exc
+    values = dict(line.split("=", 1) for line in lines if "=" in line)
+    try:
+        return values[EMAIL_KEY], values[PASSWORD_KEY]
     except KeyError as exc:
-        raise MintError(f"{seed_script.name} does not define {exc.args[0]}") from exc
+        raise MintError(f"{state_file} does not define {exc.args[0]}") from exc
 
 
 def post_json(url: str, body: dict[str, Any], headers: dict[str, str], timeout_s: float) -> dict[str, Any]:
@@ -81,18 +88,21 @@ def mint(base_url: str, email: str, password: str, *, post: PostJson = post_json
 
 
 def write_env(path: Path, base_url: str, token: str) -> None:
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
     with os.fdopen(descriptor, "w") as handle:
+        os.fchmod(handle.fileno(), 0o600)
+        handle.truncate(0)
         handle.write(f"AGNES_RC_URL={base_url.rstrip('/')}\nAGNES_RC_TOKEN={token}\n")
 
 
 def main(argv: Sequence[str] | None = None, *, post: PostJson = post_json) -> int:
     parser = argparse.ArgumentParser(description="Mint an admin PAT on the ephemeral stack and write an env file.")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--state", type=Path, default=None)
     parser.add_argument("--url", default=os.environ.get("AGNES_RC_URL") or DEFAULT_URL)
     args = parser.parse_args(argv)
     try:
-        email, password = seeded_credentials()
+        email, password = seeded_credentials(args.state or state_file_path())
         token = mint(args.url, email, password, post=post)
         write_env(args.out, args.url, token)
     except MintError as exc:

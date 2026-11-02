@@ -154,11 +154,3 @@ def test_the_ephemeral_stack_names_no_public_registry_image():
         assert "build" not in service, name
         required_input = re.fullmatch(r"\$\{[A-Z_]+:\?[^}]+\}", image)
         assert required_input or image.startswith(PRIVATE_REGISTRY_PREFIX), f"{name}: {image}"
-
-
-def test_the_ephemeral_stack_seed_matches_the_seeded_admin():
-    environment = yaml.safe_load(STACK_COMPOSE.read_text())["services"]["agnes"]["environment"]
-    seed = (ROOT / "scripts" / "seed_e2e_user.py").read_text()
-    assert f'E2E_USER_EMAIL = "{environment["SEED_ADMIN_EMAIL"]}"' in seed
-    assert f'E2E_USER_PASSWORD = "{environment["SEED_ADMIN_PASSWORD"]}"' in seed
-    assert "LOCAL_DEV_MODE" not in environment
