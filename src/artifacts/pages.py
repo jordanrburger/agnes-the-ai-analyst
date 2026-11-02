@@ -328,8 +328,6 @@ class ArtifactPagesService:
             used = self.artifacts.repo.bump_counter(
                 conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
             )
-            if used > self.artifacts.limits["max_versions_per_day"]:
-                raise QuotaExceeded("Daily artifact publication limit reached")
             parent = self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
             if parent is None or parent["status"] == "trashed":
                 raise NotFound("Artifact not found")
@@ -358,6 +356,8 @@ class ArtifactPagesService:
                     if row["state"] == "live":
                         return {**dict(row), "artifact_id": artifact_id}
                     raise ArtifactError("publish_in_progress", 409, "This page publication is still in progress")
+            if used > self.artifacts.limits["max_versions_per_day"]:
+                raise QuotaExceeded("Daily artifact publication limit reached")
             newest = conn.execute(
                 sa.text("SELECT coalesce(max(number), 0) FROM artifact_page_versions WHERE page_id = :page"),
                 {"page": page_id},

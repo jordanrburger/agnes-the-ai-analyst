@@ -1859,3 +1859,27 @@ def test_the_single_draft_response_says_why_it_is_blocked_without_changing_anyth
     assert lowered["revision"] == theirs["revision"]
     after = c.get(f"{BASE}/{wc['id']}", headers=owner).json()
     assert after["revision"] == wc["revision"] and after["markdown"] == "# Details\n\nwords"
+
+
+def test_a_token_retry_on_the_last_quota_slot_returns_the_existing_page_version(env, pages_switch, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.artifacts.errors import QuotaExceeded
+    from src.artifacts.pages import ArtifactPagesService
+    from src.artifacts.service import _utc_day, service
+    from src.repositories import artifacts_repo
+
+    pub, page = _home_and_page(env)
+    svc = ArtifactPagesService(service())
+    actor = {"id": "analyst1", "agent_id": None, "level": "owner"}
+    args = {"actor": actor, "artifact_id": pub["id"], "page_id": page["id"], "markdown": "# Details\n\nnext"}
+    first = svc.publish(**args, base_version=1, publish_token="wc:token:1")
+    key = f"{pub['id']}:{service()._actor_key(actor)}"
+    spent = artifacts_repo().read_counter("versions", key, _utc_day())
+    capped = {**artifacts_limits(), "max_versions_per_day": spent}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+
+    again = ArtifactPagesService(service()).publish(**args, base_version=1, publish_token="wc:token:1")
+    assert again["number"] == first["number"]
+    with pytest.raises(QuotaExceeded):
+        ArtifactPagesService(service()).publish(**args, base_version=first["number"], publish_token="wc:token:2")
+    assert artifacts_repo().read_counter("versions", key, _utc_day()) == spent

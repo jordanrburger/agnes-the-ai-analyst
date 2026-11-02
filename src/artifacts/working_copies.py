@@ -284,11 +284,13 @@ class WorkingCopies:
             return None
 
         def check(conn: Connection) -> None:
-            self.require_pages_enabled()
             if row.get("artifact_id") is None:
                 raise NotFound("no such page")
-            self._check_editable(user, self.artifact_repo.get_in(conn, row["artifact_id"], for_share=True))
-            self._check_page(self.pages_repo.get(row["artifact_id"], row["page_id"], conn=conn, share=True))
+            artifact = self.artifact_repo.get_in(conn, row["artifact_id"], for_share=True)
+            page = self.pages_repo.get(row["artifact_id"], row["page_id"], conn=conn, share=True)
+            self.require_pages_enabled()
+            self._check_editable(user, artifact)
+            self._check_page(page)
 
         return check
 
