@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 import { createApiClient } from '../../api/client'
 import { homeDashboardApi, type HomePin } from '../../features/dashboard/api'
 import { agentResults } from '../../features/dashboard/model'
