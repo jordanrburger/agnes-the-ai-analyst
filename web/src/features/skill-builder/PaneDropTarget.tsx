@@ -24,7 +24,7 @@ export function PaneDropTarget({
   return (
     <div
       {...drop.getRootProps({ onDrop: skipHandledDrop })}
-      className={`${className}${drop.isDragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      className={`${className}${drop.isDragActive ? ' tw:ring-2 tw:ring-primary' : ''}`}
     >
       {children}
     </div>
