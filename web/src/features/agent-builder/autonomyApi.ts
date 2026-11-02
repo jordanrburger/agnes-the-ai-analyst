@@ -14,6 +14,7 @@ import {
   type Run,
   type RunDetail,
   type RunPage,
+  type RunReview,
   type Runtime,
   type Trigger,
   type TriggerWithSecret,
@@ -99,6 +100,15 @@ export function autonomyApi(api: ApiClient) {
           api.PUT('/api/v1/agents/{agent_id}', { ...idPath(agentId), body: { runtime } }),
         ),
       ).runtime,
+    saveRunReview: async (agentId: string, runReview: RunReview): Promise<RunReview> =>
+      parseAgentFacts(
+        await unwrap(
+          api.PUT('/api/v1/agents/{agent_id}', {
+            ...idPath(agentId),
+            body: { run_review: runReview },
+          }),
+        ),
+      ).runReview,
     runs: (slug: string, cursor: string | null): Promise<RunPage> =>
       unwrap(
         api.GET('/api/v1/agents/{slug}/runs', {

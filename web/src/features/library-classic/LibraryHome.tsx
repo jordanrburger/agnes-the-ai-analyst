@@ -19,7 +19,7 @@ import {
   ListRow,
   relativeAgo,
 } from '../../patterns'
-import { agentsState } from './AgentsUseIt'
+import { agentsState, stackAnchor } from './AgentsUseIt'
 import {
   cardAttention,
   connectionLogo,
@@ -723,6 +723,7 @@ export function LibraryHome({
                             block
                             aria-label={`Add ${displayName(entry)} to your agents`}
                             onClick={() => ctx.onToggleAgents(entry, true)}
+                            {...stackAnchor(false)}
                           >
                             <PlusIcon aria-hidden size={16} />
                             Add

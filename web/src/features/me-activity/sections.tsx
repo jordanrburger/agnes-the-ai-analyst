@@ -279,6 +279,15 @@ export function activityNotes(summary: ActivitySummary): ReactNode {
   return emptyNote(summary)
 }
 
+export const ACTIVE_DAY_METHOD =
+  'An active day is a calendar day with at least one session. Day counts and charts use UTC dates; times in the record below are in your time zone.'
+
+export function overviewMeta(rangeLabel: string, updatingToDays: number | null): string {
+  return updatingToDays === null
+    ? `Your own picture for ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
+    : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
+}
+
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const { strip, days } = summary
   const sections: DetailSection[] = [
@@ -286,9 +295,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       id: 'overview',
       title: 'Your activity',
       frame: false,
-      meta: ctx.updating
-        ? `Updating to the last ${ctx.days} days — still showing ${strip.range_label} · UTC`
-        : `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
+      meta: overviewMeta(strip.range_label, ctx.updating ? ctx.days : null),
       actions: (
         <TimeRange
           value={String(ctx.days)}
@@ -525,17 +532,27 @@ function Pager({
   newer,
   older,
 }: {
-  newer?: { disabled: boolean; onClick: () => void }
-  older: { disabled: boolean; onClick: () => void }
+  newer?: { pending: boolean; edge?: string; onClick: () => void }
+  older: { pending: boolean; edge?: string; onClick: () => void }
 }) {
   return (
     <div className="tw:mt-3 tw:flex tw:justify-end tw:gap-2">
       {newer ? (
-        <Button variant="secondary" disabled={newer.disabled} onClick={newer.onClick}>
+        <Button
+          variant="secondary"
+          disabled={newer.pending}
+          disabledReason={newer.edge}
+          onClick={newer.onClick}
+        >
           ‹ Newer
         </Button>
       ) : null}
-      <Button variant="secondary" disabled={older.disabled} onClick={older.onClick}>
+      <Button
+        variant="secondary"
+        disabled={older.pending}
+        disabledReason={older.edge}
+        onClick={older.onClick}
+      >
         Older ›
       </Button>
     </div>
@@ -598,11 +615,14 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
           total > SESSIONS_PAGE ? (
             <Pager
               newer={{
-                disabled: paging || offset === 0,
+                pending: paging,
+                edge: offset === 0 ? 'These are the newest sessions.' : undefined,
                 onClick: () => setOffset(Math.max(0, offset - SESSIONS_PAGE)),
               }}
               older={{
-                disabled: paging || offset + SESSIONS_PAGE >= total,
+                pending: paging,
+                edge:
+                  offset + SESSIONS_PAGE >= total ? 'These are the oldest sessions.' : undefined,
                 onClick: () => setOffset(offset + SESSIONS_PAGE),
               }}
             />
@@ -785,7 +805,7 @@ function EventsRecord({
         pages.hasNextPage ? (
           <Pager
             older={{
-              disabled: pages.isFetchingNextPage,
+              pending: pages.isFetchingNextPage,
               onClick: () => void pages.fetchNextPage(),
             }}
           />

@@ -1,3 +1,4 @@
+import { WhereFiltersEditor } from './WhereFiltersEditor'
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -285,13 +286,20 @@ function kbFields(row: RegistryRow): FormField[] {
       visibleWhen: (v) => direct(v) && strategy(v) === 'partitioned',
     },
     {
-      kind: 'multiline',
+      kind: 'custom',
       name: 'where_filters',
       label: 'Where filters (optional)',
-      minRows: 6,
-      placeholder: '[{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]',
-      help: 'A JSON list. Operators: eq, ne, gt, ge, lt, le. Date placeholders ({{today}}, {{last_3_months}}) are resolved at sync time. Not compatible with Incremental.',
+      help: 'Filters the export applies; the rows are saved as JSON. Operators: eq, ne, gt, ge, lt, le. Date placeholders ({{today}}, {{last_3_months}}) are resolved at sync time. Not compatible with Incremental.',
       visibleWhen: (v) => direct(v) && strategy(v) !== 'incremental',
+      render: (field) => (
+        <WhereFiltersEditor
+          label={field.label}
+          value={field.value}
+          onChange={field.onChange}
+          help={typeof field.help === 'string' ? field.help : undefined}
+          placeholder='[{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]'
+        />
+      ),
     },
   ]
 }

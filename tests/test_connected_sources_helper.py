@@ -45,64 +45,64 @@ def _patch_registry(monkeypatch, rows=None, raise_on_list=False):
     )
 
 
-def _patch_credential_probes(monkeypatch, router_module, *, bigquery=False, snowflake=False, databricks=False):
-    monkeypatch.setattr(router_module, "_bigquery_credentialed", lambda: bigquery)
-    monkeypatch.setattr(router_module, "_snowflake_credentialed", lambda: snowflake)
-    monkeypatch.setattr(router_module, "_databricks_credentialed", lambda: databricks)
+def _patch_credential_probes(monkeypatch, source_state, *, bigquery=False, snowflake=False, databricks=False):
+    monkeypatch.setattr(source_state, "bigquery_credentialed", lambda: bigquery)
+    monkeypatch.setattr(source_state, "snowflake_credentialed", lambda: snowflake)
+    monkeypatch.setattr(source_state, "databricks_credentialed", lambda: databricks)
 
 
 class TestConnectedSourcesHelper:
     """Direct, dependency-free tests against `_connected_sources()`."""
 
     def test_registry_only_instance(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[{"source_type": "Keboola"}])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "local", raising=False)
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        assert router_module._connected_sources() == ["keboola"]
+        assert source_state.connected_sources() == ["keboola"]
 
     def test_l1_scalar_only_instance(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "bigquery", raising=False)
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        assert router_module._connected_sources() == ["bigquery"]
+        assert source_state.connected_sources() == ["bigquery"]
 
     @pytest.mark.parametrize("sentinel", ["local", "csv", "LOCAL", " csv ", ""])
     def test_unset_sentinel_never_reported(self, monkeypatch, sentinel):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: sentinel, raising=False)
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        assert router_module._connected_sources() == []
+        assert source_state.connected_sources() == []
 
     def test_credentialed_snowflake_with_no_registry_row_is_reported(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "local", raising=False)
-        _patch_credential_probes(monkeypatch, router_module, snowflake=True)
+        _patch_credential_probes(monkeypatch, source_state, snowflake=True)
 
-        assert router_module._connected_sources() == ["snowflake"]
+        assert source_state.connected_sources() == ["snowflake"]
 
     def test_unreadable_registry_degrades_instead_of_500(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, raise_on_list=True)
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "bigquery", raising=False)
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
         # Must not raise — degrades to whatever the other stores can prove.
-        assert router_module._connected_sources() == ["bigquery"]
+        assert source_state.connected_sources() == ["bigquery"]
 
     def test_throwing_credential_probe_degrades_instead_of_500(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "local", raising=False)
@@ -110,14 +110,14 @@ class TestConnectedSourcesHelper:
         def _boom():
             raise RuntimeError("credential probe exploded (test)")
 
-        monkeypatch.setattr(router_module, "_bigquery_credentialed", _boom)
-        monkeypatch.setattr(router_module, "_snowflake_credentialed", lambda: False)
-        monkeypatch.setattr(router_module, "_databricks_credentialed", lambda: False)
+        monkeypatch.setattr(source_state, "bigquery_credentialed", _boom)
+        monkeypatch.setattr(source_state, "snowflake_credentialed", lambda: False)
+        monkeypatch.setattr(source_state, "databricks_credentialed", lambda: False)
 
-        assert router_module._connected_sources() == []
+        assert source_state.connected_sources() == []
 
     def test_throwing_scalar_read_degrades_instead_of_500(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[{"source_type": "keboola"}])
 
@@ -125,18 +125,18 @@ class TestConnectedSourcesHelper:
             raise RuntimeError("instance config unreadable (test)")
 
         monkeypatch.setattr("app.instance_config.get_data_source_type", _boom, raising=False)
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        assert router_module._connected_sources() == ["keboola"]
+        assert source_state.connected_sources() == ["keboola"]
 
     def test_union_dedupes_and_sorts(self, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[{"source_type": "keboola"}])
         monkeypatch.setattr("app.instance_config.get_data_source_type", lambda: "keboola", raising=False)
-        _patch_credential_probes(monkeypatch, router_module, bigquery=True)
+        _patch_credential_probes(monkeypatch, source_state, bigquery=True)
 
-        assert router_module._connected_sources() == ["bigquery", "keboola"]
+        assert source_state.connected_sources() == ["bigquery", "keboola"]
 
 
 class TestKeboolaDerivedCard:
@@ -145,38 +145,38 @@ class TestKeboolaDerivedCard:
     connection's card."""
 
     def test_derived_card_appears_when_credentialed_and_no_registry_row(self, seeded_app, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
-        _patch_credential_probes(monkeypatch, router_module)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: True)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         derived_types = {d["source_type"] for d in inventory["derived"]}
         assert "keboola" in derived_types
 
     def test_no_card_when_not_credentialed_and_no_tables(self, seeded_app, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: False)
-        _patch_credential_probes(monkeypatch, router_module)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: False)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         derived_types = {d["source_type"] for d in inventory["derived"]}
         assert "keboola" not in derived_types
 
     def test_no_duplicate_when_a_real_connection_row_exists(self, seeded_app, monkeypatch):
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(
             monkeypatch,
             rows=[{"id": "conn1", "source_type": "keboola", "name": "Prod", "config": {}}],
         )
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
-        _patch_credential_probes(monkeypatch, router_module)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: True)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         derived_types = [d["source_type"] for d in inventory["derived"]]
         assert derived_types.count("keboola") == 0
         # The real connection's own pipeline entry must still be present —
@@ -188,18 +188,18 @@ class TestKeboolaDerivedCard:
         instance-level `stack_url` + `token_env` to POST straight to
         `/api/admin/source-connections` without a second round trip — see
         `_keboola_instance_config()`."""
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: True)
         monkeypatch.setattr(
-            router_module,
-            "_keboola_instance_config",
+            source_state,
+            "keboola_instance_config",
             lambda: ("https://connection.keboola.com", "KEBOOLA_STORAGE_TOKEN"),
         )
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         card = next(d for d in inventory["derived"] if d["source_type"] == "keboola")
         assert card["stack_url"] == "https://connection.keboola.com"
         assert card["token_env"] == "KEBOOLA_STORAGE_TOKEN"
@@ -210,18 +210,18 @@ class TestKeboolaDerivedCard:
         `token_env` isn't on the remote-attach allowlist would 400 on Import
         despite looking ready. `KEBOOLA_STORAGE_TOKEN` is on the default
         allowlist, so the common case is unaffected."""
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: True)
         monkeypatch.setattr(
-            router_module,
-            "_keboola_instance_config",
+            source_state,
+            "keboola_instance_config",
             lambda: ("https://connection.keboola.com", "KEBOOLA_STORAGE_TOKEN"),
         )
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         card = next(d for d in inventory["derived"] if d["source_type"] == "keboola")
         assert card["token_env_allowlisted"] is True
 
@@ -230,18 +230,18 @@ class TestKeboolaDerivedCard:
         must not offer the import button — the card can still be
         `credentialed` (via the generic env var or the instance vault) while
         the configured `token_env` itself is some other, unallowlisted name."""
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
+        monkeypatch.setattr(source_state, "keboola_credentialed", lambda: True)
         monkeypatch.setattr(
-            router_module,
-            "_keboola_instance_config",
+            source_state,
+            "keboola_instance_config",
             lambda: ("https://connection.keboola.com", "SOME_UNALLOWLISTED_NAME"),
         )
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        inventory = router_module._source_inventory()
+        inventory = source_state.source_inventory()
         card = next(d for d in inventory["derived"] if d["source_type"] == "keboola")
         assert card["credentialed"] is True
         assert card["token_env_allowlisted"] is False
@@ -265,18 +265,18 @@ class TestKeboolaDerivedCard:
             query_mode="local",
         )
         try:
-            import app.web.router as router_module
+            import app.web.source_state as source_state
 
             _patch_registry(monkeypatch, rows=[])
-            monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: False)
+            monkeypatch.setattr(source_state, "keboola_credentialed", lambda: False)
             monkeypatch.setattr(
-                router_module,
-                "_keboola_instance_config",
+                source_state,
+                "keboola_instance_config",
                 lambda: ("https://connection.keboola.com", "KEBOOLA_STORAGE_TOKEN"),
             )
-            _patch_credential_probes(monkeypatch, router_module)
+            _patch_credential_probes(monkeypatch, source_state)
 
-            inventory = router_module._source_inventory()
+            inventory = source_state.source_inventory()
             card = next(d for d in inventory["derived"] if d["source_type"] == "keboola")
             assert card["credentialed"] is False
         finally:
@@ -286,7 +286,7 @@ class TestKeboolaDerivedCard:
         """The card's visibility check and the button's gating flag must
         share one evaluation of `_keboola_credentialed()`, not call it twice
         per render."""
-        import app.web.router as router_module
+        import app.web.source_state as source_state
 
         calls = []
 
@@ -295,15 +295,15 @@ class TestKeboolaDerivedCard:
             return True
 
         _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", _probe)
+        monkeypatch.setattr(source_state, "keboola_credentialed", _probe)
         monkeypatch.setattr(
-            router_module,
-            "_keboola_instance_config",
+            source_state,
+            "keboola_instance_config",
             lambda: ("https://connection.keboola.com", "KEBOOLA_STORAGE_TOKEN"),
         )
-        _patch_credential_probes(monkeypatch, router_module)
+        _patch_credential_probes(monkeypatch, source_state)
 
-        router_module._source_inventory()
+        source_state.source_inventory()
         assert len(calls) == 1
 
     def test_other_derived_cards_carry_no_keboola_import_fields(self, seeded_app, monkeypatch):
@@ -324,9 +324,9 @@ class TestKeboolaDerivedCard:
             query_mode="remote",
         )
         try:
-            import app.web.router as router_module
+            import app.web.source_state as source_state
 
-            inventory = router_module._source_inventory()
+            inventory = source_state.source_inventory()
             card = next(d for d in inventory["derived"] if d["source_type"] == "bigquery")
             assert "stack_url" not in card
             assert "token_env" not in card

@@ -42,6 +42,7 @@ _VALIDATION_STUB_CONTEXT = {
     "semantic_layer": {"has_models": True},
     "graph": {"enabled": True},
     "cant_answer_reports": {"enabled": True},
+    "chief_of_staff": {"enabled": True},
     "collections": {
         "entries": [
             {

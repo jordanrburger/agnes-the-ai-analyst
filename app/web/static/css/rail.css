@@ -506,6 +506,11 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
     outline-offset: var(--ds-focus-outline-offset);
 }
 
+html[data-ui-layout="rail"] .rail [data-quiet-focus]:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 html[data-ui-layout="rail"] .rail-i-count {
     flex: 0 0 auto;
     min-width: 18px;
@@ -1836,27 +1841,6 @@ html[data-ui-layout="rail"] .rail-user:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: -2px;
 }
-html[data-ui-layout="rail"] .rail-admin-docs {
-    position: relative;
-    flex-shrink: 0;
-    padding-top: 6px;
-}
-html[data-ui-layout="rail"] .rail-admin-docs__sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
-html[data-ui-layout="rail"] .rail-admin-docs__out {
-    flex: none;
-    margin-left: auto;
-    padding-left: 10px;
-    color: var(--ds-text-muted);
-    font-size: var(--fs-12, 12px);
-}
-
 /* `.rail-flat` — the named-destinations layout (`named_browse_destinations`,
    app/switches.py). The conversation list is not rendered, so nothing grows
    between the two nav zones any more: the browse destinations follow the Chats
@@ -1952,17 +1936,14 @@ html[data-ui-layout="rail"] .rail-help-chev {
 
 html[data-ui-layout="rail"] .rail-help .rail-i:hover .rail-help-chev,
 html[data-ui-layout="rail"] .rail-help .rail-i:focus-visible .rail-help-chev,
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev,
-html[data-ui-layout="rail"] .rail-admin-docs .rail-i:hover .rail-help-chev,
-html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] .rail-help-chev {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] .rail-help-chev {
     opacity: 1;
 }
 
 /* The trigger holds the row hover while its panel is open, so it visibly owns
    what is hanging off it rather than reverting to rest the moment the pointer
    moves into the menu it opened. */
-html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"],
-html[data-ui-layout="rail"] .rail-admin-docs .rail-i[aria-expanded="true"] {
+html[data-ui-layout="rail"] .rail-help .rail-i[aria-expanded="true"] {
     background: var(--rail-hover-bg);
     color: var(--ds-text-primary);
 }
@@ -2077,10 +2058,17 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-header {
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name {
-    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 6px;
     color: var(--ds-text-primary);
     font-size: var(--fs-13, 13px);
     font-weight: var(--fw-600, 600);
+}
+
+html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name-txt {
+    min-width: 0;
+    overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -2845,7 +2833,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) :is(.rail-toggle, .rail-help-trigger) {
         position: relative;
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger, .rail-bell):is(:hover, :focus-visible) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         display: block;
         position: absolute;
         right: 0;
@@ -2862,13 +2850,13 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         white-space: nowrap;
         pointer-events: none;
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) .rail-toggle:is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         top: calc(100% + 6px);
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger, .rail-bell):is(:hover, :focus-visible) > .rail-icon-tip {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-help-trigger, .rail-bell):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip {
         bottom: calc(100% + 6px);
     }
-    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible) > .rail-icon-tip[data-shortcut-text]::after {
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible):not([data-quiet-focus]) > .rail-icon-tip[data-shortcut-text]::after {
         content: attr(data-shortcut-text);
         margin-left: 8px;
         font-weight: var(--fw-400, 400);
@@ -4951,4 +4939,29 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     html[data-ui-layout="rail"] .rail-agentsec li.has-topics > .rail-agent-toggle {
         opacity: 1;
     }
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels,
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels:hover {
+    display: block;
+    background: transparent;
+    border: none;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-agent-channels > .cloud-chat-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+html[data-ui-layout="rail"] .rail-agent-channels-label {
+    display: block;
+    padding: 8px var(--rail-row-pad-x) 2px calc(var(--rail-content-x) + 4px);
+    font-size: var(--fs-11, 11px);
+    color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
+    color: var(--ds-text-muted);
 }

@@ -36,6 +36,20 @@ export const ChangedCells: Story = {
   },
 }
 
+export const RemovedRowsAndColumns: Story = {
+  args: {
+    label: 'Sample rows before and after the policy',
+    caption: '2 of 3 rows visible · 1 sample row hidden from them, struck through below',
+    columns: [...COLUMNS, 'ssn'],
+    rows: ROWS.map((row) => [...row, '—']),
+    changed: (row, column) => row !== 1 && column === 2,
+    changedLabel: 'changed by the policy',
+    removedRow: (row) => row === 1,
+    removedColumn: (column) => column === 5,
+    removedLabel: 'hidden from this persona',
+  },
+}
+
 export const Empty: Story = {
   args: { rows: [], empty: 'This person sees no rows.' },
 }

@@ -9,9 +9,10 @@ import {
   ResizablePanelGroup,
   SuggestedPrompt,
   ThinkingIndicator,
+  useFileDropTarget,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
@@ -54,6 +55,7 @@ export interface BuilderConversationLead {
   preview?: never
   chat?: never
   chatLabel?: never
+  chatDrop?: never
 }
 
 export interface BuilderPreview {
@@ -71,11 +73,18 @@ export interface BuilderPreviewLead {
   approvals?: never
   chat?: never
   chatLabel?: never
+  chatDrop?: never
+}
+
+export interface BuilderChatDrop {
+  onFiles: (files: File[]) => void
+  disabled?: boolean
 }
 
 export interface BuilderChatLead {
   chat: ReactNode
   chatLabel: string
+  chatDrop?: BuilderChatDrop
   conversation?: never
   preview?: never
   intro?: never
@@ -370,6 +379,37 @@ export function BuilderLink({
   )
 }
 
+function ChatPane({
+  label,
+  drop,
+  children,
+}: {
+  label: string
+  drop?: BuilderChatDrop
+  children: ReactNode
+}) {
+  const target = useFileDropTarget({
+    disabled: !drop || drop.disabled,
+    noClick: true,
+    noKeyboard: true,
+    onFilesChange: drop?.onFiles,
+  })
+  const skipHandledDrop = (event: DragEvent<HTMLElement>) => {
+    if (event.defaultPrevented) event.stopPropagation()
+  }
+  const classes = ['builder-shell__chat', 'builder-shell__chat--framed']
+  if (target.isDragActive) classes.push('tw:ring-2', 'tw:ring-primary')
+  return (
+    <section
+      {...(drop ? target.getRootProps({ role: 'region', onDrop: skipHandledDrop }) : {})}
+      className={classes.join(' ')}
+      aria-label={label}
+    >
+      {children}
+    </section>
+  )
+}
+
 function Blocked({ blocked }: { blocked: BuilderBlocked }) {
   const { action } = blocked
   return (
@@ -435,12 +475,9 @@ export function BuilderShell(props: BuilderShellProps) {
     )
   const lead =
     props.chatLabel !== undefined ? (
-      <section
-        className="builder-shell__chat builder-shell__chat--framed"
-        aria-label={props.chatLabel}
-      >
+      <ChatPane label={props.chatLabel} drop={props.chatDrop}>
         {props.chat}
-      </section>
+      </ChatPane>
     ) : props.preview ? (
       <Pane label={props.preview.label} hint={props.preview.hint}>
         {props.preview.children}

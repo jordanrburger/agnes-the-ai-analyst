@@ -14,6 +14,7 @@ export interface CodeFieldProps {
   required?: boolean
   placeholder?: string
   mode?: LANGUAGE_MODE
+  inputLocked?: boolean
   compareTo?: string
   compareLabel?: string
   tools?: CodeTool[]
@@ -43,6 +44,7 @@ export default function CodeField({
   required,
   placeholder,
   mode = 'text/plain',
+  inputLocked,
   compareTo,
   compareLabel = 'Show changes',
   tools = [],
@@ -58,6 +60,7 @@ export default function CodeField({
       required={required}
       placeholder={placeholder}
       mode={mode}
+      inputLocked={inputLocked}
       editorClassName="code-field__editor"
       withLineNumbers
       withLineWrapping

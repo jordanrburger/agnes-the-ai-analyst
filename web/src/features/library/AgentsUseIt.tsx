@@ -78,6 +78,9 @@ export function alwaysUsedText(entry: Entry): string | null {
   return state.mode === 'always' ? state.reason : null
 }
 
+export const stackAnchor = (on: boolean) =>
+  on ? { 'data-stack-badge': '' } : { 'data-add-to-stack': '' }
+
 export interface AgentsUseItProps {
   entry: Entry
   onToggle: (entry: Entry, next: boolean) => void
@@ -115,6 +118,7 @@ export function AgentsUseIt({ entry, onToggle }: AgentsUseItProps) {
         aria-label={label}
         checked={state.on}
         onCheckedChange={(next) => onToggle(entry, next)}
+        {...stackAnchor(state.on)}
       />
     )
   }
@@ -173,6 +177,7 @@ export function CardAction({ entry, onToggle, onDetails }: CardActionProps) {
           aria-label={`Add ${displayName(entry)} to your agents`}
           onClick={() => onToggle(entry, !state.on)}
           data-row-activate-ignore
+          {...stackAnchor(state.on)}
         >
           {state.on ? (
             <>

@@ -22,7 +22,7 @@ import {
 export interface ModelFormProps {
   draft: ModelDraft
   onChange: (draft: ModelDraft) => void
-  disabled: boolean
+  pending: boolean
 }
 
 function replaceAt<T>(rows: T[], index: number, row: T): T[] {
@@ -42,14 +42,14 @@ function TextField({
   label,
   value,
   placeholder,
-  disabled,
+  pending,
   onChange,
 }: {
   id: string
   label: string
   value: string
   placeholder: string
-  disabled: boolean
+  pending: boolean
   onChange: (value: string) => void
 }) {
   return (
@@ -59,7 +59,7 @@ function TextField({
         id={id}
         value={value}
         placeholder={placeholder}
-        disabled={disabled}
+        disabled={pending}
         onValueChange={onChange}
       />
     </FormGroup>
@@ -69,13 +69,13 @@ function TextField({
 function ColumnRow({
   id,
   field,
-  disabled,
+  pending,
   onChange,
   onRemove,
 }: {
   id: string
   field: FieldDraft
-  disabled: boolean
+  pending: boolean
   onChange: (field: FieldDraft) => void
   onRemove: () => void
 }) {
@@ -85,21 +85,21 @@ function ColumnRow({
         aria-label="Column name"
         value={field.name}
         placeholder="column_name"
-        disabled={disabled}
+        disabled={pending}
         onValueChange={(name) => onChange({ ...field, name })}
       />
       <TextInput
         aria-label="Column type"
         value={field.datatype}
         placeholder="type"
-        disabled={disabled}
+        disabled={pending}
         onValueChange={(datatype) => onChange({ ...field, datatype })}
       />
       <span className="tw:flex tw:items-center tw:gap-1">
         <Checkbox
           id={`${id}-time`}
           checked={field.is_time}
-          disabled={disabled}
+          disabled={pending}
           onCheckedChange={(checked) => onChange({ ...field, is_time: checked === true })}
         />
         <Label htmlFor={`${id}-time`}>Time</Label>
@@ -108,12 +108,12 @@ function ColumnRow({
         <Checkbox
           id={`${id}-pk`}
           checked={field.is_primary_key}
-          disabled={disabled}
+          disabled={pending}
           onCheckedChange={(checked) => onChange({ ...field, is_primary_key: checked === true })}
         />
         <Label htmlFor={`${id}-pk`}>PK</Label>
       </span>
-      <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
+      <Button variant="danger" size="small" disabled={pending} onClick={onRemove}>
         Remove
       </Button>
     </div>
@@ -123,13 +123,13 @@ function ColumnRow({
 function DatasetRow({
   index,
   dataset,
-  disabled,
+  pending,
   onChange,
   onRemove,
 }: {
   index: number
   dataset: DatasetDraft
-  disabled: boolean
+  pending: boolean
   onChange: (dataset: DatasetDraft) => void
   onRemove: () => void
 }) {
@@ -139,7 +139,7 @@ function DatasetRow({
     <BuilderItem
       title={dataset.name || `Dataset ${index + 1}`}
       actions={
-        <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
+        <Button variant="danger" size="small" disabled={pending} onClick={onRemove}>
           Remove dataset
         </Button>
       }
@@ -149,7 +149,7 @@ function DatasetRow({
         label="Name"
         value={dataset.name}
         placeholder="orders"
-        disabled={disabled}
+        pending={pending}
         onChange={(name) => onChange({ ...dataset, name })}
       />
       <TextField
@@ -157,7 +157,7 @@ function DatasetRow({
         label="Source table"
         value={dataset.source}
         placeholder="db.public.orders"
-        disabled={disabled}
+        pending={pending}
         onChange={(source) => onChange({ ...dataset, source })}
       />
       <FormGroup>
@@ -166,7 +166,7 @@ function DatasetRow({
           id={`${id}-description`}
           value={dataset.description}
           placeholder="Order lines. Excludes refunds."
-          disabled={disabled}
+          disabled={pending}
           onChange={(event) => onChange({ ...dataset, description: event.target.value })}
         />
       </FormGroup>
@@ -183,7 +183,7 @@ function DatasetRow({
             key={fieldIndex}
             id={`${id}-field-${fieldIndex}`}
             field={field}
-            disabled={disabled}
+            pending={pending}
             onChange={(next) =>
               onChange({ ...dataset, fields: replaceAt(fields, fieldIndex, next) })
             }
@@ -193,7 +193,7 @@ function DatasetRow({
         <div>
           <ButtonInline
             color="link"
-            disabled={disabled}
+            disabled={pending}
             onClick={() => onChange({ ...dataset, fields: [...fields, emptyField()] })}
           >
             + Add column
@@ -207,13 +207,13 @@ function DatasetRow({
 function MetricRow({
   index,
   metric,
-  disabled,
+  pending,
   onChange,
   onRemove,
 }: {
   index: number
   metric: MetricDraft
-  disabled: boolean
+  pending: boolean
   onChange: (metric: MetricDraft) => void
   onRemove: () => void
 }) {
@@ -222,7 +222,7 @@ function MetricRow({
     <BuilderItem
       title={metric.name || `Metric ${index + 1}`}
       actions={
-        <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
+        <Button variant="danger" size="small" disabled={pending} onClick={onRemove}>
           Remove metric
         </Button>
       }
@@ -232,7 +232,7 @@ function MetricRow({
         label="Name"
         value={metric.name}
         placeholder="revenue"
-        disabled={disabled}
+        pending={pending}
         onChange={(name) => onChange({ ...metric, name })}
       />
       <TextField
@@ -240,7 +240,7 @@ function MetricRow({
         label="Expression"
         value={metric.expression}
         placeholder="SUM(amount)"
-        disabled={disabled}
+        pending={pending}
         onChange={(expression) => onChange({ ...metric, expression })}
       />
       <TextField
@@ -248,7 +248,7 @@ function MetricRow({
         label="Dialect"
         value={metric.dialect}
         placeholder="ANSI_SQL"
-        disabled={disabled}
+        pending={pending}
         onChange={(dialect) => onChange({ ...metric, dialect })}
       />
       <TextField
@@ -256,14 +256,14 @@ function MetricRow({
         label="What it measures"
         value={metric.description}
         placeholder="Total order revenue, net of refunds."
-        disabled={disabled}
+        pending={pending}
         onChange={(description) => onChange({ ...metric, description })}
       />
     </BuilderItem>
   )
 }
 
-export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
+export function ModelForm({ draft, onChange, pending }: ModelFormProps) {
   const set = (patch: Partial<ModelDraft>) => onChange({ ...draft, ...patch })
   return (
     <>
@@ -273,7 +273,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
           label="Name"
           value={draft.name}
           placeholder="retail"
-          disabled={disabled}
+          pending={pending}
           onChange={(name) => set({ name })}
         />
         <FormGroup>
@@ -282,7 +282,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             id="smb-description"
             value={draft.description}
             placeholder="Retail domain: orders and customers."
-            disabled={disabled}
+            disabled={pending}
             onChange={(event) => set({ description: event.target.value })}
           />
         </FormGroup>
@@ -300,7 +300,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             key={index}
             index={index}
             dataset={dataset}
-            disabled={disabled}
+            pending={pending}
             onChange={(next) => set({ datasets: replaceAt(draft.datasets, index, next) })}
             onRemove={() => set({ datasets: removeAt(draft.datasets, index) })}
           />
@@ -308,7 +308,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
         <div>
           <Button
             variant="secondary"
-            disabled={disabled}
+            disabled={pending}
             onClick={() => set({ datasets: [...draft.datasets, emptyDataset()] })}
           >
             + Add a dataset
@@ -330,7 +330,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             key={index}
             index={index}
             metric={metric}
-            disabled={disabled}
+            pending={pending}
             onChange={(next) => set({ metrics: replaceAt(draft.metrics, index, next) })}
             onRemove={() => set({ metrics: removeAt(draft.metrics, index) })}
           />
@@ -338,7 +338,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
         <div>
           <Button
             variant="secondary"
-            disabled={disabled}
+            disabled={pending}
             onClick={() => set({ metrics: [...draft.metrics, emptyMetric()] })}
           >
             + Add a metric

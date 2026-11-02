@@ -284,7 +284,8 @@ function SsoConnection({ api }: { api: ApiClient }) {
                     <Button
                       size="small"
                       variant="secondary"
-                      disabled={busy || !secretSet}
+                      disabled={busy}
+                      disabledReason={secretSet ? undefined : 'Save the client secret first.'}
                       onClick={() => void setOffered(true)}
                     >
                       Offer sign-in on the login page
@@ -748,7 +749,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 size="small"
                 variant={s.membership_mode === m.id ? 'primary' : 'secondary'}
                 aria-pressed={s.membership_mode === m.id}
-                disabled={busy || !s.domain}
+                disabled={busy}
+                disabledReason={s.domain ? undefined : 'Enter the Okta domain first.'}
                 onClick={() => {
                   if (s.membership_mode !== m.id)
                     void run(() => saveConfig({ membership_mode: m.id }))
@@ -768,7 +770,14 @@ function OktaConnection({ api }: { api: ApiClient }) {
             <Button
               size="small"
               variant="secondary"
-              disabled={busy || !s.domain || !s.vault_ready}
+              disabled={busy}
+              disabledReason={
+                !s.domain
+                  ? 'Enter the Okta domain first.'
+                  : !s.vault_ready
+                    ? 'The secret store is not ready.'
+                    : undefined
+              }
               onClick={() => (s.key_present ? setAsking('key') : void newKey())}
             >
               {s.key_present ? 'Create a new signing key…' : 'Create signing key'}
@@ -776,7 +785,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
             <Button
               size="small"
               variant="secondary"
-              disabled={busy || !s.key_present}
+              disabled={busy}
+              disabledReason={s.key_present ? undefined : 'Create a signing key first.'}
               onClick={() => void copyRequest()}
             >
               Copy request for your Okta admin
@@ -795,7 +805,10 @@ function OktaConnection({ api }: { api: ApiClient }) {
                 <Button
                   size="small"
                   variant="secondary"
-                  disabled={busy || !ready}
+                  disabled={busy}
+                  disabledReason={
+                    ready ? undefined : 'Enter the domain and client ID, and create a signing key.'
+                  }
                   onClick={() => void turnOn()}
                 >
                   Switch group sync on
@@ -1097,7 +1110,10 @@ function EntraConnection({ api }: { api: ApiClient }) {
                 <Button
                   size="small"
                   variant="secondary"
-                  disabled={busy || !ready}
+                  disabled={busy}
+                  disabledReason={
+                    ready ? undefined : 'Enter the tenant ID, client ID and client secret.'
+                  }
                   onClick={() => void turnOn()}
                 >
                   Switch group sync on

@@ -383,7 +383,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
     # Local import — the card normalizer lives in app/web/router.py (the web
     # page that owns its presentation contract); deferred to request time to
     # avoid a module-load-order dependency between the two routers.
-    from app.web.router import _catalog_card_stack_artefact
+    from app.web.library_index import catalog_card_stack_artefact
 
     cf_repo = corpus_files_repo()
     try:
@@ -402,7 +402,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
         }
     ctx = build_artefact_access_context(uid)
     visibility, visibility_label = collection_visibility(ctx, corpus_id)
-    card = _catalog_card_stack_artefact(
+    card = catalog_card_stack_artefact(
         {**col, "file_count": file_count, "first_file": first_file},
         visibility=visibility,
         visibility_label=visibility_label,

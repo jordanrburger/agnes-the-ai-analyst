@@ -1,33 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
+import { rememberGroup, storedOpenGroup, useAdminNavScroll } from './adminNavState'
 import { adminActiveHref, adminActiveSection, adminHomeActive } from './railActive'
 import { Glyphs, UiIcon } from './railIcons'
-import type { useRailMenu } from './useRailMenu'
 
 type AdminNav = NonNullable<Nav['admin']>
-type Menu = ReturnType<ReturnType<typeof useRailMenu>['menu']>
-
-const SECTIONS_KEY = 'agnes.adminNav.sections'
-const SCROLL_KEY = 'agnes.adminNav.scrollTop'
-
-function storedOpenGroup(): string | null {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '{}')
-    if (!parsed || typeof parsed !== 'object') return null
-    return Object.entries(parsed).find(([, open]) => open === true)?.[0] ?? null
-  } catch {
-    return null
-  }
-}
-
-function rememberGroup(key: string, open: boolean) {
-  try {
-    localStorage.setItem(SECTIONS_KEY, JSON.stringify({ [key]: open }))
-  } catch {
-    return
-  }
-}
 
 function Waiting({ count, hint, className }: { count: number; hint?: string; className: string }) {
   if (!count) return null
@@ -41,15 +19,7 @@ function Waiting({ count, hint, className }: { count: number; hint?: string; cla
 const waitingLabel = (label: string, count: number) =>
   count ? `${label} — ${count} waiting for you` : undefined
 
-export function AdminRailNav({
-  admin,
-  path,
-  docsMenu,
-}: {
-  admin: AdminNav
-  path: string
-  docsMenu: Menu
-}) {
+export function AdminRailNav({ admin, path }: { admin: AdminNav; path: string }) {
   const activeHref = adminActiveHref(admin, path)
   const activeSection = adminActiveSection(admin, path)
   const homeOn = adminHomeActive(path)
@@ -62,38 +32,7 @@ export function AdminRailNav({
     if (activeSection) setOpenGroup(activeSection)
   }, [activeSection])
 
-  useEffect(() => {
-    const area = scroller.current
-    if (!area) return
-    const sync = () => {
-      area.classList.toggle('is-fade-top', area.scrollTop > 2)
-      area.classList.toggle(
-        'is-fade-bottom',
-        area.scrollTop + area.clientHeight < area.scrollHeight - 2,
-      )
-    }
-    try {
-      const saved = parseInt(sessionStorage.getItem(SCROLL_KEY) ?? '0', 10)
-      if (saved > 0 && area.scrollHeight > area.clientHeight) area.scrollTop = saved
-    } catch {
-      area.scrollTop = 0
-    }
-    const persist = () => {
-      sync()
-      try {
-        sessionStorage.setItem(SCROLL_KEY, String(area.scrollTop))
-      } catch {
-        return
-      }
-    }
-    sync()
-    area.addEventListener('scroll', persist, { passive: true })
-    window.addEventListener('resize', sync)
-    return () => {
-      area.removeEventListener('scroll', persist)
-      window.removeEventListener('resize', sync)
-    }
-  }, [openGroup])
+  useAdminNavScroll(scroller, openGroup)
 
   return (
     <div
@@ -195,44 +134,6 @@ export function AdminRailNav({
             </Fragment>
           )
         })}
-      </div>
-      <div className={`rail-admin-docs${docsMenu.rootClass}`} id="railDocsMenu">
-        <button
-          type="button"
-          className="rail-i"
-          id="railDocsTrigger"
-          aria-haspopup="menu"
-          aria-controls="railDocsPanel"
-          {...docsMenu.trigger}
-        >
-          <UiIcon name="doc" size={16} />
-          <span className="rail-i-label">API docs</span>
-          <Glyphs.docsChevron />
-        </button>
-        <div
-          className="rail-help-panel"
-          id="railDocsPanel"
-          role="menu"
-          aria-label="API docs"
-          {...docsMenu.panel}
-        >
-          {admin.docs.map((doc) => (
-            <a
-              key={doc.href}
-              className="rail-help-item"
-              role="menuitem"
-              href={doc.href}
-              target="_blank"
-              rel="noopener"
-            >
-              <span>{doc.label}</span>
-              <span className="rail-admin-docs__out" aria-hidden="true">
-                ↗
-              </span>
-              <span className="rail-admin-docs__sr">(opens in a new tab)</span>
-            </a>
-          ))}
-        </div>
       </div>
     </div>
   )

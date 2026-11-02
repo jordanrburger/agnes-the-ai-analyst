@@ -292,6 +292,9 @@ __all__ = [
     "data_app_tables_repo",
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
+    "artifact_pages_repo",
+    "artifact_agent_content_grants_repo",
+    "artifact_collections_repo",
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
@@ -351,11 +354,15 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_run_shadows_repo",
     "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
+    "agent_settings_versions_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_exchanges_repo",
+    "agent_handoffs_repo",
     "agent_connection_sign_ins_repo",
     "agent_action_policy_repo",
     "wallet_repo",
@@ -1157,6 +1164,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # quota counters and the blob-deletion outbox
     # (migration 0153_artifacts) — POSTGRES-ONLY, A3 ratchet: brand-new
     # app-state tables, no DuckDB backend.
+    "artifact_agent_content_grants": {
+        PG: ("src.repositories.artifact_agent_content_grants_pg", "ArtifactAgentContentGrantsPgRepository")
+    },
+    "artifact_pages": {PG: ("src.repositories.artifact_pages_pg", "ArtifactPagesPgRepository")},
+    "artifact_collections": {PG: ("src.repositories.artifact_collections_pg", "ArtifactCollectionsPgRepository")},
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
     },
@@ -1356,6 +1368,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_action_policy": {
         PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
     },
+    "agent_exchanges": {
+        PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
+    },
+    "agent_handoffs": {
+        PG: ("src.repositories.agent_handoffs_pg", "AgentHandoffsPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -1409,11 +1427,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
     },
+    "agent_run_shadows": {
+        PG: ("src.repositories.agent_run_shadows_pg", "AgentRunShadowsPgRepository"),
+    },
     "agent_avatars": {
         PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
     },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
+    },
+    "agent_settings_versions": {
+        PG: ("src.repositories.agent_settings_versions_pg", "AgentSettingsVersionsPgRepository"),
     },
     "agent_questions": {
         PG: ("src.repositories.agent_questions_pg", "AgentQuestionsPgRepository"),
@@ -2515,6 +2539,14 @@ def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 
 
+def agent_exchanges_repo() -> Any:
+    return _build("agent_exchanges")
+
+
+def agent_handoffs_repo() -> Any:
+    return _build("agent_handoffs")
+
+
 def wallet_repo() -> Any:
     return _build("wallet")
 
@@ -2579,12 +2611,20 @@ def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
 
+def agent_run_shadows_repo() -> Any:
+    return _build("agent_run_shadows")
+
+
 def agent_avatars_repo() -> Any:
     return _build("agent_avatars")
 
 
 def agent_tasks_repo() -> Any:
     return _build("agent_tasks")
+
+
+def agent_settings_versions_repo() -> Any:
+    return _build("agent_settings_versions")
 
 
 def agent_questions_repo() -> Any:
@@ -2617,3 +2657,15 @@ def user_phone_pins_repo() -> Any:
 
 def voice_dtmf_failures_repo() -> Any:
     return _build("voice_dtmf_failures")
+
+
+def artifact_pages_repo() -> Any:
+    return _build("artifact_pages")
+
+
+def artifact_collections_repo() -> Any:
+    return _build("artifact_collections")
+
+
+def artifact_agent_content_grants_repo() -> Any:
+    return _build("artifact_agent_content_grants")

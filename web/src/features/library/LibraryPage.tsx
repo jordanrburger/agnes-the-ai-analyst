@@ -17,6 +17,7 @@ import {
   type IndexPageProps,
   type IndexPageSingle,
   type IndexViewsModel,
+  type KnowledgeMapView,
   type RowSelection,
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
@@ -94,12 +95,20 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from './MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
+const MAP_VIEW_KEY = 'library-knowledge-map-view'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
-const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
+const CATALOG_FACETS: ReadonlySet<string> = new Set([
+  'avail',
+  'trust',
+  'marketplace',
+  'owner',
+  'tag',
+])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
 const FOCUS_RETURN_MS = 60
@@ -223,6 +232,13 @@ export function useLibraryPage({
   const [dismissed, setDismissed] = useState(() =>
     readStored(CONNECT_DISMISS_KEY, (raw) => raw === '1', false),
   )
+  const [mapView, setMapView] = useState<KnowledgeMapView>(() =>
+    readStored<KnowledgeMapView>(MAP_VIEW_KEY, (raw) => (raw === '3d' ? '3d' : '2d'), '2d'),
+  )
+  const chooseMapView = (next: KnowledgeMapView) => {
+    setMapView(next)
+    writeStored(MAP_VIEW_KEY, next)
+  }
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = surface === 'library' && data?.narrowed === true
@@ -678,6 +694,8 @@ export function useLibraryPage({
         overview={overview}
         failed={knowledge.overview.isError}
         onDive={explore}
+        view={mapView}
+        onViewChange={chooseMapView}
       />
     ) : null
 
@@ -764,6 +782,12 @@ export function useLibraryPage({
     viewsModel: showSlices || savedHere.length > 0 ? viewsModel : undefined,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+          loadFailed={data?.load_errors.includes('memory') === true}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>
@@ -948,6 +972,8 @@ export function useLibraryPage({
         )
       }
       onClose={closeMap}
+      view={mapView}
+      onViewChange={chooseMapView}
     />
   ) : null
 

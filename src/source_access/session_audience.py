@@ -6,6 +6,7 @@ from src.source_access.principal import PassthroughHuman
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import (
     _LEGACY_SLACK,
+    AGENT_EXCHANGE_ORIGIN,
     ALLOWED_ORIGINS,
     LEGACY_SURFACE_ORIGINS,
     REFUSED_ORIGINS,
@@ -17,7 +18,7 @@ SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm"}
-AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper"})
+AGENT_TO_AGENT_ORIGINS: frozenset[str] = frozenset({"cos_thread", "cos_helper", AGENT_EXCHANGE_ORIGIN})
 REPOSITORY_HINT = (
     "Your Personal Knowledge Repository is read only in a conversation that is yours alone, with no agent "
     "or with an agent you own (in a Slack direct message, private notes are left out). Ask in a conversation "
@@ -46,6 +47,12 @@ def _audit_claimed(user_id: str, newly: list[str], reason: str | None) -> None:
         )
 
 
+def _scrub_shadow_runs(session_ids: list[str]) -> None:
+    from src.repositories import agent_run_shadows_repo
+
+    agent_run_shadows_repo().scrub_private(session_ids)
+
+
 def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     if not session_id:
         return
@@ -61,6 +68,7 @@ def claim_private(session_id: str | None, person: PassthroughHuman) -> None:
     if newly is None:
         raise SourceAccessRefusal("session_not_private", user_id=person.user_id, session_id=session_id)
     _audit_claimed(person.user_id, newly, None)
+    _scrub_shadow_runs([session_id, *newly])
 
 
 def repository_origins() -> list[str]:
@@ -93,6 +101,7 @@ def claim_private_for_repository(session_id: str, user_id: str) -> None:
             session_id=session_id,
         )
     _audit_claimed(user_id, newly, "knowledge_repository")
+    _scrub_shadow_runs([session_id, *newly])
 
 
 def may_read_repository(session_id: str, user_id: str) -> bool:
@@ -231,3 +240,4 @@ def mark_repository_touched(session_ids: list[str]) -> None:
 
     if use_pg():
         chat_session_repo().mark_repository_touched(wanted)
+        _scrub_shadow_runs(wanted)

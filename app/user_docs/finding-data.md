@@ -110,7 +110,7 @@ A collection you share with a group, or that an admin grants to one, gives that 
 - **Reader**: open the collection, list and search its files, preview and download them, and reindex a SharePoint folder (below).
 - **Editor**: everything a Reader can do, and also upload files, replace a file by uploading another at the same path, move files in or out, delete files and re-ingest them.
 
-The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins.
+The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins; with super admin mode on, only a super admin renames or deletes a collection another person owns. An admin working from a chat, an MCP connector or a default `agnes init` workspace is treated like any other member there: on another person's collection shared with them they get the group's level, and the collection's page offers them no Share or Manage controls. The browser, a regular personal access token or `agnes init --as-admin` keep the admin controls.
 
 ## Bringing a SharePoint folder up to date
 
@@ -156,6 +156,12 @@ The file list of a collection also says, under a file, when processing did not c
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
 Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
+### The knowledge map
+
+Where an admin has turned it on, the [Library](/library) opens with a card named after what your agents know, such as **What Agnes knows**: a map of the entities found in the documents you can read and how they connect, coloured by type. The legend shows how many of each type there are; click a type to hide it or show it again. Pick an entity to open it, or use **Explore** for the full-screen map with search.
+
+The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in and more names appear, and drag to pan. Use the **2D | 3D** switch beside **Explore**, or above the zoom buttons in the full-screen map, to view it in **3D**, where the map turns slowly and you drag to rotate it. Both views show the same entities. The Library remembers your choice in this browser. The switch does not appear when your system asks for reduced motion or your browser cannot draw 3D, and the map then stays in 2D.
 
 ### Spreadsheets and CSV files as tables
 

@@ -905,6 +905,16 @@ _STATUS_FRAME_TYPES = frozenset(
 _DELEGATION_TIMEOUT_S = 180
 
 
+def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
+    try:
+        from src.agent_exchanges.service import consult_verdict
+
+        return consult_verdict(chat_id, target_slug, caller_user_id)
+    except Exception:
+        logger.warning("agent exchange: consult check failed for %s", chat_id, exc_info=True)
+        return "consult_check_failed"
+
+
 @dataclass
 class SinkEntry:
     """One output target for a live session's frames. Duck-typed sink:
@@ -987,6 +997,7 @@ class LiveSession:
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
     standing_instructions_version: str | None = None
+    own_settings_version: str | None = None
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -4616,6 +4627,13 @@ class ChatManager:
                     )
                 except Exception:
                     logger.exception("preview skill materialization failed for session=%s", chat_id)
+            from src.session_analysis.skill_checks import check_session_skill
+
+            check_skill = await asyncio.to_thread(check_session_skill, chat_id, session.user_email)
+            if check_skill is not None:
+                self._workdir_mgr.materialize_preview_skill(
+                    session_dir, session.user_email, check_skill.name, check_skill.text
+                )
 
         standing_version: str | None = None
         narrowed_subject: Any = None
@@ -4701,6 +4719,7 @@ class ChatManager:
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
             live.standing_instructions_version = standing_version
+            live.own_settings_version = await self._own_settings_version_of(agent_row, channel_seat)
             recorded = tool_fingerprint
             if getattr(self._provider, "sandbox_outlives_handle", False) is True and live.turn_id is not None:
                 recorded = self._engine_tool_fingerprint.get(chat_id)
@@ -8428,6 +8447,9 @@ class ChatManager:
                 )
                 if standing_note:
                     wire_text = f"{standing_note}\n{wire_text}"
+                setup_version, setup_note = await self._own_settings_turn(live)
+                if setup_note:
+                    wire_text = f"{setup_note}\n{wire_text}"
                 frame = {
                     "type": "user_msg",
                     "text": wire_text,
@@ -8462,6 +8484,8 @@ class ChatManager:
                 await live.handle.stdin.drain()
                 if standing_version is not None:
                     live.standing_instructions_version = standing_version
+                if setup_version is not None:
+                    live.own_settings_version = setup_version
                 live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 if posts_consumed_upto is not None:
@@ -8970,6 +8994,40 @@ class ChatManager:
         return artifact_state_notes.note_for(changes) + text, {
             artifact_id: state for artifact_id, _title, state in changes
         }
+
+    @staticmethod
+    async def _own_settings_version_of(agent_row: dict | None, channel_seat: bool) -> str | None:
+        if agent_row is None or channel_seat or not agent_row.get("id"):
+            return None
+        from app.api.agent_self_settings import own_settings_version
+
+        try:
+            return await asyncio.to_thread(own_settings_version, str(agent_row["id"]))
+        except Exception:
+            logger.warning("own settings version unavailable for agent %s", agent_row.get("id"), exc_info=True)
+            return None
+
+    async def _own_settings_turn(self, live: LiveSession) -> tuple[str | None, str]:
+        if getattr(live, "channel_seat", False) or not live.agent_id:
+            return None, ""
+        from app.api.agent_self_settings import own_settings_turn_note, own_settings_version
+
+        try:
+            version = await asyncio.to_thread(own_settings_version, str(live.agent_id))
+        except Exception:
+            logger.warning("own settings could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, ""
+        told = live.own_settings_version
+        if version == told or (version == "empty" and told is None):
+            return None, ""
+        if version == "empty":
+            return version, ""
+        try:
+            note = await asyncio.to_thread(own_settings_turn_note, str(live.agent_id))
+        except Exception:
+            logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
+            return None, ""
+        return version, note
 
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
@@ -9489,7 +9547,19 @@ class ChatManager:
                 "answer": None,
                 "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
             }
-        if live.delegated_this_turn:
+        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, target_slug, caller_user_id)
+        if consult is not None and consult != "ok":
+            return {
+                "status": "denied",
+                "reason": consult,
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": (
+                    "Your owner does not let you consult this agent while you prepare an answer for another "
+                    "person's agent."
+                ),
+            }
+        if live.delegated_this_turn and consult is None:
             return {
                 "status": "denied",
                 "reason": "already_delegated_this_turn",

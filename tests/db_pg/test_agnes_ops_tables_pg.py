@@ -11,6 +11,7 @@ from app.auth.session_principal import (
     DataAppViewerPrincipal,
     SessionPrincipal,
 )
+from app.chat.types import Surface
 from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
 from connectors.internal.registry import (
     MAINTAINER_GROUP,
@@ -25,6 +26,7 @@ from src.observability.llm_context import PERSONAL_PURPOSES, LlmCallContext
 from src.observability.llm_record import build_record
 from src.rbac import can_access_table, get_accessible_tables
 from src.repositories import (
+    chat_session_repo,
     data_packages_repo,
     llm_calls_repo,
     resource_grants_repo,
@@ -84,13 +86,24 @@ def _boot() -> None:
     ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
 
 
-def _call(*, user_id: str, purpose: str = "chat_turn", status: str = "ok", error_type: str | None = None) -> dict:
+def _call(
+    *,
+    user_id: str,
+    purpose: str = "chat_turn",
+    status: str = "ok",
+    error_type: str | None = None,
+    model: str = "claude-sonnet-5",
+    turn_id: str | None = None,
+    session_id: str | None = None,
+) -> dict:
     record = build_record(
         kind="completion",
-        context=LlmCallContext(user_id=user_id, workload="chat", purpose=purpose),
+        context=LlmCallContext(
+            user_id=user_id, workload="chat", purpose=purpose, turn_id=turn_id, session_id=session_id
+        ),
         provider="anthropic",
         upstream="anthropic",
-        model_requested="claude-sonnet-5",
+        model_requested=model,
         model_response=None,
         usage={"input_tokens": 10, "output_tokens": 20},
         latency_ms=100,
@@ -137,6 +150,10 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             _call(user_id="analyst1", status="error", error_type="ConnectionError"),
             _call(user_id="analyst1", status="error", error_type="could not parse alice@example.com's table"),
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
+            _call(user_id="analyst1", purpose="model_labels", model="claude-haiku-4-5@20251001"),
+            _call(user_id="analyst1", purpose="model_labels", model="alice@example.com"),
+            _call(user_id="analyst1", purpose="model_labels", model="alice@20251001"),
+            _call(user_id="analyst1", purpose="model_labels", model="claude-alice.smith@20251001"),
         ]
     )
     token = _maintainer_token(seeded_app_both)
@@ -156,6 +173,12 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     assert rows[("chat_turn", "other")] == 1
     assert rows[("personal_memory", None)] == len(personal_purposes)
     assert {r[0] for r in body["rows"]}.isdisjoint(personal_purposes)
+    labels = _query(
+        seeded_app_both,
+        token,
+        "SELECT model, SUM(calls) FROM agnes_ops_llm_daily WHERE purpose = 'model_labels' GROUP BY 1 ORDER BY 1",
+    ).json()["rows"]
+    assert [(r[0], r[1]) for r in labels] == [("claude-haiku-4-5@20251001", 1), ("other", 3)]
 
     activity = _query(
         seeded_app_both, token, "SELECT COALESCE(SUM(active_users), 0), SUM(n) FROM agnes_ops_active_users_daily"
@@ -269,6 +292,55 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
     assert personal not in {r[0] for r in calls["rows"]}
     assert len(calls["rows"]) == 2
     assert audit["rows"] == [["other", None, "corr-1"], ["denied", "table", "corr-2"]]
+
+
+def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
+    _boot()
+    sessions = chat_session_repo()
+    sessions.create_session(user_email="analyst1@example.com", surface=Surface.WEB, session_id="s-open")
+    sessions.create_session(
+        user_email="analyst1@example.com", surface=Surface.WEB, session_id="s-private", private=True
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, user_email, exec_state, outcome, "
+                "outcome_reason, outcome_at, created_at) VALUES "
+                "('s-open', 't-open', 1, 1, 'analyst1@example.com', 'ended', 'failed', 'engine_error: bob', "
+                "now(), now() - interval '5 seconds'), "
+                "('s-private', 't-private', 1, 1, 'analyst1@example.com', 'ended', 'failed', 'x', now(), now())"
+            )
+        )
+    llm_calls_repo().insert_batch(
+        [
+            _call(user_id="analyst1", purpose="completion", status="error", turn_id="t-open", session_id="s-open"),
+            _call(user_id="analyst1", purpose="completion", turn_id="t-open", session_id="s-open"),
+            _call(user_id="analyst1", purpose="memory_check", status="error"),
+            _call(
+                user_id="analyst1", purpose="completion", status="error", turn_id="t-private", session_id="s-private"
+            ),
+        ]
+    )
+    token = _maintainer_token(seeded_app_both)
+
+    turns = _query(
+        seeded_app_both,
+        token,
+        "SELECT turn_id, session_id, outcome, outcome_reason, calls, failed_calls FROM agnes_ops_turn_outcomes_recent",
+    ).json()
+    links = _query(
+        seeded_app_both,
+        token,
+        "SELECT turn_id, calls_same_purpose_in_turn, ok_after FROM agnes_ops_llm_error_links_recent "
+        "ORDER BY turn_id NULLS LAST",
+    ).json()
+
+    assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1]]
+    assert links["rows"] == [
+        ["t-open", 2, 1],
+        [None, None, None],
+        [None, None, None],
+    ]
 
 
 def test_cost_columns_and_check_cost_views(seeded_app_both, switch_on):

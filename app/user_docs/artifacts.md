@@ -123,7 +123,9 @@ whether you want a document type or a writing style and who reads the result, an
 panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
-prefer to start from scratch.
+prefer to start from scratch. A design system's short name for links uses
+lower-case letters, digits and hyphens; `resolve` is reserved and refused,
+whether you create a design system or fork one.
 
 ## Writing and editing in the browser
 
@@ -321,6 +323,151 @@ codes such as `&copy;`. {{ brand }} says so before you can change anything, and 
 can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
 shown as locked blocks and kept exactly as written. A **Final** artifact cannot
 be edited; reopen it as a draft first.
+
+## Let an agent edit content
+
+As an artifact's owner, you can explicitly let an agent edit its content.
+The agent still needs ordinary read access. This permission gives it no
+authority to change sharing or settings. You can list or revoke these grants
+with `agnes artifact agent-access list` and `revoke`; use `grant` to add one.
+This capability must be enabled on your instance.
+
+## Artifact Pages
+
+When enabled on your instance, an artifact can have additional pages written
+in Markdown or self-contained HTML. An HTML page has a Markdown companion for
+agents, so its visual presentation does not replace the readable source.
+Each page has its own versions and belongs to that artifact. Everyone who can
+read the artifact can read its pages; Editors can create, update, move pages
+to the bin and restore them. Pages have no separate sharing controls. They are additional pages inside
+one artifact, not the independent documents linked by an Artifact Collection.
+An empty Pages section is secondary to the collection organization.
+
+Publishing checks that your edit starts from the current page version, so it
+cannot overwrite someone else's newer edit. Moving a page to the bin keeps
+its history. With the published collection reader enabled, open a page at its
+own reader link instead of reading it in a management dialog. The reader menu
+lists the artifact's pages and offers the selected page's versions and
+Markdown export. A numbered page link keeps that page version; it does not
+select a version of the artifact's homepage.
+
+Choose Markdown for a text page or HTML for a designed page, including inline
+styles, scripts, SVG and images. Supply the HTML together with its Markdown
+companion. Pages use the same sandbox as an artifact's authored content.
+They do not inherit the homepage's live-query or form-response helper.
+
+## Artifact Collections
+
+When your instance enables Artifact Collections, an artifact can serve as a
+homepage linking several other artifacts. It keeps its own introduction,
+versions and comments. The same artifact can belong to more than one Artifact
+Collection. A Library Collection, which contains Documents, is a separate
+concept.
+
+You need access to each linked artifact separately. Opening a collection does
+not grant access to its members' contents, and an ordinary membership list can say that some parts
+are unavailable without revealing them. Links open the source artifacts;
+their live content is not embedded in the homepage.
+
+An Editor of the homepage can organize members they can read. To give someone
+missing source access, open that source's sharing controls or request access
+from its owner. Only the source owner or an admin can grant it. Removing a
+member from a collection does not delete it or change anyone's access.
+
+### Finding your way with the collection map
+
+When Collection map is enabled on your instance, open it while reading to see
+the collection's structure and where you are. Expand the tree to find nested
+collections, their Artifacts and the Pages inside each Artifact. You can also
+open the full-screen visual map. Small maps open with an overview on a wide
+screen. Large maps and narrow screens start at your current document or Page.
+Your current location stays highlighted; your role appears beside items you
+can read. Use Fit View to return to the overview after zooming or panning.
+
+The map follows the collection you came through. If you open an ordinary
+Artifact directly and it belongs to several collections you can open, choose
+which collection to explore. This does not change the document's sharing.
+
+A locked item shows its title and the appropriate next step, such as signing
+in, unlocking it or requesting access. Its children stay hidden. Everyone who
+can open a collection's map can see its direct member titles, even when they
+cannot read those documents. This also applies to a public collection's
+audience; adding a document to that collection makes its title discoverable.
+Authored HTML scripts can also read the navigation names, roles and structure,
+even if their author cannot open the collection. The map does not give those
+scripts document contents or additional access to live data.
+
+The author can choose whether the map starts open, but you can always open or
+close it yourself. That choice is separate from the navigation header and
+document menu. Your content keeps its own design. The map has no move or edit
+controls; owners can follow its link to the collection's settings.
+
+Large branches have links to explore more in the full-screen map. The current
+view says when more items remain. Ordinary links between loaded Artifacts can
+be shown separately and start hidden. This view uses the existing Artifact
+reference index; it does not claim to include links written inside Pages.
+
+### Publishing a collection homepage
+
+Where the Artifact Collection reader is enabled, choose an authored homepage
+or an automatic overview. The overview presents the current documents as
+cards, compact cards or a list, with groups and order you control. Readers see only the
+documents they can open. An authored homepage keeps your document, design
+system and content system; changing modes keeps that document and its history.
+
+The overview filter matches names, summaries and groups across the whole
+collection, including documents on later pages. Clear the filter to return
+to the complete available overview. It does not search inside the documents.
+
+You can start with an ordinary artifact and later use it as a collection.
+Its link, content, versions and sharing stay the same. Add independently
+shared artifacts as members when you are ready. A collection can itself be a
+member of another collection. Breadcrumbs follow the route through those
+collections, so a document reached through different collections can have
+different return paths without acquiring a permanent parent.
+
+Open the published collection link to read the space. Following a member
+opens its full document with its collection path. A copied
+contextual link keeps the return path; the document's ordinary direct link
+opens it independently. Ordinary artifact links in an authored homepage gain
+this context automatically. Custom JavaScript navigation is separate from
+ordinary links. The reader navigation and document menu identify the current
+collection. Ancestor breadcrumbs open that level; the current page is a label,
+not a link back to itself. **Copy link**, **Copy for an AI assistant** and **Manage document**
+retain the validated collection context. They do not copy unsent form answers
+from the URL. The management header distinguishes opening a collection
+homepage from managing its settings.
+
+Choose whether the collection shows its navigation header. The first
+collection in the current route controls the header for the whole journey;
+opening a nested collection directly uses its own setting. The header takes
+space above the document rather than covering its content. When the document's
+reader menu is enabled, its button lives in that header. With navigation
+hidden, the same menu remains available as a floating button. A directly opened
+Page inside a collection uses that collection's navigation choice. A Page in
+an ordinary artifact without collection context follows its artifact's
+reader-menu choice. Required access
+tracking notices remain visible independently of these choices.
+
+When HTML Page editing is disabled, existing HTML Pages retain their visual
+source and remain readable as Markdown in management. An admin must enable
+HTML Page editing before you can change them. Markdown Pages remain editable.
+
+The automatic overview reflects current membership, rather than a frozen
+document version. Numbered document versions and source exports keep their
+authored content. Agents can read the effective collection overview as
+Markdown without changing those source versions.
+
+Use the single member list to open, manage, remove and organize documents.
+The add picker searches accessible artifacts on the server and offers
+continuation instead of silently stopping at the first page of results.
+Save or discard pending organization changes before adding or removing a
+member; the picker must not discard your unsaved groups or order.
+
+Save the mode, groups and order together. If someone changes the collection
+before you save, reload its current organization and reconcile the changes.
+If you cannot read every member, bulk organization is unavailable until the
+missing access is resolved; it cannot silently remove hidden members.
 
 ## Sharing
 
@@ -621,6 +768,24 @@ which opens the draft as an editable form, and then **Save decision**. A card's 
 comments** expands to the comments the draft came from, and the same comments
 can be read in the form's *Comments it came from* list. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
+
+## Exporting an artifact
+
+An Editor (or an admin) can download a whole artifact as one ZIP file: every
+version still kept, its Pages (including trashed ones), all comments, replies
+and form responses, decisions, related links, the cover image and the
+artifact's settings. Run `agnes artifact export <id>`; the file is named
+`<id>.zip` unless you pass `-o`, and the command prints its size and how many
+versions, Pages, comments and decisions it holds. This is available when your
+instance has knowledge spaces turned on.
+
+Only names appear for people: the file holds no accounts, emails, groups,
+sharing, reader link, password, webhooks or live-data settings, so it is safe
+to keep as a record of the artifact but is not a backup of who may open it.
+The archive is built from one consistent read and checked before you get it;
+if a stored file is missing the export stops with an error instead of handing
+you an incomplete ZIP. One export counts as one of your hourly ZIP exports, across all
+artifacts.
 
 ## Live data
 
@@ -1038,7 +1203,7 @@ publishing a new version. A new version keeps the current tags unless you send
 its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
 
-The facts box in the side panel shows the **Content system** and the
+The **Systems** box in the side panel shows the **Content system** and the
 **Design system** the current version was written with, by name and version
 (for example "Product proposal v3"). Each links to its page under
 [Systems](/artifacts?view=systems). When the system no longer exists or you
@@ -1165,8 +1330,10 @@ copies any of the four. In the command line the Knowledge map is
   settings also show when it paused itself because this month's allowance for
   it was used up. See what it did with `agnes personal-agent runs`.
   Once a day it also sends a digest of what it parked and how many changes it
-  left alone; read it, and report a change it should have told you about, at
-  [Your artifact agent](/me/personal-agent).
+  left alone; read it in your conversation with the agent or at
+  [Your artifact agent](/me/personal-agent), where you can also report a
+  change it should have told you about. A digest posted in the conversation is
+  checked for access when it is posted and stays there afterwards.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
@@ -1373,6 +1540,7 @@ agnes artifact links <id>          # the reader link and friends
 agnes artifact knowledge <id>      # everything about one artifact in one read, where turned on
 agnes artifact connections <id>    # related, references, referenced by
 agnes artifact link add <id> <other-id>
+agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 ```
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,

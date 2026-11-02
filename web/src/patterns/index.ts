@@ -54,9 +54,11 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderMessage,
   type BuilderPreview,
   type BuilderShellContent,
   type BuilderShellProps,
@@ -145,6 +147,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
@@ -371,6 +374,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,
@@ -391,6 +395,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'
@@ -462,9 +468,14 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatFootHover,
+  ChatSourceList,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,
   type ChatStarterChip,
+  type ChatSourceGroup,
+  type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'

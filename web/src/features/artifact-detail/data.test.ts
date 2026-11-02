@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { CodeReview, DataManifest, DataPanel } from './api'
-import { cadenceItems, dataBody, dataForm, dataStatus, mayRerun, reviewHeadline } from './data'
+import {
+  cadenceItems,
+  dataBody,
+  dataForm,
+  dataMeta,
+  dataStatus,
+  mayRerun,
+  reviewHeadline,
+} from './data'
 
 const PANEL: DataPanel = {
   settings: {
@@ -70,6 +78,29 @@ describe('dataStatus', () => {
     expect(dataStatus({ ...manifest, mode: 'none' }).text).toBe(
       'Live data is off for this artifact.',
     )
+  })
+})
+
+describe('dataMeta', () => {
+  const now = new Date('2026-11-02T12:00:00Z')
+  const shared: DataManifest = {
+    mode: 'shared',
+    queries: [{ name: 'q', refreshed_at: '2026-11-02T11:55:00Z' }],
+    generation: 1,
+    refresh_min_interval_s: 3600,
+    can_refresh: true,
+    snapshots: {},
+  }
+  it('says how fresh the shared numbers are, like the Jinja section status', () => {
+    expect(dataMeta('shared', undefined, shared, now)).toMatch(
+      /^Same for everyone · refreshed 5 minutes ago$/,
+    )
+    expect(dataMeta('shared', undefined, { ...shared, queries: [{ name: 'q' }] }, now)).toBe(
+      'Same for everyone · not refreshed yet',
+    )
+    expect(
+      dataMeta('shared', undefined, { ...shared, queries: [{ name: 'q', last_error: 'x' }] }, now),
+    ).toBe('Same for everyone · last refresh failed')
   })
 })
 

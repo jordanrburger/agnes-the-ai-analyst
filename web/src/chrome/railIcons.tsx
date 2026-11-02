@@ -191,12 +191,6 @@ export const Glyphs = {
       <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </Glyph>
   ),
-  bell: () => (
-    <Glyph>
-      <path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" {...line} strokeLinejoin="round" />
-      <path d="M10 20.5a2 2 0 0 0 4 0" {...line} strokeLinecap="round" />
-    </Glyph>
-  ),
   exit: () => (
     <Glyph>
       <path d="M19 12H5M11 6l-6 6 6 6" {...round} />

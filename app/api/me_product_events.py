@@ -12,6 +12,7 @@ from app.api.admin_product_events import bump_hourly_counter, repo_dependency
 from app.artifacts.access import human_id
 from app.auth.dependencies import bearer_token, get_current_user
 from app.auth.session_principal import ChannelPrincipal
+from src.audit_events import names_owner_only_tool
 from src.product_events import client_names, emit
 from src.product_events.schema import CLIENT_ERROR_TYPES, normalise_client, normalise_client_version
 
@@ -101,6 +102,8 @@ def record_client_tool_call(
         raise HTTPException(status_code=429, detail={"error": "quota_exceeded"})
     if body.tool_name not in known_tool_names(request):
         raise HTTPException(status_code=422, detail={"error": "unknown_tool"})
+    if names_owner_only_tool(body.tool_name):
+        return
     client_name = normalise_client(body.client_name)
     if client_name is not None and client_name.startswith("other:"):
         client_name = None

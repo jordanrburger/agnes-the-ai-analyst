@@ -972,7 +972,9 @@ real selection. Targets on the dev tier, then the regression tier:
 
 - temporal above 0 on B1 after M8, and on B2;
 - B2 owner recall at least B1-instructed's, with no instruction;
-- partner recall above 0 on both;
+- partner recall above 0 on B1, and on B2's notes plus Past Conversation Search
+  (`b2e2e`), because automatic capture keeps no facts about another person's life
+  (decided 2026-11-02, #4846);
 - B2 cost per correct answer reported beside B1's.
 
 **Company-brain benchmark.** The CBB gains a personal-recall probe (the owner

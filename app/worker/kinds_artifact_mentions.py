@@ -66,6 +66,9 @@ def _prepare(mention: dict) -> dict[str, Any] | None:
         "title": title,
         "short": short,
         "link": link,
+        "artifact_id": artifact["id"],
+        "thread_id": thread["id"],
+        "reply_id": reply_id,
         "payload": _hint(person_name(sender_user), title, short, link, artifact["id"], mention["id"]),
     }
 

@@ -126,7 +126,7 @@ Read the linked file before changing the area.
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
 | Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`ui.md`](.claude/skills/agnes-conventions/references/ui.md) (edits are gated on reading it), and the UX principles indexed in [`ux-principles.md`](.claude/rules/ux-principles.md) (change one with [`agnes-ux-principles`](.claude/skills/agnes-ux-principles/SKILL.md)) |
-| `web/**` (React pages; a page's two heads are the `mirror` and `staged` records in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
+| `web/**` (React pages; a page's records are in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
 | `src/artifacts/**`, `app/artifacts/**`, `app/api/artifacts*.py` | [`docs/artifacts.md`](docs/artifacts.md#invariants) |
@@ -198,7 +198,7 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
    lane are done and the person you work for wants it shipped (unsure: leave
    it in draft and ask); ready is what starts the automated review.
 2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); after every
-   push run `pr-next-step`. A push dismisses the approval until Devin passes
+   push run `pr-next-step`. A push dismisses Devin's approval until Devin passes
    the new head.
 3. Address the review comments; a clean verdict approves an organization
    member's PR, and an outside collaborator's needs a human approval.

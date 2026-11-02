@@ -16,6 +16,7 @@ import type { DayBrief, homeDashboardApi } from './api'
 import { CALENDAR_SLUG, LINEAR_SLUG, briefLabel } from './model'
 import { canJoin, type DayItem } from './dayModel'
 import { FactBadge } from './FactBadge'
+import { IssueSections } from './IssueDetails'
 import { useLivePins } from './livePins'
 import { meetingFact, taskFact } from './rowFacts'
 import { tileLabel, tileView } from './tileView'
@@ -191,7 +192,7 @@ function BriefBody({
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
           {item.kind === 'meeting'
             ? 'Agnes reads the last time you met, your related Linear issues and your Home numbers.'
-            : 'Agnes reads the issue, today’s meetings that mention it and your Home numbers.'}{' '}
+            : 'Where this stands and the next step, from its comments and today’s meetings.'}{' '}
           Only you see it.
         </p>
         <Button variant="secondary" size="small" onClick={onPrepare}>
@@ -330,12 +331,45 @@ function DayPanel({
       ? briefLabel(item.title)
       : `Help me with ${item.about?.key ? `${item.about.key}: ` : ''}${item.title}`
   const list = facts(item, now)
+  const briefSection = (
+    <SidePanelSection
+      title="Brief"
+      end={
+        ready ? (
+          <span className="tw:inline-flex tw:items-center tw:gap-2 tw:text-xs tw:text-muted-foreground">
+            {prepared && `Prepared ${clock(prepared)}`}
+            <ButtonInline
+              onClick={refresh}
+              disabled={refreshing}
+              aria-label="Prepare the brief again"
+            >
+              <RefreshCw size={12} aria-hidden className={refreshing ? 'tw:animate-spin' : ''} />
+              {refreshing ? 'Preparing…' : 'Refresh'}
+            </ButtonInline>
+          </span>
+        ) : undefined
+      }
+    >
+      <BriefBody
+        brief={brief.data}
+        pending={requested && (brief.isFetching || !live.settled) && !brief.data}
+        refreshing={refreshing}
+        error={brief.data ? null : brief.error}
+        onPrepare={() => (requested ? void brief.refetch() : setRequested(true))}
+        item={item}
+      />
+    </SidePanelSection>
+  )
   return (
     <SidePanel
       open
       onOpenChange={(next) => !next && onClose()}
       title={item.title}
-      subtitle={item.kind === 'meeting' ? `Today · ${span(item)}` : item.about?.key}
+      subtitle={
+        item.kind === 'meeting'
+          ? `Today · ${span(item)}`
+          : [item.about?.key, item.project].filter(Boolean).join(' · ')
+      }
       lead={
         <McpIcon
           slug={item.source.slug}
@@ -361,7 +395,7 @@ function DayPanel({
             onClick={() => void askInChat(question, [], chatAbout(item, brief.data))}
           >
             <Sparkles size={14} aria-hidden />
-            Ask in chat
+            {item.kind === 'task' ? 'Help me' : 'Ask in chat'}
           </Button>
           {join && (
             <Button asChild>
@@ -375,46 +409,20 @@ function DayPanel({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-6 tw:pt-2 tw:pb-6">
-        {list.length > 0 && <FactList facts={list} layout="columns" />}
-        {body && (
-          <SidePanelSection title={item.kind === 'meeting' ? 'Agenda' : 'Description'}>
-            <ReadMore lines={6}>
-              <p className="tw:m-0 tw:whitespace-pre-line tw:text-sm">{body}</p>
-            </ReadMore>
-          </SidePanelSection>
-        )}
-        {briefable(item) && (
-          <SidePanelSection
-            title="Brief"
-            end={
-              ready ? (
-                <span className="tw:inline-flex tw:items-center tw:gap-2 tw:text-xs tw:text-muted-foreground">
-                  {prepared && `Prepared ${clock(prepared)}`}
-                  <ButtonInline
-                    onClick={refresh}
-                    disabled={refreshing}
-                    aria-label="Prepare the brief again"
-                  >
-                    <RefreshCw
-                      size={12}
-                      aria-hidden
-                      className={refreshing ? 'tw:animate-spin' : ''}
-                    />
-                    {refreshing ? 'Preparing…' : 'Refresh'}
-                  </ButtonInline>
-                </span>
-              ) : undefined
-            }
-          >
-            <BriefBody
-              brief={brief.data}
-              pending={requested && (brief.isFetching || !live.settled) && !brief.data}
-              refreshing={refreshing}
-              error={brief.data ? null : brief.error}
-              onPrepare={() => (requested ? void brief.refetch() : setRequested(true))}
-              item={item}
-            />
-          </SidePanelSection>
+        {item.kind === 'task' ? (
+          <IssueSections client={client} item={item} now={now} brief={briefSection} />
+        ) : (
+          <>
+            {list.length > 0 && <FactList facts={list} layout="columns" />}
+            {body && (
+              <SidePanelSection title={item.kind === 'meeting' ? 'Agenda' : 'Description'}>
+                <ReadMore lines={6}>
+                  <p className="tw:m-0 tw:whitespace-pre-line tw:text-sm">{body}</p>
+                </ReadMore>
+              </SidePanelSection>
+            )}
+            {briefable(item) && briefSection}
+          </>
         )}
       </div>
     </SidePanel>

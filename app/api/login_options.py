@@ -49,13 +49,13 @@ def login_options(
     """What the signed-out sign-in pages show: the offered providers, the
     instance branding and the message for an OAuth callback error. Public and
     free of anything sensitive; `next` is kept only when it is a same-site path."""
-    from app.web.router import _svg_scope
+    from app.web.route_helpers import svg_scope
 
     next_path = safe_next_path(next, default="") if len(next) <= 2048 else ""
     providers = [LoginProvider(**button) for button in login_buttons(next_path)]
     return LoginOptions(
         operator=get_instance_copyright() or "",
-        logo_svg=str(_svg_scope(get_instance_logo_svg(), "login")),
+        logo_svg=str(svg_scope(get_instance_logo_svg(), "login")),
         hidden_features=sorted(get_hidden_login_features()),
         providers=providers,
         error=login_error_message(error, get_instance_brand()) if error else None,

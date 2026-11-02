@@ -393,7 +393,8 @@ export function useMarketplaceDetailPage({
       else
         primaryAction = (
           <Button
-            disabled={install.isPending || blocked !== null}
+            disabled={install.isPending}
+            disabledReason={blocked ?? undefined}
             title={blocked ?? undefined}
             onClick={() => install.mutate(true)}
           >
@@ -412,11 +413,7 @@ export function useMarketplaceDetailPage({
         : undefined,
       badges: view.trustLevel ? (
         <TooltipProvider>
-          {view.trustLevel === 'org' ? (
-            <AuthorTrust level="verified" title="Verified: published by your organization" />
-          ) : (
-            <AuthorTrust level={view.trustLevel} />
-          )}
+          <AuthorTrust level={view.trustLevel} />
         </TooltipProvider>
       ) : undefined,
       facts: telemetryFacts(view.telemetry),

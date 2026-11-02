@@ -641,7 +641,13 @@ function Control(props: ControlProps) {
               aria-label={o.label}
               checked={on}
               disabled={disabled || last}
-              title={last ? 'Keep at least one way to sign in' : undefined}
+              title={
+                last
+                  ? item.key === 'auth.providers'
+                    ? 'Keep at least one way to sign in'
+                    : 'Keep at least one ticked'
+                  : undefined
+              }
               onCheckedChange={(next: boolean) =>
                 onChange({
                   value: next ? [...list, o.value] : list.filter((v) => v !== o.value),
@@ -1097,6 +1103,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const { pending } = state
   if (done)
     return (
@@ -1116,6 +1123,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
               : `${pending.length} saved changes aren't live yet.`}
           </strong>{' '}
           {names} {pending.length === 1 ? 'applies' : 'apply'} after Agnes restarts.
+          {failed && <> {failed}</>}
         </span>
         <span className="settings__banner-actions">
           <Button variant="secondary" size="small" onClick={() => setShowList(true)}>
@@ -1171,12 +1179,13 @@ export function RestartBanner({ state }: { state: RestartState }) {
               (message) => {
                 setBusy(false)
                 setAsking(false)
+                setFailed(null)
                 setDone(message)
               },
               (err: unknown) => {
                 setBusy(false)
                 setAsking(false)
-                setDone(err instanceof Error ? err.message : 'The restart could not be started.')
+                setFailed(err instanceof Error ? err.message : 'The restart could not be started.')
               },
             )
           }}

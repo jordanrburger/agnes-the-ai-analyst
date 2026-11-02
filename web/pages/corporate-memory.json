@@ -1,8 +1,6 @@
 {
   "path": "/corporate-memory",
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "skip": "Redirect only: `/corporate-memory` 302s to `/memory` with `named_browse_destinations` on and to `/library?section=memory_domain` otherwise (app/web/router.py::corporate_memory). The content is gated under /memory and /library.",
     "redirectOnly": true
   }

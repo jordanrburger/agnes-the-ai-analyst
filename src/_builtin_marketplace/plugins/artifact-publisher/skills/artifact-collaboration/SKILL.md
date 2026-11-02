@@ -1,6 +1,6 @@
 ---
 name: artifact-collaboration
-description: Collaborate on an Agnes Artifact through comments — the loop between assistants. Use when the user gives you a link to someone else's artifact to review ("here is Pavel's doc, what do you think?"), when you should send your user's notes or a rewritten text back to its author, or when the user asks you to go through, incorporate or close the comments on their own artifact.
+description: Collaborate on an Agnes Artifact through comments — the loop between assistants. Use when the user gives you a link to someone else's artifact to review ("here is Pavel's doc, what do you think?"), when you should send your user's notes or a rewritten text back to its author, or when the user asks you to go through, incorporate or close the comments on their own artifact, or collaboratively edit its Markdown Pages with an explicit agent content editing grant.
 ---
 
 # Collaborating on an artifact: the comment loop
@@ -9,7 +9,9 @@ Companion to the `artifact-publisher` skill (publishing, versions,
 sharing, roles). This skill covers how two people — each with an assistant
 — iterate one document without editing it at the same time.
 
-**Only Editors publish versions.** Everyone else contributes **comments**,
+**Editors publish versions; an explicitly granted agent with independent
+current read access may also edit permitted content.** That grant does not
+allow settings, sharing or comment moderation. Everyone else contributes **comments**,
 one object in two kinds:
 
 - a **passage comment** anchors to a quote in one version (a person selects
@@ -31,15 +33,32 @@ owner + assistant ── publish v1 ──► link ──► reviewer + assistan
 Every `artifact_*` tool and `agnes artifact` command accepts the link
 (`https://<reader host>/p/<share_id>`), the share id or the id.
 
+
+For a collection review, distinguish its authored introduction from the
+current effective index. When available, use `artifact_collection_index(artifact_id=ID,
+representation="markdown", offset=0)` and returned continuation to inspect
+relevant members, then read selected member Artifacts independently.
+Otherwise retain ordinary authored reads and the knowledge map's targeted
+member calls; do not request a disabled tool.
+Comments and decisions remain on the Artifact they concern; a collection
+membership edit is not a document-version edit. Complete curation needs
+Editor/manage authority and both current revision/incarnation tokens; never
+replace from a partial read. The published member journey does not imply
+public reader URLs for existing Artifact Pages. See the publisher's
+`references/knowledge-spaces.md`.
+
 ---
 
 ## Side A — you are the reviewer (someone sent your user a link)
 
 1. **Read it.** `artifact_knowledge(<link>)` when your tool list has it:
-   one call for status, versions, outline, decisions and comments. Else
+   one bounded map of status, Pages, collection members, versions, outline,
+   decisions and comments. Inspect `omitted`, then read only the relevant
+   Home Page sections or `artifact_page_read` text, never every Page and
+   collection member. Else
    `artifact_get(<link>)` for `status` and `head_version`,
    `artifact_comments(<link>)` so you do not repeat a point already made,
-   and the content from `https://<reader host>/p/<share_id>/export/markdown`
+   then relevant content from `https://<reader host>/p/<share_id>/export/markdown`
    (`agnes artifact links <link>` prints that URL).
    - `artifact_get` answers 404 on a **public** link your user has no grant
      on: read `/meta`, `/export/markdown` and `/comments` on the reader host
@@ -96,8 +115,8 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
    sentence — `Your comment is on [<title>](<url>) (version N).` — never
    with a bare thread id: a reader once went looking for "thread pct_…"
    on the wrong document.
-4. **Do not** post one comment per point, do not try to publish a version
-   (you are not an Editor — it is refused), and do not paste the whole
+4. **Do not** post one comment per point or publish a version without Editor
+   access or an explicit agent content editing grant plus current read access, and do not paste the whole
    document back unless your user asked for a rewrite.
 5. **Follow up.** `artifact_comments(<link>)` shows the comment's status:
    `addressed` (in vN — `artifact_diff(<link>, old, N)` shows what
@@ -155,12 +174,22 @@ in the text too.
 3. **Publish the next version** with the accepted changes, following the
    update recipe in `artifact-publisher` (Versions): re-read `artifact_get`
    first (`status`, `head_version`, `head_mode`), send `base_version`,
-   `markdown_source` with HTML, `summary` and `keywords` — a version
-   inherits none of these. Omit `design_system` and `queries`: the base
+   `markdown_source` with HTML and a fresh `summary`. Restate `keywords`
+   when intended; omitted keywords keep the current tags. Omit
+   `design_system` and `queries`: the base
    version's design system and live-data bundle are carried forward. If
    `head_version` moved since you read it, fold that version's changes in
-   first.
-4. **Close the loop on every comment you handled:**
+   first. Keep `require_head=True`; a content-grant agent cannot override it.
+   For a Markdown subpage, read its current text and page version, then use
+   `artifact_page_publish` with that page's `base_version`. A stale base
+   requires re-reading and reapplying the accepted change, never resending
+   the same call. Page history is independent of Home Page history; do not
+   mark a Home Page comment addressed in a page revision number. See
+   `artifact-publisher`, `references/knowledge-spaces.md`.
+4. **Close the loop on every comment you handled.** Status changes need
+   Editor authority; a content grant alone does not supply it. If you hold
+   only a content grant, report the published change and ask an Editor to
+   mark the relevant comments addressed. With Editor authority:
    - taken in: `artifact_comment_status(<id>, <thread_id>, "addressed",
      addressed_in_version=<new version>)` /
      `agnes artifact comment-status <id> <thread_id> --addressed-in N`;
@@ -177,7 +206,8 @@ in the text too.
 
 6. **Offer to record the decisions.** When the new version resolves
    comments (or the user states choices made in a meeting), offer to record
-   them as decisions. Only an Editor can. The flow is always
+   them as decisions. This requires Editor authority or an explicit agent
+   content editing grant plus independent current read access. The flow is always
    suggest, show, confirm:
    1. `artifact_decision_suggest(<id>, number=<new version>)` returns
       drafts (`title`, `statement`, `rationale`, `outcome`,

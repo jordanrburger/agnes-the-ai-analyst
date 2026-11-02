@@ -964,6 +964,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "artifact_collection_curate": "Update Artifact Collection Organization",
+    "artifact_collection_map": "Read Artifact Collection Map",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
     "workflow_deactivate": "Deactivate A Workflow",
@@ -1014,7 +1016,29 @@ TITLE_OVERRIDES: dict[str, str] = {
     "post_to_conversation": "Report To A Person's Conversation",
     "task_continue": "Open Or Continue A Task For A Subject",
     "agent_task_list": "List My Agent's Tasks",
+    "ask_colleague_agent": "Ask Another Person's Agent",
+    "colleagues_find": "Find A Colleague In Agnes",
+    "channel_reply_propose": "Propose A Reply To Another Person's Agent",
+    "channel_reply_send": "Answer Another Person's Agent",
+    "channel_thread_wait": "Wait For A New Message In A Channel Thread",
+    "my_sharing_rules_get": "Read What I May Share With Other People's Agents",
+    "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
+    "agent_exchanges_list": "List Questions Between My Agents And Others'",
+    "agent_exchange_get": "Read A Question Between Agents",
+    "agent_exchange_answer": "Approve Or Decline A Reply To Another Person's Agent",
+    "agent_exchange_reply": "Send My Owner's Answer To Another Person's Agent",
+    "agent_exchange_withdraw": "Withdraw A Question I Asked Another Person's Agent",
+    "hand_off_to_agent": "Hand Work To Another Of My Owner's Agents",
+    "agent_handoffs_list": "List Work Handed Between My Owner's Agents",
     "ask_contact": "Ask A Contact A Question About My Task",
+    "task_wait": "Pause My Task Until A Later Time",
+    "my_schedules_list": "List My Agent's Own Schedules",
+    "my_schedule_set": "Set One Of My Agent's Own Schedules",
+    "my_schedule_delete": "Delete One Of My Agent's Own Schedules",
+    "my_task_start": "Run A Goal From This Chat As My Own Unattended Work",
+    "my_settings_get": "Read My Agent's Own Setup",
+    "my_settings_update": "Update My Agent's Own Setup",
+    "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "remember_standing_instruction": "Add A Standing Instruction To Remember",
     "apify_search_actors": "Search Apify Actors",
     "apify_fetch_actor_details": "Read Apify Actor Details",
@@ -1098,6 +1122,9 @@ TITLE_OVERRIDES: dict[str, str] = {
     "issue_comment": "Add Issue Comment",
     "issue_reply": "Add Issue Reply",
     "issue_resolve": "Close Issue Report",
+    "resolve_assigned_issue": "Close Assigned Issue Report",
+    "issue_reassign": "Reassign Issue Report",
+    "issue_mark_duplicate": "Mark Issue Report as Duplicate",
     # An agent run's generated output files (TEAG-234) — "files" and
     # "download" are bare nouns/verbs the derived-title scheme alone
     # wouldn't flag as an action clearly enough on their own for the first.

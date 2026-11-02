@@ -193,7 +193,9 @@ export function daySignals(
         : [],
     tasks:
       tasks.state === 'ready'
-        ? tasks.items.flatMap((item) => (item.kind === 'task' ? [item] : []))
+        ? tasks.items.flatMap((item) =>
+            item.kind === 'task' && item.stage !== 'backlog' ? [item] : [],
+          )
         : [],
     agents: home.summary.agents,
     needs: home.needs.group.items,

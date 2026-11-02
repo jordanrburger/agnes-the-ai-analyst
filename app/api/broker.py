@@ -36,7 +36,7 @@ from urllib.parse import unquote, urlsplit
 import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.requests import ClientDisconnect
 
@@ -75,10 +75,12 @@ from src.net import ssrf_safe_client
 from src.observability import content_policy as _content_policy
 from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
+from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.agent_exchanges import guard as exchange_guard
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.workflows.agent_claims import note_step_refusal
@@ -790,6 +792,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
+    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -990,6 +1000,18 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    refused = await asyncio.to_thread(
+        exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
+    )
+    if refused:
+        log_safe(
+            action="broker_exchange_answer_write_rejected",
+            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        answers = exchange_guard.refusal_response(refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     from app.api import sandbox_foundation
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
@@ -1083,6 +1105,8 @@ async def data_apps_git_broker(
     reason to revisit, not a reason to stream today.
     """
     _require_scope(row, "data_apps")
+    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1218,6 +1242,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     pure defense-in-depth against relying on "it happens to 404".
     """
     _require_scope(row, "data_apps")
+    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 
@@ -1359,6 +1385,19 @@ _MAX_ERROR_TYPE_LEN = 64
 _ERROR_TYPE_TOKEN = re.compile(r"^[a-z][a-z0-9_]{0,%d}$" % (_MAX_ERROR_TYPE_LEN - 1))
 
 
+def _upstream_error_envelope(body: bytes | None) -> dict[str, Any] | None:
+    if not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    error = parsed.get("error")
+    return error if isinstance(error, dict) else None
+
+
 def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     """The provider's own name for why it refused, or ``None``.
 
@@ -1376,26 +1415,22 @@ def _upstream_error_type(body: Optional[bytes]) -> Optional[str]:
     caller falls back to the status code, which is what every error row
     carried before.
     """
-    if not body:
-        return None
-    try:
-        parsed = json.loads(body)
-    except (ValueError, TypeError, RecursionError):
-        # RecursionError: the decoder recurses per nesting level, and a body
-        # of thousands of nested arrays is as unreadable as HTML — the
-        # provider's status must still be forwarded and recorded, not turned
-        # into a broker 500 with no row.
-        return None
-    if not isinstance(parsed, dict):
-        return None
-    error = parsed.get("error")
-    if not isinstance(error, dict):
+    error = _upstream_error_envelope(body)
+    if error is None:
         return None
     name = error.get("type")
     if not isinstance(name, str):
         return None
     name = name.strip()
     return name if _ERROR_TYPE_TOKEN.fullmatch(name) else None
+
+
+def _upstream_error_reason(body: bytes | None, status_code: int | None, error_type: str | None) -> str:
+    error = _upstream_error_envelope(body)
+    message = error.get("message") if error is not None else None
+    return classify_error_reason(
+        message if isinstance(message, str) else None, http_status=status_code, error_type=error_type
+    )
 
 
 _LOGGABLE_MODEL = re.compile(r"[A-Za-z0-9._@:/-]{1,128}")
@@ -1424,6 +1459,7 @@ def _record_completion(
     error: Optional[BaseException] = None,
     response_truncated: bool = False,
     upstream_error_type: Optional[str] = None,
+    upstream_error_reason: str | None = None,
     stream_ended_by: Optional[str] = None,
     bytes_forwarded: Optional[int] = None,
 ) -> Optional[LlmCallRecord]:
@@ -1500,6 +1536,14 @@ def _record_completion(
                 )
             ),
             http_status=status_code,
+            error_reason=(
+                upstream_error_reason
+                or classify_error_reason(
+                    None, http_status=status_code, error_type=upstream_error_type or stream_error_type
+                )
+                if failed
+                else None
+            ),
             prompt_chars=summary.prompt_chars,
             completion_chars=summary.completion_chars,
             stop_reason=summary.stop_reason,
@@ -2445,8 +2489,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                                     "user_id": agent_row.get("owner_user_id"),
                                     "caller_user_id": caller_user_id,
                                     "session_id": row.get("session_id"),
-                                },
-                                budget_ttl_s=budget_ttl_s,
+                                }
                             )
                         if usage and turn_session_id:
                             add_turn_usage(turn_session_id, usage)
@@ -2566,8 +2609,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         "user_id": agent_row.get("owner_user_id"),
                         "caller_user_id": caller_user_id,
                         "session_id": row.get("session_id"),
-                    },
-                    budget_ttl_s=budget_ttl_s,
+                    }
                 )
         except Exception:
             logger.exception(
@@ -2581,6 +2623,9 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
     # above is 2xx-only), so this is the one place a refusal is read.
     refusal = _upstream_error_type(resp.content) if resp.status_code >= 400 else None
     if completion_context is not None:
+        refusal_reason = (
+            _upstream_error_reason(resp.content, resp.status_code, refusal) if resp.status_code >= 400 else None
+        )
         summary = _otel.describe_completion(
             request_body=raw_body,
             response_body=resp.content,
@@ -2596,6 +2641,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             latency_ms=int((time.monotonic() - forward_started) * 1000),
             summary=summary,
             upstream_error_type=refusal,
+            upstream_error_reason=refusal_reason,
         )
     if otel_span is not None:
         _otel.end_completion_span(

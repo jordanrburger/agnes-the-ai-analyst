@@ -30,6 +30,7 @@ EXEMPT = {
     "admin",
     "fetch",
     "discuss",
+    "cos",
 }
 COUNTERPART = {
     "catalog": {"catalog", "metrics_list", "metric_get"},
@@ -61,6 +62,8 @@ COUNTERPART = {
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
     "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},
     "memory": {"remember"},
+    "ask": {"agent_ask"},
+    "chat": {"agent_ask"},
     "workflow": {"workflow_dsl", "workflow_list", "workflow_show", "workflow_validate", "workflow_create"},
 }
 

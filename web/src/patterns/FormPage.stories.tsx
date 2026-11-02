@@ -1,6 +1,15 @@
+import { Button } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useCallback, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { EditableRows, Note, StateView, type EditableRowEntry, type QueryLike } from '.'
+import {
+  DialogShell,
+  EditableRows,
+  Note,
+  StateView,
+  type EditableRowEntry,
+  type QueryLike,
+} from '.'
 import {
   failed,
   loaded,
@@ -13,6 +22,7 @@ import {
 } from './fixtures/archetypes'
 import {
   FormPage,
+  useFormSections,
   type FormPageTabs,
   type FormPageSection,
   type FormSection,
@@ -502,4 +512,128 @@ export const ConfirmOnlySometimes: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(saveRetention).toHaveBeenCalledWith({ days: 7 }))
   },
+}
+
+function EmbeddedHtmlDraft() {
+  const forms = useFormSections()
+  const [html, setHtml] = useState('<h1>Welcome</h1>')
+  const [published, setPublished] = useState<string | null>(null)
+  const [locked, setLocked] = useState(false)
+  const updateHtml = useCallback((values: FormValues) => setHtml(String(values.html ?? '')), [])
+  return (
+    <DialogShell
+      open
+      title="Edit Page source"
+      size="large"
+      onDismiss={() => {}}
+      actions={
+        <>
+          <Button variant="secondary" onClick={() => setLocked((value) => !value)}>
+            {locked ? 'Unlock editor' : 'Lock editor'}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={locked || !html.trim()}
+            onClick={() => setPublished(html)}
+          >
+            Publish page
+          </Button>
+        </>
+      }
+    >
+      {forms.body(
+        {
+          id: 'embedded-html',
+          title: 'HTML source',
+          fields: [
+            {
+              kind: 'code',
+              name: 'html',
+              label: 'HTML source',
+              mode: 'text/plain',
+              inputLocked: locked,
+            },
+          ],
+          values: { html },
+          hideSubmit: true,
+          onValuesChange: updateHtml,
+          onSubmit: async () => {},
+        },
+        'page-draft',
+      )}
+      <Note tone="neutral">Current draft: {html.length} characters.</Note>
+      {published !== null && <Note tone="neutral">Published source: {published}</Note>}
+    </DialogShell>
+  )
+}
+
+export const EmbeddedHtmlSource: Story = {
+  render: () => <EmbeddedHtmlDraft />,
+}
+
+interface Synonym {
+  key: string
+  word: string
+}
+
+function SynonymsField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [rows] = useState<Synonym[]>(() =>
+    value
+      .split(',')
+      .map((word) => word.trim())
+      .filter(Boolean)
+      .map((word, index) => ({ key: `s${index}`, word })),
+  )
+  return (
+    <EditableRows<Synonym>
+      label="Synonyms"
+      rows={rows}
+      rowKey={(row) => row.key}
+      rowLabel={(row) => row.word || 'new synonym'}
+      columns={[{ id: 'word', header: 'Synonym', kind: 'text' }]}
+      initial={(row) => ({ word: row.word })}
+      add={{ label: 'Add synonym', create: () => ({ key: `s${Date.now()}`, word: '' }) }}
+      removable
+      onChange={(entries: EditableRowEntry<Synonym>[]) =>
+        onChange(
+          entries
+            .map((entry) => entry.values.word ?? '')
+            .filter(Boolean)
+            .join(', '),
+        )
+      }
+    />
+  )
+}
+
+function CustomFieldPage() {
+  return (
+    <FormPage<{ synonyms: string }>
+      query={loaded({ synonyms: 'revenue, turnover' })}
+      header={() => ({ eyebrow: 'Glossary', title: 'Revenue' })}
+      sections={(term): FormSection[] => [
+        {
+          id: 'term',
+          title: 'Term',
+          fields: [
+            {
+              kind: 'custom',
+              name: 'synonyms',
+              label: 'Synonyms',
+              help: 'Saved as one comma-separated value, like any other field.',
+              render: (field) => <SynonymsField value={field.value} onChange={field.onChange} />,
+            },
+          ],
+          values: { synonyms: term.synonyms },
+          onSubmit: async () => {},
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading term…" />}
+      failed={<StateView state="failed" message="Could not load the term." />}
+    />
+  )
+}
+
+export const CustomField: Story = {
+  render: () => <CustomFieldPage />,
 }

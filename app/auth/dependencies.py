@@ -639,6 +639,14 @@ def non_interactive_credential_kind(request: Request) -> Optional[str]:
         # as an interactive session because only Authorization/cookie are
         # inspected here.
         return "a Storage API token"
+    return _non_interactive_token_kind(token, payload)
+
+
+def non_interactive_token_kind(token: str) -> Optional[str]:
+    return _non_interactive_token_kind(token, verify_token_allow_expired(token) or {})
+
+
+def _non_interactive_token_kind(token: Optional[str], payload: dict) -> Optional[str]:
     if token:
         from app.auth.scheduler_token import is_scheduler_token
 
@@ -912,10 +920,28 @@ def require_session_or_user_pat(*, allow_stack_surface: bool = False):
 
 
 _human_credential_base = require_session_or_user_pat(allow_stack_surface=False)
+_own_person_credential_base = require_session_or_user_pat(allow_stack_surface=True)
 
 
 def require_human_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
-    user = _human_credential_base(request, user)
+    return _refuse_sandbox(request, _human_credential_base(request, user))
+
+
+def require_own_person_credential(request: Request, user: dict = Depends(get_current_user)) -> dict:
+    user = _refuse_sandbox(request, _own_person_credential_base(request, user))
+    if is_mcp_connector_credential(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_credential_refusal(
+                "connector_credential_not_allowed",
+                "This action is reserved for a person in the web UI or with the token `agnes auth login` stores. "
+                "A connector token cannot do it.",
+            ),
+        )
+    return user
+
+
+def _refuse_sandbox(request: Request, user: dict) -> dict:
     denied = HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=_credential_refusal(

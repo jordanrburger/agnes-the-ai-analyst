@@ -10,9 +10,9 @@ import {
   type IndexGroup,
   type IndexOrdering,
 } from '../../patterns'
-import { agentsState } from './AgentsUseIt'
+import { agentsState, stackAnchor } from './AgentsUseIt'
 import { cardDescription, detailsLink, EntryMark, type ColumnContext } from './columns'
-import { displayName } from './display'
+import { displayName, publishedByOrganization } from './display'
 import { signInState, type Entry, type ViewId } from './types'
 
 const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/
@@ -57,6 +57,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
         variant="invisible"
         size="small"
         aria-label={`Remove ${name} from your agents`}
+        {...stackAnchor(true)}
         title="Remove from your agents"
         onClick={() => ctx.onToggleAgents(entry, false)}
       >
@@ -70,6 +71,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
         size="small"
         aria-label={`Add ${name} to your agents`}
         onClick={() => ctx.onToggleAgents(entry, true)}
+        {...stackAnchor(false)}
       >
         <PlusIcon aria-hidden size={16} />
         Add
@@ -91,14 +93,7 @@ export function CatalogAction({ entry, ctx }: { entry: Entry; ctx: ColumnContext
 
 export function Provenance({ entry, iconOnly = false }: { entry: Entry; iconOnly?: boolean }) {
   if (entry.section.key === 'mcp_source') return null
-  if (entry.page.trust_level === 'org' || entry.page.marketplace_builtin)
-    return (
-      <AuthorTrust
-        level="verified"
-        title="Verified: published by your organization"
-        iconOnly={iconOnly}
-      />
-    )
+  if (publishedByOrganization(entry)) return <AuthorTrust level="org" iconOnly={iconOnly} />
   if (entry.page.verified) return <AuthorTrust level="verified" iconOnly={iconOnly} />
   return null
 }

@@ -14,7 +14,6 @@ MENU_JS = JS / "components" / "chat_row_menu.js"
 MARK_JS = JS / "components" / "agent_mark.js"
 STATUS_JS = JS / "chat_session_status.js"
 RAIL_CSS = Path("app/web/static/css/rail.css")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 
 DOM = r"""
 class ClassList {
@@ -218,25 +217,3 @@ def test_rail_rows_are_links_with_the_menu_beside_them():
         "cloud-chat-surface-badge",
     ]
     assert [_link(r)["title"] for r in rows] == ["Pinned report — Agnes", "Second — Delivery Health", "Third"]
-
-
-
-
-
-
-
-
-
-
-
-
-@pytest.mark.parametrize("path", [RAIL_CSS, CHAT_CSS])
-def test_focus_ring_follows_the_link(path):
-    css = path.read_text(encoding="utf-8")
-    assert ".cloud-chat-list-link:focus-visible {" in css
-    assert "li:focus-visible" not in css and "li[data-id]:focus-visible" not in css
-    assert ":has(> .cloud-chat-list-link:focus-visible) .chat-rowmenu-btn" in css
-
-
-
-

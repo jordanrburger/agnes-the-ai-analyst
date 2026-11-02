@@ -1309,7 +1309,7 @@ def _parse_version(expected: str) -> datetime | None:
     return wanted.replace(tzinfo=UTC) if wanted.tzinfo is None else wanted
 
 
-def _annotation_key(username: str, session_file: str, *, store: Any | None = None) -> str:
+def _annotation_key(username: str, session_file: str, *, store: Any | None = None, indexed_only: bool = False) -> str:
     """`<dir>/<file>.jsonl` — the listing's own key — from two URL segments.
 
     The `{username}` segment is whatever the caller had: the on-disk
@@ -1348,6 +1348,12 @@ def _annotation_key(username: str, session_file: str, *, store: Any | None = Non
     if not candidates:
         raise HTTPException(status_code=400, detail="invalid session directory")
 
+    if indexed_only:
+        sessions = usage_repo()
+        candidates = [name for name in candidates if sessions.get_session_summary(f"{name}/{session_file}")]
+        if not candidates:
+            raise HTTPException(status_code=404, detail="session not found")
+
     if store is not None and len(candidates) > 1:
         for name in candidates:
             try:
@@ -1384,7 +1390,7 @@ def put_annotation(
     something.
     """
     store = session_annotations_repo()  # raises RequiresPostgresBackend -> 501
-    key = _annotation_key(username, session_file, store=store)
+    key = _annotation_key(username, session_file, store=store, indexed_only=True)
 
     # Optimistic concurrency, opt-in: a caller that read the row first may
     # say which version it edited, and a write onto a NEWER one is refused

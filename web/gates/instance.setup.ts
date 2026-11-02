@@ -1,8 +1,6 @@
-import { rmSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { test as setup } from '@playwright/test'
-import { OUTPUT_DIR } from './lib/manifest'
 import { ensureAgent } from './seed/agent-builder'
+import { ensureArtifact } from './seed/artifact'
 import { seed as seedDataPackage } from './seed/data-package'
 import { ensureConnection } from './seed/mcp-connection'
 import { seed as seedRecipe } from './seed/recipe'
@@ -31,10 +29,5 @@ setup('seed instance-wide state', async ({ page }) => {
   await seedStoreSubmission(page)
   await ensureSessionTranscript(page)
   await ensureAgent(page)
-})
-
-// The advisory pixel report is appended to by every worker (parity.spec.ts), so it is cleared here,
-// once, before any of them starts — never by a worker, which would erase another worker's lines.
-setup("clear the previous run's pixel report", () => {
-  rmSync(resolve(OUTPUT_DIR, 'pixel-report.md'), { force: true })
+  await ensureArtifact(page)
 })

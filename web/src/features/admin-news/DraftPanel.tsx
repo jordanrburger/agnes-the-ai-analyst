@@ -144,11 +144,13 @@ export function DraftPanel({
       size="wide"
       lockEscape={lockEscape || discarding}
       footer={
-        <span title={!draft || dirty ? 'Save the draft first' : undefined}>
-          <Button variant="primary" disabled={!draft || dirty} onClick={onPublish}>
-            Publish this draft
-          </Button>
-        </span>
+        <Button
+          variant="primary"
+          disabledReason={!draft || dirty ? 'Save the draft first' : undefined}
+          onClick={onPublish}
+        >
+          Publish this draft
+        </Button>
       }
     >
       {draftLoaded ? (

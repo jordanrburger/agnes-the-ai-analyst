@@ -276,6 +276,7 @@ async def run_one_shot(
     on_session_created: Callable[[str], None] | None = None,
     response_format: dict[str, Any] | None = None,
     profile_context_json: dict[str, Any] | None = None,
+    background: bool = False,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -323,6 +324,7 @@ async def run_one_shot(
                 bind_run=bind_run,
                 run_id=run_id,
                 on_session_created=on_session_created,
+                background=background,
             )
     if start_guard is not None:
         start_guard(None)

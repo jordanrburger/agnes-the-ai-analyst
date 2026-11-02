@@ -39,6 +39,7 @@ spaCatalog -> spaPatterns "Page patterns" "in-process"
 spaCatalog -> apiInstanceAdmin "Advanced setup guide" "HTTPS"
 
 spaArtifacts -> apiArtifacts "Artifacts, design systems and content systems" "HTTPS"
+spaArtifacts -> apiArtifactKnowledgeSpaces "Page reading, editing and history, plus independently shared Artifact Collection membership" "HTTPS"
 spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
 spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"

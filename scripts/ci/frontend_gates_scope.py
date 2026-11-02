@@ -492,10 +492,7 @@ class Repo:
         return routes, unrouted, computed
 
     def gated(self, route_paths: set[str]) -> set[str]:
-        prefix = self.config["legacy_prefix"]
-        return {
-            path.removeprefix(prefix) if path.startswith(prefix + "/") else path for path in route_paths
-        } & self.universe
+        return route_paths & self.universe
 
     def referencing(self, needle: str, rel: str) -> list[str]:
         return [other for other, text in self.jinja_files.items() if other != rel and needle in text]

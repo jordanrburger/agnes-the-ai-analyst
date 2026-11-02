@@ -1,7 +1,7 @@
 # /memory/d/{slug} feature parity: Jinja → React
 
 Checklist for flipping the memory area page (TEAG-1053, keboola/agnes-the-ai-analyst#3132). Rows name a control,
-state or message of `app/web/templates/memory_domain_detail.html` or the route `memory_domain_detail`. `[x]` = covered
+state or message of the former `memory_domain_detail.html` and its route (both deleted in TEAG-499). `[x]` = covered
 by the React head; "(decided: …)" marks a deliberate difference. Items render through `MemoryItemCard`, which takes
 `marks` and `footer` slots so conflicts and "Settled by" can be added without touching the page.
 

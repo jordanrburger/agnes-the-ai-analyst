@@ -185,6 +185,20 @@ enter their email and optionally send an invitation link, choose
 are more than a handful of groups, a search box above the list narrows it by
 group name or description.
 
+The invitation depends on how that person signs in. It links straight to
+sign-in, with no password to set, when SSO applies to their address, when Google
+or Microsoft sign-in is on and their domain is on the instance's allowed list,
+or when password sign-in is off. Otherwise, it asks them to set a password.
+
+People on those domains who have no password cannot give themselves one: **First
+Time? Sign Up** takes them to sign-in, and **Forgot Password?** sends them no link.
+Anyone who already has a password keeps it. If Google or Microsoft refuses someone
+who should get in, and password sign-in is on, choose **Send reset link** on
+[People](/admin/users) so they can set a password. That is not available for an
+account managed through Google groups or an address that SSO applies to, so fix
+their access at the identity provider instead. A reset link you sent before this
+change has to be sent again.
+
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 
@@ -569,10 +583,9 @@ write. From the command line: `agnes admin artifacts store-probe`.
 
 On an instance that runs its models on Google Vertex AI, **AI → vertex →
 model_regions** sends a named model to its own region. Vertex's EU and US
-multi-regions serve only Claude 4.7 and newer, so an instance whose region is
-`eu` needs `claude-haiku-4-5` mapped to `europe-west1`, or image
-transcription, scan OCR, auto-titles and the store's security review fail.
-A key matches every snapshot of the model, and the change applies to the next
+multi-regions serve only Claude 4.7 and newer, so a model older than that
+needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
+`eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
 If you host data apps, the files those apps let people upload (pictures,
@@ -601,10 +614,12 @@ prefix, endpoint and root cannot be changed, because the files would be left
 behind. The same section holds the per-app caps on file size, count and total
 size.
 
-Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
-instance unless **Corporate memory → Memory model** names another model, so
-enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
-memory runs on the session analysis model and the server log says so.
+Claude Haiku 5.5 (`claude-haiku-5-5`) is the built-in model for corporate
+memory, chat auto-titles, image transcription, scan OCR, anonymization, fact
+extraction, the store's security review and the AI key check, so enable Haiku
+5.5 in the project's Vertex Model Garden. Corporate memory uses it unless
+**Corporate memory → Memory model** names another model, and until it is
+enabled memory runs on the session analysis model and the server log says so.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
@@ -627,6 +642,53 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+### Route AI calls by task
+
+By default every server-side AI call uses the model its own feature names, or
+the instance's **AI → model**. Turn on **Route AI calls by task** (the
+`llm_model_routing` switch in [Instance settings](/admin/server-config)) to
+choose a model per kind of call instead, for example a small, cheap model for
+conversation analysis and a stronger one for the builders. Nothing changes
+until you set one of these under **AI**, and with the switch off they are
+ignored:
+
+- **Model tiers** names the models behind the three tiers `light`, `standard` and
+  `heavy` (also written `haiku`, `sonnet` and `opus`). A tier you leave empty
+  keeps its built-in Claude model.
+- **Model routes** points a kind of call at a tier or at a model id. The key is the
+  workload, such as `session_analysis`, or the workload and its purpose, such
+  as `session_analysis/session_facets`; the more specific key wins. A route
+  beats the model setting of the feature itself.
+- **Model cascades** names a stronger tier or model for the same keys. When the first
+  model's answer comes back malformed, cut off or refused, the call runs once
+  more on the stronger one. A cascade needs a route under the same key.
+
+{{ brand }} refuses a save that names an unknown workload, a tier that does not
+exist, a cascade without a route, or a non-Claude model for a workload that
+only works with Claude, and the refusal names the field. Chat and agents running
+in a sandbox are not routed; an agent's own model setting always wins.
+
+#### Check the routes (technical)
+
+With **Route AI calls by task** on, `agnes admin telemetry llm-routes`
+(optionally `--window 1d|7d|30d|all`, and `--json`) lists each kind of call with the model it now routes to, why, the
+models actually used in the window, the calls, cost and failed answers, and any
+warning, such as a route that no call has used (a typo), a model whose
+context window is smaller than the largest input it was sent, or a route for a
+workload that only works with Claude whose model is not Claude, or a route
+for a call that always runs its own fixed model, or for a purpose whose calls
+take the model of their whole workload, such as the chat title and SharePoint
+facts extraction (these calls ignore the route). The store guardrails second
+opinion shows the model it would run now, derived from the first review's
+model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
+
+For a route with a cascade, the view also shows how often the stronger model
+had to step in (the escalation rate), what one completed call cost, and what it
+would have cost had the cascade model answered every call (the cascade-only
+cost per call). When the cascade alone would be cheaper, the route carries the
+`cascade_costs_more` warning: send that purpose back to the cascade model's
+tier and drop the cheaper first attempt.
 
 ## SharePoint read model
 
@@ -1260,7 +1322,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   into one question**. A row marked **similar** has look-alike questions that
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
-  merged until you choose to. An open knowledge question keeps its history when
+  merged until you choose to. With super admin mode on, all of this needs
+  Transcript access: an admin without it sees the Open questions tab only when
+  they curate a memory domain, and then reads that domain's questions without
+  their conversations and without these actions, as a curator does. An open
+  knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
   prints one question with its 200 most recent conversations and says when
@@ -1295,7 +1361,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   placed in Categories, the page shows **No Conversation Categories yet** with
   the reason (for example that **Group conversations into topics** is off under
   [Instance settings](/admin/server-config)). `agnes admin sessions list
-  --category` takes a Category's name or id.
+  --category` takes a Category's name or id. A chat conversation is analysed
+  once it has had no new message for 5 minutes. With **Use a longer wait after
+  the last message** on, **Wait after the last message** under Session analysis
+  in [Instance settings](/admin/server-config) raises that, up to 24 hours: a conversation that pauses and resumes is then analysed
+  once instead of once per burst, and a fresh chat shows up in this page, and
+  yields memory signals, that much later.
 - [Issue reports](/admin/issues): problems people reported. If you turn on
   **failure_issues** under session analysis in
   [Instance settings](/admin/server-config), {{ brand }} also files a report
@@ -1316,7 +1387,19 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   report it is unsure of, or cannot read, goes to the coordinators. The
   model and how sure it must be are **issue_triage** settings in Instance
   settings. Reports filed before you switched the
-  rubric on are sent as before.
+  rubric on are sent as before. A report sent to the support team also
+  tells them which responder triage picked and, when one of your people
+  reassigned it there, that person's name, when they did, and when the
+  report was filed; never a reason or an email address.
+  **Issue triage** in the Issue reports menu
+  shows how many open reports each team has and how long the oldest has
+  waited, the reports still waiting for triage, and how often triage was
+  unsure or failed over the last 7 days (also `agnes admin issue
+  triage-health`). Below that, **Responder history** shows, for a period you
+  pick, how many reports each team and the support team received, passed on,
+  declined or had withdrawn, and resolved, and every move with who made it
+  and when; search the moves by report title or `#number`, and filter them by
+  team or by kind of move (also `agnes admin issue triage-history`).
 - [Topic Findings](/admin/improvement/findings): if you turn on **findings**
   under session analysis in [Instance settings](/admin/server-config),
   {{ brand }} checks each Conversation Topic and Category once a day and
@@ -1341,6 +1424,31 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   no knowledge or skill proposal on the same conversations is still waiting,
   and its instructions can be edited. Private conversations are never
   counted. Nothing is changed yet; `--level agent` lists only these.
+- Skill proposals: if you also turn on **skill proposals** under session
+  analysis in [Instance settings](/admin/server-config), {{ brand }} reads
+  each Topic where work keeps failing and decides whether a missing
+  procedure is the cause. When it is, it drafts a skill, or an update to a
+  skill your marketplace or the Store already has, and lists it on
+  [Improvement](/admin/improvement) with the other proposals, marked
+  **Skill**. The drafter is told to leave out names and personal details; it
+  removes email addresses and phone numbers and refuses a draft that copies
+  conversation text, but read each draft before you keep it. A draft is
+  never applied automatically. If you also turn on **checking and publishing
+  drafted skills**, each draft is first tried on your default assistant with
+  and without the skill, inside the daily check budget. Then **Approve…**
+  does one of three things:
+  - a new skill is published to the Store as an organisation skill once the
+    Store's safety review passes. Anyone can find it there, and it is
+    installed for the groups you pick;
+  - an update to a Store skill becomes a new version under review, once the
+    Store's safety review passes;
+  - an update to a skill in a curated marketplace is shown with its file path,
+    for that marketplace's maintainers to apply.
+
+  A draft whose checks made something worse can only be rejected. The
+  **Skill** column on the Topic Findings tab says what was decided for
+  each Topic and why. `agnes admin memory proposals list --target skill`
+  lists the drafts.
 
 ### Hide weak search results
 

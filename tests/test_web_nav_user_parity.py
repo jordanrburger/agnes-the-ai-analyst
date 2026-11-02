@@ -34,7 +34,7 @@ import re
 from pathlib import Path
 
 RAIL = Path("app/web/templates/_app_rail.html")
-ROUTER = Path("app/web/router.py")
+ROUTER = Path("app/web/server_routes.py")
 
 #: Pages the chrome reaches through a RESOLVER rather than a literal href, so
 #: no static scan can see them. Each is one indirection, named here so the

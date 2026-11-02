@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type RefObject,
+  type Ref,
 } from 'react'
 import { Button, FullScreenModal, SearchInput } from '@keboola/design'
 import { ChevronDown, Maximize2, Minus, Plus, Scan, SparklesIcon, X } from '@keboola/design/icons'
@@ -25,6 +25,7 @@ import { identityByName, type IdentityName } from './identityColors'
 import { ListRow } from './ListRow'
 import { useMotionEnv } from './motion/motionEnv'
 import { foldText, matchesAllTerms } from './quickFilter'
+import { Segmented } from './Segmented'
 import { StateView } from './StateView'
 import './KnowledgeMap.css'
 
@@ -59,7 +60,14 @@ interface MapData {
 
 const MAX_ZOOM = 4
 
-export interface KnowledgeMapProps extends MapData {
+export type KnowledgeMapView = '2d' | '3d'
+
+interface MapViewChoice {
+  view?: KnowledgeMapView
+  onViewChange?: (view: KnowledgeMapView) => void
+}
+
+export interface KnowledgeMapProps extends MapData, MapViewChoice {
   title?: ReactNode
   meta?: ReactNode
   actions?: ReactNode
@@ -70,6 +78,8 @@ export interface KnowledgeMapProps extends MapData {
   collapsed?: boolean
   onCollapsedChange?: (collapsed: boolean) => void
   onExplore?: () => void
+  rings?: boolean
+  legend?: boolean
 }
 
 export interface KnowledgeMapPanel {
@@ -86,7 +96,7 @@ export interface KnowledgeMapPanel {
 
 export type KnowledgeMapCommand = { kind: 'in' | 'out' | 'fit'; at: number }
 
-export interface KnowledgeMapExplorerProps extends MapData {
+export interface KnowledgeMapExplorerProps extends MapData, MapViewChoice {
   open: boolean
   onClose: () => void
   title: ReactNode
@@ -118,7 +128,7 @@ type MapNode = NodeObject<KnowledgeMapNode>
 type MapLink = LinkObject<MapNode, { label?: string }>
 type MapMethods = ForceGraphMethods<MapNode, MapLink>
 type GraphProps = ForceGraphProps<MapNode, MapLink> & {
-  ref?: RefObject<MapMethods | undefined>
+  ref?: Ref<MapMethods | undefined>
 }
 
 const ForceGraph2D = lazy(() =>
@@ -233,6 +243,194 @@ function squashForce(aspect: number) {
   )
 }
 
+const GRAVITY = 0.06
+const CHARGE = -45
+const NODE_GAP = 2
+const LARGEST_RADIUS = 10
+
+function gravityForce() {
+  let nodes: MapNode[] = []
+  return Object.assign(
+    (alpha: number) => {
+      for (const node of nodes) {
+        node.vx = (node.vx ?? 0) - (node.x ?? 0) * GRAVITY * alpha
+        node.vy = (node.vy ?? 0) - (node.y ?? 0) * GRAVITY * alpha
+      }
+    },
+    {
+      initialize: (next: MapNode[]) => {
+        nodes = next
+      },
+    },
+  )
+}
+
+function spacingForce(radius: (node: MapNode) => number) {
+  let nodes: MapNode[] = []
+  const reach = 2 * (LARGEST_RADIUS + NODE_GAP)
+  const nextX = (node: MapNode) => (node.x ?? 0) + (node.vx ?? 0)
+  const nextY = (node: MapNode) => (node.y ?? 0) + (node.vy ?? 0)
+  return Object.assign(
+    () => {
+      const order = [...nodes].sort((a, b) => nextX(a) - nextX(b))
+      order.forEach((a, at) => {
+        for (let next = at + 1; next < order.length; next += 1) {
+          const b = order[next]!
+          const dx = nextX(b) - nextX(a)
+          if (dx > reach) break
+          const dy = nextY(b) - nextY(a)
+          const wanted = radius(a) + radius(b) + 2 * NODE_GAP
+          const apart = Math.hypot(dx, dy) || 0.01
+          if (apart >= wanted) continue
+          const push = ((wanted - apart) / apart) * 0.35
+          a.vx = (a.vx ?? 0) - dx * push
+          a.vy = (a.vy ?? 0) - dy * push
+          b.vx = (b.vx ?? 0) + dx * push
+          b.vy = (b.vy ?? 0) + dy * push
+        }
+      })
+    },
+    {
+      initialize: (next: MapNode[]) => {
+        nodes = next
+      },
+    },
+  )
+}
+
+const RINGS_FIT_ZOOM = 1.3
+const LABEL_ROOM = { x: 72, y: 20 }
+const FIT_PADDING = 28
+const FOCUS_PADDING = 72
+const FOCUS_MAX_ZOOM = 3
+const PANEL_ROOM_FROM = 900
+
+const SHEET_SHARE = 0.62
+
+interface PanelRoom {
+  shift: number
+  lift: number
+}
+
+const NO_PANEL: PanelRoom = { shift: 0, lift: 0 }
+
+const panelRoom = (inset: number, width: number, height: number): PanelRoom => {
+  if (inset === 0) return NO_PANEL
+  return width > PANEL_ROOM_FROM
+    ? { shift: Math.min(inset / 2, width / 3), lift: 0 }
+    : { shift: 0, lift: (height * SHEET_SHARE) / 2 }
+}
+
+export interface RingPoint {
+  x: number
+  y: number
+}
+
+export function ringLayout(
+  nodes: readonly KnowledgeMapNode[],
+  groups: readonly KnowledgeMapGroup[],
+  spacing: number,
+  aspect = 1,
+): Map<string, RingPoint> {
+  const stretch = Math.min(2, Math.max(1, aspect))
+  const order = (group: string) => {
+    const at = groups.findIndex((g) => g.key === group)
+    return at < 0 ? groups.length : at
+  }
+  const rings = new Map<number, KnowledgeMapNode[]>()
+  for (const node of nodes) {
+    const key = order(node.group)
+    rings.set(key, [...(rings.get(key) ?? []), node])
+  }
+  const out = new Map<string, RingPoint>()
+  let radius = 0
+  ;[...rings.keys()]
+    .sort((a, b) => a - b)
+    .forEach((key, index) => {
+      const members = rings.get(key) ?? []
+      if (index === 0 && members.length === 1) {
+        out.set(members[0]!.id, { x: 0, y: 0 })
+        return
+      }
+      radius = Math.max(radius + spacing * 1.5, (members.length * spacing) / (2 * Math.PI))
+      const offset = index % 2 === 0 ? 0 : Math.PI / Math.max(1, members.length)
+      members.forEach((node, at) => {
+        const angle = offset - Math.PI / 2 + (2 * Math.PI * at) / members.length
+        out.set(node.id, { x: stretch * radius * Math.cos(angle), y: radius * Math.sin(angle) })
+      })
+    })
+  return out
+}
+
+const ringStretch = (width: number, height: number) => {
+  const across = width - 2 * (FIT_PADDING + LABEL_ROOM.x)
+  const down = height - 2 * FIT_PADDING - LABEL_ROOM.y
+  return across > 0 && down > 0 ? Math.round((across / down) * 4) / 4 : 1
+}
+
+function frameNodes(
+  methods: MapMethods,
+  width: number,
+  height: number,
+  ms: number,
+  { shift, lift }: PanelRoom,
+  ids?: ReadonlySet<string>,
+): void {
+  const box = methods.getGraphBbox(ids ? (node) => ids.has(String(node.id)) : undefined)
+  if (!box || !Number.isFinite(box.x[0] + box.x[1] + box.y[0] + box.y[1])) return
+  const padding = ids ? FOCUS_PADDING : FIT_PADDING
+  const inner = (room: number) => room - 2 * Math.min(padding, room / 4)
+  const zoom = Math.min(
+    ids ? FOCUS_MAX_ZOOM : MAX_ZOOM,
+    inner(width - 2 * shift) / Math.max(1, box.x[1] - box.x[0]),
+    inner(height - 2 * lift) / Math.max(1, box.y[1] - box.y[0]),
+  )
+  methods.centerAt(
+    (box.x[0] + box.x[1]) / 2 + shift / zoom,
+    (box.y[0] + box.y[1]) / 2 + lift / zoom,
+    ms,
+  )
+  methods.zoom(zoom, ms)
+}
+
+function fitView(
+  methods: MapMethods,
+  width: number,
+  height: number,
+  ms: number,
+  rings: boolean,
+  room: PanelRoom = NO_PANEL,
+): void {
+  if (!rings) {
+    frameNodes(methods, width, height, ms, room)
+    return
+  }
+  const box = methods.getGraphBbox()
+  const zoom = Math.min(
+    RINGS_FIT_ZOOM,
+    (width - 2 * (FIT_PADDING + LABEL_ROOM.x)) / Math.max(1, box.x[1] - box.x[0]),
+    (height - 2 * FIT_PADDING - LABEL_ROOM.y) / Math.max(1, box.y[1] - box.y[0]),
+  )
+  methods.centerAt(
+    (box.x[0] + box.x[1]) / 2,
+    (box.y[0] + box.y[1]) / 2 + LABEL_ROOM.y / 2 / zoom,
+    ms,
+  )
+  methods.zoom(zoom, ms)
+}
+
+type Box = [number, number, number, number]
+
+export const boxesOverlap = (a: Box, b: Box) =>
+  a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+
+const nodeBox = (node: MapNode, r: number, pad: number): Box => [
+  (node.x ?? 0) - r - pad,
+  (node.y ?? 0) - r - pad,
+  2 * (r + pad),
+  2 * (r + pad),
+]
+
 const endId = (end: unknown): string =>
   typeof end === 'object' && end !== null ? String((end as { id?: unknown }).id) : String(end)
 
@@ -261,6 +459,34 @@ function readInk(element: HTMLElement | null): Ink {
     spaceInk: read('--knowledge-map-space-ink'),
     font: style?.fontFamily ?? 'sans-serif',
   }
+}
+
+function useSpaceOffered(): boolean {
+  const env = useMotionEnv()
+  return !env.reduced && env.look && hasWebGL()
+}
+
+function MapViewSwitch({
+  view,
+  onChange,
+}: {
+  view: KnowledgeMapView
+  onChange: (view: KnowledgeMapView) => void
+}) {
+  return (
+    <Segmented
+      type="single"
+      aria-label="Map view"
+      className="knowledge-map__view"
+      value={view}
+      onValueChange={(value: string) => {
+        if (value === '2d' || value === '3d') onChange(value)
+      }}
+    >
+      <Segmented.Item value="2d">2D</Segmented.Item>
+      <Segmented.Item value="3d">3D</Segmented.Item>
+    </Segmented>
+  )
 }
 
 function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
@@ -296,6 +522,8 @@ interface CanvasProps extends MapData {
   failed?: string
   spotlight?: ReadonlySet<string> | null
   command?: KnowledgeMapCommand | null
+  rings?: boolean
+  view?: KnowledgeMapView
 }
 
 function MapCanvas({
@@ -313,16 +541,21 @@ function MapCanvas({
   failed,
   spotlight = null,
   command = null,
+  rings = false,
+  view = '2d',
 }: CanvasProps) {
   const env = useMotionEnv()
   const still = env.reduced || !env.look
+  const spaceOffered = useSpaceOffered()
   const frame = useRef<HTMLDivElement>(null)
   const graph = useRef<MapMethods | undefined>(undefined)
   const fitted = useRef(false)
   const shaped = useRef(false)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [hover, setHover] = useState<string | null>(null)
-  const space = variant !== 'bare' && !still && hasWebGL()
+  const space = variant !== 'bare' && spaceOffered && view === '3d'
+  const stage = variant !== 'bare' && !still
+  const tuned = variant !== 'bare' && !rings
   const [ink, setInk] = useState<Ink>(() => readInk(null))
   const width = size.width
   const shownHeight =
@@ -347,14 +580,20 @@ function MapCanvas({
     return () => observer.disconnect()
   }, [env.dark, env.look])
 
+  const ringSpacing = width > 0 && width < 520 ? 60 : 90
+  const ringAspect = ringStretch(width, shownHeight)
   const data = useMemo(() => {
     fitted.current = false
     shaped.current = false
+    const placed = rings ? ringLayout(nodes, groups, ringSpacing, ringAspect) : null
     return {
-      nodes: nodes.map((n) => ({ ...n })) as MapNode[],
+      nodes: nodes.map((n) => {
+        const at = placed?.get(n.id)
+        return at ? { ...n, x: at.x, y: at.y, fx: at.x, fy: at.y } : { ...n }
+      }) as MapNode[],
       links: links.map((l) => ({ ...l })) as MapLink[],
     }
-  }, [nodes, links])
+  }, [nodes, links, rings, groups, ringSpacing, ringAspect])
 
   const shown = useMemo(() => {
     if (hidden.size === 0) return data
@@ -382,6 +621,7 @@ function MapCanvas({
     [nodes],
   )
   const labelled = useMemo(() => {
+    if (rings) return new Set(ranked.map((node) => node.id))
     const perGroup = new Map<string, number>()
     const out = new Set<string>()
     for (const node of ranked) {
@@ -391,7 +631,7 @@ function MapCanvas({
       out.add(node.id)
     }
     return out
-  }, [ranked])
+  }, [ranked, rings])
   const maxWeight = ranked[0]?.weight ?? 1
 
   const focusId = hover ?? selectedId
@@ -411,6 +651,36 @@ function MapCanvas({
     [maxWeight],
   )
 
+  const aspect = shownHeight > 0 ? width / shownHeight : 1
+  const attachGraph = useCallback(
+    (methods: MapMethods | null | undefined) => {
+      graph.current = methods ?? undefined
+      if (!methods || !tuned) return
+      shaped.current = true
+      const charge = methods.d3Force('charge') as { strength?: (value: number) => void } | undefined
+      charge?.strength?.(CHARGE)
+      methods.d3Force('gravity', gravityForce())
+      methods.d3Force('squash', squashForce(aspect))
+      methods.d3Force('spacing', spacingForce(radius))
+    },
+    [tuned, aspect, radius],
+  )
+
+  const room = useMemo(() => panelRoom(inset, width, shownHeight), [inset, width, shownHeight])
+  const around = useCallback(
+    (id: string) => new Set([id, ...(neighbours.get(id) ?? [])]),
+    [neighbours],
+  )
+  const placeView = (methods: MapMethods, ms: number) => {
+    const ids = tuned && selectedId ? around(selectedId) : null
+    if (ids && ids.size > 1) frameNodes(methods, width, shownHeight, ms, room, ids)
+    else fitView(methods, width, shownHeight, ms, rings, room)
+  }
+  const latestPlace = useRef(placeView)
+  useEffect(() => {
+    latestPlace.current = placeView
+  })
+
   useEffect(() => {
     if (width === 0 || shownHeight === 0 || space) return
     let tries = 0
@@ -422,26 +692,32 @@ function MapCanvas({
           graph.current.d3Force('squash', squashForce(width / shownHeight))
           if (!still) graph.current.d3ReheatSimulation()
         }
-        graph.current.zoomToFit(0, 28)
+        latestPlace.current(graph.current, 0)
         window.clearInterval(timer)
       } else if (tries > 40) window.clearInterval(timer)
     }, 100)
     return () => window.clearInterval(timer)
-  }, [width, shownHeight, data, still, space])
+  }, [width, shownHeight, data, still, space, rings])
 
   useEffect(() => {
     if (space || !command || !graph.current) return
     const methods = graph.current
-    if (command.kind === 'fit') methods.zoomToFit(still ? 0 : 400, 28)
+    if (command.kind === 'fit') fitView(methods, width, shownHeight, still ? 0 : 400, rings, room)
     else methods.zoom(methods.zoom() * (command.kind === 'in' ? 1.4 : 1 / 1.4), still ? 0 : 250)
-  }, [command, space, still])
+  }, [command, space, still, width, shownHeight, rings, room])
 
   useEffect(() => {
     if (space || !selectedId || !graph.current) return
     const node = data.nodes.find((n) => n.id === selectedId)
     if (node?.x === undefined || node.y === undefined) return
-    graph.current.centerAt(node.x, node.y, still ? 0 : 500)
-  }, [selectedId, data.nodes, still, space])
+    const ids = around(selectedId)
+    if (tuned && ids.size > 1)
+      frameNodes(graph.current, width, shownHeight, still ? 0 : 600, room, ids)
+    else {
+      const zoom = graph.current.zoom()
+      graph.current.centerAt(node.x + room.shift / zoom, node.y + room.lift / zoom, still ? 0 : 500)
+    }
+  }, [selectedId, data.nodes, still, space, tuned, around, width, shownHeight, room])
 
   const paintNode = useCallback(
     (node: MapNode, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -464,11 +740,11 @@ function MapCanvas({
       ctx.fillStyle = fill
       ctx.fill()
       ctx.lineWidth = 1.5 / scale
-      ctx.strokeStyle = ink.surface
+      ctx.strokeStyle = stage ? ink.space : ink.surface
       ctx.stroke()
       ctx.globalAlpha = 1
     },
-    [radius, focus, selectedId, hover, colour, ink],
+    [radius, focus, selectedId, hover, colour, ink, stage],
   )
 
   const paintLabels = useCallback(
@@ -478,7 +754,7 @@ function MapCanvas({
       const order = [...shown.nodes].sort(
         (a, b) => rank(a) - rank(b) || (b.weight ?? 0) - (a.weight ?? 0),
       )
-      const placed: [number, number, number, number][] = []
+      const placed: Box[] = []
       const pad = 3 / scale
       ctx.textAlign = 'center'
       ctx.textBaseline = 'top'
@@ -494,26 +770,23 @@ function MapCanvas({
         const w = ctx.measureText(text).width
         const x = node.x ?? 0
         const y = (node.y ?? 0) + radius(node) + pad
-        const box: [number, number, number, number] = [
-          x - w / 2 - pad,
-          y - pad,
-          w + 2 * pad,
-          fontSize + 2 * pad,
-        ]
-        const clash = placed.some(
-          ([bx, by, bw, bh]) =>
-            box[0] < bx + bw && bx < box[0] + box[2] && box[1] < by + bh && by < box[1] + box[3],
-        )
+        const box: Box = [x - w / 2 - pad, y - pad, w + 2 * pad, fontSize + 2 * pad]
+        const clash =
+          placed.some((other) => boxesOverlap(box, other)) ||
+          (rings &&
+            shown.nodes.some(
+              (other) => other !== node && boxesOverlap(box, nodeBox(other, radius(other), pad)),
+            ))
         if (clash && !chosen) continue
         placed.push(box)
         ctx.lineWidth = 3 / scale
-        ctx.strokeStyle = ink.surface
+        ctx.strokeStyle = stage ? ink.space : ink.surface
         ctx.strokeText(text, x, y)
         ctx.fillStyle = ink.text
         ctx.fillText(text, x, y)
       }
     },
-    [shown.nodes, selectedId, hover, focus, labelled, ink, radius],
+    [shown.nodes, selectedId, hover, focus, labelled, ink, radius, rings, stage],
   )
 
   const paintArea = useCallback(
@@ -547,7 +820,7 @@ function MapCanvas({
         ref={frame}
         className="knowledge-map__canvas"
         data-variant={variant}
-        data-space={space ? '' : undefined}
+        data-space={space || stage ? '' : undefined}
         style={height === 'fill' ? undefined : { height: shownHeight }}
         role="img"
         aria-label={label}
@@ -584,7 +857,7 @@ function MapCanvas({
         ) : ready ? (
           <Suspense fallback={<StateView state="loading" message={label} />}>
             <ForceGraph2D
-              ref={graph}
+              ref={attachGraph}
               graphData={shown}
               maxZoom={MAX_ZOOM}
               width={width}
@@ -599,7 +872,7 @@ function MapCanvas({
               linkDirectionalParticles={(link) => (!still && linkPicked(link) ? 2 : 0)}
               linkDirectionalParticleWidth={2.2}
               linkDirectionalParticleColor={() => ink.muted}
-              warmupTicks={still ? 200 : 120}
+              warmupTicks={tuned ? (still ? 300 : 220) : still ? 200 : 120}
               cooldownTicks={still ? 0 : 80}
               d3VelocityDecay={0.32}
               enableNodeDrag={false}
@@ -613,7 +886,7 @@ function MapCanvas({
                 }
                 if (fitted.current) return
                 fitted.current = true
-                graph.current?.zoomToFit(still ? 0 : 600, 28)
+                if (graph.current) placeView(graph.current, still ? 0 : 600)
               }}
             />
           </Suspense>
@@ -636,6 +909,7 @@ function MapCanvas({
 
 function Legend({
   groups,
+  palette = groups,
   hidden,
   onToggle,
   onOnly,
@@ -643,6 +917,7 @@ function Legend({
   floating = false,
 }: {
   groups: readonly KnowledgeMapGroup[]
+  palette?: readonly KnowledgeMapGroup[]
   hidden: ReadonlySet<string>
   onToggle: (key: string) => void
   onOnly?: (key: string) => void
@@ -673,7 +948,7 @@ function Legend({
                   className="knowledge-map__dot"
                   style={
                     {
-                      '--knowledge-map-dot': knowledgeMapColor(groups, group.key, env.dark),
+                      '--knowledge-map-dot': knowledgeMapColor(palette, group.key, env.dark),
                     } as CSSProperties
                   }
                   aria-hidden="true"
@@ -730,10 +1005,17 @@ export function KnowledgeMap({
   collapsed = false,
   onCollapsedChange,
   onExplore,
+  rings = false,
+  legend: showLegend = false,
+  view = '2d',
+  onViewChange,
 }: KnowledgeMapProps) {
-  const legend = useHiddenGroups(groups)
+  const listed = useMemo(() => groups.filter((group) => group.count !== 0), [groups])
+  const legend = useHiddenGroups(listed)
+  const spaceOffered = useSpaceOffered()
   const canvas = (
     <MapCanvas
+      key={view}
       label={label}
       nodes={nodes}
       links={links}
@@ -745,9 +1027,27 @@ export function KnowledgeMap({
       hidden={legend.hidden}
       loading={loading}
       failed={failed}
+      rings={rings}
+      view={view}
     />
   )
-  if (bare) return <div className="knowledge-map knowledge-map--bare">{canvas}</div>
+  const key = (
+    <Legend
+      groups={listed}
+      palette={groups}
+      hidden={legend.hidden}
+      onToggle={legend.toggle}
+      onOnly={legend.only}
+      onReset={legend.reset}
+    />
+  )
+  if (bare)
+    return (
+      <div className="knowledge-map knowledge-map--bare">
+        {canvas}
+        {showLegend && key}
+      </div>
+    )
   return (
     <section
       className="knowledge-map"
@@ -761,6 +1061,9 @@ export function KnowledgeMap({
         </div>
         <div className="knowledge-map__actions">
           {actions}
+          {onViewChange && spaceOffered && !collapsed && (
+            <MapViewSwitch view={view} onChange={onViewChange} />
+          )}
           {onExplore && !collapsed && (
             <Button type="button" variant="secondary" size="small" onClick={onExplore}>
               <Maximize2 />
@@ -785,13 +1088,7 @@ export function KnowledgeMap({
       {!collapsed && (
         <>
           {canvas}
-          <Legend
-            groups={groups}
-            hidden={legend.hidden}
-            onToggle={legend.toggle}
-            onOnly={legend.only}
-            onReset={legend.reset}
-          />
+          {key}
         </>
       )}
     </section>
@@ -836,8 +1133,11 @@ export function KnowledgeMapExplorer({
   results: providedResults,
   resultsNote,
   onAsk,
+  view = '2d',
+  onViewChange,
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
+  const spaceOffered = useSpaceOffered()
   const [ownQuery, setOwnQuery] = useState('')
   const query = controlledQuery ?? ownQuery
   const setQuery = (next: string) => {
@@ -898,6 +1198,7 @@ export function KnowledgeMapExplorer({
       >
         <div className="knowledge-explorer__stage">
           <MapCanvas
+            key={view}
             label={label}
             nodes={nodes}
             links={links}
@@ -910,6 +1211,7 @@ export function KnowledgeMapExplorer({
             inset={inset}
             spotlight={spotlight}
             command={command}
+            view={view}
           />
         </div>
         <div className="knowledge-explorer__bar">
@@ -1006,26 +1308,34 @@ export function KnowledgeMapExplorer({
           onReset={legend.reset}
           floating
         />
-        <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
-          <IconButton variant="invisible" size="icon-sm" label="Zoom in" onClick={() => zoom('in')}>
-            <Plus />
-          </IconButton>
-          <IconButton
-            variant="invisible"
-            size="icon-sm"
-            label="Zoom out"
-            onClick={() => zoom('out')}
-          >
-            <Minus />
-          </IconButton>
-          <IconButton
-            variant="invisible"
-            size="icon-sm"
-            label="Fit to view"
-            onClick={() => zoom('fit')}
-          >
-            <Scan />
-          </IconButton>
+        <div className="knowledge-explorer__controls">
+          {onViewChange && spaceOffered && <MapViewSwitch view={view} onChange={onViewChange} />}
+          <div className="knowledge-explorer__zoom" role="group" aria-label="Zoom">
+            <IconButton
+              variant="invisible"
+              size="icon-sm"
+              label="Zoom in"
+              onClick={() => zoom('in')}
+            >
+              <Plus />
+            </IconButton>
+            <IconButton
+              variant="invisible"
+              size="icon-sm"
+              label="Zoom out"
+              onClick={() => zoom('out')}
+            >
+              <Minus />
+            </IconButton>
+            <IconButton
+              variant="invisible"
+              size="icon-sm"
+              label="Fit to view"
+              onClick={() => zoom('fit')}
+            >
+              <Scan />
+            </IconButton>
+          </div>
         </div>
         {panels.length > 0 && (
           <div className="knowledge-explorer__panels" data-count={panels.length}>

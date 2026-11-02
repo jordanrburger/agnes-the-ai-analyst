@@ -1,4 +1,4 @@
-import { Checkbox, Label, PasswordInput, Select, TextInput } from '@keboola/design'
+import { FormGroup, Checkbox, Label, PasswordInput, Select, TextInput } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
 import type {
@@ -82,13 +82,15 @@ export function SetPasswordDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
-      <PasswordInput
-        id="set-password-input"
-        value={password}
-        onValueChange={setPassword}
-        autoComplete="new-password"
-      />
+      <FormGroup>
+        <Label htmlFor="set-password-input">{`New password (min ${MIN_PASSWORD_LENGTH} chars)`}</Label>
+        <PasswordInput
+          id="set-password-input"
+          value={password}
+          onValueChange={setPassword}
+          autoComplete="new-password"
+        />
+      </FormGroup>
     </FormDialog>
   )
 }
@@ -169,29 +171,33 @@ export function CreateServiceAccountDialog({
       disabled={!name.trim() || !slug.trim()}
       onSubmit={() => onSubmit({ name: name.trim(), slug: slug.trim() })}
     >
-      <Label htmlFor="sa-name">Name</Label>
-      <TextInput
-        id="sa-name"
-        value={name}
-        placeholder="CI Bot"
-        autoComplete="off"
-        onValueChange={(value) => {
-          setName(value)
-          if (!slugTouched) setSlug(slugify(value))
-        }}
-      />
-      <Label htmlFor="sa-slug">Slug</Label>
-      <TextInput
-        id="sa-slug"
-        value={slug}
-        placeholder="ci-bot"
-        autoComplete="off"
-        onValueChange={(value) => {
-          setSlugTouched(true)
-          setSlug(value)
-        }}
-      />
-      <small>{`Its address will be ${slug || '<slug>'}@service.local`}</small>
+      <FormGroup>
+        <Label htmlFor="sa-name">Name</Label>
+        <TextInput
+          id="sa-name"
+          value={name}
+          placeholder="CI Bot"
+          autoComplete="off"
+          onValueChange={(value) => {
+            setName(value)
+            if (!slugTouched) setSlug(slugify(value))
+          }}
+        />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="sa-slug">Slug</Label>
+        <TextInput
+          id="sa-slug"
+          value={slug}
+          placeholder="ci-bot"
+          autoComplete="off"
+          onValueChange={(value) => {
+            setSlugTouched(true)
+            setSlug(value)
+          }}
+        />
+        <FormGroup.Help>{`Its address will be ${slug || '<slug>'}@service.local`}</FormGroup.Help>
+      </FormGroup>
       <ErrorLine message={error} />
     </FormDialog>
   )
@@ -288,19 +294,23 @@ export function MintTokenDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <Label htmlFor="mint-name">Token name</Label>
-      <TextInput id="mint-name" value={name} autoComplete="off" onValueChange={setName} />
-      <Label htmlFor="mint-kind">Kind</Label>
-      <Select
-        id="mint-kind"
-        items={KIND_ITEMS}
-        value={kind}
-        onValueChange={(value) => {
-          const next = value as TokenKind
-          setKind(next)
-          if (next === 'telemetry' && !name.trim()) setName(`telemetry · ${label}`)
-        }}
-      />
+      <FormGroup>
+        <Label htmlFor="mint-name">Token name</Label>
+        <TextInput id="mint-name" value={name} autoComplete="off" onValueChange={setName} />
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="mint-kind">Kind</Label>
+        <Select
+          id="mint-kind"
+          items={KIND_ITEMS}
+          value={kind}
+          onValueChange={(value) => {
+            const next = value as TokenKind
+            setKind(next)
+            if (next === 'telemetry' && !name.trim()) setName(`telemetry · ${label}`)
+          }}
+        />
+      </FormGroup>
       <ErrorLine message={missing && !name.trim() ? 'A token name is required.' : error} />
     </FormDialog>
   )
