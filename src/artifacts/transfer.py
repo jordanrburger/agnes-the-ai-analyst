@@ -973,7 +973,19 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
             if ref.path in refs:
                 raise ArchiveInvalid(f"{ref.path} is declared twice", reason="duplicate", member=ref.path)
             refs[ref.path] = (role, ref)
-        refs = {unicodedata.normalize("NFC", path): value for path, value in refs.items()}
+        normalized: dict[str, tuple[str, FileRef]] = {}
+        seen_keys: set[str] = set()
+        for declared, value in refs.items():
+            key = _collision_key(declared)
+            if key in seen_keys:
+                raise ArchiveInvalid(
+                    f"{declared} is declared twice under another Unicode form or case",
+                    reason="duplicate",
+                    member=declared,
+                )
+            seen_keys.add(key)
+            normalized[unicodedata.normalize("NFC", declared)] = value
+        refs = normalized
         present = set(by_name) - {MANIFEST_NAME}
         undeclared = sorted(present - set(refs))
         added = [name for name in undeclared if _is_reading_path(name)]

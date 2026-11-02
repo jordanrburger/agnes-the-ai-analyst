@@ -6355,7 +6355,11 @@ binary archive.
   `Thumbs.db`, `desktop.ini`), strips one wrapper folder, compares names in NFC
   and reads a name without the UTF-8 flag as UTF-8 when it is valid UTF-8; entry
   names come from the raw ZIP name, so a NUL byte cannot hide a different file.
-  A schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
+  A ZIP name without the UTF-8 flag is read as UTF-8 when its bytes are valid UTF-8,
+  so a member whose bytes spell a declared name is that name (its content is still
+  checksum-verified); a name that only exists in its cp437 spelling is not something
+  the exporter writes. Two declared paths that collide after NFC or case folding are
+  refused. A schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
   source instance"); schema 1 files stay valid downloads but are not imported. The manifest must be strict JSON
   (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
   levels deep, `schema` an integer). NUL bytes inside stored documents are

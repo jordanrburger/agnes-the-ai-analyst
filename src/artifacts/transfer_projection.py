@@ -54,12 +54,13 @@ class NameAllocator:
     def allocate(self, title: str, extension: str) -> str:
         base = safe_stem(title) or FALLBACK_STEM
         candidate = base
-        number = self._next.get(_key(base), 2)
+        cursor = _key(_cut(base, MAX_STEM_BYTES - 6))
+        number = self._next.get(cursor, 2)
         while _key(candidate) in self._taken:
             suffix = f" {number}"
             candidate = _cut(base, MAX_STEM_BYTES - len(suffix)).rstrip(" .") + suffix
             number += 1
-        self._next[_key(base)] = number
+        self._next[cursor] = number
         self._taken.add(_key(candidate))
         return f"{candidate}{extension}"
 

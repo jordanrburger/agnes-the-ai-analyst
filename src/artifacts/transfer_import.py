@@ -372,6 +372,12 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
     if home.head_mode is not None and home.head_mode not in HEAD_MODES:
         raise ArchiveInvalid("unknown head mode", reason="unstorable", member="pages[home].head_mode")
     _guard("artifact.reader_menu_hidden", normalize_reader_menu_hidden, list(art.reader_menu_hidden))
+    if len(manifest.revisions) > cap:
+        raise ArchiveInvalid(
+            f"the archive holds {len(manifest.revisions)} revisions; one import takes at most {cap}",
+            reason="too_many_versions",
+            member="revisions",
+        )
     home_revisions = manifest.home_revisions()
     if not home_revisions:
         raise ArchiveInvalid("the archive holds no version", reason="unstorable", member="revisions")

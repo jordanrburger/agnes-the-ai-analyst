@@ -1895,3 +1895,21 @@ def test_the_report_lists_every_version_with_queries_and_not_just_the_first_hund
     assert [item["version"] for item in report["unresolved_queries"]] == list(range(1, total + 1))
     assert report["unresolved_queries"][-1]["queries"] == [f"q{total}"]
     assert report["unresolved_queries_more"] == 0
+
+
+def test_the_total_revision_count_is_checked_against_the_ceiling_before_the_import_is_accepted(
+    state_backend, seeded_app_both, monkeypatch, fake_store
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, _make_source(c, tok)["id"])
+    keys = set(fake_store.objects)
+    monkeypatch.setattr(importer, "HISTORY_CEILING", 4)
+    detail = _refused(c, tok, archive, "archive_invalid")
+    assert detail["reason"] == "too_many_versions"
+    assert set(fake_store.objects) == keys
+    monkeypatch.setattr(importer, "HISTORY_CEILING", 5)
+    _import_now(c, tok, archive)

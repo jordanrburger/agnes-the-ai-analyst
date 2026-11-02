@@ -972,3 +972,38 @@ def test_many_identical_titles_are_allocated_in_linear_time(monkeypatch):
     got = [names.allocate("Notes", ".md") for _ in range(600)]
     assert got[0] == "Notes.md" and got[-1] == "Notes 600.md" and len(set(got)) == 600
     assert calls < 600 * 8
+
+
+def test_manifest_paths_that_collide_after_normalisation_are_refused_before_they_are_looked_up(tmp_path):
+    import unicodedata
+
+    nfc = unicodedata.normalize("NFC", "\u00e9.md")
+    nfd = unicodedata.normalize("NFD", nfc)
+    body = _manifest_dict({H: HTML, S: SOURCE})
+    body["projections"] = [
+        {**_file_ref(nfc, b"original"), "kind": "page", "page_id": "home"},
+        {**_file_ref(nfd, b"changed"), "kind": "page", "page_id": "home"},
+    ]
+    body["pages"][0]["projection"] = _file_ref(nfc, b"original")
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_craft(tmp_path, files={nfc: b"changed"}, manifest=body), LIMITS)
+    assert caught.value.reason == "duplicate"
+
+
+def test_titles_that_differ_only_beyond_the_name_cut_still_allocate_in_linear_time(monkeypatch):
+    import src.artifacts.transfer_projection as projection
+
+    calls = 0
+    real = projection._key
+
+    def counting(stem):
+        nonlocal calls
+        calls += 1
+        return real(stem)
+
+    monkeypatch.setattr(projection, "_key", counting)
+    names = NameAllocator()
+    count = 400
+    got = [names.allocate("x" * 117 + chr(0x4E00 + i), ".md") for i in range(count) for _ in range(2)]
+    assert len({n.casefold() for n in got}) == len(got)
+    assert calls < count * 2 * 12
