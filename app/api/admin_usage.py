@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.super_admin import audit_viewer_id, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_usage_export_statement_timeout_ms
+from connectors.keboola.storage_api import get_temp_root
 from connectors.llm.anthropic_provider import AnthropicExtractor
 from connectors.llm.exceptions import (
     LLMAuthError,
@@ -192,14 +193,6 @@ _SPOOLED_FORMATS = {
 }
 
 
-def _export_temp_dir() -> str | None:
-    configured = os.environ.get("AGNES_TEMP_DIR", "").strip()
-    if not configured:
-        return None
-    os.makedirs(configured, exist_ok=True)
-    return configured
-
-
 class _SpooledResponse(StreamingResponse):
     def __init__(self, spool, **kwargs) -> None:
         self._spool = spool
@@ -219,7 +212,7 @@ class _SpooledResponse(StreamingResponse):
 
 def _spooled_response(format, cols, rows) -> tuple[StreamingResponse, int]:
     spool_rows, media_type, filename = _SPOOLED_FORMATS[format]
-    spool = tempfile.TemporaryFile(dir=_export_temp_dir())
+    spool = tempfile.TemporaryFile(dir=get_temp_root(strict=True))
     try:
         sink = io.TextIOWrapper(spool, encoding="utf-8", newline="")
         row_count = spool_rows(cols, rows, sink)
