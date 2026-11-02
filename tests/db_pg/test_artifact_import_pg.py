@@ -1907,9 +1907,9 @@ def test_the_total_revision_count_is_checked_against_the_ceiling_before_the_impo
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     archive = _export(c, tok, _make_source(c, tok)["id"])
     keys = set(fake_store.objects)
-    monkeypatch.setattr(importer, "HISTORY_CEILING", 4)
+    monkeypatch.setattr(importer, "HISTORY_CEILING", 5)
     detail = _refused(c, tok, archive, "archive_invalid")
     assert detail["reason"] == "too_many_versions"
     assert set(fake_store.objects) == keys
-    monkeypatch.setattr(importer, "HISTORY_CEILING", 5)
+    monkeypatch.setattr(importer, "HISTORY_CEILING", 6)
     _import_now(c, tok, archive)
