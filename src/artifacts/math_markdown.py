@@ -1,10 +1,3 @@
-"""Formula support for rendered Markdown artifacts.
-
-The dialect is ``$...$`` and ``\\(...\\)`` inline, ``$$...$$`` and ``\\[...\\]``
-display. The server renders the formula source as an escaped element that the
-page script typesets with KaTeX from the element's text.
-"""
-
 import html as html_lib
 from typing import Any
 
@@ -133,7 +126,7 @@ def _source(token: Token) -> str:
 def _alt_text(renderer: Any, tokens: list[Token], options: Any, env: Any) -> str:
     result = ""
     for token in tokens:
-        if token.type == "text":
+        if token.type in ("text", "code_inline"):
             result += token.content
         elif token.type == "image":
             result += renderer.renderInlineAsText(token.children or [], options, env)
