@@ -5,6 +5,7 @@ import inspect
 from src.corporate_memory.scope import MemoryReader
 from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepository
 from src.repositories.memory_checks_pg import MemoryChecksPgRepository
+from src.repositories.memory_item_links_pg import MemoryItemLinksPgRepository
 from src.repositories.memory_item_usage_pg import MemoryItemUsagePgRepository
 from src.repositories.memory_items_pg import MemoryItemsPgRepository
 from src.repositories.memory_notes_pg import MemoryNotesPgRepository
@@ -19,6 +20,7 @@ REPOSITORIES = (
     MemoryItemUsagePgRepository,
     MemoryOpenQuestionsPgRepository,
     MemoryNotesPgRepository,
+    MemoryItemLinksPgRepository,
 )
 
 WRITES = {
@@ -53,6 +55,7 @@ WRITES = {
     "dismiss",
     "ensure_run",
     "erase",
+    "erase_many",
     "erase_agent",
     "erase_user",
     "exclusive",
@@ -72,6 +75,7 @@ WRITES = {
     "open_evaluation",
     "open_recheck",
     "personal_routing_lock",
+    "try_personal_routing_lock",
     "pin",
     "record",
     "record_agent_decline",
@@ -79,6 +83,7 @@ WRITES = {
     "record_direct",
     "record_direct_capped",
     "record_incomplete",
+    "park_evaluation",
     "record_personal_decline",
     "record_personal_signals",
     "record_recheck",
@@ -99,6 +104,7 @@ WRITES = {
     "move_authored_checks",
     "requeue_orphaned_evaluations",
     "rescope",
+    "restamp_source",
     "restore",
     "restore_evidence",
     "retire",
@@ -116,9 +122,18 @@ WRITES = {
     "upsert_external",
     "withdraw_evidence_rows",
     "withdraw_external",
+    "withdraw_signal",
+    "record_promotion",
+    "reconcile",
+    "lock_submitted",
+    "lock_submitted_for",
+    "lock_holders",
+    "hold_direct_cap",
+    "lock_signal",
+    "claim_note",
 }
 
-ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user", "summary_for_user"}
+ERASURE = {"agent_notes_from_user", "agents_with_signals_from_user", "promotion_threads_of", "summary_for_user"}
 
 
 def _public_methods(cls):

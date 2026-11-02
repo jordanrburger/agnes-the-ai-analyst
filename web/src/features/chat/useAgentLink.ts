@@ -76,7 +76,7 @@ export const useAgentLink = ({
   const done = useRef(false)
   useEffect(() => {
     if (!agentRef || done.current) return
-    if (!conversations && !settled) return
+    if (!settled) return
     done.current = true
     const fallback = () => {
       const outcome = agentLinkOutcome(agentRef, agents, false, question)
@@ -87,7 +87,8 @@ export const useAgentLink = ({
       if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
       if (question) seedHere(question)
     }
-    if (!conversations) {
+    const named = agents?.find((a) => a.id === agentRef) ?? agents?.find((a) => a.slug === agentRef)
+    if (!conversations || named?.is_default === true) {
       clear()
       fallback()
       return

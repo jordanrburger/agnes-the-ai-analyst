@@ -9,6 +9,7 @@ from .base import StructuredExtractor
 from .factory import (
     create_extractor,
     create_extractor_from_env_or_config,
+    create_routed_extractor,
     create_vertex_extractor,
     llm_configured,
     vertex_config_or_none,
@@ -19,6 +20,7 @@ __all__ = [
     "StructuredExtractor",
     "create_extractor",
     "create_extractor_from_env_or_config",
+    "create_routed_extractor",
     "create_vertex_extractor",
     "llm_configured",
     "to_vertex_model_id",

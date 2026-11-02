@@ -127,6 +127,7 @@ export interface HomeAsk {
   text: string
   files: number
   about: ChatAbout | null
+  send: boolean
 }
 
 export interface HomeTool {
@@ -171,6 +172,7 @@ export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
     text,
     files: Math.max(files, 0),
     about: text && isChatAbout(data.about) ? data.about : null,
+    send: data.send === true,
   }
 }
 

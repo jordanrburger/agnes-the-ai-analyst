@@ -1270,9 +1270,84 @@ what those documents already contributed: `agnes admin sharepoint
 facts-prune-excluded <connection_id> --dry-run` counts it, and the same
 command without `--dry-run` deletes those claims in batches, then removes
 the nodes and edges left without evidence. It can be stopped and run again,
-refuses while a facts pass or a submitted batch is in progress for the
-connection, and leaves alone any collection another connection also routes
-into, since that connection's passes extract the same files.
+and the dry run's counts are what the real run deletes.
+
+Every pass walks each collection its connection routes into, so with two
+connections on one collection a file excluded by only one of them is still
+extracted by the other. A prune therefore removes a file's evidence from a
+shared collection only when every connection routing into it excludes the
+file: at least one pattern from each must match. A collection where another
+connection has no exclude paths can match nothing, and the response counts it
+as `shared_collections_skipped`, which is what a dry run reporting zero files
+usually means. Set the patterns on each connection first. The command refuses
+while a facts pass or a submitted batch is in progress for any connection
+feeding a collection it would prune.
+
+A prune does not always clear every claim from excluded files. Byte-identical
+copies in one collection share a document id, and their claims all sit on one
+copy: indexed first, then the lowest file id. When that copy is excluded and
+another copy is not, its claims are the kept copy's only evidence. Deleting them
+would lose that evidence for good: the kept copy's ledger entry stays `done`,
+later passes skip it, and `reset-no-claims` does not pick it up. So the prune
+leaves such a file in place on purpose and reports it as `files_kept_for_copy`
+and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
+keep citing the excluded path, and a re-extraction of the kept copy after a model
+or prompt change lands on the excluded file again. Once every copy is excluded,
+or the kept copy is gone, the next prune removes the claims.
+
+**Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
+selection, delete and sweep code against a scratch database restored from a
+dump, without the app or connection config, and prints wall time and counts:
+
+```bash
+python3 scripts/ops/facts_prune_rehearsal.py --dsn "$SCRATCH_DSN" --corpus-id <collection> \
+  --exclude-path '*/data room/*' [--apply] [--batch 2000] [--sweep-limit 20000] [--json report.json]
+```
+
+Without `--apply` it only counts, in a read-only transaction. It refuses a
+database named `agnes`, the production default. It takes one pattern list, so
+it matches a prune exactly when every connection on the collection holds those
+patterns; with differing lists, it counts more than the real prune would.
+
+Its counts include `files_kept_for_copy` and `claims_kept_for_copy`. It refuses
+when `corpus_file_sources` has no rows, because the selection depends on it.
+
+Restore the whole schema first, then the data of the tables below. A plain
+`pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
+not restore and the delete would look faster than it is:
+
+```bash
+pg_dump --schema-only --no-owner --no-privileges "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+pg_dump --data-only --disable-triggers \
+  -t corpus_files -t corpus_file_sources -t sp_file_bindings -t claims -t nodes -t edges \
+  -t node_aliases -t node_alias_sources -t node_alias_file_sources \
+  -t node_collection_membership -t edge_collection_membership \
+  -t node_collection_type_counts -t graph_collection_stats \
+  -t node_collection_acl_membership \
+  "$SOURCE_DSN" | psql "$SCRATCH_DSN"
+```
+
+A prune writes eleven of these and reads `corpus_files`, `corpus_file_sources`
+and `sp_file_bindings`. `--disable-triggers` needs a
+superuser on the scratch database. Without it the restore fails: the `claims`
+trigger cannot find its helper functions under `pg_dump`'s empty search path, and
+`sp_file_bindings` references `sp_drives` and `sp_acl_sets`, which are not dumped.
+`source_connections` stays empty, because the script takes its patterns as
+arguments.
+
+The nightly `agnes-postgres.dump` from `agnes-db-backup.sh` works too: it is a
+custom-format dump of the whole database, so the same list applies at restore
+time, with no change to the running instance. It needs disk for the whole dump,
+not just these tables:
+
+```bash
+pg_restore --schema-only --no-owner --no-privileges -d "$SCRATCH_DSN" agnes-postgres.dump
+pg_restore --data-only --disable-triggers -t corpus_files -t corpus_file_sources [...] \
+  -d "$SCRATCH_DSN" agnes-postgres.dump
+```
+
+Dump every table whole. The orphan sweep covers the entire graph, so a partial
+`claims` would make it delete nodes and edges that still have evidence.
 
 **Dated claims.** Every claim a pass writes carries a `document_date`, which
 the graph's "latest date wins" attribute rule and the newest-first evidence

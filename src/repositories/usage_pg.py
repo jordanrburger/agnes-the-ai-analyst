@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -27,6 +27,7 @@ from services.session_processors.usage_lib import (
 from src.db_pg import bounded_statements, exceeded_statement_bound
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.session_facets_pg import category_filter_sql
+from src.repositories.session_taxonomy_pg import not_private_sql
 from src.repositories.usage import (
     _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
@@ -47,6 +48,8 @@ from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
+
+_EXPORT_FETCH_ROWS = 5000
 
 _EVENT_COLS = [
     "id",
@@ -927,32 +930,28 @@ class UsagePgRepository:
             params["source"] = filters["source"]
         return " AND ".join(where), params
 
-    def count_events_export(self, filters: dict) -> int:
-        """Row count for the admin export's audit-log entry."""
-        where_sql, params = self._export_where(filters)
-        with self._engine.connect() as conn:
-            n = conn.execute(
-                sa.text(f"SELECT COUNT(*) FROM usage_events WHERE {where_sql}"),
-                params,
-            ).scalar()
-        return int(n or 0)
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
+        stream = self._stream_export_events(filters, timeout_ms)
+        return next(stream), stream
 
-    def export_events(self, filters: dict) -> tuple[list[str], list[tuple]]:
-        """Full-width usage_events read for the admin export.
-
-        Returns ``(columns, rows)`` ordered by occurred_at. Fully
-        materialised — the export is an occasional admin action and the
-        events table is bounded by retention pruning.
-        """
+    def _stream_export_events(self, filters: dict, timeout_ms: int) -> Generator[Any]:
         where_sql, params = self._export_where(filters)
-        with self._engine.connect() as conn:
-            res = conn.execute(
-                sa.text(f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at"),
-                params,
-            )
-            cols = list(res.keys())
-            rows = [tuple(r) for r in res.fetchall()]
-        return cols, rows
+        statement = sa.text(f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at")
+        try:
+            with self._engine.connect() as conn:
+                with bounded_statements(timeout_ms):
+                    conn.begin()
+                result = conn.execute(statement, params, execution_options={"stream_results": True})
+                batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+                yield list(result.keys())
+                while batch:
+                    for row in batch:
+                        yield tuple(row)
+                    batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+        except Exception as exc:
+            if exceeded_statement_bound(exc):
+                raise TimeoutError(f"export exceeded {timeout_ms} ms") from exc
+            raise
 
     def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.
@@ -1118,6 +1117,7 @@ class UsagePgRepository:
                 if outcome in ("succeeded", "failed"):
                     terms.append("f.task_succeeded = :facet_succeeded")
                     params["facet_succeeded"] = outcome == "succeeded"
+                terms.append(not_private_sql("f"))
                 exists = "EXISTS (SELECT 1 FROM session_facets f WHERE " + " AND ".join(terms) + ")"
                 where.append(f"NOT {exists}" if outcome == "unknown" else exists)
         # A human's own reading of the session: tag, review state, thumb.
@@ -1168,7 +1168,8 @@ class UsagePgRepository:
                 flagged = (
                     "EXISTS (SELECT 1 FROM session_facets WHERE "
                     "session_facets.thread_id = usage_session_summary.session_id AND "
-                    f"session_facets.source = {corpus} AND ({any_flag_sql()}))"
+                    f"session_facets.source = {corpus} AND ({any_flag_sql()}) "
+                    f"AND {not_private_sql('session_facets')})"
                 )
                 signed_off = f"EXISTS ({ann} AND a.review_state = 'reviewed')"
                 asked_for = f"EXISTS ({ann} AND a.review_state = 'needs_review')"
@@ -1194,26 +1195,76 @@ class UsagePgRepository:
         return int(v or 0)
 
     def sessions_list(self, filters: dict, *, sort_col: str, direction: str, limit: int, offset: int) -> list[dict]:
+        return self.sessions_page(filters, sort_col=sort_col, direction=direction, limit=limit, offset=offset)[0]
+
+    def sessions_page(
+        self,
+        filters: dict,
+        *,
+        sort_col: str,
+        direction: str,
+        limit: int,
+        offset: int = 0,
+        after: tuple | None = None,
+    ) -> tuple[list[dict], tuple | None]:
         where_sql, params = self._sessions_where(filters)
         col = _SESSION_SORT_KEYS.get(sort_col, "started_at")
         direction = "ASC" if direction.upper() == "ASC" else "DESC"
-        params = dict(params, lim=limit, off=offset)
+        if after is None:
+            fetched = self._session_rows(
+                where_sql,
+                params,
+                col=col,
+                order=f"{col} {direction} NULLS LAST, session_file",
+                limit=limit + 1,
+                offset=offset,
+            )
+        else:
+            value, last_file = after
+            cmp = "<" if direction == "DESC" else ">"
+            keyed = dict(params, after_value=value, after_file=last_file)
+            fetched = []
+            if value is not None:
+                fetched = self._session_rows(
+                    f"{where_sql} AND {col} {cmp}= :after_value"
+                    f" AND ({col} {cmp} :after_value OR session_file > :after_file)",
+                    keyed,
+                    col=col,
+                    order=f"{col} {direction}, session_file",
+                    limit=limit + 1,
+                )
+            if len(fetched) <= limit:
+                tail = " AND session_file > :after_file" if value is None else ""
+                fetched += self._session_rows(
+                    f"{where_sql} AND {col} IS NULL{tail}",
+                    keyed,
+                    col=col,
+                    order="session_file",
+                    limit=limit + 1 - len(fetched),
+                )
+        page = fetched[:limit]
+        next_key = (page[-1][1], page[-1][0]["session_file"]) if len(fetched) > limit else None
+        return [row for row, _ in page], next_key
+
+    def _session_rows(
+        self, where_sql: str, params: dict, *, col: str, order: str, limit: int, offset: int = 0
+    ) -> list[tuple[dict, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
+                    f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total, {col} AS sort_value
                        FROM usage_session_summary WHERE {where_sql}
-                       ORDER BY {col} {direction} NULLS LAST, session_file
+                       ORDER BY {order}
                        LIMIT :lim OFFSET :off"""
                 ),
-                params,
+                dict(params, lim=limit, off=offset),
             ).fetchall()
         # `tool_calls_total` rides along as a DERIVED column: which columns
         # add up to "all tool calls" depends on the row's processor version
         # (see `_CALLS_SUM`), and that is not a rule three clients should
         # each re-derive from a projection that does not even carry the
         # version.
-        return [dict(zip([*_SESSION_COLS, "tool_calls_total"], r, strict=False)) for r in rows]
+        return [(dict(zip([*_SESSION_COLS, "tool_calls_total"], r[:-1], strict=True)), r[-1]) for r in rows]
 
     def sessions_kpis(self, filters: dict) -> dict:
         where_sql, params = self._sessions_where(filters)

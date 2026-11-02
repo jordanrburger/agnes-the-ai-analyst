@@ -43,6 +43,20 @@ export const NavSchema = z.object({
   }),
   agent_attention: z.number(),
   memory_review: z.object({ ready: z.number() }).nullable().optional(),
+  setup: z
+    .object({
+      done: z.number(),
+      remaining: z.number(),
+      steps: z.array(
+        z.object({ label: z.string(), href: z.string(), done: z.boolean(), failed: z.boolean() }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  journey: z
+    .object({ steps: z.array(z.string()), done: z.number().nullable() })
+    .nullable()
+    .optional(),
   holders: z
     .array(
       z.object({
@@ -81,6 +95,45 @@ export const NavSchema = z.object({
 
 export type Nav = z.infer<typeof NavSchema>
 
+const FeatureOffSchema = z.object({
+  name: z.string(),
+  what: z.string(),
+  setting_href: z.string().nullable(),
+})
+
+export const PageErrorSchema = z.object({
+  code: z.number(),
+  title: z.string(),
+  explain: z.string(),
+  tone: z.enum(['gone', 'locked', 'broken', 'wait']),
+  reason: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('not_shared'), object_kind: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('bridge'), href: z.string(), name: z.string() }),
+      z.object({ kind: z.literal('view_as_self') }),
+      z.object({ kind: z.literal('view_as'), target_email: z.string() }),
+      z.object({ kind: z.literal('admin_elevation_paused') }),
+    ])
+    .nullable(),
+  request_id: z.string().nullable(),
+  debug: z
+    .object({ path: z.string(), message: z.string(), traceback: z.string().nullable() })
+    .nullable(),
+})
+
+export const FlagsSchema = z.object({
+  guards: z.record(z.string(), z.boolean()),
+  not_found: z.array(z.string()),
+  access: z.record(z.string(), z.boolean()),
+  requires: z.record(z.string(), z.boolean()).optional(),
+  off: z.record(z.string(), FeatureOffSchema).optional(),
+  off_paths: z.record(z.string(), z.object({ name: z.string(), what: z.string() })).optional(),
+})
+
+export type Flags = z.infer<typeof FlagsSchema>
+export type FeatureOffInfo = z.infer<typeof FeatureOffSchema>
+export type PageError = z.infer<typeof PageErrorSchema>
+
 export const BootstrapSchema = z.object({
   user: z.object({
     id: z.string().nullable(),
@@ -88,6 +141,7 @@ export const BootstrapSchema = z.object({
     name: z.string().nullable(),
     is_admin: z.boolean(),
     can_chat: z.boolean().optional(),
+    can_read_transcripts: z.boolean().optional(),
   }),
   csrf_token: z.string(),
   instance: z.object({
@@ -102,6 +156,10 @@ export const BootstrapSchema = z.object({
     z.object({
       path: z.string(),
       spa: z.boolean(),
+      chrome: z.enum(['admin', 'app', 'bare']).optional(),
+      title: z.string().optional(),
+      sheet: z.boolean().optional(),
+      full_width: z.boolean().optional(),
       // On a parameterized entry only: the literal paths the server answers ahead of it.
       literal_siblings: z.array(z.string()).optional(),
       // Only on an entry that opted in (`"section_tabs": true` in
@@ -110,17 +168,24 @@ export const BootstrapSchema = z.object({
       detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
       stylesheets: z.array(z.string()).optional(),
       app_screen: z.boolean().optional(),
+      guard: z.string().optional(),
+      access: z.string().optional(),
+      entity: z.string().optional(),
+      redirect: z.string().optional(),
+      requires: z.string().optional(),
     }),
   ),
+  flags: FlagsSchema.optional(),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
       web_editor: z.boolean().optional(),
+      collection_reader_enabled: z.boolean().optional(),
       editor_assistant: z
         .object({
           enabled: z.boolean(),
           configured: z.boolean(),
-          max_document_chars: z.number().optional(),
+          max_document_chars: z.number().nullish(),
         })
         .optional(),
       edit_prompt: z.string().optional(),
@@ -153,6 +218,9 @@ export const BootstrapSchema = z.object({
       curated_domain_ids: z.array(z.string()).optional(),
       five_tabs: z.boolean().optional(),
       review_status: z.boolean().optional(),
+      skill_proposals: z.boolean().optional(),
+      skill_apply: z.boolean().optional(),
+      questions: z.boolean().optional(),
     })
     .optional(),
   agent_conversations: z.boolean().optional(),
@@ -163,9 +231,9 @@ export const BootstrapSchema = z.object({
   quiet_telemetry: z.boolean().optional(),
   review_counts: z.boolean().optional(),
   telemetry_health: z.boolean().optional(),
-  feature_off: z
-    .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
-    .optional(),
+  issue_triage: z.boolean().optional(),
+  feature_off: FeatureOffSchema.optional(),
+  error: PageErrorSchema.optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({
@@ -177,6 +245,7 @@ export const BootstrapSchema = z.object({
     .optional(),
   chat_pin_to_home: z.boolean().optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
+  chat_stream_block_sealing: z.boolean().optional(),
   voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({
@@ -187,6 +256,7 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   client_navigation: z.boolean().optional(),
+  not_found: z.boolean().optional(),
   nav: NavSchema.optional(),
 })
 
@@ -210,12 +280,13 @@ export function detailBackFor(
   return routeEntryFor(bootstrap, path)?.detail_back
 }
 
-function routeEntryFor(bootstrap: Bootstrap, path: string) {
+export function routeEntryFor(bootstrap: Bootstrap, path: string) {
+  const matching = (r: Bootstrap['routes'][number]) =>
+    matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path)
   return (
     bootstrap.routes.find((r) => r.path === path) ??
-    bootstrap.routes.find(
-      (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
-    )
+    bootstrap.routes.find((r) => matching(r) && !r.path.endsWith('/$')) ??
+    bootstrap.routes.find(matching)
   )
 }
 

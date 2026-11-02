@@ -68,3 +68,34 @@ function HeaderSearchDemo() {
 export const SearchOwnedByThePage: Story = {
   render: () => <HeaderSearchDemo />,
 }
+
+function RevealDemo() {
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <div>
+      <button type="button" onClick={() => setExpanded(true)}>
+        Go to orders_100
+      </button>
+      <LongList
+        rows={ROWS}
+        noun={{ one: 'table', other: 'tables' }}
+        matches={(row, t) => row.includes(t)}
+        initialCount={10}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+      >
+        {(visible) => (
+          <ul>
+            {visible.map((row) => (
+              <li key={row}>{row}</li>
+            ))}
+          </ul>
+        )}
+      </LongList>
+    </div>
+  )
+}
+
+export const ExpandedByThePage: Story = {
+  render: () => <RevealDemo />,
+}

@@ -11,6 +11,7 @@ the unit under test — ``app/chat/artifact_companion.py`` and the
 from __future__ import annotations
 
 import hashlib
+import importlib
 
 import pytest
 from fastapi import HTTPException
@@ -55,6 +56,11 @@ def _agent(**kw):
     }
     base.update(kw)
     return base
+
+
+@pytest.fixture(autouse=True)
+def _every_app_module_binds_the_real_repositories():
+    importlib.import_module("app.main")
 
 
 class _ArtifactsRepo:

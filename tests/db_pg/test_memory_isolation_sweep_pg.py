@@ -13,7 +13,7 @@ from src.repositories.memory_items_pg import ItemFilter
 from tests.helpers.auth import mint_mcp_oauth_token
 from tests.test_memory_reader_guard import ERASURE, REPOSITORIES, WRITES, _public_methods
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 SECRET = "zz-private-marker-7f3a"
 
@@ -365,7 +365,7 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
         return {"access_token": headers["Authorization"].removeprefix("Bearer ")}
 
     world.client.cookies.clear()
-    own_chat = world.client.get("/chat", cookies=as_cookie(world.analyst))
+    own_chat = world.client.get("/api/page-data/chat", cookies=as_cookie(world.analyst))
     assert own_chat.status_code == 200 and SECRET in own_chat.text
 
     ticket = view_as.ViewAsTicket(
@@ -374,7 +374,7 @@ def test_an_admin_viewing_as_the_owner_is_refused_their_notes_and_sees_none_in_c
     monkeypatch.setattr(view_as, "active_ticket", lambda: ticket)
     admin = as_cookie(world.admin)
     world.client.cookies.clear()
-    viewed_chat = world.client.get("/chat", cookies=admin)
+    viewed_chat = world.client.get("/api/page-data/chat", cookies=admin)
     assert viewed_chat.status_code == 200 and SECRET not in viewed_chat.text
     notes = world.client.get("/api/me/memory/notes", cookies=admin)
     assert notes.status_code == 403 and notes.json()["detail"]["code"] == "view_as_not_allowed"
@@ -444,6 +444,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
     from src.repositories import (
         improvement_proposals_repo,
         memory_checks_repo,
+        memory_item_links_repo,
         memory_item_usage_repo,
         memory_items_repo,
         memory_notes_repo,
@@ -460,6 +461,7 @@ def test_no_memory_repository_read_returns_a_personal_or_agent_row_to_the_organi
         "MemoryChecksPgRepository": memory_checks_repo(),
         "MemoryItemUsagePgRepository": memory_item_usage_repo(),
         "MemoryOpenQuestionsPgRepository": memory_open_questions_repo(),
+        "MemoryItemLinksPgRepository": memory_item_links_repo(),
     }
     closed = next(g for g in user_groups_repo().list_all() if g["name"] == "Closed group")
     outsiders = (

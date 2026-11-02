@@ -2,7 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { workflowsApi } from '../../features/workflows/api'
-import { ApprovalConfirm, ApprovalDetail } from '../../features/workflows/ApprovalDecision'
+import {
+  ActionName,
+  ApprovalConfirm,
+  ApprovalDetail,
+} from '../../features/workflows/ApprovalDecision'
 import { APPROVAL_KEY } from '../../features/workflows/keys'
 import { humanize } from '../../features/workflows/present'
 import type { WorkflowApprovalDetail } from '../../features/workflows/types'
@@ -84,7 +88,7 @@ function WorkflowApprovalRoute() {
               '—'
             ),
           },
-          { label: 'Action', value: approval.contract ?? '—' },
+          { label: 'Action', value: <ActionName contract={approval.contract} /> },
         ],
       })}
       sections={(approval) => [

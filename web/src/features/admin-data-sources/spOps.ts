@@ -1,3 +1,4 @@
+import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 
@@ -34,12 +35,18 @@ export interface SpStatus {
   skipped_unsupported_count: number
   indexed_documents: number | null
   next_run_at: string | null
+  content_sync: { synced_at: string | null; drives: number } | null
   as_of: string | null
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const obj = <T>(v: unknown): T | null => (v && typeof v === 'object' ? (v as T) : null)
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
+
+function contentSyncFrom(raw: unknown): SpStatus['content_sync'] {
+  const r = obj<Record<string, unknown>>(raw)
+  return r ? { synced_at: str(r.synced_at), drives: num(r.drives) ?? 0 } : null
+}
 
 export function spStatusFrom(raw: unknown): SpStatus {
   const r = obj<Record<string, unknown>>(raw) ?? {}
@@ -65,8 +72,17 @@ export function spStatusFrom(raw: unknown): SpStatus {
     skipped_unsupported_count: num(r.skipped_unsupported_count) ?? 0,
     indexed_documents: num(r.indexed_documents),
     next_run_at: str(r.next_run_at),
+    content_sync: contentSyncFrom(r.content_sync),
     as_of: str(r.as_of),
   }
+}
+
+const CONTENT_SYNC_STALE_MS = 60 * 60 * 1000
+
+export function contentSyncStale(syncedAt: string | null, now: number = Date.now()): boolean {
+  if (!syncedAt) return false
+  const at = Date.parse(syncedAt)
+  return Number.isFinite(at) && now - at > CONTENT_SYNC_STALE_MS
 }
 
 export const STATUS_POLL_RUNNING_MS = 3000
@@ -163,6 +179,34 @@ export function liveLine(status: SpStatus): string | null {
     }
   }
   return parts.join(' · ')
+}
+
+export interface RunClock {
+  startedAt: string
+  elapsed: string | null
+  asOf: string | null
+}
+
+export function runClock(status: SpStatus): RunClock | null {
+  const run = status.running
+  const startedAt = str(run?.started_at)
+  if (!run || !startedAt) return null
+  const elapsedMs = elapsedSince(num(run.elapsed_s), startedAt, status.as_of)
+  return {
+    startedAt,
+    elapsed: elapsedMs === null ? null : durationText(elapsedMs),
+    asOf: str(run.checkpoint_at),
+  }
+}
+
+function elapsedSince(
+  elapsedS: number | null,
+  startedAt: string,
+  readAt: string | null,
+): number | null {
+  if (elapsedS !== null) return elapsedS * 1000
+  const span = readAt ? Date.parse(readAt) - Date.parse(startedAt) : NaN
+  return Number.isFinite(span) && span >= 0 ? span : null
 }
 
 export function spentByStage(status: SpStatus): { stage: string; usd: number }[] {

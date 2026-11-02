@@ -57,9 +57,7 @@
       "name": "agnes-verify-chat",
       "runtimeExecutable": "env",
       "runtimeArgs": [
-        "AGNES_CHAT_PROVIDER=kai-agent",
-        "AGNES_CHAT_KAI_AGENT_URL=http://127.0.0.1:3000",
-        "KAI_HOST_JWT_SECRET=local-dev-secret",
+        "AGNES_VERIFY_CHAT=stub",
         "bash",
         ".claude/skills/verify-agnes-app/scripts/launch.sh"
       ],

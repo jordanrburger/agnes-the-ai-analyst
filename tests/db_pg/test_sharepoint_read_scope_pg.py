@@ -388,6 +388,20 @@ def test_document_mode_preview_gate_and_file_grants(world, reader):
 def test_document_mode_file_actions_refuse_an_unreadable_file(world, reader):
     _set_read_model(world.tmp_path, "document")
     unreadable = f"/api/collections/{world.col_sp}/files/{world.files.sp1}"
+    from src.repositories import resource_grants_repo
+
+    refusals = [
+        _call(world, reader, "DELETE", f"/api/collections/{world.col_sp}/files/{file_id}")
+        for file_id in (world.files.sp1, world.files.up_in, "cf_does_not_exist")
+    ]
+    assert all(refusal == refusals[0] for refusal in refusals)
+    assert refusals[0][0] == 403
+    assert refusals[0][1]["detail"]["reason"] == "collection_edit_required"
+
+    grants = resource_grants_repo()
+    for grant in grants.list_all(resource_type="collection"):
+        if grant["resource_id"] in (world.col_sp, world.col_other):
+            grants.update_access_level(grant["id"], "edit")
 
     assert _call(world, reader, "POST", f"{unreadable}/reingest")[0] == 404
     assert _call(world, reader, "POST", f"{unreadable}/move", {"target_collection_id": world.col_other})[0] == 404

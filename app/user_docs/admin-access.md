@@ -91,6 +91,15 @@ the resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
 
+A grant on a Library collection also has a level. **Reader** (the default)
+lets the group open, search and download the collection's files; **Editor**
+also lets it upload, replace, move, delete and re-ingest them. The owner and
+admins always have both, and a grant to everyone is always Reader. Set the
+level with `agnes admin grant create <group> collection <collection id>
+--level edit` (run it again with `--level read` to lower it); `agnes admin
+grant list` shows it in the LEVEL column. Grants made before levels existed
+are Readers.
+
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
 package. Two kinds of table also reach people without a package: a table made
@@ -293,8 +302,7 @@ the memory review, which still shows the short quote behind a proposal to a
 curator of its domain (a Content admin who is not a curator sees only how much
 evidence there is, and only a super admin names curators), while the link to
 the full conversation needs Transcript access; destructive actions such as
-deleting someone's collection or stopping their run, which return nothing of
-it; and scripts or command-line MCP sources that were
+stopping someone's run, which return nothing of it; and scripts or command-line MCP sources that were
 registered before the mode was turned on, which keep running. Your operator
 reviews these when turning the mode on.
 

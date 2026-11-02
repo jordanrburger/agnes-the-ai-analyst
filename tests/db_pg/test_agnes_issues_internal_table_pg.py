@@ -95,7 +95,9 @@ def test_registered_and_in_usage_package_on_pg_only(seeded_app_both, state_backe
 
 
 @pytest.mark.pg_only
-def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_backend):
+def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_backend, monkeypatch):
+    from app import switches
+
     _boot()
     _grant_usage_package(ANALYST_ID)
     repo = issue_reports_repo()
@@ -109,7 +111,7 @@ def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_ba
         page_url=None,
         context={"k": "v"},
     )
-    repo.create(
+    theirs = repo.create(
         title="theirs",
         body=None,
         kind="bug",
@@ -119,17 +121,40 @@ def test_reporter_sees_only_own_rows_and_admin_replies(seeded_app_both, state_ba
         page_url=None,
         context=None,
     )
-    repo.add_comment(mine["id"], author_id="admin1", author_email="ops@example.com", author_kind="admin", body="on it")
-
-    resp = _query(
-        seeded_app_both, seeded_app_both["analyst_token"], f"SELECT number, title FROM {ISSUES_ID} ORDER BY number"
+    restricted = repo.create(
+        title="restricted",
+        body=None,
+        kind="bug",
+        created_by="someone-else",
+        created_by_email=None,
+        source_surface="web",
+        page_url="https://agnes.example/admin/session-analysis/x",
+        context=None,
     )
-    assert resp.status_code == 200, resp.text
-    assert [r[1] for r in resp.json()["rows"]] == ["mine"]
+    repo.add_comment(mine["id"], author_id="admin1", author_email="ops@example.com", author_kind="admin", body="on it")
+    repo.add_comment(theirs["id"], author_id="someone-else", author_email=None, author_kind="reporter", body="me too")
+    repo.add_comment(restricted["id"], author_id="someone-else", author_email=None, author_kind="reporter", body="x")
+    for issue in (theirs, restricted):
+        repo.add_participant(issue["id"], ANALYST_ID, added_by="someone-else", cap=20)
+    token = seeded_app_both["analyst_token"]
 
-    comments = _query(seeded_app_both, seeded_app_both["analyst_token"], f"SELECT body FROM {COMMENTS_ID}")
-    assert comments.status_code == 200, comments.text
-    assert [r[0] for r in comments.json()["rows"]] == ["on it"]
+    def titles() -> list[str]:
+        resp = _query(seeded_app_both, token, f"SELECT number, title FROM {ISSUES_ID} ORDER BY number")
+        assert resp.status_code == 200, resp.text
+        return [r[1] for r in resp.json()["rows"]]
+
+    def bodies() -> list[str]:
+        resp = _query(seeded_app_both, token, f"SELECT body FROM {COMMENTS_ID} ORDER BY body")
+        assert resp.status_code == 200, resp.text
+        return [r[0] for r in resp.json()["rows"]]
+
+    assert titles() == ["mine"]
+    assert bodies() == ["on it"]
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "issue_participants" else real(name))
+    assert titles() == ["mine", "theirs"]
+    assert bodies() == ["me too", "on it"]
 
 
 @pytest.mark.pg_only
@@ -168,7 +193,8 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     from src.repositories import issue_triage_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "issue_triage" else real(name))
+    on = {"issue_triage", "issue_responders"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     _boot()
     _grant_usage_package(ANALYST_ID)
     issue_triage_repo().save_rubric(responders=[], coordinators_group_id=None, enabled=True, updated_by="admin1")
@@ -188,10 +214,27 @@ def test_reporter_reads_no_triage_state_or_history(seeded_app_both, state_backen
     resp = _query(seeded_app_both, token, f"SELECT * FROM {ISSUES_ID}")
     assert resp.status_code == 200, resp.text
     columns = {str(c).lower() for c in resp.json()["columns"]}
-    assert not {c for c in columns if "responder" in c or "triage" in c or c in {"state", "confidence", "set_by"}}
+    assert not {
+        c
+        for c in columns
+        if "responder" in c
+        or "triage" in c
+        or "withdraw" in c
+        or "relink" in c
+        or "duplicate" in c
+        or c in {"state", "confidence", "set_by", "version"}
+    }
+    detail = seeded_app_both["client"].get(f"/api/issues/{mine['id']}", headers={"Authorization": f"Bearer {token}"})
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["triage"] is None
     for table, key in (
         ("issue_triage", "issue_id"),
         ("issue_responder_moves", "issue_id"),
+        ("issue_released_keys", "issue_id"),
+        ("issue_relinks", "issue_id"),
+        ("issue_duplicates", "issue_id"),
+        ("issue_participants", "issue_id"),
+        ("issue_participant_events", "issue_id"),
         ("issue_triage_rubric", "id"),
     ):
         sql = f"SELECT i.number FROM {ISSUES_ID} i JOIN {table} t ON t.{key} = i.id"

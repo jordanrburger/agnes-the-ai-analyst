@@ -30,11 +30,16 @@ def _ids(rows: Iterable) -> frozenset[str]:
     return frozenset(str(row["id"]) for row in rows if isinstance(row, Mapping) and row.get("id"))
 
 
-def _catalog():
+def _catalog(runner: Mapping):
     from src.corporate_memory.check_runner import Catalog
+    from src.rbac import get_accessible_tables
     from src.repositories import metric_repo, table_registry_repo
 
-    return Catalog(tables=_ids(table_registry_repo().list_all()), metrics=_ids(metric_repo().list()))
+    tables = _ids(table_registry_repo().list_all())
+    readable = get_accessible_tables(dict(runner))
+    if readable is not None:
+        tables = tables & frozenset(readable)
+    return Catalog(tables=tables, metrics=_ids(metric_repo().list()))
 
 
 def request_key(proposals: Sequence[Mapping]) -> str:
@@ -67,12 +72,12 @@ def run_corporate_memory_checks(payload: dict) -> dict:
     from app.worker.kinds_corporate_memory import _build_extractor
     from src.corporate_memory.check_runner import run_checks
 
-    ensure_memory_check_runner_user()
+    runner = ensure_memory_check_runner_user()
     stats = run_checks(
         executor=ChatTurnExecutor(manager, loop),
         extractor=_build_extractor(),
         deadline=time.monotonic() + CHECK_TICK_BUDGET_SECONDS,
-        catalog=_catalog(),
+        catalog=_catalog(runner),
         proposal_ids=payload.get("proposal_ids"),
     )
     return {"status": "ok", **stats}

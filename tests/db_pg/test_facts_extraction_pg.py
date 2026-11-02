@@ -199,8 +199,8 @@ class StubExtractor:
     """The model seam: canned replies, keyed by the order documents are
     submitted in."""
 
-    def __init__(self, replies, *, model: str = "claude-haiku-4-5") -> None:
-        self._replies = list(replies)
+    def __init__(self, replies, *, model: str = "claude-haiku-5-5") -> None:
+        self._replies = dict(replies) if isinstance(replies, dict) else list(replies)
         self.model = model
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         self.seen: list[str] = []
@@ -210,7 +210,10 @@ class StubExtractor:
         self.usage["calls"] += 1
         self.usage["input_tokens"] += 1000
         self.usage["output_tokens"] += 100
-        reply = self._replies[min(len(self.seen) - 1, len(self._replies) - 1)]
+        if isinstance(self._replies, dict):
+            reply = next(reply for phrase, reply in self._replies.items() if phrase in user_message)
+        else:
+            reply = self._replies[min(len(self.seen) - 1, len(self._replies) - 1)]
         if isinstance(reply, BaseException):
             raise reply
         return reply
@@ -795,7 +798,7 @@ def test_a_successful_sync_pass_clears_an_active_provider_limit_condition(pg_env
     extraction_conditions_repo().record(
         reason="workspace_limit",
         provider="anthropic",
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         region=None,
         message="stale condition from an earlier pass",
         retry_after_s=None,
@@ -913,7 +916,7 @@ def test_the_run_reports_what_it_spent(pg_env):
     assert usage["calls"] == 1
     assert usage["input_tokens"] == 1000
     assert usage["documents"] == 1
-    assert usage["model"] == "claude-haiku-4-5"
+    assert usage["model"] == "claude-haiku-5-5"
     assert usage["estimated_cost_usd"] > 0
 
     from src.repositories import graph_ingest_runs_repo
@@ -937,7 +940,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
     repo.put(
         "key1",
         sha256="sha-1",
-        model="claude-haiku-4-5",
+        model="claude-haiku-5-5",
         fingerprint="fp1",
         response={"text": "NODES\nEDGES\n"},
         usage={"input_tokens": 1000, "output_tokens": 100},
@@ -946,7 +949,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
     assert row["response"] == {"text": "NODES\nEDGES\n"}
     assert row["usage"] == {"input_tokens": 1000, "output_tokens": 100}
     assert row["sha256"] == "sha-1"
-    assert row["model"] == "claude-haiku-4-5"
+    assert row["model"] == "claude-haiku-5-5"
     assert row["fingerprint"] == "fp1"
 
     stats = repo.stats()
@@ -954,7 +957,7 @@ def test_facts_llm_cache_pg_repository_round_trips(pg_env):
 
     # Upsert: the SAME key overwrites its own row rather than erroring.
     repo.put(
-        "key1", sha256="sha-1", model="claude-haiku-4-5", fingerprint="fp1", response={"text": "NODES\nEDGES\nmore"}
+        "key1", sha256="sha-1", model="claude-haiku-5-5", fingerprint="fp1", response={"text": "NODES\nEDGES\nmore"}
     )
     assert repo.get("key1")["response"] == {"text": "NODES\nEDGES\nmore"}
     assert repo.stats()["rows"] == 1
@@ -1524,7 +1527,7 @@ class SyncRetryBatchClient(FakeBatchClient):
         calls = self.sync_calls
         reply_text = retry_reply
 
-        def _create(*, model, max_tokens, system, messages):
+        def _create(*, model, max_tokens, thinking, system, messages):
             calls.append({"model": model, "max_tokens": max_tokens, "messages": messages})
             return _fake_message(reply_text, usage={"input_tokens": 10, "output_tokens": 5})
 
@@ -2590,7 +2593,7 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
     _set_exclude_paths(["*/data room/*"])
 
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: False)
-    off = StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)])
+    off = StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)})
     assert _run(off)["docs_extracted"] == 2
 
     from connectors.sharepoint.facts_extraction import save_state
@@ -2613,7 +2616,7 @@ def test_an_excluded_path_is_skipped_only_while_the_switch_is_on(pg_env, monkeyp
 def test_prune_removes_excluded_evidence_and_sweeps_what_it_orphaned(pg_env, monkeypatch):
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
-    assert _run(StubExtractor([_stream(_OWN_NODE), _stream(_ROOM_NODE)]))["docs_extracted"] == 2
+    assert _run(StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)}))["docs_extracted"] == 2
     _set_exclude_paths(["*/DATA ROOM/*"])
     with pg_env.begin() as conn:
         conn.execute(sa.text("UPDATE nodes SET created_at = now() - interval '1 day'"))
@@ -2673,25 +2676,126 @@ def test_an_excluded_document_in_a_submitted_batch_keeps_its_ledger_entry(monkey
     assert docs_state["done_before"]["status"] == EXCLUDED_STATUS
 
 
-def test_prune_leaves_a_collection_another_connection_shares(pg_env, monkeypatch):
+SECOND_CONNECTION_ID = "conn-facts-2"
+
+
+def _extract_then_share_the_collection(pg_env, monkeypatch, *, first: list[str], second: list[str]) -> dict:
     _seed_two_documents_one_in_a_data_room()
     monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
-    _set_exclude_paths(["*/data room/*"])
+    assert _run(StubExtractor({"Northwind": _stream(_OWN_NODE), "Contoso": _stream(_ROOM_NODE)}))["docs_extracted"] == 2
+    _set_exclude_paths(first)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE nodes SET created_at = now() - interval '1 day'"))
+
     from src.repositories import source_connections_repo
 
     source_connections_repo().create(
-        id="conn-facts-2",
+        id=SECOND_CONNECTION_ID,
         name="SharePoint 2",
         source_type="sharepoint",
-        config={"scopes": [{"source_scope_id": "site:2", "collection_id": CORPUS_A, "anonymize": False}]},
+        config={
+            "scopes": [{"source_scope_id": "site:2", "collection_id": CORPUS_A, "anonymize": False}],
+            "extraction": {"facts": {"exclude_paths": second}},
+        },
+    )
+    return source_connections_repo().get(CONNECTION_ID)
+
+
+def _claim_files(pg_env) -> list[str]:
+    with pg_env.connect() as conn:
+        return conn.execute(sa.text("SELECT corpus_file_id FROM claims ORDER BY 1")).scalars().all()
+
+
+def test_prune_of_a_shared_collection_takes_only_what_every_connection_excludes(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(
+        pg_env, monkeypatch, first=["*/data room/*", "*/notes/*"], second=["*/data room/*"]
     )
 
     from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
 
-    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (1, 1, 1)
+    assert dry["shared_collections_skipped"] == 0
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (1, 1)
+    assert _claim_files(pg_env) == ["cf_own"]
+
+
+def test_prune_leaves_a_shared_collection_when_another_connection_excludes_nothing(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(pg_env, monkeypatch, first=["*/data room/*"], second=[])
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+
     dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
     assert dry["shared_collections_skipped"] == 1
-    assert dry["files_excluded"] == 0
+    assert (dry["files_excluded"], dry["claims"]) == (0, 0)
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (0, 0)
+    assert _claim_files(pg_env) == ["cf_own", "cf_room"]
+
+
+def test_prune_of_a_shared_collection_refuses_while_the_other_connection_is_extracting(pg_env, monkeypatch):
+    connection = _extract_then_share_the_collection(
+        pg_env, monkeypatch, first=["*/data room/*"], second=["*/data room/*"]
+    )
+
+    from connectors.sharepoint.facts_exclusions import PruneRefused, prune_excluded_evidence
+    from connectors.sharepoint.facts_extraction import save_state
+    from connectors.sharepoint.state_store import facts_pass_lock
+
+    with facts_pass_lock(SECOND_CONNECTION_ID):
+        with pytest.raises(PruneRefused) as running:
+            prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert running.value.error == "facts_extraction_running"
+
+    save_state(SECOND_CONNECTION_ID, {"version": 1, "docs": {"cf_room": {"status": "batch-submitted"}}})
+    with pytest.raises(PruneRefused) as in_flight:
+        prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert in_flight.value.error == "facts_batch_in_flight"
+    assert _claim_files(pg_env) == ["cf_own", "cf_room"]
+
+
+def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch):
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    text = "The Northwind rollout began in March."
+    node = {
+        "id": "engagement:northwind-rollout",
+        "type": "engagement",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc_same", "quote": "rollout began in March"}],
+    }
+    _seed_document(file_id="cf_a_room", doc_id="doc_same", text=text, path="Acme/Data Room/x.md", sha256="ab" * 32)
+    _seed_document(file_id="cf_z_kept", doc_id="doc_same", text=text, path="Acme/Notes/x.md", sha256="ab" * 32)
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    assert _run(StubExtractor({"Northwind": _stream(node)}))["docs_extracted"] == 2
+    assert _claim_files(pg_env) == ["cf_a_room"]
+    _set_exclude_paths(["*/data room/*"])
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+    from src.repositories import source_connections_repo
+
+    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (0, 0, 0)
+    assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (1, 1)
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (0, 0)
+    assert real["done"] and (real["files_kept_for_copy"], real["claims_kept_for_copy"]) == (1, 1)
+    assert _claim_files(pg_env) == ["cf_a_room"]
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET path = 'Acme/Data Room/y.md' WHERE id = 'cf_z_kept'"))
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (2, 1, 1)
+    assert dry["files_kept_for_copy"] == 0
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert real["claims_deleted"] == 1
+    assert _claim_files(pg_env) == []
 
 
 def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_second(pg_env):
@@ -2722,7 +2826,7 @@ def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_secon
         "attrs": {},
         "evidence": [{"doc_id": "doc_plain", "quote": "Contoso renewed in May"}],
     }
-    assert _run(StubExtractor([_stream(dated), _stream(plain)]))["docs_extracted"] == 2
+    assert _run(StubExtractor({"Northwind": _stream(dated), "Contoso": _stream(plain)}))["docs_extracted"] == 2
 
     with pg_env.connect() as conn:
         dates = dict(conn.execute(sa.text("SELECT corpus_file_id, document_date::text FROM claims")).all())

@@ -1,12 +1,26 @@
 import { Button, FormGroup, Label, Textarea } from '@keboola/design'
-import { CodeBlock, ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
-import { fieldOriginFacts, ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
+import { ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patterns'
+import { actionLabel } from './approvalModel'
+import { approvalOriginFacts, DestinationView, SentView } from './ApprovalContent'
+import { ORIGINS_LABEL, ORIGINS_UNAVAILABLE } from './present'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { Choice, useApprovalDecision } from './useApprovalDecision'
 import type { WorkflowApproval } from './types'
 
-function asText(value: unknown): string {
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+export function ActionName({ contract }: { contract: string | null | undefined }) {
+  if (!contract) return <>—</>
+  const label = actionLabel(contract)
+  return (
+    <>
+      {label}
+      {label !== contract && (
+        <>
+          <br />
+          <code>{contract}</code>
+        </>
+      )}
+    </>
+  )
 }
 
 export function ApprovalDetail({
@@ -20,7 +34,9 @@ export function ApprovalDetail({
 }) {
   const content = approval.content
   const facts: Fact[] = [
-    ...(showAction ? [{ label: 'Action', value: approval.contract ?? '—' }] : []),
+    ...(showAction
+      ? [{ label: 'Action', value: <ActionName contract={approval.contract} /> }]
+      : []),
     { label: 'Waits since', value: <Timestamp value={approval.created_at} /> },
     { label: 'Expires', value: <Timestamp value={approval.expires_at} /> },
     ...(approval.owner_routed ? [{ label: 'Asked of', value: 'The owner' }] : []),
@@ -28,11 +44,11 @@ export function ApprovalDetail({
       ? [
           {
             label: 'Where it goes',
-            value: <CodeBlock code={asText(content.destination)} label="Where it goes" />,
+            value: <DestinationView destination={content.destination} />,
           },
           {
             label: 'Exactly what is sent',
-            value: <CodeBlock code={asText(content.payload)} label="Exactly what is sent" />,
+            value: <SentView content={content} />,
           },
         ]
       : []),
@@ -45,7 +61,7 @@ export function ApprovalDetail({
           <FactList
             facts={
               approval.origins
-                ? fieldOriginFacts(approval.origins)
+                ? approvalOriginFacts(approval.origins)
                 : [{ label: 'All fields', value: ORIGINS_UNAVAILABLE }]
             }
             layout="properties"

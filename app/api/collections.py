@@ -6,28 +6,14 @@ Endpoints:
   GET    /api/collections                         auth (RBAC-filtered list)
   GET    /api/collections/{collection_id}         require_collection_access("{collection_id}")
   DELETE /api/collections/{collection_id}         owner or admin
-  POST   /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
   GET    /api/collections/{collection_id}/files   require_collection_access("{collection_id}")
-  DELETE /api/collections/{collection_id}/files/{file_id}
-                                                  require_collection_access("{collection_id}")
-  POST   /api/collections/{collection_id}/files/{file_id}/reingest
-                                                  require_collection_access("{collection_id}")
   GET    /api/collections/{collection_id}/files/{file_id}/preview
                                                   collection access OR corpus_file grant
   GET    /api/collections/{collection_id}/files/{file_id}/raw
                                                   collection access OR corpus_file grant
 
-RBAC model: **create** = any authenticated user (the corpus is owned by its
-creator and private to them); **delete** = owner or admin; file
-**upload/list/delete** and collection **read** = admin, owner
-(``created_by``), or any user whose groups hold an explicit
-``resource_grants`` row for ``(collection, <collection_id>)`` (see
-``can_access_collection``). Admins short-circuit every grant check.
-
 Fail-closed: the GET list returns only collections the caller can access
-(granted + owned); unknown collections on entity-scoped endpoints return 404
-(not 403) so callers cannot probe for existence of collections they cannot
-access.
+(granted + owned).
 
 The two **preview** endpoints widen the read rule by one case — a grant on the
 ``corpus_file`` itself also grants them — because a file shared out of a folder
@@ -59,9 +45,11 @@ from pydantic import BaseModel, Field
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
     can_user_access_collection,
-    is_unrestricted_admin,
+    can_user_edit_collection,
+    collection_edit_refusal,
     is_user_admin,
-    require_collection_access,
+    require_collection_edit,
+    unrestricted_admin_reaches,
 )
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope, require_collection_read
@@ -718,9 +706,9 @@ def get_collection(
     """Return a collection's metadata + a bounded preview of its files.
 
     Requires the caller to hold a grant on this collection (admins exempt).
-    Returns **404** (not 403) when the collection does not exist, so that
-    unprivileged callers cannot probe for existence via the error code
-    difference.
+    A caller without one gets the gate's **403** whether or not the
+    collection exists; a caller who passes the gate gets **404** for a
+    missing or soft-deleted one.
 
     ``files`` is capped at ``DEFAULT_FILE_LIST_LIMIT`` (oldest-first, the
     ordering this endpoint always used) — ``files_total`` is the collection's
@@ -995,9 +983,10 @@ def update_collection(
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     row = file_corpora_repo().get(collection_id)
-    if not row:
+    admin_override = bool(row) and unrestricted_admin_reaches(user, row.get("created_by"))
+    if not row or not (admin_override or can_user_access_collection(user, collection_id)):
         raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
+    if not admin_override and row.get("created_by") != user["id"]:
         raise HTTPException(status_code=403, detail="collection_not_owned")
 
     managing = source_managing_connection(collection_id)
@@ -1098,13 +1087,23 @@ async def delete_collection(
     the uploaded files; soft-delete of the collection is treated as hard-delete
     for the derived rows).
     """
-    row = file_corpora_repo().get(collection_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="collection_not_found")
-    if not is_unrestricted_admin(user) and row.get("created_by") != user["id"]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
         raise HTTPException(status_code=403, detail="collection_not_owned")
+
+    row = file_corpora_repo().get(collection_id)
+    admin_override = bool(row) and unrestricted_admin_reaches(user, row.get("created_by"))
+    if not row or not (admin_override or can_user_access_collection(user, collection_id)):
+        raise HTTPException(status_code=404, detail="collection_not_found")
+    if not admin_override and row.get("created_by") != user["id"]:
+        raise HTTPException(status_code=403, detail="collection_not_owned")
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo
+
     _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
+    resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
 
@@ -1421,6 +1420,18 @@ def _resolve_source_stable_id(file_id: str) -> str | None:
     except Exception:  # noqa: BLE001 — advisory lookup only
         return None
     return row.get("source_stable_id") if row else None
+
+
+def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_id: str | None) -> None:
+    _purge_file_row(collection_id, row)
+    _record_corpus_file_event(
+        corpus_id=collection_id,
+        file_id=row["id"],
+        change="deleted",
+        name=row.get("filename"),
+        path=row.get("path"),
+        source_stable_id=source_stable_id,
+    )
 
 
 def _upsert_corpus_file(
@@ -1782,7 +1793,7 @@ async def upload_files(
     source_doc_ids: list[str] | None = Form(None),
     source_sha256s: list[str] | None = Form(None),
     document_dates: list[str] | None = Form(None),
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Upload one or more files into a collection.
 
@@ -2271,7 +2282,7 @@ async def move_file(
     collection_id: str,
     file_id: str,
     payload: MoveFileBody,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Move a file into another collection — the Library's drag-and-drop.
 
@@ -2312,6 +2323,8 @@ async def move_file(
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")
+    if not can_user_edit_collection(user, target_id):
+        raise collection_edit_refusal(target_id)
 
     # Moving INTO a source-managed collection is the same pollution as
     # uploading into it — refused for every interactive caller (a producer
@@ -2439,7 +2452,7 @@ async def move_file(
 async def delete_file(
     collection_id: str,
     file_id: str,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Delete a file from a collection.
 
@@ -2495,7 +2508,7 @@ async def reingest_file(
     collection_id: str,
     file_id: str,
     background_tasks: BackgroundTasks,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Re-run ingestion for one file (after a fix, a new extractor, or a
     pre-status-honesty backfill).
@@ -2693,7 +2706,7 @@ def _collection_or_grant_file_or_404(collection_id: str, file_id: str, user: dic
     from app.resource_types import ResourceType
 
     if not file_corpora_repo().get(collection_id):
-        raise HTTPException(status_code=404, detail="collection_not_found")
+        raise HTTPException(status_code=404, detail="file_not_found")
     row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")

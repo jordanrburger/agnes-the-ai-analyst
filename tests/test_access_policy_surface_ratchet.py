@@ -77,6 +77,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_ROOTS = (
     REPO_ROOT / "app" / "api",
     REPO_ROOT / "app" / "web" / "router.py",
+    REPO_ROOT / "app" / "web" / "server_routes.py",
     # `app/web/` is NOT scanned wholesale, but a module that holds a policy
     # enforcement point has to be — otherwise extracting a filter out of
     # `router.py` into a helper silently moves it outside this ratchet's
@@ -84,6 +85,7 @@ _SCAN_ROOTS = (
     # `catalog_view.table_columns` is where the column list's
     # `effective_schema` filter lives now (#2258).
     REPO_ROOT / "app" / "web" / "catalog_view.py",
+    REPO_ROOT / "app" / "web" / "route_helpers.py",
     # `library_page`'s row-gathering body (incl. its `get_accessible_tables`
     # call, see the EXEMPT entry below) moved here wholesale -- the same
     # "extraction must not silently leave this ratchet's view" reasoning as
@@ -369,6 +371,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "message names the successor only to a caller who can read it; it returns table ids and the admin's "
         "note and reads or returns no row, column or value"
     ),
+    "app/worker/kinds_memory_checks.py::_catalog": (
+        "narrows the table ids memory-check drafting may name to the ones the check runner account is granted, "
+        "by comparing registry ids against that account's grants; it returns ids only and reads or returns no "
+        "row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
@@ -409,7 +416,6 @@ EXEMPT: frozenset[str] = frozenset(
         # declarations/counters (owner/Admin/the app's own service token).
         "src/data_apps/tables_store.py::<module>",
         "src/data_apps/tables_store.py::_escape",
-        "src/data_apps/tables_store.py::bootstrap_table",
         "src/data_apps/tables_store.py::compact_parts",
         "src/data_apps/tables_store.py::recount",
         # Row COUNT of one part the app itself published earlier (idempotent
@@ -417,7 +423,7 @@ EXEMPT: frozenset[str] = frozenset(
         "src/data_apps/tables_store.py::part_row_count",
         # Additive evolve re-creates the same inner glob view (DDL text only).
         "src/data_apps/tables_store.py::write_schema_part",
-        "src/data_apps/tables_store.py::_recreate_inner_view",
+        "src/data_apps/tables_store.py::_create_inner_view",
         # ── admin-only (require_admin gates the whole route; §12's admin
         # bypass is not an omission for these, it is the design) ──────────
         # PUT /registry/{id} -- the get_analytics_db_readonly() call is
@@ -626,7 +632,7 @@ EXEMPT: frozenset[str] = frozenset(
         # The resolver has nothing to enforce here -- its four functions each
         # take a `table_id` and produce a relation/SQL/schema for reading that
         # table's content, and this node reads no table.
-        "app/web/router.py::_registry_href_for_metric",
+        "app/web/route_helpers.py::registry_href_for_metric",
         # The chat landing's metric FALLBACK — the suggested questions it
         # offers when no data package in reach has an authored one. Same shape
         # as `_registry_href_for_metric` above and for the same reason: it

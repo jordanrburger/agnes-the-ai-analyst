@@ -4,6 +4,8 @@ import { useMemo } from 'react'
 import { DetailPage, StateView } from '../../../patterns'
 import { useProposalActions } from '../../../features/schedule-proposals/actions'
 import {
+  ACTIONS,
+  actionOf,
   proposalStatusBadge,
   scheduleProposalsApi,
   type ScheduleProposal,
@@ -11,7 +13,6 @@ import {
 import {
   ProposalFacts,
   ProposalNotes,
-  PromptSection,
   TermsSection,
 } from '../../../features/schedule-proposals/sections'
 
@@ -34,20 +35,19 @@ function ScheduleProposalRoute() {
     <DetailPage<ScheduleProposal>
       query={query}
       header={(row) => ({
-        eyebrow: 'Schedule proposal',
+        eyebrow: ACTIONS[actionOf(row)].noun,
         title: row.name,
         back: { href: '/agents?view=scheduled', label: 'Scheduled runs' },
-        status: proposalStatusBadge(row.status),
+        status: proposalStatusBadge(row),
         primaryAction: actions.primaryAction,
         secondaryAction: actions.secondaryAction,
       })}
       notes={(row) => <ProposalNotes row={row} />}
       sections={(row) => [
-        { id: 'when', title: 'When it runs', body: <TermsSection row={row} /> },
         {
-          id: 'prompt',
-          title: 'What the agent is asked each time',
-          body: <PromptSection row={row} />,
+          id: 'when',
+          title: row.action === 'create' ? 'When it runs' : 'What changes',
+          body: <TermsSection row={row} />,
         },
       ]}
       aside={(row) => [

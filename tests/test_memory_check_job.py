@@ -63,7 +63,7 @@ def test_a_tick_seeds_the_runner_and_runs_the_checks_on_the_chat_runtime(job, ch
     catalog = Catalog(tables=frozenset({"orders"}), metrics=frozenset())
     monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: calls.append("seeded"))
     monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: "extractor")
-    monkeypatch.setattr(job, "_catalog", lambda: catalog)
+    monkeypatch.setattr(job, "_catalog", lambda _runner: catalog)
 
     def fake_run_checks(**kwargs):
         calls.append("ran")
@@ -89,7 +89,7 @@ def test_a_requested_job_limits_the_run_to_its_proposals(job, chat_runtime, monk
     seen = {}
     monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: None)
     monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: object())
-    monkeypatch.setattr(job, "_catalog", lambda: object())
+    monkeypatch.setattr(job, "_catalog", lambda _runner: object())
     monkeypatch.setattr("src.corporate_memory.check_runner.run_checks", lambda **kwargs: seen.update(kwargs) or {})
     job.run_corporate_memory_checks({"proposal_ids": ["prop_1", "prop_2"]})
     assert seen["proposal_ids"] == ["prop_1", "prop_2"]
@@ -104,7 +104,8 @@ def test_the_catalog_lists_registered_tables_and_metrics(monkeypatch):
     metrics = SimpleNamespace(list=lambda: [{"id": "revenue/mrr"}, {"name": "no id"}])
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: tables)
     monkeypatch.setattr("src.repositories.metric_repo", lambda: metrics)
-    catalog = mod._catalog()
+    monkeypatch.setattr("src.rbac.get_accessible_tables", lambda user: None)
+    catalog = mod._catalog({"id": "runner"})
     assert catalog.tables == frozenset({"orders"})
     assert catalog.metrics == frozenset({"revenue/mrr"})
 

@@ -81,8 +81,8 @@ def test_read_agnes_ca_pem_self_signed_returns_pem(tmp_path, monkeypatch):
     cert_path.write_bytes(pem)
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(cert_path))
 
-    from app.web.router import _read_agnes_ca_pem
-    out = _read_agnes_ca_pem()
+    from app.web.tls_trust import read_agnes_ca_pem
+    out = read_agnes_ca_pem()
     assert out is not None
     assert "-----BEGIN CERTIFICATE-----" in out
 
@@ -95,8 +95,8 @@ def test_read_agnes_ca_pem_private_ca_returns_pem(tmp_path, monkeypatch):
     cert_path.write_bytes(pem)
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(cert_path))
 
-    from app.web.router import _read_agnes_ca_pem
-    out = _read_agnes_ca_pem()
+    from app.web.tls_trust import read_agnes_ca_pem
+    out = read_agnes_ca_pem()
     assert out is not None
     assert "-----BEGIN CERTIFICATE-----" in out
 
@@ -139,22 +139,22 @@ def test_read_agnes_ca_pem_publicly_trusted_returns_none(tmp_path, monkeypatch):
     cert_path.write_bytes(leaf_cert.public_bytes(serialization.Encoding.PEM))
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(cert_path))
 
-    from app.web.router import _read_agnes_ca_pem
-    assert _read_agnes_ca_pem() is None
+    from app.web.tls_trust import read_agnes_ca_pem
+    assert read_agnes_ca_pem() is None
 
 
 def test_read_agnes_ca_pem_missing_file_returns_none(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(tmp_path / "nope.pem"))
-    from app.web.router import _read_agnes_ca_pem
-    assert _read_agnes_ca_pem() is None
+    from app.web.tls_trust import read_agnes_ca_pem
+    assert read_agnes_ca_pem() is None
 
 
 def test_read_agnes_ca_pem_empty_file_returns_none(tmp_path, monkeypatch):
     p = tmp_path / "empty.pem"
     p.write_text("")
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(p))
-    from app.web.router import _read_agnes_ca_pem
-    assert _read_agnes_ca_pem() is None
+    from app.web.tls_trust import read_agnes_ca_pem
+    assert read_agnes_ca_pem() is None
 
 
 def test_read_agnes_ca_pem_garbage_returns_none(tmp_path, monkeypatch):
@@ -163,5 +163,5 @@ def test_read_agnes_ca_pem_garbage_returns_none(tmp_path, monkeypatch):
     p = tmp_path / "garbage.pem"
     p.write_text("<html>500 server error</html>")
     monkeypatch.setenv("AGNES_TLS_FULLCHAIN_PATH", str(p))
-    from app.web.router import _read_agnes_ca_pem
-    assert _read_agnes_ca_pem() is None
+    from app.web.tls_trust import read_agnes_ca_pem
+    assert read_agnes_ca_pem() is None

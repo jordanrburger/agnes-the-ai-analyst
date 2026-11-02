@@ -1,6 +1,17 @@
 {
   "path": "/admin/studio/{domain}",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Studio",
+    "chrome": "app",
+    "guard": "studio",
+    "admin": false,
+    "entity": "studio_domain"
+  },
+  "gate": {
+    "seed": "studio-domain"
   }
 }

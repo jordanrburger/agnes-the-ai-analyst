@@ -32,6 +32,7 @@ export {
   dayAndClock,
   daysFrom,
   groupByPeriod,
+  localTimeZone,
   momentText,
   periodLabel,
   recencyLabel,
@@ -53,9 +54,11 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderMessage,
   type BuilderPreview,
   type BuilderShellContent,
   type BuilderShellProps,
@@ -135,6 +138,8 @@ export {
   KnowledgeMap,
   KnowledgeMapExcerpt,
   KnowledgeMapExplorer,
+  rankKnowledgeMatches,
+  type KnowledgeMapCommand,
   knowledgeMapColor,
   type KnowledgeMapExplorerProps,
   type KnowledgeMapPanel,
@@ -142,6 +147,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
@@ -287,6 +293,7 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { stepKind, StepKindIcon, type StepKind } from './stepKind'
 export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export {
@@ -367,6 +374,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,
@@ -387,6 +395,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'
@@ -458,9 +468,14 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatFootHover,
+  ChatSourceList,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,
   type ChatStarterChip,
+  type ChatSourceGroup,
+  type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'

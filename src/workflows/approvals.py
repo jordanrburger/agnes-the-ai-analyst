@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
@@ -49,6 +50,8 @@ APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
+MAX_NOTICE_TITLE_CHARS = 80
+MAX_NOTICE_STEP_CHARS = 120
 APPROVAL_KIND = "workflow_approval"
 APPROVAL_TARGET = "workflow_approval"
 NOTICE_RESOLUTIONS = {
@@ -220,15 +223,59 @@ def actual_cost_usd(model: str, usage: Mapping[str, int]) -> Decimal:
     )
 
 
-def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
-    from connectors.llm import create_extractor_from_env_or_config
+APPROVER_WORKLOAD = "verification"
+APPROVER_PURPOSE = "workflow_approval"
+
+
+def approver_pin(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str | None:
+    model = approver_model(agent, ai_config)
+    return model if agent.get("model") else None
+
+
+def approver_route_models(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> tuple[str, ...]:
+    from connectors.llm.routing import resolve_route, routing_enabled
+
+    model = approver_model(agent, ai_config)
+    if not routing_enabled():
+        return (model,)
+    decision = resolve_route(
+        APPROVER_WORKLOAD,
+        APPROVER_PURPOSE,
+        ai_config=dict(ai_config or {}),
+        agent_model=model if agent.get("model") else None,
+        enabled=True,
+    )
+    if not decision.cascade_model:
+        return (decision.model,)
+    return decision.model, decision.cascade_model
+
+
+def approver_route_model(agent: Mapping[str, Any], ai_config: Mapping[str, Any] | None) -> str:
+    return max(approver_route_models(agent, ai_config), key=_price_rank)
+
+
+def _price_rank(model: str) -> tuple[float, float]:
+    from src.llm_pricing import resolve_price
+
+    price = resolve_price(model)
+    return price.output_per_mtok, price.input_per_mtok
+
+
+def approver_extractor(agent: Mapping[str, Any]) -> Any:
+    from connectors.llm import create_routed_extractor
     from connectors.llm.factory import _load_ai_config_or_none
 
     ai_config = _load_ai_config_or_none()
-    model = approver_model(agent, ai_config)
-    if ai_config and agent.get("model"):
-        ai_config = {**ai_config, "model": model}
-    extractor = create_extractor_from_env_or_config(ai_config, model=model)
+    return create_routed_extractor(
+        APPROVER_WORKLOAD,
+        purpose=APPROVER_PURPOSE,
+        agent_model=approver_pin(agent, ai_config),
+        ai_config=ai_config or {},
+    )
+
+
+def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
+    extractor = approver_extractor(agent)
     escalation = bool(action.get("escalation_allowed"))
     data = extractor.extract_json(
         approver_prompt(action),
@@ -262,15 +309,54 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _owner_notice(owner_user_id: str, approval: Mapping[str, Any], title: str, reason: str) -> None:
+def notice_context(artifact_id: Any, step_name: Any) -> str | None:
+    leaf = str(step_name or "").rsplit("/", 1)[-1]
+    step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
+    if not step or not artifact_id:
+        return None
+    try:
+        from src.repositories import artifacts_repo
+
+        raw = (artifacts_repo().get(str(artifact_id)) or {}).get("title")
+    except Exception:
+        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
+        return None
+    title = " ".join(raw.split()) if isinstance(raw, str) else ""
+    if not title:
+        return None
+    if len(title) > MAX_NOTICE_TITLE_CHARS:
+        title = title[: MAX_NOTICE_TITLE_CHARS - 1] + "\u2026"
+    return f"{title} \u00b7 step {step}"
+
+
+def run_notice_url(context: Mapping[str, Any], approval_id: str) -> str:
+    artifact_id = context.get("artifact_id")
+    run_id = context.get("run_id")
+    if not artifact_id or not run_id:
+        return approval_url(approval_id)
+    return f"/workflows/{quote(str(artifact_id), safe='')}?tab=runs&run={quote(str(run_id), safe='')}"
+
+
+def _owner_notice(
+    owner_user_id: str,
+    approval: Mapping[str, Any],
+    title: str,
+    reason: str,
+    *,
+    context: str | None = None,
+    url: str | None = None,
+) -> None:
     try:
         from src.repositories import notifications_inbox_repo
 
+        clipped = reason[:MAX_REASON_CHARS]
+        body = f"{context}: {clipped}" if context and clipped else (context or clipped or None)
         notifications_inbox_repo().add(
             user_id=owner_user_id,
             kind="workflow_approval_denied",
             title=title,
-            body=reason[:MAX_REASON_CHARS] or None,
+            body=body,
+            url=url,
             event_key=f"workflow-approval:{approval['id']}:denied",
             target_type="workflow_approval",
             target_id=str(approval["id"]),
@@ -298,10 +384,11 @@ def notify_approvers(ctx: StepContext, row: Mapping[str, Any]) -> None:
             )
             return
         recipients = [ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]
+    fallback = f"Step {' '.join(str(ctx.step_name).split())[:MAX_NOTICE_STEP_CHARS]}"
     payload = {
         "kind": APPROVAL_KIND,
         "title": "A workflow action waits for your approval",
-        "body": f"Step {ctx.step_name}",
+        "body": notice_context(ctx.artifact_id, ctx.step_name) or fallback,
         "url": approval_url(str(row["id"])),
         "event_key": f"workflow-approval:{row['id']}:open",
         "target_type": APPROVAL_TARGET,
@@ -566,10 +653,11 @@ class WorkflowApprovalGate:
     ) -> tuple[Verdict | None, str | None, Decimal | None, str | None]:
         escalation = bool(action.get("escalation_allowed"))
         try:
-            model = approver_model(agent, ai_config)
+            models = approver_route_models(agent, ai_config)
         except UnsupportedApprover as exc:
             return Verdict(False, str(exc), unavailable=True), None, None, None
-        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model)
+        model = max(models, key=_price_rank)
+        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model) * len(models)
         if bound > approver_budget_usd():
             return (
                 Verdict(
@@ -672,7 +760,14 @@ class WorkflowApprovalGate:
                 raise
             return current
         if not verdict.allow and not verdict.escalate:
-            _owner_notice(ctx.owner_user_id, decided, "An approver agent denied a workflow action", verdict.reason)
+            _owner_notice(
+                ctx.owner_user_id,
+                decided,
+                "An approver agent denied a workflow action",
+                verdict.reason,
+                context=notice_context(ctx.artifact_id, ctx.step_name),
+                url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
+            )
         return decided
 
 
@@ -996,6 +1091,8 @@ def decide_by_person(
             decided,
             "A workflow action was rejected",
             (reason or "")[:MAX_REASON_CHARS],
+            context=notice_context(artifact_id, context.get("step_path")),
+            url=run_notice_url(context, approval_id),
         )
     return decided
 

@@ -28,7 +28,6 @@ import pytest
 TOUR_JS = Path("app/web/static/js/tour.js")
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
-LIBRARY_HTML = Path("app/web/templates/library.html")
 BASE_DS_HTML = Path("app/web/templates/base_ds.html")
 
 
@@ -146,9 +145,6 @@ def test_the_share_step_can_open_the_group_that_holds_its_anchor():
     visible = js.split("function _visibleMatch(selector) {", 1)[1].split("\n}", 1)[0]
     assert "querySelectorAll" in visible
     assert "offsetWidth" in visible and "getClientRects()" in visible
-    lib = LIBRARY_HTML.read_text(encoding="utf-8")
-    assert 'data-sec-toggle="{{ sec.key }}"' in lib
-    assert 'data-lib-sec="{{ sec.key }}"' in lib
 
 
 # --- Unattended launch ---------------------------------------------------
@@ -364,8 +360,8 @@ def test_clicking_a_step_goes_there_and_never_ticks_it():
     # covered by their own suites (test_journey_activity_marks.py for the stack /
     # sharing endpoints, tests/test_chat_api.py for first_asked); the two page
     # visits are asserted here because this file owns the checklist contract.
-    router = Path("app/web/router.py").read_text(encoding="utf-8")
-    connect = router.split("def how_it_works_page(", 1)[1].split("\nasync def ", 1)[0]
+    me = Path("app/api/me.py").read_text(encoding="utf-8")
+    connect = me.split("def post_use_anywhere(", 1)[1].split("\n\n\n", 1)[0]
     assert 'mark_journey(user.get("id"), use_anywhere=True)' in connect
 
 
@@ -390,5 +386,3 @@ def test_the_share_step_also_rings_a_cards_sharing_control():
     second, after the row, before the read-only explainer badge."""
     share = _welcome_block().split("      key: 'share',", 1)[1].split("\n    },", 1)[0]
     assert share.split("selector: '", 1)[1].split("'", 1)[0] == "[data-share], [data-card-share], [data-share-info]"
-    lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-    assert "if (editable) access.setAttribute('data-card-share', '1');" in lib

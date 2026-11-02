@@ -228,3 +228,60 @@ class TestPoolSettings:
             db_pg.get_engine()
         assert "pool_size=17" in caplog.text
         db_pg.dispose()
+
+
+def test_worker_threads_that_drain_the_pool_leave_the_event_loop_a_connection(_pg_url, monkeypatch):
+    import asyncio
+    import threading
+
+    import src.db_pg as db_pg
+    from src.db_pg import LoopReservedQueuePool
+
+    monkeypatch.setattr(db_pg, "_reserved_loop", None)
+    engine = sa.create_engine(_pg_url, poolclass=LoopReservedQueuePool, pool_size=1, max_overflow=2, pool_timeout=10)
+    holding = threading.Semaphore(0)
+    release = threading.Event()
+    served: list[int] = []
+
+    def hold_a_connection() -> None:
+        with engine.connect() as conn:
+            holding.release()
+            release.wait(timeout=30)
+            served.append(conn.execute(sa.text("SELECT 1")).scalar_one())
+
+    async def hold_from_a_worker_loop() -> None:
+        hold_a_connection()
+
+    def worker(on_its_own_loop: bool) -> None:
+        if on_its_own_loop:
+            asyncio.run(hold_from_a_worker_loop())
+        else:
+            hold_a_connection()
+
+    app_loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=app_loop.run_forever, daemon=True)
+    loop_thread.start()
+
+    async def register_the_app_loop() -> None:
+        db_pg.reserve_connections_for_running_loop()
+
+    async def on_the_app_loop() -> list[int]:
+        with engine.connect() as first, engine.connect() as second:
+            return [first.execute(sa.text("SELECT 1")).scalar_one(), second.execute(sa.text("SELECT 2")).scalar_one()]
+
+    threads = [threading.Thread(target=worker, args=(index % 2 == 0,)) for index in range(6)]
+    try:
+        asyncio.run_coroutine_threadsafe(register_the_app_loop(), app_loop).result(timeout=10)
+        for thread in threads:
+            thread.start()
+        assert holding.acquire(timeout=10)
+        assert asyncio.run_coroutine_threadsafe(on_the_app_loop(), app_loop).result(timeout=30) == [1, 2]
+    finally:
+        release.set()
+        for thread in threads:
+            thread.join(timeout=60)
+        app_loop.call_soon_threadsafe(app_loop.stop)
+        loop_thread.join(timeout=10)
+        app_loop.close()
+        engine.dispose()
+    assert served == [1] * 6

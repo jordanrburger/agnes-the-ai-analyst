@@ -5,6 +5,7 @@ import { CollapsibleList, Note, StateView, type CollapsibleListItem } from '../.
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { ApprovalConfirm, ApprovalDetail } from './ApprovalDecision'
+import { approvalTitle } from './approvalModel'
 import { workflowError } from './errors'
 import { APPROVALS_CAP, APPROVALS_KEY, RUNS_KEY } from './keys'
 import type { WorkflowShow } from './types'
@@ -24,16 +25,11 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
 
   const mine = query.data
-  const items: CollapsibleListItem[] = mine.map((approval) => ({
+  const items: CollapsibleListItem[] = mine.map((approval, index) => ({
     id: approval.id,
-    summary: (
-      <>
-        {approval.step ?? approval.contract ?? 'An action'}
-        {approval.contract && approval.step ? ` · ${approval.contract}` : ''}
-      </>
-    ),
+    summary: approvalTitle(approval.step, approval.contract),
     detail: <ApprovalDetail approval={approval} onDecide={decision.choose} />,
-    defaultOpen: true,
+    defaultOpen: index === 0,
   }))
 
   return (

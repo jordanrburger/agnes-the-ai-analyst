@@ -15,7 +15,7 @@ def _enable_rail_chat(seeded_app, monkeypatch) -> None:
     seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
 
     import app.services.admin_dashboard as admin_dashboard
-    import app.web.router as web_router
+    import app.web.chrome_state as chrome_state
 
     class _HasCompanyTables:
         def count_non_internal(self):
@@ -24,7 +24,7 @@ def _enable_rail_chat(seeded_app, monkeypatch) -> None:
         def list_all(self):
             return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
 
-    monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasCompanyTables())
+    monkeypatch.setattr(chrome_state, "table_registry_repo", lambda: _HasCompanyTables())
     monkeypatch.setattr(
         admin_dashboard,
         "resolve_journey",
@@ -49,7 +49,7 @@ def _landing(seeded_app):
 class TestWhatCountsAsAnEmptyInstance:
     def test_an_instance_holding_only_agnes_own_tables_is_empty(self, seeded_app, monkeypatch):
         _enable_rail_chat(seeded_app, monkeypatch)
-        import app.web.router as web_router
+        import app.web.chrome_state as chrome_state
 
         class _OnlyInternal:
             def count_non_internal(self):
@@ -61,14 +61,14 @@ class TestWhatCountsAsAnEmptyInstance:
                     {"id": "agnes_sessions", "source_type": "internal", "query_mode": "internal"},
                 ]
 
-        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _OnlyInternal())
+        monkeypatch.setattr(chrome_state, "table_registry_repo", lambda: _OnlyInternal())
         body = _landing(seeded_app)
         assert body["landing_state"] == "setup"
         assert body["admin_notice"] is not None
 
     def test_one_company_table_is_not_an_empty_instance(self, seeded_app, monkeypatch):
         _enable_rail_chat(seeded_app, monkeypatch)
-        import app.web.router as web_router
+        import app.web.chrome_state as chrome_state
 
         class _HasOne:
             def count_non_internal(self):
@@ -77,7 +77,7 @@ class TestWhatCountsAsAnEmptyInstance:
             def list_all(self):
                 return [{"id": "orders", "source_type": "keboola", "query_mode": "local"}]
 
-        monkeypatch.setattr(web_router, "table_registry_repo", lambda: _HasOne())
+        monkeypatch.setattr(chrome_state, "table_registry_repo", lambda: _HasOne())
         assert _landing(seeded_app)["landing_state"] != "setup"
 
 

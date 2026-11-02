@@ -20,7 +20,7 @@ An in-chat approval card was rejected as the confirmation. Credentials inside a 
 
 - The invariant "an agent can never grant itself unattended runs" holds: the only path from a proposal to a schedule is the owner's browser click.
 - Slack and Teams chats cannot propose in this version.
-- Editing or deleting schedules from chat remains out of scope.
+- Editing or deleting schedules from chat was out of scope in the original decision; the 2026-10-29 amendment below adds it.
 
 ## Amendment (2026-10-29): a card in the chat, rendered by the browser
 
@@ -31,3 +31,16 @@ The rejection above concerned the chat tool-approval channel, which sandbox cred
 - Its buttons call the unchanged `POST /api/v1/schedule-proposals/{id}/confirm` and `/decline`, which still require an interactive browser session and refuse every credential that carries a chat session, every PAT and every MCP connector token.
 
 The path from a proposal to a schedule is therefore still only the owner's browser click. The card is gated by the rollout switch `autonomous_agent`; with it off the agent gives the link as in the decision.
+
+## Amendment (2026-10-29): proposals can change and remove schedules
+
+The owner can ask the agent in plain words to change, pause, resume or delete one of its schedules. The invariant is unchanged: the agent never changes a schedule; only the owner's interactive browser click on a proposal whose terms the server froze does, and confirm and decline still refuse chat-session credentials, PATs and MCP connector tokens.
+
+- A proposal carries an `action` (`create`, `update`, `pause`, `resume`, `delete`), an explicit `target_schedule_id`, the schedule's `config_revision` at proposal time and a display-only `before` snapshot. The action is never reinterpreted at confirm: a `create` whose name already exists is refused at propose with `schedule_name_exists`, and the agent re-proposes an `update` of the schedule it names by id.
+- The agent reads its own schedules and recent proposals through `agent_schedule_list` (`GET /api/v1/agent-schedule-proposals/schedules`), admitted exactly like propose (owner, live human web turn). It is read-only.
+- Confirm applies the action in one transaction: it locks the proposal and the target schedule row, compares the revision and answers `409 schedule_changed` on a mismatch or a missing target, then mutates, bumps `config_revision` and marks the proposal `applied`. The browser CRUD routes use the same locking, name-uniqueness, cap and revision code. The scheduler's claim also requires the schedule to be enabled and unchanged since it was read, so a pause or edit cannot lose a race with a dispatch.
+- A newer proposal for the same schedule supersedes older pending ones; confirming twice returns the recorded outcome.
+- Everything but `create`, and the list route, require `autonomous_agent` at propose and at confirm; with the switch off an outstanding non-create proposal cannot be confirmed. `pause`, `delete` and the list are admitted for a paused agent so the owner can clean up; `create`, `update` and `resume` need a ready, not-paused agent.
+- Delete stops future scheduling; queued and running runs continue and run history stays.
+- Audit: the applied action is recorded as `agent_schedules.create`, `agent_schedules.update` (update, pause, resume) or `agent_schedules.delete` with `created_via` `agent_proposal` and `confirmed_by_user_id`.
+

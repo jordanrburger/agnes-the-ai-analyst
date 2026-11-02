@@ -230,19 +230,27 @@ class AgentSchedulesRepository:
             [now, now, id],
         )
 
-    def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
+    def claim_for_run(
+        self,
+        id: str,
+        expected_last_run_at: Optional[datetime],
+        now: datetime,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
         """Atomically set ``last_run_at = now`` iff it still equals
         ``expected_last_run_at`` (the value the caller read just before
         deciding due-ness).
 
         Returns True iff this caller won the claim. ``IS NOT DISTINCT FROM``
         is NULL-safe (a never-run row reads ``last_run_at IS NULL``), and is
-        standard SQL supported identically on the Postgres sibling.
+        standard SQL supported identically on the Postgres sibling. A paused
+        row is not claimed; ``expected_revision`` is honoured on Postgres only
+        (this backend has no configuration revision).
         """
         result = self.conn.execute(
             """UPDATE agent_schedules
                SET last_run_at = ?, updated_at = ?
-               WHERE id = ? AND last_run_at IS NOT DISTINCT FROM ?
+               WHERE id = ? AND enabled = TRUE AND last_run_at IS NOT DISTINCT FROM ?
                RETURNING id""",
             [now, now, id, expected_last_run_at],
         ).fetchone()

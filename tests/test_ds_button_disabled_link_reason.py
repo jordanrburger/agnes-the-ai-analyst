@@ -85,19 +85,6 @@ class TestNothingElseChanged:
         assert "title=" in html
 
 
-class TestTheRealCallSitesAreCovered:
-    """The two call sites that would have gone silent. If either stops passing
-    a title, this test is what says so."""
-
-    def test_both_marketplace_edit_links_still_carry_a_reason(self):
-        for name in ("marketplace_item_detail.html", "marketplace_plugin_detail.html"):
-            src = (TEMPLATES / name).read_text(encoding="utf-8")
-            i = src.index("Edit (review in flight)")
-            block = src[i : i + 400]
-            assert "disabled=True" in block, name
-            assert "title=" in block, name
-
-
 class _ButtonAttrs(HTMLParser):
     def __init__(self):
         super().__init__()

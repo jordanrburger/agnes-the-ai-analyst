@@ -382,7 +382,7 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
             if tables_store.reconcile_compaction(source_dir, view):
                 base["recovered"] = True
                 row_count, size_bytes, _ = tables_service.resync_stats(row["id"], source_dir, view, compacted=True)
-                tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
+                tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes)
             # ...then the authoritative check on the LOCKED filesystem state:
             # the counter can lag the files (best-effort `_meta`/stats
             # refreshes, schema-part rewrites), and the cap exists to bound the
@@ -397,7 +397,7 @@ def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) ->
             # Best-effort by design, same as `append_rows`'s own call — a
             # transient failure here just means `_meta`'s stats lag until the
             # next sweep; the declaration row above is already authoritative.
-            tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes, retries=3)
+            tables_store.refresh_meta(source_dir, view, rows=row_count, size_bytes=size_bytes)
             return "compacted", {
                 **base,
                 "merged_parts": len(result.merged_parts),

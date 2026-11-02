@@ -116,7 +116,7 @@ def _echo_fix(check: dict[str, Any]) -> None:
         who = f" ({check['fix_actor']})" if check.get("fix_actor") and check["fix_actor"] != "none" else ""
         typer.echo(f"      fix{who}: {check['fix_text']}")
     if check.get("fix_link"):
-        typer.echo(f"      where: {check['fix_link']}")
+        typer.echo(f"      where: {check.get('fix_url') or check['fix_link']}")
 
 
 @workflow_app.command("activate", rich_help_panel="Run and own")

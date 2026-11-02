@@ -56,8 +56,8 @@ call your connections, so the designer says that connections were not checked
 live. If you are an editor but not the owner, the designer cannot run the check and
 names the owner and tells you to let them know that the version is ready for review.
 
-The next step is the owner's: open the workflow and choose **Review and
-activate version N**. See [Workflows](/documentation/workflows) for readiness
+The next step is the owner's: open the workflow and choose **Activate version
+N** (next to the designer the same step is the **Review and activate** button). See [Workflows](/documentation/workflows) for readiness
 and activation.
 
 ## Writing text that uses results

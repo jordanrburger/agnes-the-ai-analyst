@@ -29,7 +29,7 @@ import logging
 import uuid
 from datetime import datetime
 from functools import partial
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
@@ -286,6 +286,52 @@ async def list_studio_domains(
     return [
         StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()
     ]
+
+
+class StudioFieldSpec(BaseModel):
+    key: str
+    label: str
+    type: Literal["text", "textarea", "select"]
+    placeholder: str
+    required: bool
+    options: list[str]
+
+
+class StudioDomainDetail(StudioDomainSummary):
+    profile: str
+    endpoint: str
+    submit_directly: bool
+    fields: list[StudioFieldSpec]
+
+
+@public_router.get("/domains/{slug}", response_model=StudioDomainDetail)
+async def get_studio_domain(
+    slug: str,
+    user: dict = Depends(get_current_user),
+):
+    _require_studio_enabled()
+    spec = get_domain(slug)
+    if spec is None:
+        raise HTTPException(status_code=404, detail="unknown studio domain")
+    return StudioDomainDetail(
+        slug=spec.slug,
+        title=spec.title,
+        subtitle=spec.subtitle,
+        profile=spec.profile,
+        endpoint=spec.endpoint,
+        submit_directly=spec.submit_directly,
+        fields=[
+            StudioFieldSpec(
+                key=f.key,
+                label=f.label,
+                type=f.type,
+                placeholder=f.placeholder,
+                required=f.required,
+                options=list(f.options),
+            )
+            for f in spec.fields
+        ],
+    )
 
 
 @public_router.post("/suggestions", status_code=201)

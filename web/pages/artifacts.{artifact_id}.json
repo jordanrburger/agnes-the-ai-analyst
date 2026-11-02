@@ -1,6 +1,17 @@
 {
   "path": "/artifacts/{artifact_id}",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Artifact",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "entity": "artifact"
+  },
+  "gate": {
+    "seed": "artifact"
   }
 }

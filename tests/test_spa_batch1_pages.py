@@ -26,7 +26,7 @@ def switches_on(monkeypatch):
     monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
     monkeypatch.setattr("app.web.router.get_store_moderation_enabled", lambda: True)
     monkeypatch.setattr("app.web.router.get_studio_enabled", lambda: True)
-    monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+    monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: True)
 
 
 @pytest.mark.parametrize("path", ADMIN_PAGES)

@@ -88,11 +88,14 @@ def collect_runs(by_test: dict[str, list[Result]], index: RunIndex, events: froz
 
 def new_failures(runs: list[Run]) -> dict[str, set[str]]:
     broken: set[str] = set()
+    failing_at: dict[str, set[str]] = defaultdict(set)
     found: dict[str, set[str]] = {}
     for run in runs:
-        found[run.run_id] = run.failing - broken
+        found[run.run_id] = run.failing - broken - failing_at.get(run.base_sha, set())
         if run.event in SERIES_EVENTS:
             broken = set(run.failing)
+        if run.head_sha:
+            failing_at[run.head_sha] |= run.failing
     return found
 
 

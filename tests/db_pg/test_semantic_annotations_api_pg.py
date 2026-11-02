@@ -10,7 +10,7 @@ import yaml
 from tests.db_pg.test_semantic_annotation_review_pg import MODEL_ID, _rewrite_upstream
 from tests.db_pg.test_semantic_annotation_review_pg import _setup as _seed
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.usefixtures("corporate_memory_on")]
 
 
 def _setup(tmp_path, monkeypatch, pg_engine):

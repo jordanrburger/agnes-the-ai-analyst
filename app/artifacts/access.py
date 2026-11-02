@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Path, Request
 
 from app.auth.dependencies import get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
@@ -192,6 +192,28 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     return level
 
 
+def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None) -> dict[str, str | None]:
+    if isinstance(user, PRINCIPAL_TYPES) or admin_sees_every_artifact(user):
+        return {key: effective_level(user, artifact) for key, artifact in artifacts.items()}
+    if repo is None:
+        from src.repositories import artifacts_repo
+
+        repo = artifacts_repo()
+    uid = human_id(user)
+    grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
+    levels: dict[str, str | None] = {}
+    for key, artifact in artifacts.items():
+        if artifact["owner_user_id"] == uid:
+            levels[key] = "owner"
+        elif artifact.get("status") == "trashed":
+            levels[key] = None
+        else:
+            levels[key] = grants.get(key) or (
+                "read" if artifact["visibility"] == "instance" and artifact["instance_audience"] == "everyone" else None
+            )
+    return levels
+
+
 def admin_sees_every_artifact(user: Any) -> bool:
     from app.auth.super_admin import admin_reaches_private_content
 
@@ -357,10 +379,10 @@ def require_artifact_level(required: str):
     404 (never 403) when the caller cannot see the artifact at all — the
     same existence non-leak rule as ``app/api/sharing.py``."""
 
-    def _dep(request: Request, user: Any = Depends(get_current_user)):
+    def _dep(request: Request, artifact_id: str = Path(), user: Any = Depends(get_current_user)):
         from src.repositories import artifacts_repo
 
-        pub = artifacts_repo().get(request.path_params["artifact_id"])
+        pub = artifacts_repo().get(artifact_id)
         level = effective_level(user, pub) if pub else None
         if pub is None or level is None:
             raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})

@@ -4,7 +4,12 @@ import json
 import subprocess
 from pathlib import Path
 
-from scripts.dev.renumber_migration import main
+import pytest
+import yaml
+
+from scripts.ci.migration_auto_renumber import main as auto_main
+from scripts.ci.migration_auto_renumber import prepare, refusal_reason
+from scripts.dev.renumber_migration import conflicts_beyond_renumber, main
 
 REVISION = '''"""{slug}
 
@@ -203,3 +208,189 @@ def test_a_repair_follows_the_pushed_copy_and_is_withheld_when_its_lineage_chang
     assert not (repo / "migrations/renumbered/0005_child.json").exists()
     out = capsys.readouterr().out
     assert "0004_edited" in out and "0005_child" in out
+
+
+def test_merge_refuses_a_conflict_outside_migrations_head_and_renumbers_one_that_only_touches_it(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "notes.md").write_text("base\n", encoding="utf-8")
+    _commit(repo, "notes")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    _commit(repo, "mine")
+    _git(repo, "checkout", "-q", "-b", "edits-notes", "feature")
+    (repo / "notes.md").write_text("feature\n", encoding="utf-8")
+    _commit(repo, "feature notes")
+    _git(repo, "checkout", "-q", "main")
+    _add_revision(repo, "0003_theirs", "0002_tables")
+    (repo / "notes.md").write_text("main\n", encoding="utf-8")
+    _commit(repo, "theirs")
+
+    assert conflicts_beyond_renumber(repo, "edits-notes", "main") == ["notes.md"]
+    _git(repo, "checkout", "-q", "edits-notes")
+    assert main(["--base", "main", "--merge", "--repo", str(repo)]) == 1
+    assert _git(repo, "status", "--porcelain").stdout == ""
+
+    assert conflicts_beyond_renumber(repo, "feature", "main") == []
+    _git(repo, "checkout", "-q", "feature")
+    assert main(["--base", "main", "--merge", "--repo", str(repo)]) == 0
+    assert _read(repo, "migrations/HEAD") == "0004_mine\n"
+    assert 'down_revision: str | None = "0003_theirs"' in _read(repo, "migrations/versions/0004_mine.py")
+    assert _git(repo, "diff", "--name-only", "--diff-filter=U").stdout == ""
+
+
+def _prepared(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "t@example.com")
+    head = _git(repo, "rev-parse", "feature").stdout.strip()
+    _push(repo, "feature")
+    _git(repo, "checkout", "-q", "main")
+    _add_revision(repo, "0003_theirs", "0002_tables")
+    _commit(repo, "theirs")
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    return prepare(repo, "feature", head, base)
+
+
+def test_prepare_refuses_a_symlink_the_branch_added_and_writes_nothing_through_it(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("deploy 0003_mine now\n", encoding="utf-8")
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "notes.md").symlink_to("../outside.txt")
+    (repo / "migrations/shipped/0004_mine").symlink_to("../../.git/hooks/post-commit")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "symlinks"
+    assert prepared["symlinks"] == ["migrations/shipped/0004_mine", "notes.md"]
+    assert "`notes.md`" in refusal_reason(prepared, None, "https://run")
+    assert outside.read_text(encoding="utf-8") == "deploy 0003_mine now\n"
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "main"
+    assert not (repo / ".git/hooks/post-commit").exists()
+
+
+def test_prepare_refuses_a_symlink_retargeted_from_mains(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    _commit(repo, "main's link")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").symlink_to("../outside.txt")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "symlinks"
+    assert prepared["symlinks"] == ["AGENTS.md"]
+
+
+def test_prepare_renumbers_past_mains_own_symlink_even_when_the_branch_edited_the_file_it_points_at(
+    tmp_path, monkeypatch
+):
+    repo = _repo(tmp_path)
+    (repo / "CLAUDE.md").write_text("rules\n", encoding="utf-8")
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    _commit(repo, "main's link")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    (repo / "CLAUDE.md").write_text("rules, see 0003_mine\n", encoding="utf-8")
+    _commit(repo, "mine")
+
+    prepared = _prepared(repo, monkeypatch)
+
+    assert prepared["status"] == "ready"
+    assert prepared["head"] == "0004_mine"
+    assert _read(repo, "CLAUDE.md") == "rules, see 0004_mine\n"
+    assert (repo / "AGENTS.md").is_symlink()
+    assert _git(repo, "cat-file", "-p", f"{prepared['tree']}:AGENTS.md").stdout == "CLAUDE.md"
+
+
+def _committed(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *flags: str
+) -> tuple[str, str, Path, list[str]]:
+    prepared = _prepared(repo, monkeypatch)
+    assert prepared["status"] == "ready"
+    _git(repo, "reset", "-q", "--hard")
+    head = _git(repo, "rev-parse", "refs/remotes/origin/feature").stdout.strip()
+    base = _git(repo, "rev-parse", "main").stdout.strip()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "prepared.json").write_text(json.dumps(prepared), encoding="utf-8")
+    (out / "proof.json").write_text(json.dumps({"passed": True, "steps": []}), encoding="utf-8")
+    options = {
+        "--checkout": str(repo),
+        "--branch": "feature",
+        "--head-sha": head,
+        "--base-sha": base,
+        "--proof": str(out / "proof.json"),
+        "--repo": "o/r",
+        "--number": "0",
+        "--run-url": "https://run",
+        "--push-dir": str(tmp_path / "push"),
+    }
+    shared = [part for option in options.items() for part in option]
+    assert auto_main(["commit", *shared, "--prepared", str(out / "prepared.json"), *flags]) == 0
+    return head, base, tmp_path / "push", shared
+
+
+def test_commit_holds_the_renumber_in_a_clean_repo_and_only_that_repo_pushes_it(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    _commit(repo, "mine")
+    remote = tmp_path / "remote.git"
+    _git(repo, "clone", "-q", "--bare", str(repo), str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
+
+    head, base, push_dir, shared = _committed(repo, tmp_path, monkeypatch, "--can-push")
+
+    sha = json.loads((push_dir / "commit.json").read_text(encoding="utf-8"))["sha"]
+    clean = push_dir / "repo.git"
+    assert _git(clean, "rev-list", "--parents", "-n", "1", sha).stdout.split()[1:] == [head, base]
+    assert not (clean / "hooks").exists()
+    assert "[remote" not in _read(clean, "config")
+    assert _git(remote, "rev-parse", "refs/heads/feature").stdout.strip() == head
+
+    assert auto_main(["report", *shared, "--push-outcome", "skipped"]) == 1
+    assert "could not mint" in capsys.readouterr().out
+    assert auto_main(["report", *shared, "--push-outcome", "failure"]) == 1
+    assert "rejected though the branch had not moved" in capsys.readouterr().out
+
+    _git(clean, "push", "-q", str(remote), f"{sha}:refs/heads/feature")
+    assert _git(remote, "rev-parse", "refs/heads/feature").stdout.strip() == sha
+    assert auto_main(["report", *shared, "--push-outcome", "success"]) == 0
+    assert f"pushed {sha[:9]} onto feature" in capsys.readouterr().out
+
+    assert auto_main(["report", *shared, "--push-outcome", "failure"]) == 0
+    assert "the branch moved before the push" in capsys.readouterr().out
+
+
+def test_commit_without_a_credential_commits_nothing_and_says_so(tmp_path, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    _commit(repo, "mine")
+
+    _, _, push_dir, _ = _committed(repo, tmp_path, monkeypatch)
+
+    assert not (push_dir / "commit.json").exists()
+    assert "no push credential" in capsys.readouterr().out
+
+
+def test_only_the_final_push_step_receives_the_app_token_and_prove_saves_no_uv_cache():
+    workflow = yaml.safe_load(Path(".github/workflows/migration-renumber.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["push"]["steps"]
+    holding = lambda text: {step.get("id") for step in steps if text in json.dumps(step)}
+    assert holding("secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY") == {"guard", "app-token"}
+    assert holding("steps.app-token.outputs.token") == {"push"}
+    order = [step.get("id") for step in steps]
+    assert order.index("commit") < order.index("ready") < order.index("app-token") < order.index("push")
+    assert not any("steps.commit.outputs" in json.dumps(step) for step in steps)
+    assert not any("token" in step.get("with", {}) for step in steps)
+    minted = {key: value for key, value in steps[order.index("app-token")]["with"].items() if "permission" in key}
+    assert minted == {"permission-contents": "write", "permission-workflows": "write"}
+    prove_uv = [step for step in workflow["jobs"]["prove"]["steps"] if "setup-uv" in step.get("uses", "")]
+    assert [step["with"]["enable-cache"] for step in prove_uv] == [False]

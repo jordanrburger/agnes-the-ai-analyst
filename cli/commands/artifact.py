@@ -27,8 +27,9 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.client import api_delete, api_get, api_get_stream, api_patch, api_post, api_put
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
@@ -150,11 +151,11 @@ def _content_body(html: Path | None, markdown: Path | None, markdown_source: Pat
         raise typer.Exit(2)
     body: dict[str, Any] = {}
     if html is not None:
-        body["html"] = html.read_text(encoding="utf-8")
+        body["html"] = read_user_text(html)
     else:
-        body["markdown"] = markdown.read_text(encoding="utf-8")
+        body["markdown"] = read_user_text(markdown)
     if markdown_source is not None:
-        body["markdown_source"] = markdown_source.read_text(encoding="utf-8")
+        body["markdown_source"] = read_user_text(markdown_source)
     return body
 
 
@@ -211,7 +212,7 @@ def _queries_body(queries: Path | None) -> list[dict] | None:
     if queries is None:
         return None
     try:
-        data = json.loads(queries.read_text(encoding="utf-8"))
+        data = json.loads(read_user_text(queries))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read --queries {queries}: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -227,7 +228,7 @@ def _actions_body(actions: Path | None) -> list[dict] | None:
     if actions is None:
         return None
     try:
-        data = json.loads(actions.read_text(encoding="utf-8"))
+        data = json.loads(read_user_text(actions))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read --actions {actions}: {exc}", err=True)
         raise typer.Exit(2) from exc
@@ -245,7 +246,7 @@ def _summary_text(summary: str | None, summary_file: Path | None) -> str | None:
         typer.echo("Send one of --summary or --summary-file, not both.", err=True)
         raise typer.Exit(2)
     if summary_file is not None:
-        return summary_file.read_text(encoding="utf-8")
+        return read_user_text(summary_file)
     return summary
 
 
@@ -1599,7 +1600,7 @@ def comment(
     if (file is None) == (body_text is None):
         typer.echo("Send exactly one of --file or --body.", err=True)
         raise typer.Exit(2)
-    text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
+    text = read_user_text(file) if file is not None else str(body_text)
     if thread is not None:
         reply_payload: dict[str, Any] = {"body": text}
         if mention:
@@ -2187,6 +2188,112 @@ def knowledge(
     typer.echo("\nsource: server")
 
 
+_EXPORT_TIMEOUT_S = 600.0
+
+
+def _publish(partial: Path, target: Path, force: bool) -> None:
+    import os
+
+    if force:
+        partial.replace(target)
+        return
+    try:
+        try:
+            os.link(partial, target)
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            pass
+        import shutil
+
+        out = target.open("xb")
+        try:
+            with out, partial.open("rb") as source:
+                shutil.copyfileobj(source, out)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+    except FileExistsError:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1) from None
+
+
+_EXPORT_READ_LIMIT = 4 * 1024**3
+
+
+@artifact_app.command("export", rich_help_panel=_SECTION_FIND)
+def export_cmd(
+    artifact_id: str = _ARTIFACT_REF,
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="File to write (default: <artifact id>.zip in the current directory)"
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite the file if it exists"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Download a whole artifact and its history as one ZIP file.
+
+    The archive holds all versions, Pages, comments, decisions and settings. Needs
+    Editor access (or admin). People appear by display name only; sharing, links,
+    passwords, webhooks and live-data settings are never included. The archive is
+    checked before it is written, and the command prints its path, size and counts.
+
+    Server-only: the archive is built on the server and never assembled locally.
+    """
+    import os
+    import tempfile
+
+    from src.artifacts import transfer
+
+    target = output or Path(f"{artifact_id}.zip")
+    if target.exists() and not force:
+        typer.echo(f"Error: {target} already exists (use --force to overwrite)", err=True)
+        raise typer.Exit(1)
+    fd, partial_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=target.parent)
+    partial = Path(partial_name)
+    try:
+        with (
+            os.fdopen(fd, "wb") as handle,
+            api_get_stream(f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S) as resp,
+        ):
+            if resp.status_code != 200:
+                resp.read()
+                _fail(resp, ref=artifact_id)
+            received = 0
+            for chunk in resp.iter_bytes(1 << 20):
+                received += len(chunk)
+                if received > _EXPORT_READ_LIMIT:
+                    typer.echo("Error: the archive is larger than the 4 GiB limit; aborting the download", err=True)
+                    raise typer.Exit(1)
+                handle.write(chunk)
+        try:
+            manifest = transfer.validate_archive(
+                partial,
+                transfer.TransferLimits(max_transfer_bytes=_EXPORT_READ_LIMIT, max_file_bytes=_EXPORT_READ_LIMIT),
+            )
+        except transfer.ArchiveInvalid as exc:
+            typer.echo(f"Error: the downloaded archive is not valid: {exc.message}", err=True)
+            raise typer.Exit(1) from exc
+        _publish(partial, target, force)
+    finally:
+        partial.unlink(missing_ok=True)
+    summary = {
+        "path": str(target),
+        "bytes": target.stat().st_size,
+        "export_id": manifest.export_id,
+        **manifest.counts(),
+    }
+    if as_json:
+        typer.echo(json.dumps(summary, indent=2))
+        return
+    typer.echo(f"Wrote {summary['path']} ({summary['bytes']} bytes)")
+    typer.echo(
+        f"{summary['versions']} versions, {summary['pages']} pages, {summary['comments']} comments "
+        f"({summary['replies']} replies), {summary['decisions']} decisions"
+    )
+    typer.echo("source: server")
+
+
 link_app = typer.Typer(help="Link artifacts to each other as related.", no_args_is_help=True)
 artifact_app.add_typer(link_app, name="link", rich_help_panel=_SECTION_FIND)
 
@@ -2610,3 +2717,15 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 
 __all__ = ["artifact_app"]
+
+from cli.commands.artifact_collection import collection_app as _collection_app
+
+artifact_app.add_typer(_collection_app, name="collection", rich_help_panel=_SECTION_FIND)
+
+from cli.commands.artifact_page import page_app as _page_app
+
+artifact_app.add_typer(_page_app, name="page", rich_help_panel=_SECTION_FIND)
+
+from cli.commands.artifact_agent_access import agent_access_app as _agent_access_app
+
+artifact_app.add_typer(_agent_access_app, name="agent-access", rich_help_panel=_SECTION_SHARING)

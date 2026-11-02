@@ -26,3 +26,17 @@ export function flagReasons(row: MemoryRow): string[] {
 
 export const writeMode = (raw: string | null | undefined): WriteMode =>
   raw === 'off' || raw === 'propose' ? raw : 'auto'
+
+export function promotionMark(row: MemoryRow): string | null {
+  const promotion = row.promotion
+  if (!promotion) return null
+  if (promotion.status === 'submitted') return 'Under review: suggested for everyone'
+  if (promotion.mark === 'shared') return 'Shared with your organization'
+  if (promotion.mark === 'led_to_correction')
+    return "Led to a correction in your organization's knowledge"
+  return null
+}
+
+export const underReview = (row: MemoryRow): boolean => row.promotion?.status === 'submitted'
+
+export const alreadyShared = (row: MemoryRow): boolean => row.promotion?.status === 'applied'

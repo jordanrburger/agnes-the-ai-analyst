@@ -109,8 +109,12 @@ export function RefitButton({
   return (
     <Button
       variant="secondary"
-      disabled={!topics || !topics.refit_available || refit.isPending}
-      title={reason ?? undefined}
+      disabled={refit.isPending}
+      disabledReason={
+        !topics
+          ? 'Loading topics…'
+          : (reason ?? (topics.refit_available ? undefined : 'Refit is not available.'))
+      }
       onClick={() => refit.mutate()}
     >
       {refit.isPending ? 'Requesting…' : 'Refit topics'}
@@ -161,14 +165,14 @@ export function TopicsBody({
   )
 }
 
-const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
+const MEMBER_COLUMNS: Column<TopicConversation>[] = [
   {
     id: 'conversation',
     header: 'Conversation',
     cell: (row) => (
       <span className="tw:flex tw:items-center tw:gap-2">
         <span>{row.task_label || row.task_summary || `${row.source} · ${row.thread_id}`}</span>
-        {row.medoid && (
+        {row.is_medoid && (
           <Badge variant="pill" color="gray-inverse">
             Medoid
           </Badge>
@@ -200,7 +204,7 @@ function TopicMembers({
   if (query.isPending) return <StateView state="loading" message="Loading this topic…" />
   if (query.isError) return <StateView state="failed" message="Could not load this topic." />
   if (query.data.reason) return <Note tone="neutral">{query.data.reason}</Note>
-  const rows = query.data.conversations.map((row, index) => ({ ...row, medoid: index === 0 }))
+  const rows = query.data.conversations
   return (
     <IndexBody
       columns={MEMBER_COLUMNS}

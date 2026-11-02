@@ -7,6 +7,7 @@ from typing import Any, Optional, List, Dict
 
 import duckdb
 
+from src.audit_events import OWNER_ONLY_ACTIONS
 from src.audit_context import (
     apply_broker_replay_attribution,
     apply_view_as_attribution,
@@ -190,6 +191,7 @@ class AuditRepository:
         q: "Optional[str]" = None,
         source: "Optional[str]" = None,
         include_self_reads: bool = True,
+        viewer_id: "Optional[str]" = None,
     ) -> "tuple[list[str], List[Any]]":
         where: list[str] = []
         params: List[Any] = []
@@ -235,6 +237,10 @@ class AuditRepository:
             # queries hide that self-noise (decision in the 2026-07-28
             # consistency spec) — callers pass True to see everything.
             where.append("action != 'activity.read'")
+        if viewer_id is not None:
+            owner_only = sorted(OWNER_ONLY_ACTIONS)
+            where.append(f"(COALESCE(action, '') NOT IN ({','.join('?' for _ in owner_only)}) OR user_id = ?)")
+            params.extend([*owner_only, viewer_id])
         if q:
             # Full-text search is a table scan on `params` JSON cast to text.
             # Safeguard: if caller passes `q` without a `since` filter, force a
@@ -264,6 +270,7 @@ class AuditRepository:
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[tuple] = None,  # keyset (timestamp, id)
         limit: int = 100,
     ) -> tuple[List[Dict[str, Any]], Optional[tuple]]:
@@ -289,6 +296,7 @@ class AuditRepository:
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=viewer_id,
         )
         if cursor is not None:
             ts, cid = cursor
@@ -335,6 +343,7 @@ class AuditRepository:
         q: Optional[str] = None,
         source: Optional[str] = None,
         include_self_reads: bool = True,
+        viewer_id: Optional[str] = None,
         cursor: Optional[tuple] = None,  # keyset (timestamp, id)
         limit: int = 100,
     ) -> tuple[List[Dict[str, Any]], Optional[tuple]]:
@@ -375,6 +384,7 @@ class AuditRepository:
             q=q,
             source=source,
             include_self_reads=include_self_reads,
+            viewer_id=viewer_id,
         )
         if trail is not None:
             where.append("trail = ?")
@@ -454,9 +464,10 @@ class AuditRepository:
     # -----------------------------------------------------------------
     # aggregates — counts, governance feed, observability facets/KPIs
     # -----------------------------------------------------------------
-    def count_for_user(self, user_id: str) -> int:
+    def count_for_user(self, user_id: str, *, viewer_id: Optional[str] = None) -> int:
         """Total audit rows recorded for one user."""
-        row = self.conn.execute("SELECT COUNT(*) FROM audit_log WHERE user_id = ?", [user_id]).fetchone()
+        where, params = self._filters_where(user_id=user_id, viewer_id=viewer_id)
+        row = self.conn.execute("SELECT COUNT(*) FROM audit_log WHERE " + " AND ".join(where), params).fetchone()
         return int(row[0]) if row and row[0] is not None else 0
 
     def query_governance(
@@ -644,8 +655,9 @@ class AuditRepository:
         user_ids excluded. Backs the Activity Center health pulse's
         "active_users_today" field."""
         row = self.conn.execute(
-            "SELECT COUNT(DISTINCT user_id) FROM audit_log WHERE timestamp >= ? AND user_id IS NOT NULL",
-            [since],
+            "SELECT COUNT(DISTINCT user_id) FROM audit_log WHERE timestamp >= ? AND user_id IS NOT NULL "
+            f"AND action NOT IN ({','.join('?' for _ in OWNER_ONLY_ACTIONS)})",
+            [since, *sorted(OWNER_ONLY_ACTIONS)],
         ).fetchone()
         return int(row[0] or 0) if row else 0
 
@@ -670,7 +682,8 @@ class AuditRepository:
                       COUNT(*) FILTER (WHERE result = 'success') AS calls,
                       COUNT(*) FILTER (WHERE COALESCE(result, '') != 'success') AS failed,
                       COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_scanned') AS BIGINT)), 0) AS bytes_scanned,
-                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.duration_ms') AS BIGINT)), 0) AS duration_ms
                  FROM audit_log
                 WHERE action IN ('query.remote', 'query.local', 'query.internal')
                   AND json_extract_string(params, '$.data_app_slug') = ?
@@ -686,6 +699,7 @@ class AuditRepository:
                 "failed": int(r[3]),
                 "bytes_scanned": int(r[4]),
                 "bytes_billed": int(r[5]),
+                "duration_ms": int(r[6]),
             }
             for r in rows
         ]

@@ -816,6 +816,56 @@ def agent_is_ready(agent_id: str) -> bool:
     return bool(row) and (row.get("is_default") or (row.get("status") or "draft") == "ready")
 
 
+def _collection_grants(resource_id: str) -> list[dict[str, Any]]:
+    from src.repositories import resource_grants_repo
+
+    return [
+        g
+        for g in resource_grants_repo().list_all(resource_type=ResourceType.COLLECTION.value)
+        if g["resource_id"] == resource_id
+    ]
+
+
+def collection_levels(resource_id: str) -> dict[str, str]:
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+
+    carrier = carrier_group_id()
+    return {
+        EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]: level_of(g)
+        for g in _collection_grants(resource_id)
+    }
+
+
+def set_collection_levels(
+    *,
+    resource_id: str,
+    levels: dict[str, str],
+    actor_id: str,
+    is_admin: bool = False,
+) -> dict[str, str]:
+    from src.grant_access_levels import EDIT, READ
+    from src.grant_access_levels import of as level_of
+    from src.grant_scopes import reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    if levels.get(EVERYONE_TARGET_ID, READ) != READ:
+        raise ValueError("everyone_is_read_only")
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    carrier = carrier_group_id()
+    grants_repo = resource_grants_repo()
+    for g in _collection_grants(resource_id):
+        audience = EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+        if audience not in allowed:
+            continue
+        wanted = levels.get(audience, READ)
+        if wanted not in (READ, EDIT):
+            raise ValueError("invalid_level")
+        if level_of(g) != wanted:
+            grants_repo.update_access_level(g["id"], wanted)
+    return collection_levels(resource_id)
+
+
 def set_shares(
     *,
     resource_type: str,

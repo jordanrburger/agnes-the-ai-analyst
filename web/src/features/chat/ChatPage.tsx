@@ -11,7 +11,13 @@ import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
 import { ChatLanding } from './ChatLanding'
-import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
+import {
+  isAgentPaused,
+  isArtifactBound,
+  pausedLine,
+  sharedAgentLine,
+  unavailableToolsText,
+} from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
@@ -43,6 +49,13 @@ import { useVoiceRefresh } from './useVoiceRefresh'
 import { VoiceCallBar } from './VoiceCallBar'
 import { callTarget } from './voiceAgent'
 import { useAgentPage } from './useAgentPage'
+import { useTopicFirstShowRun } from './useTopicFirstShowRun'
+import {
+  shownSession,
+  useHeaderShownReport,
+  useHistoryPaintedReport,
+  useSessionReport,
+} from './paneReports'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -137,6 +150,7 @@ export interface ChatPageProps {
   chatId: string | null
   brand: string
   branded: boolean
+  brandMark: string | null
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
@@ -169,6 +183,7 @@ export const ChatPage = ({
   chatId,
   brand,
   branded,
+  brandMark,
   landingPreview,
   viewer,
   embeddedAgent,
@@ -219,6 +234,7 @@ export const ChatPage = ({
   const scheduleProposalsClient = useMemo(() => scheduleProposalsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
+  const startedHere = useRef<string | null>(null)
 
   const sessions = useQuery({
     queryKey: ['chat', 'sessions'],
@@ -311,6 +327,7 @@ export const ChatPage = ({
     journeys,
     onCreated: (id) => {
       createdHere.current = id
+      startedHere.current = id
       draft.claim(id)
       onCreated(id)
     },
@@ -375,6 +392,15 @@ export const ChatPage = ({
     (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
   )
   const paused = isAgentPaused(pickerAgent)
+  const sharedLine = sharedAgentLine(pickerAgent)
+  const sharedTools = useQuery({
+    queryKey: ['chat', 'agent-unavailable-tools', pickerAgent?.id ?? ''],
+    queryFn: () => client.unavailableToolCount(pickerAgent?.id ?? ''),
+    enabled: sharedLine !== null && Boolean(pickerAgent?.id),
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
   const isDefault =
     row?.agent_is_default ??
     railRow?.is_default ??
@@ -431,7 +457,10 @@ export const ChatPage = ({
     </>
   ) : null
   const conversation = useAgentConversation(client, conversationAgent, chatId, true)
-  const earlier = conversation.readOnly
+  useEffect(() => {
+    if (chatId !== startedHere.current) startedHere.current = null
+  }, [chatId])
+  const earlier = conversation.readOnly && startedHere.current !== chatId
   const openRunDetails = useCallback(
     (runId: string, inChat = false) => {
       window.dispatchEvent(new CustomEvent(RUN_DETAILS_MESSAGE, { detail: { runId, inChat } }))
@@ -461,20 +490,19 @@ export const ChatPage = ({
     onMissing: openRunDetails,
     onOpenConversation: onCreated,
   })
-  const showRunHere = useCallback(
-    (runId: string) => {
-      runCards.showRun(runId)
-      if (isTopic && panelAgent && agentRef) {
-        client.agentConversations(agentRef).then(
-          (listed) => {
-            if (listed.live_session_id) onCreated(listed.live_session_id)
-          },
-          () => undefined,
-        )
-      }
-    },
-    [runCards, isTopic, panelAgent, agentRef, client, onCreated],
+  const liveSession = useCallback(
+    (ref: string) =>
+      client.agentConversations(ref).then((listed) => listed.live_session_id ?? null),
+    [client],
   )
+  const showRunHere = useTopicFirstShowRun({
+    topicAgent: isTopic && panelAgent ? agentRef : null,
+    runsReady: conversationAgent !== null,
+    showRun: runCards.showRun,
+    liveSession,
+    openSession: onCreated,
+    onMissing: openRunDetails,
+  })
   useShowRunRequests(showRunHere)
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed || earlier
@@ -696,7 +724,9 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView])
   const started =
     session.state.items.some(
-      (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
+      (item) =>
+        item.kind === 'notice' ||
+        (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
     !!session.topNotice ||
     session.state.turnInFlight ||
@@ -709,7 +739,10 @@ export const ChatPage = ({
     embeddedAgent !== null && agentConversations && chatId === null && mainLooked !== embeddedAgent
   const openCreated = useRef(onCreated)
   useEffect(() => {
-    openCreated.current = onCreated
+    openCreated.current = (id: string) => {
+      draft.claim(id)
+      onCreated(id)
+    }
   })
   useEffect(() => {
     if (!lookingForMain || embeddedAgent === null) return
@@ -729,6 +762,25 @@ export const ChatPage = ({
     }
   }, [lookingForMain, embeddedAgent, client])
 
+  const paneAgentId = panelInParent
+    ? (embeddedProfile?.id ?? (agents.isPending ? null : embeddedAgent))
+    : null
+  const transcriptShown = !session.loading && !lookingForMain
+  useHeaderShownReport(transcriptShown ? paneAgentId : null)
+  useSessionReport(
+    paneAgentId,
+    shownSession({
+      chatId,
+      lookingForMain,
+      threadKnown,
+      isTopic,
+      conversationSettled: conversation.settled,
+      readOnly: conversation.readOnly,
+      liveSessionId: conversation.liveSessionId,
+    }),
+  )
+  useHistoryPaintedReport(chatId, transcriptShown)
+
   const embeddedGreeting =
     chatId === null && !lookingForMain ? (embeddedProfile?.greeting?.trim() ?? '') : ''
   const greetedFor = useRef<string | null>(null)
@@ -744,6 +796,7 @@ export const ChatPage = ({
 
   const [gap, setGap] = useState<{
     chatKey: string | null
+    asked: string
     question: string
     candidates: StackCandidate[]
   } | null>(null)
@@ -763,12 +816,12 @@ export const ChatPage = ({
     textareaRef,
   })
 
-  const submit = (text: string, gapChecked = false) => {
+  const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text))
+      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text), reuse)
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
@@ -788,8 +841,8 @@ export const ChatPage = ({
           sendToAgent()
           return
         }
-        session.localExchange(text, GAP_INTRO)
-        setGap({ chatKey: chatId, question: text, candidates })
+        const asked = session.localExchange(text, GAP_INTRO)
+        setGap({ chatKey: chatId, asked, question: text, candidates })
       }, sendToAgent)
     }
     if (attachments.count > 0 || !addSubject(text)) {
@@ -802,7 +855,7 @@ export const ChatPage = ({
     )
   }
 
-  const addFromGap = async (question: string, picks: readonly StackCandidate[]) => {
+  const addFromGap = async (question: string, asked: string, picks: readonly StackCandidate[]) => {
     const results = await Promise.allSettled(
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
@@ -814,7 +867,7 @@ export const ChatPage = ({
     landing.stackDone()
     setGap(null)
     session.localReply(gapDone(results.filter((r) => r.status === 'fulfilled').length))
-    submit(question, true)
+    submit(question, true, asked)
     return true
   }
 
@@ -991,7 +1044,11 @@ export const ChatPage = ({
         target ? (
           <CallButton
             name={target.name}
-            disabled={voiceCall.view !== null && voiceCall.view.phase !== 'ended'}
+            disabledReason={
+              voiceCall.view !== null && voiceCall.view.phase !== 'ended'
+                ? 'A call is already in progress.'
+                : undefined
+            }
             onCall={() =>
               voiceCall.start(target.slug, target.name, hasTurns && chatId ? chatId : null)
             }
@@ -1064,7 +1121,8 @@ export const ChatPage = ({
                 showChip={chatId !== null && !embeddedAgent && workflow === undefined}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
-                shared={sharedAgentLine(pickerAgent)}
+                shared={sharedLine}
+                unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
@@ -1273,6 +1331,7 @@ export const ChatPage = ({
                 view={landing.view}
                 brand={brand}
                 branded={branded}
+                brandMark={brandMark}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
                   chatId ? (
@@ -1364,7 +1423,7 @@ export const ChatPage = ({
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
-                onAdd={(picks) => addFromGap(gap.question, picks)}
+                onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
               />
             </div>
           )}

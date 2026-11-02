@@ -32,6 +32,7 @@ class AgentOutcome:
     timed_out: bool = False
     unattended_denials: Any = None
     unattended_denied_tool: Any = None
+    review: Any = None
 
 
 def turn_failed(run_result: dict) -> bool:
@@ -60,6 +61,7 @@ def classify(run_result: dict, usage: dict, response_format: Any, check: AnswerC
         "timed_out": bool(run_result.get("timed_out")),
         "unattended_denials": run_result.get("unattended_denials"),
         "unattended_denied_tool": run_result.get("unattended_denied_tool"),
+        "review": run_result.get("review"),
     }
     if turn_failed(run_result):
         error = run_result["error"] if isinstance(run_result.get("error"), dict) else {}
@@ -108,6 +110,8 @@ def job_result(outcome: AgentOutcome) -> dict:
     if outcome.unattended_denials:
         result["unattended_denials"] = outcome.unattended_denials
         result["unattended_denied_tool"] = outcome.unattended_denied_tool
+    if outcome.review is not None:
+        result["review"] = outcome.review
     return result
 
 

@@ -15,6 +15,12 @@ from urllib.parse import unquote_to_bytes
 
 from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
+from src.session_analysis.agent_findings import (
+    MIN_TOPICS,
+    PRIVACY_MAX_PERSON_SHARE,
+    PRIVACY_MIN_PEOPLE,
+    AgentFindingThresholds,
+)
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
 from src.session_analysis.topic_findings import FindingThresholds
@@ -224,8 +230,7 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     Dict-into-dict recurses; everything else (scalars, lists, None) is
     replaced wholesale. Used so the writable overlay can hold only the
     sections an operator has touched, while everything else flows from
-    the static file unchanged. Same semantics as the helper in
-    `/api/admin/server-config`'s POST handler.
+    the static file unchanged.
     """
     out = dict(base)
     for key, value in patch.items():
@@ -761,6 +766,14 @@ def get_slack_transport() -> str:
     return value
 
 
+def _configured_home_route() -> str | None:
+    return os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default=None)
+
+
+def home_route_configured() -> bool:
+    return bool((_configured_home_route() or "").strip())
+
+
 def get_home_route() -> str:
     """Path that ``/`` redirects to for an authenticated user.
 
@@ -780,7 +793,7 @@ def get_home_route() -> str:
     ``/dashboard`` keeps such configs working — on the rail layout the
     dashboard itself forwards to the working chat or My Stack.
     """
-    raw = os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default="/dashboard")
+    raw = _configured_home_route() or "/dashboard"
     route = (raw or "").strip()
     if not route.startswith("/") or route.startswith("//"):
         return "/dashboard"
@@ -1943,7 +1956,7 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
-def is_logo_mark_markup(value: str) -> bool:
+def logo_markup_element(value: str) -> str | None:
     text = value.lower()
     pos = 0
     while True:
@@ -1963,10 +1976,14 @@ def is_logo_mark_markup(value: str) -> bool:
                 close = text.find(">", bracket_end) if bracket_end >= 0 else -1
             after = close + 1
         else:
-            return text.startswith(("<svg", "<img"), pos)
+            return next((tag for tag in ("svg", "img") if text.startswith(f"<{tag}", pos)), None)
         if close < 0:
-            return False
+            return None
         pos = after
+
+
+def is_logo_mark_markup(value: str) -> bool:
+    return logo_markup_element(value) is not None
 
 
 FAVICON_MAX_BYTES: Final = 50 * 1024
@@ -2115,9 +2132,9 @@ def get_instance_favicon() -> str:
     if value.startswith("data:") or "://" in value:
         return value
 
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
-    return _static_url(value or "img/agnes-orb.png")
+    return static_url(value or "img/agnes-orb.png")
 
 
 def get_instance_overview() -> str:
@@ -2893,7 +2910,7 @@ def get_mcp_source_url_strict() -> bool:
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
-    MCP tab of ``/how-it-works#connect``, and their nav / command-palette
+    MCP tab of ``/home#connect``, and their nav / command-palette
     entries.
 
     On by default — upstream behavior is unchanged. An instance opts out
@@ -3190,6 +3207,14 @@ def get_usage_events_retention_days() -> int:
         return 0
 
 
+def get_usage_export_statement_timeout_ms() -> int:
+    raw = get_value("telemetry", "export_statement_timeout_s", default=300)
+    try:
+        return max(0, int(raw)) * 1000
+    except (TypeError, ValueError):
+        return 300_000
+
+
 def get_guardrails_min_description_chars() -> int:
     """Minimum character floor for skill / agent / plugin descriptions.
 
@@ -3465,6 +3490,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "diff_max_bytes": 2097152,
     "max_working_copies_per_user": 100,
     "max_working_copy_bytes": 31457280,
+    "max_transfer_bytes": 536870912,
+    "max_transfer_manifest_bytes": 134217728,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
@@ -4092,6 +4119,7 @@ SESSION_ANALYSIS_BOUNDS: dict[str, tuple[int, int, int]] = {
     # busy instance with a backlog it never drains.
     "interval_minutes": (60, 5, 10080),
     "max_concurrent": (8, 1, 32),
+    "quiet_minutes": (5, 5, 1440),
 }
 
 
@@ -4179,6 +4207,8 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
+MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -4189,6 +4219,15 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def session_analysis_quiet_minutes() -> int:
+    from app.switches import switch_value
+
+    default, lo, hi = SESSION_ANALYSIS_BOUNDS["quiet_minutes"]
+    if not switch_value("session_analysis_quiet_window"):
+        return default
+    return _clamped_int(get_value("session_analysis", "quiet_minutes", default=default), default=default, lo=lo, hi=hi)
 
 
 def _memory_check_config() -> dict:
@@ -4231,6 +4270,14 @@ def _memory_recheck_config() -> dict:
     return out
 
 
+def _memory_auto_audience_hints() -> tuple[str, ...]:
+    raw = get_value("corporate_memory_v2", "auto_audience_hints", default=None)
+    if not isinstance(raw, (list, tuple)):
+        return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+    hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
+    return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4247,9 +4294,11 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "auto_audience_hints": _memory_auto_audience_hints(),
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
+        "settle_unproven": bool(switch_value("memory_settle_unproven")),
     }
 
 
@@ -4461,6 +4510,49 @@ def get_session_analysis_findings_config() -> FindingThresholds | None:
         for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items()
     }
     return FindingThresholds(**ints, **floats)
+
+
+AGENT_FINDINGS_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "min_conversations": (1, 100_000),
+    "min_users": (PRIVACY_MIN_PEOPLE, 10_000),
+    "min_topics": (MIN_TOPICS, 1_000),
+    "min_failures_per_topic": (1, 100_000),
+}
+AGENT_FINDINGS_FLOAT_BOUNDS: dict[str, tuple[float, float]] = {
+    "gap_points": (1.0, 100.0),
+    "min_behavioral_share": (0.0, 1.0),
+    "max_person_share": (0.05, PRIVACY_MAX_PERSON_SHARE),
+}
+
+
+def get_agent_findings_config() -> AgentFindingThresholds | None:
+    findings = get_session_analysis_findings_config()
+    if findings is None:
+        return None
+    from app.switches import switch_value
+
+    if not switch_value("agent_instruction_proposals"):
+        return None
+    defaults = AgentFindingThresholds()
+    ints = {
+        key: _clamped_int(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_INT_BOUNDS.items()
+    }
+    floats = {
+        key: _clamped_float(
+            get_value("session_analysis", "findings", "agent", key, default=getattr(defaults, key)),
+            default=getattr(defaults, key),
+            lo=lo,
+            hi=hi,
+        )
+        for key, (lo, hi) in AGENT_FINDINGS_FLOAT_BOUNDS.items()
+    }
+    return AgentFindingThresholds(window_days=findings.window_days, **ints, **floats)
 
 
 def chat_message_max_chars() -> int:

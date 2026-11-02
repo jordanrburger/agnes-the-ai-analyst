@@ -266,8 +266,7 @@ def say_voices(twiml):
     ("switch", "voice", "expected"),
     [
         (False, "Kore", ("Google.cs-CZ-Wavenet-B", True)),
-        (True, "Kore", ("Google.cs-CZ-Chirp3-HD-Kore", False)),
-        (True, "kore", ("Google.cs-CZ-Chirp3-HD-Kore", False)),
+        (True, "Kore", ("Google.cs-CZ-Wavenet-B", True)),
         (True, "NotAPersona", ("Google.cs-CZ-Wavenet-B", True)),
     ],
 )
@@ -280,6 +279,24 @@ def test_the_opening_say_voice_follows_the_pinned_voice_only_when_enabled_and_kn
     assert say_voices(twiml) == [expected]
     stream = outbound.on_opening(CORRELATION, params(SpeechResult="Ano"), "answer")
     assert parse(stream).find("Say") is not None and say_voices(stream) == [("Google.cs-CZ-Wavenet-B", True)]
+
+
+@pytest.mark.parametrize(
+    ("switch", "voice", "language", "expected"),
+    [
+        (True, "Kore", "en-US", "Google.en-US-Chirp3-HD-Kore"),
+        (True, "kore", "en-US", "Google.en-US-Chirp3-HD-Kore"),
+        (True, "Kore", "cs-CZ", None),
+        (True, "Kore", "xx-XX", None),
+        (True, "NotAPersona", "en-US", None),
+        (False, "Kore", "en-US", None),
+    ],
+)
+def test_the_chirp_voice_is_used_only_for_locales_twilio_supports(monkeypatch, switch, voice, language, expected):
+    from src.voice.twilio import chirp3_hd_voice
+
+    follow(monkeypatch, switch)
+    assert chirp3_hd_voice(voice, language) == expected
 
 
 def test_only_the_hello_gather_uses_the_short_fixed_speech_timeout(opening):

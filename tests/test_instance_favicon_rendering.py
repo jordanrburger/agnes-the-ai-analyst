@@ -37,11 +37,11 @@ def _favicon_link(html: str) -> str:
 
 
 def test_default_favicon_renders_orb_on_base_login(web_client):
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
     resp = web_client.get("/privacy")
     assert resp.status_code == 200
-    assert _favicon_link(resp.text) == _static_url("img/agnes-orb.png")
+    assert _favicon_link(resp.text) == static_url("img/agnes-orb.png")
 
 
 
@@ -59,12 +59,12 @@ def test_configured_data_uri_favicon_renders_verbatim(web_client, monkeypatch):
 def test_configured_static_path_favicon_resolved_through_static_url(web_client, monkeypatch):
     """A relative path (not a data:/absolute URL) still gets the
     cache-buster query string every other static asset gets."""
-    from app.web.router import _static_url
+    from app.web.static_assets import static_url
 
     monkeypatch.setenv("AGNES_INSTANCE_FAVICON", "img/agnes-orb.png")
     resp = web_client.get("/privacy")
     assert resp.status_code == 200
-    assert _favicon_link(resp.text) == _static_url("img/agnes-orb.png")
+    assert _favicon_link(resp.text) == static_url("img/agnes-orb.png")
 
 
 def test_icon_link_declares_no_type(web_client):
@@ -73,7 +73,7 @@ def test_icon_link_declares_no_type(web_client):
     for several of them. Per the HTML spec `type` is only a hint a UA MAY use to
     skip a resource it cannot render, and there is exactly one icon link per
     page, so it buys nothing and is dropped rather than derived."""
-    for path in ("/login", "/how-it-works"):
+    for path in ("/login", "/home"):
         html = web_client.get(path).text
         links = [ln for ln in html.splitlines() if 'rel="icon"' in ln]
         assert links, f"{path} renders no icon link"

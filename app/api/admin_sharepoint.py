@@ -215,7 +215,7 @@ from connectors.sharepoint.graph_client import (
     search_folders,
 )
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
-from connectors.sharepoint.site_split import format_group_name, pack_folders_into_groups
+from connectors.sharepoint.site_split import bulk_scope_id, format_group_name, pack_folders_into_groups
 from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
@@ -2322,7 +2322,7 @@ async def bulk_add_scopes(
                 failed.append({"path": path, "reason": reason})
                 continue
 
-            source_scope_id = item["id"]
+            source_scope_id = bulk_scope_id(drive_id, path, item["id"])
             if source_scope_id in existing_by_id:
                 skipped.append({"path": path, "source_scope_id": source_scope_id, "reason": "already_present"})
                 continue

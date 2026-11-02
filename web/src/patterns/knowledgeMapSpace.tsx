@@ -29,6 +29,7 @@ export interface KnowledgeMapSpaceProps {
   glow: boolean
   immersive: boolean
   inset: number
+  command?: { kind: 'in' | 'out' | 'fit'; at: number } | null
   colour: (group: string) => string
   dim: (colour: string) => string
   ink: { line: string }
@@ -69,6 +70,7 @@ const endId = (end: unknown): string =>
   typeof end === 'object' && end !== null ? String((end as { id?: unknown }).id) : String(end)
 
 interface OrbitLike {
+  target?: { x: number; y: number; z: number }
   autoRotate?: boolean
   autoRotateSpeed?: number
   enableZoom?: boolean
@@ -84,6 +86,7 @@ export default function KnowledgeMapSpace({
   glow,
   immersive,
   inset,
+  command = null,
   colour,
   dim,
   ink,
@@ -131,6 +134,28 @@ export default function KnowledgeMapSpace({
   useEffect(() => {
     if (bloom.current) bloom.current.enabled = glow
   }, [glow])
+
+  useEffect(() => {
+    const methods = graph.current
+    if (!methods || !command) return
+    if (command.kind === 'fit') {
+      methods.zoomToFit(600, fitPadding)
+      return
+    }
+    const at = (methods.camera() as unknown as { position: { x: number; y: number; z: number } })
+      .position
+    const target = orbit()?.target ?? { x: 0, y: 0, z: 0 }
+    const scale = command.kind === 'in' ? 0.7 : 1.4
+    methods.cameraPosition(
+      {
+        x: target.x + (at.x - target.x) * scale,
+        y: target.y + (at.y - target.y) * scale,
+        z: target.z + (at.z - target.z) * scale,
+      },
+      undefined,
+      400,
+    )
+  }, [command, fitPadding, orbit])
 
   useEffect(() => {
     const controls = orbit()
@@ -187,10 +212,9 @@ export default function KnowledgeMapSpace({
         window.clearInterval(timer)
         window.setTimeout(() => {
           const { selectedId: chosen, around: near } = latest.current
-          if (chosen) {
-            const ids = near(chosen)
-            methods.zoomToFit(0, FOCUS_PADDING, (n) => ids.has(String(n.id)))
-          } else methods.zoomToFit(0, fitPadding)
+          const ids = chosen ? near(chosen) : null
+          if (ids && ids.size > 1) methods.zoomToFit(0, FOCUS_PADDING, (n) => ids.has(String(n.id)))
+          else methods.zoomToFit(0, fitPadding)
         }, 60)
       } else if (tries > 50) window.clearInterval(timer)
     }, 100)
@@ -204,7 +228,8 @@ export default function KnowledgeMapSpace({
       return
     }
     const ids = around(selectedId)
-    graph.current.zoomToFit(1100, FOCUS_PADDING, (n) => ids.has(String(n.id)))
+    if (ids.size < 2) graph.current.zoomToFit(900, fitPadding)
+    else graph.current.zoomToFit(1100, FOCUS_PADDING, (n) => ids.has(String(n.id)))
   }, [selectedId, around, fitPadding])
 
   const nodeColour = useCallback(
@@ -331,10 +356,10 @@ export default function KnowledgeMapSpace({
           }
           if (fitted.current) return
           fitted.current = true
-          if (selectedId) {
-            const ids = around(selectedId)
+          const ids = selectedId ? around(selectedId) : null
+          if (ids && ids.size > 1)
             graph.current?.zoomToFit(900, FOCUS_PADDING, (n) => ids.has(String(n.id)))
-          } else graph.current?.zoomToFit(900, fitPadding)
+          else graph.current?.zoomToFit(900, fitPadding)
         }}
         onNodeHover={(node) => onHover(node ? String(node.id) : null)}
         onNodeClick={(node) => onSelect?.(String(node.id))}

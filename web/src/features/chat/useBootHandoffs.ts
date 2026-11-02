@@ -62,7 +62,7 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
       return
     }
     const ask = takeHomeAsk()
-    const autoSend = value === '' && newChat
+    const autoSend = newChat && (value === '' || ask?.send === true)
     if (ask) {
       if (ask.about) setAbout({ about: ask.about, text: ask.text })
       if (ask.text && !autoSend) setValue(withLinkedQuestion(ask.text, value))

@@ -2,7 +2,7 @@
 `AGNES_INSTANCE_BRAND`) must show its own name in PROSE across the web UI,
 with no hardcoded "Agnes" leaking through on a representative page set.
 
-Renders chat, home (not-onboarded), login, and how-it-works with a custom
+Renders chat, home (not-onboarded) and login with a custom
 brand and asserts:
   (a) the custom brand appears in the rendered prose;
   (b) the literal "Agnes" does NOT appear in that prose.
@@ -93,13 +93,12 @@ def _representative_pages(branded) -> dict:
     return {
         "chat": client.get("/chat", headers=_auth(branded["admin_token"])),
         "login": client.get("/login?error=deactivated"),
-        "how_it_works": client.get("/how-it-works", headers=_auth(branded["analyst_token"])),
     }
 
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "login", "how_it_works"],
+    ["chat", "login"],
 )
 def test_custom_brand_appears_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]
@@ -109,7 +108,7 @@ def test_custom_brand_appears_in_prose(branded, page_name):
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "login", "how_it_works"],
+    ["chat", "login"],
 )
 def test_no_literal_agnes_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]
@@ -119,15 +118,6 @@ def test_no_literal_agnes_in_prose(branded, page_name):
         f"literal 'Agnes' leaked into rendered prose on /{page_name} with AGNES_INSTANCE_BRAND={CUSTOM_BRAND!r} set"
     )
 
-
-def test_cli_command_examples_survive_the_brand_sweep(branded):
-    """The lowercase `agnes` binary name in a CLI example is a technical
-    identifier, not the product name — the prose sweep must not have
-    touched it. `/how-it-works` documents `agnes catalog` inside a
-    `<pre>` block."""
-    resp = branded["client"].get("/how-it-works", headers=_auth(branded["analyst_token"]))
-    assert resp.status_code == 200
-    assert "agnes catalog" in resp.text
 
 
 # ── #2596/TEAG-217: no hardcoded "Agnes" in JS surfaces with no per-request

@@ -216,7 +216,11 @@ export function SaveViewDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onSave(name.trim())} disabled={busy || name.trim() === ''}>
+          <Button
+            onClick={() => onSave(name.trim())}
+            disabled={busy}
+            disabledReason={name.trim() === '' ? 'Enter a name.' : undefined}
+          >
             {busy ? 'Saving…' : 'Save'}
           </Button>
         </>

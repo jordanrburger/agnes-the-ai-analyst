@@ -30,8 +30,8 @@ export const ChannelMessage = ({
         variant="assistant"
         createdAt={message.created_at}
         timestamp="visible"
-        author={agentName}
-        avatar={<AgentAvatar seed={agentId} size={24} />}
+        author={message.agent_name || agentName}
+        avatar={<AgentAvatar seed={message.agent_id || agentId} size={24} />}
       >
         <AnswerMarkdown text={message.body} streaming={false} />
       </MessageBubble>

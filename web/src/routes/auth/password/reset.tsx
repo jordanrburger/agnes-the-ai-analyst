@@ -60,7 +60,13 @@ function PasswordResetRoute() {
     id: 'reset',
     title: 'New password',
     fields: [
-      { kind: 'readonly', name: 'email', label: 'Email', value: reset.email },
+      {
+        kind: 'readonly',
+        name: 'email',
+        label: 'Email',
+        value: reset.email,
+        autoComplete: 'username',
+      },
       {
         kind: 'secret',
         name: 'password',

@@ -668,20 +668,20 @@ def test_show_unverified_trust_global_respects_the_off_switch(monkeypatch):
     it centrally removes both failure modes, because no per-route value is left
     to forget.
     """
-    from app.web.router import _show_unverified_trust
+    from app.web.route_helpers import show_unverified_trust
 
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "false")
-    assert not _show_unverified_trust(), "the off switch must actually turn it off"
+    assert not show_unverified_trust(), "the off switch must actually turn it off"
 
     monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    assert _show_unverified_trust()
+    assert show_unverified_trust()
 
     # Absent config is ON: the Library states all three provenance levels rather
     # than leaving every unverified row bare. Upgrade parity for a default blue
     # instance comes from the paper gate on `mark()`, not from this flag — see
     # tests/test_feature_flags.py::test_positive_trust_vocabulary_is_on_by_default.
     monkeypatch.delenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", raising=False)
-    assert _show_unverified_trust()
+    assert show_unverified_trust()
 
 
 def test_no_template_applies_a_jinja_default_to_the_unverified_trust_flag():

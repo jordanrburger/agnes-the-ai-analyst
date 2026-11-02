@@ -1,3 +1,4 @@
+from services.apps_runner.api import cache_volume_name
 from src.data_apps.spec import NETWORK, SLUG_RE, build_config_json, build_container_spec
 
 APP = {
@@ -94,6 +95,7 @@ def test_container_spec_defaults_and_overrides():
     assert spec["network"] == NETWORK
     assert spec["labels"] == {"agnes.data-app": "app_abc"}
     assert spec["cache_volume"] == "agnes-dataapp-cache-sales"
+    assert spec["cache_volume"] == cache_volume_name("sales")
     assert spec["env"]["AGNES_URL"] == "http://app:8000"
     assert spec["env"]["FOO"] == "bar"
     assert "DATA_LOADER_API_URL" not in spec["env"]

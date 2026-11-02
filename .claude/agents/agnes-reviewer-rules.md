@@ -371,7 +371,7 @@ it is a feature.
 
     git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
         | grep '^+' | grep -v '^+++' \
-        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"legacy": false|Switch\(|switch_value\('
+        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"spa": true|Switch\(|switch_value\('
 
 Report as Missing, severity BLOCKING, when the diff adds a route, page record,
 CLI command, MCP tool, agent behaviour, integration or user-visible job and

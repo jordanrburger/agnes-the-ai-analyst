@@ -119,6 +119,7 @@ def test_telemetry_summary(seeded_app_both):
             duration_ms=120,
             client_kind="web",
         )
+        audit_repo().log(user_id="analyst1", action="standing_instruction.capture", duration_ms=900)
 
     client = seeded_app_both["client"]
     r = client.get(
@@ -146,6 +147,7 @@ def test_telemetry_summary(seeded_app_both):
     slow = {s["action"]: s for s in body["slow_actions"]}
     assert "data.export" in slow
     assert slow["data.export"]["n"] == 6
+    assert "standing_instruction.capture" not in slow
 
 
 def test_telemetry_summary_forbids_non_admin(seeded_app_both):

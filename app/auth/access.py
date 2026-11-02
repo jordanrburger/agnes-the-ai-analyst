@@ -239,6 +239,12 @@ def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None
     return isinstance(user, dict) and admin_reach(user, conn, rolling_out=True)
 
 
+def unrestricted_admin_reaches(user, owner_id: Optional[str], conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
+    from app.auth.super_admin import admin_reaches_item
+
+    return is_unrestricted_admin(user, conn) and admin_reaches_item(owner_id, user["id"], conn)
+
+
 # ---------------------------------------------------------------------------
 # God-mode observability
 # ---------------------------------------------------------------------------
@@ -348,6 +354,8 @@ def can_access(
     resource_type: str,
     resource_id: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
+    *,
+    access_level: Optional[str] = None,
 ) -> bool:
     """Generic access check. Admin short-circuits; otherwise group JOIN.
 
@@ -385,6 +393,18 @@ def can_access(
     # group model could not express and the reason the scope exists. The
     # repositories answer an empty list correctly; short-circuiting here
     # would deny access the grants say exists.
+    return _group_grant_reaches(user_id, group_ids, resource_type, resource_id, conn, access_level=access_level)
+
+
+def _group_grant_reaches(
+    user_id: str,
+    group_ids: set[str],
+    resource_type: str,
+    resource_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection],
+    *,
+    access_level: Optional[str] = None,
+) -> bool:
     from src.repositories import use_pg, resource_grants_repo
 
     include_everyone = _reaches_everyone_scope(user_id, conn=conn)
@@ -396,12 +416,14 @@ def can_access(
             resource_type,
             resource_id,
             include_everyone=include_everyone,
+            access_level=access_level,
         )
     return resource_grants_repo().has_grant(
         list(group_ids),
         resource_type,
         resource_id,
         include_everyone=include_everyone,
+        access_level=access_level,
     )
 
 
@@ -776,7 +798,10 @@ def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import feature_enabled_with_legacy
 
     if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="facts_disabled")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."},
+        )
 
 
 def caller_agent_id(caller: Any, token_payload: dict | None) -> str | None:
@@ -1102,6 +1127,47 @@ def can_user_access_collection(
     return can_access_collection(user["id"], collection_id, conn, admin_sees_all=_credential_surface(user) == "all")
 
 
+def can_edit_collection(
+    user_id: str,
+    collection_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+    *,
+    admin_sees_all: bool = True,
+) -> bool:
+    from src.grant_access_levels import EDIT
+    from src.repositories import file_corpora_repo
+
+    collection_type = ResourceType.COLLECTION.value
+    if admin_sees_all and _reaches_private_content(user_id):
+        granted = can_access(user_id, collection_type, collection_id, conn, access_level=EDIT)
+    else:
+        granted = _group_grant_reaches(
+            user_id, _user_group_ids(user_id, conn=conn), collection_type, collection_id, conn, access_level=EDIT
+        )
+    if granted:
+        return True
+    row = file_corpora_repo().get(collection_id)
+    return bool(row and row.get("created_by") == user_id)
+
+
+def can_user_edit_collection(
+    user: Any,
+    collection_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> bool:
+    from app.auth.session_principal import AgentPrincipal
+    from src.rbac import _credential_surface
+
+    if isinstance(user, AgentPrincipal):
+        people = [user.owner_user_id] + ([user.caller_user_id] if user.caller_user_id else [])
+        return can_access_session(user, ResourceType.COLLECTION.value, collection_id) and all(
+            can_edit_collection(person, collection_id, conn, admin_sees_all=False) for person in people
+        )
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return False
+    return can_edit_collection(user["id"], collection_id, conn, admin_sees_all=_credential_surface(user) == "all")
+
+
 # Cap for the owned-collections lookup in ``accessible_collection_ids``.
 # Explicit and high for the same reason as ``_GRANT_PROJECTION_LIMIT``
 # (app/resource_types.py) and ``_COLLECTION_SCAN_LIMIT``
@@ -1273,6 +1339,38 @@ def require_collection_access(path_template: str):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(f"Access denied to collection {resource_id!r}"),
             )
+        return user
+
+    return dep
+
+
+COLLECTION_EDIT_REQUIRED = "collection_edit_required"
+
+
+def collection_edit_refusal(collection_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "reason": COLLECTION_EDIT_REQUIRED,
+            "collection_id": collection_id,
+            "hint": "You can read this collection but not change its files. "
+            "Ask its owner or an admin to give your group the Editor level.",
+        },
+    )
+
+
+def require_collection_edit(path_template: str):
+    def dep(
+        request: Request,
+        user=Depends(require_collection_access(path_template)),
+        conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    ):
+        collection_id = path_template.format(**request.path_params)
+        allowed = can_user_edit_collection(user, collection_id, conn)
+        if not allowed and isinstance(user, dict) and _maybe_resync_google_groups(user["id"], user.get("email", "")):
+            allowed = can_user_edit_collection(user, collection_id, conn)
+        if not allowed:
+            raise collection_edit_refusal(collection_id)
         return user
 
     return dep

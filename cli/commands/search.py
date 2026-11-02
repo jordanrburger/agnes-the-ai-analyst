@@ -143,8 +143,10 @@ def search(
             typer.echo(str(exc), err=True)
             raise typer.Exit(1) from None
 
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
+
     if as_json:
-        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        typer.echo(json_lib.dumps(mark_knowledge_json(body), indent=2, default=str))
         return
     sources_line = (
         "sources: documents (local)"
@@ -156,6 +158,7 @@ def search(
         typer.echo("No matches.")
         typer.echo(sources_line)
         return
+    lines = []
     for r in results:
         t = r.get("type")
         if t == "chunk":
@@ -184,5 +187,6 @@ def search(
         else:
             label = r.get("title") or r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] {str(t or '?')[:4]:<4} {label}"
-        typer.echo(line + _open_suffix(r))
+        lines.append(line + _open_suffix(r))
+    typer.echo(fence_knowledge_text("\n".join(lines)))
     typer.echo(sources_line)

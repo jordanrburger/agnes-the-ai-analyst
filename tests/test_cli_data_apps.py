@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import io
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1494,6 +1496,67 @@ def test_tables_append_no_input_source_fails():
     result = runner.invoke(app, ["app", "tables", "append", "demo", "answers"])
     assert result.exit_code != 0
     assert "--rows-file" in result.output
+
+
+POLISH = "Zażółć gęślą jaźń, Łódź"
+
+
+@pytest.fixture
+def cp1252_locale(monkeypatch):
+    real = io.text_encoding
+    monkeypatch.setattr(io, "text_encoding", lambda enc, stacklevel=2: "cp1252" if enc is None else real(enc))
+
+
+@pytest.mark.parametrize(
+    ("flag", "command", "content", "sent"),
+    [
+        ("--rows-file", "append", [{"q1": POLISH}], lambda call: call.kwargs["json"]["rows"][0]["q1"]),
+        (
+            "--schema-file",
+            "declare",
+            {"columns": [{"name": "q1", "type": "VARCHAR"}], "description": POLISH},
+            lambda call: call.kwargs["json"]["description"],
+        ),
+    ],
+)
+def test_tables_input_file_is_utf8_whatever_the_locale(tmp_path, cp1252_locale, flag, command, content, sent):
+    path = tmp_path / "input.json"
+    path.write_bytes(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+    fake = _mock_response(200, {"rows_written": 1})
+    with (
+        patch("cli.commands.data_apps.api_post", return_value=fake) as post,
+        patch("cli.commands.data_apps.api_put", return_value=fake) as put,
+    ):
+        result = runner.invoke(app, ["app", "tables", command, "demo", "answers", flag, str(path)])
+    assert result.exit_code == 0, result.output
+    assert sent((post if command == "append" else put).call_args) == POLISH
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_tables_append_rows_file_with_a_bom_parses(tmp_path, encoding):
+    path = tmp_path / "rows.json"
+    path.write_bytes(json.dumps([{"q1": POLISH}], ensure_ascii=False).encode(encoding))
+    fake = _mock_response(200, {"rows_written": 1})
+    with patch("cli.commands.data_apps.api_post", return_value=fake) as post:
+        result = runner.invoke(app, ["app", "tables", "append", "demo", "answers", "--rows-file", str(path)])
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"] == {"rows": [{"q1": POLISH}]}
+
+
+@pytest.mark.parametrize("source", ["file", "stdin"])
+def test_tables_append_input_that_is_not_utf8_is_refused_in_one_line(tmp_path, source):
+    raw = '{"q1": "café"}'.encode("cp1252")
+    path = tmp_path / "rows.json"
+    path.write_bytes(b"[" + raw + b"]")
+    args = ["--rows-file", str(path)] if source == "file" else []
+    with patch("cli.commands.data_apps.api_post") as post:
+        result = runner.invoke(app, ["app", "tables", "append", "demo", "answers", *args], input=raw + b"\n")
+    name = path if source == "file" else "stdin"
+    assert (result.exit_code, result.stderr) == (
+        1,
+        f"Error: {name} is not UTF-8 text (byte 0xe9); save it as UTF-8 and try again\n",
+    )
+    post.assert_not_called()
 
 
 def test_tables_delete_with_yes():

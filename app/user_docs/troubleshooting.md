@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting and getting help
-summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to report a problem.
+summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to get help.
 section: Help and privacy
 order: 20
 ---
@@ -69,6 +69,14 @@ admin. Until then you can still browse the [Library](/library), and on most
 instances you can
 [connect your own AI tool](/documentation/connect-your-tools).
 
+## A graph command or tool says the knowledge graph is switched off
+
+If a graph command or MCP tool reports `graph_disabled`, the knowledge graph
+is switched off for your instance. The error's hint names `graph.enabled`;
+ask an administrator to enable that setting if your organization wants to
+use the knowledge graph. Signing in again or changing your groups won't
+enable it. Graph tools are not offered to connected AI tools while it is off.
+
 ## The CLI says my token expired or I'm not logged in
 
 CLI login tokens last 90 days. When one expires:
@@ -78,7 +86,7 @@ agnes auth login        # sign in again in your browser
 agnes auth status       # check who you are and when the token expires
 ```
 
-You can also repeat step 1 on [How it works](/how-it-works#cli). In a
+You can also repeat step 1 of **Set up your tools** on [Home](/home#cli). In a
 Claude Code workspace, {{ brand }} warns you at the start of a session when
 your token is about to expire.
 
@@ -111,7 +119,7 @@ installed CLI version takes effect the next time you run `agnes` or start a
 Claude Code session.
 
 If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
-it using [How it works](/how-it-works#cli).
+it using **Set up your tools** on [Home](/home#cli).
 
 ## The CLI is too old to upgrade itself
 
@@ -129,8 +137,8 @@ are. On macOS or Linux:
 curl -fsSL {{ server_url }}/cli/install.sh | bash
 ```
 
-On Windows, repeat the CLI step of the guided setup on
-[How it works](/how-it-works#cli).
+On Windows, repeat the CLI step of **Set up your tools** on
+[Home](/home#cli).
 
 Then run `agnes --version`. If it still shows the old version, an older copy
 installed with pip or pipx comes first on your `PATH`. Remove it with
@@ -256,92 +264,7 @@ try again in a minute, and tell an admin if it persists.
 See the troubleshooting section of
 [Connecting your AI tools](/documentation/connect-your-tools). The most common
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
-seconds after signing in before you ask your first question. The **Having
-trouble?** section on [How it works](/how-it-works#reference) lists more.
-
-## Reporting a problem
-
-If your instance has issue reports turned on, you'll find **Report a
-problem** in the **Help** menu (the **?** button beside your account, or press
-`?`). It opens a short form:
-
-- **Title:** one line saying what's wrong.
-- **What happened:** what you were doing, what you expected and what
-  happened instead.
-- **Include a screenshot of this page:** turned on by default. Turn it off if
-  the page shows something you don't want to share. If your administrators
-  post new reports to a Google Chat channel, everyone in that channel can open
-  the screenshot from the post, through a link that works without signing in
-  for 30 days.
-
-{{ brand }} automatically attaches where you were (the page, and the chat if
-you were in one), the version you're on and any recent errors, so you don't
-have to describe them. On some instances the button opens your organization's
-own reporting form instead, and it collects the same details.
-
-To follow up, open [My reports](/me/issues). It shows each report's status,
-any replies and the full comment thread, where you can add more details and attach up to five
-files to a comment: browse for them, drop them anywhere on the comment box
-(the text you are writing included), or paste a screenshot.
-Click any picture in a report (its screenshot, an attached image or one in a
-reply) to see it at its full size, shrunk only as far as your screen needs;
-press Esc, click outside it or use its close button to go back.
-A comment can be formatted: the comment box's formatting toolbar offers bold,
-italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
-work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
-read as Markdown, so a pasted list, table or code block keeps its shape; paste
-a log inside a code block to keep it exactly as copied. A web address is sent
-as you typed it. Quotes, lists and emphasis nested more than 32 levels deep
-are flattened into the 32nd level. When more than 4,096 emphasis,
-strikethrough or link markers run together with no blank line between them
-(code blocks included), the whole comment shows those markers as plain
-characters. A comment that still cannot be displayed with formatting is shown
-as plain text, marked "Shown without formatting". The box shows the formatting
-as you write, and Cmd/Ctrl+Enter sends the comment. A comment
-holds up to 8,000 characters; the counter under the box shows how many are
-used, and a longer comment cannot be sent.
-While a report is open and the page is in front, it checks for new replies
-every 10 seconds, so you need not reload, and a comment you are still writing
-stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
-download link instead of an attachment: the link works for 30 days and needs
-no sign-in, so anyone who has it can download the file in that time. An
-instance with no public https address set takes files up to 3.5 MB only.
-Files support attaches to a reply appear in the thread with it. A file that
-has not arrived yet shows its name with "On its way" and turns into the file
-once it lands. One that could not be brought over, such as one larger than
-50 MB, shows its name with "Not available". {{ brand }} keeps trying a file
-that fails to arrive, and stops trying one that has kept failing for about
-two days, which then shows "Not available" too. If you need that file, ask
-support to attach it to a new reply.
-When support replies, you also get a notification in your [Inbox](/inbox) that
-opens the report.
-If your instance sends reports to a support team, you also get one when that
-team resolves your report, waits for your answer or closes it to replies. A
-reply that comes with one of those changes is one notification, named after
-the change, and reopening a report sends none. A report an admin of
-{{ brand }} resolves without a support team sends no notification.
-Once support closes a report for good, the report is marked **Replies
-closed** and takes no more comments: report a new problem instead, with
-**Report a new problem** on that report or the **Report a problem** button.
-If your admin has turned on follow-up tickets, you can still reply instead:
-your reply opens a follow-up ticket for the same report, and the report shows
-the ticket it follows next to its number.
-
-In a chat, you can also ask {{ brand }} to report the problem for you. A
-screenshot or file you added to that conversation, or a chart it made there,
-can go with the report or a comment on it: say which one.
-
-From the CLI:
-
-```bash
-agnes issue report "Revenue dashboard shows zero for June" \
-    --body "Opened it this morning; May looks fine."
-agnes issue list        # your reports
-agnes issue show 42     # one report and its replies
-```
-
-Add `--attach-doctor` to include a summary of your CLI setup. This helps with
-problems that only happen on your computer. It never includes your token.
+seconds after signing in before you ask your first question.
 
 ## Asking an admin
 
@@ -359,6 +282,9 @@ connectors and group membership. To get a quick answer:
 
 ## Tips
 
+- If your instance has issue reports turned on, see
+  [Reporting a problem](/documentation/reporting-a-problem) to send a problem
+  to support and follow it up.
 - Search this documentation from the terminal with `agnes docs list <term>`
   (a search can be up to 2,000 characters long), or just ask {{ brand }}
   "How do I…?". It reads these same pages.

@@ -711,7 +711,7 @@ def statusline(
     try:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-    except (json.JSONDecodeError, OSError):
+    except (ValueError, OSError):
         return  # silent — never poison the status bar
 
     if not isinstance(payload, dict):

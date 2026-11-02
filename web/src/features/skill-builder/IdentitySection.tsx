@@ -1,6 +1,8 @@
 import { FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { BuilderSection } from '../../patterns/BuilderShell'
+import { FieldMark } from './FieldMark'
 import { FieldProblem } from './FieldProblem'
+import { HintedField } from './HintedField'
 import { problemText } from './problemText'
 import { descriptionCount, nameState } from './model'
 import { TYPES } from './types'
@@ -25,48 +27,61 @@ export function IdentitySection({ builder }: { builder: SkillBuilder }) {
         When someone should reach for it — and, last, what to call it.
       </p>
       <FormGroup>
-        <Label htmlFor={fieldId('description')}>Description (required) {config.descNote}</Label>
-        <Textarea
-          id={fieldId('description')}
-          minRows={2}
-          value={draft.description}
-          placeholder={config.descPlaceholder}
-          state={problemText(problems, 'description') ? 'error' : undefined}
-          onValueChange={(value) => edit('description', value)}
-        />
-        <FormGroup.Help>{descriptionCount(draft, floors)}</FormGroup.Help>
+        <HintedField
+          label="Description"
+          required
+          note={config.descNote}
+          hint={descriptionCount(draft, floors)}
+        >
+          <Textarea
+            id={fieldId('description')}
+            minRows={2}
+            value={draft.description}
+            placeholder={config.descPlaceholder}
+            state={problemText(problems, 'description') ? 'error' : undefined}
+            onValueChange={(value) => edit('description', value)}
+          />
+        </HintedField>
         <FieldProblem problems={problems} field="description" />
       </FormGroup>
       {type === 'skill' && (
         <>
           <FormGroup>
-            <Label htmlFor={fieldId('what_it_does')}>What it does (optional)</Label>
-            <TextInput
-              id={fieldId('what_it_does')}
-              value={draft.what_it_does}
-              maxLength={120}
-              autoComplete="off"
-              onChange={(event) => edit('what_it_does', event.target.value)}
-            />
-            <FormGroup.Help>
-              One sentence about the outcome, for the people who’ll use it
-            </FormGroup.Help>
+            <HintedField
+              label="What it does"
+              required={false}
+              hint="One sentence about the outcome, for the people who'll use it"
+            >
+              <TextInput
+                id={fieldId('what_it_does')}
+                value={draft.what_it_does}
+                maxLength={120}
+                autoComplete="off"
+                onChange={(event) => edit('what_it_does', event.target.value)}
+              />
+            </HintedField>
           </FormGroup>
           <FormGroup>
-            <Label htmlFor={fieldId('try_asking')}>Try asking (optional)</Label>
-            <TextInput
-              id={fieldId('try_asking')}
-              value={draft.try_asking}
-              maxLength={200}
-              autoComplete="off"
-              onChange={(event) => edit('try_asking', event.target.value)}
-            />
-            <FormGroup.Help>An example question someone could ask an agent</FormGroup.Help>
+            <HintedField
+              label="Try asking"
+              required={false}
+              hint="An example question someone could ask an agent"
+            >
+              <TextInput
+                id={fieldId('try_asking')}
+                value={draft.try_asking}
+                maxLength={200}
+                autoComplete="off"
+                onChange={(event) => edit('try_asking', event.target.value)}
+              />
+            </HintedField>
           </FormGroup>
         </>
       )}
       <FormGroup>
-        <Label htmlFor={fieldId('category')}>Category (optional)</Label>
+        <Label htmlFor={fieldId('category')}>
+          Category <FieldMark required={false} />
+        </Label>
         <Select
           id={fieldId('category')}
           items={[
@@ -81,7 +96,9 @@ export function IdentitySection({ builder }: { builder: SkillBuilder }) {
         <FieldProblem problems={problems} field="category" />
       </FormGroup>
       <FormGroup>
-        <Label htmlFor={fieldId('name')}>Name (required) — lowercase-hyphenated handle</Label>
+        <Label htmlFor={fieldId('name')}>
+          Name <FieldMark required /> — lowercase-hyphenated handle
+        </Label>
         <TextInput
           id={fieldId('name')}
           value={draft.name}

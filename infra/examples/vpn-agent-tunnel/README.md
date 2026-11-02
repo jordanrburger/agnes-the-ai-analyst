@@ -113,7 +113,7 @@ Templates:
 For operators who want the complete "Claude as my assistant" experience
 despite being VPN-only: expose `/api/mcp/http*` and `/.well-known/*` instead.
 This is the same general, OAuth-authenticated MCP connector already
-documented as the normal manual-connector flow at `/how-it-works#connect` —
+documented as the normal manual-connector flow at `/home#connect` —
 full RBAC access as whichever user authenticates through it. This is the
 option that actually shows up in Claude Desktop/Claude.ai's own connector
 settings (Option A's plain REST endpoint does not); once connected, the

@@ -70,6 +70,7 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     editable: true,
     deletable: true,
     voice_enabled: false,
+    personal_agent: false,
     updated_at: '2026-10-09T10:00:00Z',
     counts: { knowledge: 1, tools: 0, schedules: 0 },
     ownership: {
@@ -476,6 +477,67 @@ describe('AgentsPage', () => {
     )
   })
 
+  it('hands focus back into the conversation when the panel closes', async () => {
+    mount({}, '/agents?open=a2', true)
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const fromFrame = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        )
+      })
+    fromFrame({ type: 'agnes:agent-panel-ready' })
+    fromFrame({ type: 'agnes:agent-panel', open: true })
+    frame.focus()
+    fromFrame({ type: 'agnes:agent-panel', open: false })
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        { type: 'agnes:agent-panel-focus' },
+        window.location.origin,
+      ),
+    )
+  })
+
+  it('hands focus back once the closing panel returns it to the conversation', async () => {
+    mount({}, '/agents?open=a2', true)
+    const frame = (await screen.findByTitle(
+      'Conversation with Pipeline digest',
+    )) as HTMLIFrameElement
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+    const fromFrame = (data: Record<string, unknown>) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data,
+            origin: window.location.origin,
+            source: frame.contentWindow,
+          }),
+        )
+      })
+    fromFrame({ type: 'agnes:agent-panel-ready' })
+    fromFrame({ type: 'agnes:agent-panel', open: true })
+    const inPanel = document.createElement('button')
+    document.body.append(inPanel)
+    inPanel.focus()
+    fromFrame({ type: 'agnes:agent-panel', open: false })
+    expect(post).not.toHaveBeenCalledWith({ type: 'agnes:agent-panel-focus' }, expect.anything())
+    inPanel.remove()
+    act(() => frame.focus())
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        { type: 'agnes:agent-panel-focus' },
+        window.location.origin,
+      ),
+    )
+  })
+
   it('selects an agent on a row click instead of leaving the page', async () => {
     mount({}, PAGE, true)
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
@@ -485,7 +547,7 @@ describe('AgentsPage', () => {
     )
   })
 
-  it('switches agents inside the same conversation frame', async () => {
+  it('loads the picked agent in the conversation frame', async () => {
     mount({}, '/agents?open=a2', true)
     const frame = (await screen.findByTitle(
       'Conversation with Pipeline digest',
@@ -499,15 +561,11 @@ describe('AgentsPage', () => {
         }),
       )
     })
-    const post = vi.spyOn(frame.contentWindow!, 'postMessage')
     await userEvent.click(await screen.findByRole('link', { name: /Partner deal-desk/ }))
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        { type: 'agnes:open-agent-conversation', agentRef: 'a4' },
-        window.location.origin,
-      ),
-    )
-    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    const next = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await waitFor(() => expect(new URL(next.src).searchParams.get('agent')).toBe('a4'))
   })
 
   it('keeps the open conversation when the list tab changes', async () => {
@@ -1088,7 +1146,10 @@ describe('AgentsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New agent' }))
     const dialog = await screen.findByRole('dialog', { name: 'New agent' })
     expect(within(dialog).getByRole('link', { name: 'Start blank' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Build it' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Build it' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await userEvent.type(within(dialog).getByLabelText('Describe the job'), 'List stale deals')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Build it' }))
     expect(assign).toHaveBeenCalledWith('/agents/build?new=1')
@@ -1442,7 +1503,10 @@ describe('AgentsPage', () => {
         }),
     })
     const field = await screen.findByLabelText('Describe a job')
-    expect(screen.getByRole('button', { name: 'Build it' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Build it' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await userEvent.type(field, '{Enter}')
     expect(assign).not.toHaveBeenCalled()
     await userEvent.type(field, 'Summarise the pipeline every Monday')
@@ -2237,6 +2301,77 @@ describe('AgentsPage conversation messages', () => {
     )
     await waitFor(() => expect(history.location.search).toContain('tpl=e9'))
     expect(history.location.search).toContain('view=templates')
+  })
+
+  it('shows the agent list from a link before the conversation paints, holding back the rest', async () => {
+    let scheduleCalls = 0
+    window.history.replaceState(null, '', '/agents?open=a1')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () => {
+          scheduleCalls += 1
+          return json({
+            data: [],
+            attention_total: 0,
+            lapsed_connections: [],
+            runs_available: true,
+          })
+        },
+      },
+      '/agents?open=a1',
+      true,
+    )
+    expect(await screen.findByRole('link', { name: /Partner deal-desk/ })).toBeInTheDocument()
+    expect(scheduleCalls).toBe(0)
+    const frame = (await screen.findByTitle('Conversation with Close checker')) as HTMLIFrameElement
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: null })
+    await waitFor(() => expect(scheduleCalls).toBe(1))
+  })
+
+  it('keeps a conversation opened by slug in place until it paints', async () => {
+    let scheduleCalls = 0
+    window.history.replaceState(null, '', '/agents?open=partner')
+    onTestFinished(() => window.history.replaceState(null, '', '/'))
+    const { history } = mount(
+      {
+        'GET /api/v1/agent-schedules': () => {
+          scheduleCalls += 1
+          return json({
+            data: [],
+            attention_total: 0,
+            lapsed_connections: [],
+            runs_available: true,
+          })
+        },
+      },
+      '/agents?open=partner',
+      true,
+    )
+    const frame = (await screen.findByTitle(
+      'Conversation with Partner deal-desk',
+    )) as HTMLIFrameElement
+    await screen.findByRole('link', { name: /Pipeline digest/ })
+    expect(scheduleCalls).toBe(0)
+    expect(history.location.search).toContain('open=partner')
+    expect(screen.getByTitle('Conversation with Partner deal-desk')).toBe(frame)
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: null })
+    await waitFor(() => expect(history.location.search).toContain('open=a4'))
+    await waitFor(() => expect(scheduleCalls).toBe(1))
+  })
+
+  it('keeps the conversation the frame reports before the agents load', async () => {
+    const { history } = mount({}, '/agents?open=a1&session=s-9', true)
+    const frame = (await screen.findByTitle('Conversation')) as HTMLIFrameElement
+    fromFrame(frame, {
+      type: 'agnes:agent-conversation-session',
+      agentId: 'a1',
+      sessionId: 's-9',
+      pinned: false,
+    })
+    fromFrame(frame, { type: 'agnes:history-painted', chatId: 's-9' })
+    await screen.findByTitle('Conversation with Close checker')
+    await waitFor(() => expect(history.location.search).not.toContain('session='))
   })
 
   it('ignores a save-template request for another agent', async () => {

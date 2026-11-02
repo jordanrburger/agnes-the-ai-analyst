@@ -1269,6 +1269,20 @@ def list_merchants(_actor: dict = Depends(_wallet_reader)):
     return [_directory_merchant_view(r, snapshot.totals, snapshot.counts) for r in snapshot.rows]
 
 
+@router.get("/merchants/{merchant_id}", response_model=MerchantView)
+def get_merchant(merchant_id: str, _actor: dict = Depends(_wallet_reader)):
+    """One Merchant with its status, spend and purchase counts, as in the Merchant list.
+
+    Anything that is not a known Merchant answers `404 merchant_not_found`. `display_name` and `origin` are untrusted
+    text a Merchant supplied.
+    """
+    snapshot = wallet_finance_repo().merchant_snapshot(datetime.now(UTC))
+    row = next((r for r in snapshot.rows if r["id"] == merchant_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "merchant_not_found"})
+    return _directory_merchant_view(row, snapshot.totals, snapshot.counts)
+
+
 @router.get("/finance/people/{user_id}", response_model=PersonRef)
 def get_wallet_person(user_id: str, _actor: dict = Depends(_wallet_reader)):
     """One person by id who appears on Agent Wallet records.

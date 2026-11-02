@@ -1,27 +1,43 @@
 # Findings in Linear
 
-Only when the operator asks for it in this session. The run's findings go to
-one Linear parent issue (a QA epic) on team TEAG, as self-contained child
-issues a coding agent can take without the run directory. The format follows
+After every QA run, without waiting to be asked: a pre-RC trial (typically the
+weekend before the release) and an RC (typically the release day, Monday) each
+file under the parent of the day they started, so they normally get one each;
+runs that start on the same day share it, one section each. The run's findings, from the deterministic suite
+(`rc-acceptance.yml`, `tests/remote`, precondition 7) and from the charters alike, go to
+that one Linear parent issue (a QA epic) on team TEAG, as self-contained child
+issues a coding agent can take without the run directory. The suite's failures
+reach the filing script only as findings: write each confirmed one to
+`$RUN/baseline/findings.jsonl` as a `BL-<nnn>` finding (precondition 7 of
+`SKILL.md`, format in `findings.md`), with its evidence under
+`$RUN/baseline/` and its plain-language text in
+`$RUN/triage/plain/findings_plain.json` like every other finding, before filing. The format follows
 the earlier QA epics (label `QA`: TEAG-590, TEAG-687, TEAG-762, TEAG-894);
 list them with `linear issue list --team TEAG --all-states --label QA` and
 read the newest one before filing, and match it where it has moved on.
 
 ## The parent
 
-- Create it as soon as the operator asks, before the run ends, so urgent
-  findings can be worked while the run continues. Title
-  `RC <rc> (<build>) findings against <prev-version>`; labels `Bug` and `QA` (the `QA` label is how the next run finds it);
+- Create it at the start of the run, so urgent findings can be worked while
+  the run continues; a run with no findings keeps it and says so in the
+  description, because the release's rollout requires the parent linked. Title
+  `Regression tests findings <YYYY-MM-DD>`, the day the run started in
+  Europe/Prague (older epics have free-form titles; do not copy them). When a
+  parent with that title already exists, a second run of the same day files
+  into it rather than creating another, and adds its own section to the
+  description (below); labels `Bug` and `QA` (the `QA` label is how the next run finds it);
   priority Urgent; the current cycle; project `Agnes Development`; assigned to
   the operator; state In Progress.
-- The description names the candidate (version, commit, image) and the
-  baseline (version, commit), the release issue, a class table (count and
+- The description has one section per run: the stage (pre-RC trial or RC),
+  the candidate (version or build, commit, image) and the baseline (version, commit), the release issue, a class table (count and
   issue links per class), the clusters (one PR each) and the issues already
-  tracked elsewhere. Rewrite it as children land.
+  tracked elsewhere. Rewrite only the current run's section as children land;
+  a total line above the sections sums them.
 - Attach a `Prompt` document (`linear document create --issue <parent>`):
   copy the Prompt of the previous QA epic and change only the epic link and
   title, the candidate build and commit (`git log <commit>..origin/main`), and
-  what Urgent means for this release.
+  what Urgent means for this release. A second run of the same day adds its
+  build and commit to that Prompt instead of replacing them.
 
 ## Priority
 
@@ -37,8 +53,11 @@ rest after triage. Tell the operator about every Urgent child at once.
 
 ## Before filing: duplicates and merges
 
-1. Map every finding to existing TEAG issues (children of the QA epics and
-   anything else; read the issue, not just its title) into
+1. Map every finding to existing TEAG issues: first the children of every
+   parent labelled `QA`, including the one this run files into (an earlier run
+   of the same day may have filed the same defect there) (`linear issue list --team TEAG --all-states
+   --label QA`, then each parent's sub-issues, open and closed), then anything
+   else (read the issue, not just its title), into
    `$RUN/triage/linear_map.jsonl`: `{finding, match, match_state, relation,
    why}` with relation `duplicate`, `incomplete-fix`, `related` or null. A
    research agent does this read-only. The previous run's
@@ -47,7 +66,9 @@ rest after triage. Tell the operator about every Urgent child at once.
    filed again: it gets a comment on the existing issue with the new evidence
    zip. An `incomplete-fix` of a Done issue is a new child that links the old
    one.
-3. Findings with one root cause that one PR fixes are merged into one issue:
+3. Findings with one root cause that one PR fixes, and findings so similar or
+   close that one person fixes them in one change (the same screen, command
+   or route, the same kind of defect), are merged into one issue:
    list them in `$RUN/triage/merge.json` as `[{title, why, findings: [ids]}]`
    (first id leads), from the clusters in `triage.md`. Keep a regression out
    of a group of non-regressions, so its Urgent fix can be cherry-picked
@@ -126,6 +147,6 @@ fix; related issues; the evidence zip in Resources; and a pointer to the
 parent's Prompt. Labels: `Bug`, `Fix` and `Web app` for UI findings or
 `Platform` for the rest.
 
-Afterwards rewrite the parent's description with the final class table, the
-clusters and the duplicates, and put the parent's link next to the report
+Afterwards rewrite this run's section of the parent's description with the
+final class table, the clusters and the duplicates, update the total line, and put the parent's link next to the report
 link in the release issue.

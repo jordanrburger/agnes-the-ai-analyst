@@ -292,6 +292,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
         "agent_attention",
         "agent_builder_propose",
+        "agent_exchange_get",
+        "agent_exchanges_list",
+        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -301,14 +304,23 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_runs",
         "agent_task_list",
         "agent_schedules",
+        "agent_schedule_list",
         "agent_session_file_download",
         "agent_session_files",
         "agent_tools",
         "agent_usage",
+        "colleagues_find",
+        "my_sharing_rules_get",
         "agnes_data_app_close",
         "agnes_data_app_credentials",
         "agnes_data_app_refresh",
         "artifact_access_requests",
+        "artifact_agent_content_grants",
+        "artifact_collection_curation",
+        "artifact_collection_index",
+        "artifact_collection_map",
+        "artifact_collection_members",
+        "artifact_collections",
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
@@ -318,6 +330,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_events",
         "artifact_facets",
         "artifact_follow_list",
+        "assigned_issues_list",
+        "shared_issues_list",
         "personal_agent_digests",
         "personal_agent_rules",
         "personal_agent_settings",
@@ -326,6 +340,10 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_knowledge",
         "artifact_links",
         "artifact_list",
+        "artifact_page_get",
+        "artifact_page_list",
+        "artifact_page_read",
+        "artifact_page_versions",
         "artifact_query",
         "artifact_read",
         "artifact_reads",
@@ -449,6 +467,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "workflow_readiness",
         "workflow_show",
         "workflow_validate",
+        "my_schedules_list",
+        "my_settings_get",
     }
 )
 
@@ -582,8 +602,20 @@ _POSTING_TOOLS = frozenset(
         "task_continue",
         "agent_task_list",
         "ask_contact",
+        "task_wait",
+        "my_schedules_list",
+        "my_schedule_set",
+        "my_schedule_delete",
+        "my_task_start",
+        "my_settings_get",
+        "my_settings_update",
+        "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
+        "channel_reply_propose",
+        "channel_reply_send",
+        "channel_thread_wait",
+        "agent_schedule_list",
     )
 )
 
@@ -4839,6 +4871,9 @@ async def _start_relay() -> int:
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
     if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
         _configure_git_broker_env(port)
+    if os.environ.get("AGNES_KNOWLEDGE_REPOSITORY", "").strip() == "1":
+        os.environ["AGNES_KNOWLEDGE_REPOSITORY_URL"] = f"http://127.0.0.1:{port}/knowledge-repository"
+        os.environ["GIT_TERMINAL_PROMPT"] = "0"
     return port
 
 

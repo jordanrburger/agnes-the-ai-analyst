@@ -56,10 +56,14 @@ options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
 `onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
-`removable` gives each row a Remove button and drops removed rows from the
+`rowActions={{ quick?, menu, label? }}` adds independent quiet open/manage actions without enabling disabled edit cells; `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
-fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. Pass `search` (`value`,
+`onChange`, `searchText(row, values)`) when the editable collection can exceed six
+rows. Filtering hides rows without changing their edits, dirty state,
+whole-draft validation or submission. No matches offers Clear search; never
+filter the `rows` prop to implement search, because replacing it resets edits. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
 and renders `BulkBar` from the barrel with the chosen count and actions. A `FormPage` section inside
 another archetype (a settings form in a `DetailPage` section body) comes from
@@ -70,7 +74,7 @@ and `guard`, passed once as the archetype's children, keeps the leave warning.
 A `FormPage` section whose content is another pattern rather than fields (an
 `EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
 `fields`: the section keeps its card, title and `intro`, the pattern owns its own
-submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning. A single field whose control is another pattern (rows that build one value saved with the section's other fields) is a `kind: 'custom'` field instead: its `render({ value, onChange })` keeps the value a string the form saves; never use it for a single control a declared kind already covers.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
@@ -130,6 +134,8 @@ the server (a paginated one) passes `server: true` instead of `searchText` and
 the pattern renders the box without filtering. Every list needs a `search`
 unless `web/ux-exemptions.json` exempts its file
 (`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
+ResourcePicker server search may return `{ items, total, nextOffset }` for paginated results; the shared picker keeps selections while loading further pages and shows a Load more action. Existing array-returning searches remain supported. Never discard continuation metadata from a bounded resource search.
 
 ## Buttons: one style per job
 

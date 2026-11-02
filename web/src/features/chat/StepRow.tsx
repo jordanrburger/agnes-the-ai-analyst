@@ -1,4 +1,5 @@
 import { InlineStepLabel } from '@keboola/design'
+import { stepKind, StepKindIcon, useLookNext } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { STEP_APPROVAL } from './approvalView'
 import type { ToolPart } from './model'
@@ -14,9 +15,16 @@ export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; no
   const approval = part.approval ? STEP_APPROVAL[part.approval] : ''
   const meta = [stepMeta(part, live, now), approval, failure].filter(Boolean).join(' · ')
   const label = variant === 'processing' ? labels.present : labels.past
+  const next = useLookNext()
+  const command = typeof part.args.command === 'string' ? part.args.command : ''
+  const icon =
+    next && variant !== 'processing' ? (
+      <StepKindIcon kind={stepKind(part.tool, command)} />
+    ) : undefined
   return (
     <InlineStepLabel
       variant={variant}
+      icon={icon}
       meta={meta || undefined}
       detail={hasStepDetail(part) ? <StepDetail part={part} /> : undefined}
     >

@@ -20,6 +20,9 @@ GENERATION_HEADER = "X-Agnes-Lease-Generation"
 
 LEASE_HELD = "repository_lease_held"
 REPOSITORY_NOT_FOUND = "knowledge_repository_not_found"
+RESERVED_HOLDER = "reserved_lease_holder"
+SERVER_HOLDER_PREFIX = "agnes:"
+_RUN_ID_PREFIX = "run_"
 
 _TOKEN_PREFIX = "kprl_"
 _LOCK_NOT_AVAILABLE = "55P03"
@@ -53,8 +56,20 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def _run_ended(holder_ref: str | None) -> bool:
+    if not holder_ref or not holder_ref.startswith(SERVER_HOLDER_PREFIX + _RUN_ID_PREFIX):
+        return False
+    from src.agent_runs import TERMINAL_STATUSES
+    from src.repositories import agent_runs_repo
+
+    run = agent_runs_repo().get(holder_ref.removeprefix(SERVER_HOLDER_PREFIX))
+    return run is None or run.get("status") in TERMINAL_STATUSES
+
+
 def _active(lease: dict | None, now: datetime) -> bool:
-    return bool(lease and lease.get("token_hash") and lease.get("expires_at") and lease["expires_at"] > now)
+    if not (lease and lease.get("token_hash") and lease.get("expires_at") and lease["expires_at"] > now):
+        return False
+    return not (lease.get("holder_kind") == "agnes" and _run_ended(lease.get("holder_ref")))
 
 
 def _matches(lease: dict | None, token: str | None) -> bool:
@@ -114,6 +129,67 @@ def status(user_id: str) -> dict[str, Any]:
 def acquire(user_id: str, *, holder_kind: str, holder_ref: str, holder_label: str) -> Grant:
     if holder_kind not in HOLDER_KINDS:
         raise RepositoryRefusal("invalid_lease_holder", 422, f"holder_kind is one of {', '.join(HOLDER_KINDS)}")
+    if holder_ref.strip().lower().startswith(SERVER_HOLDER_PREFIX):
+        raise RepositoryRefusal(
+            RESERVED_HOLDER, 422, f"A holder_ref starting with {SERVER_HOLDER_PREFIX!r} is the server's own"
+        )
+    return _grant(user_id, holder_kind=holder_kind, holder_ref=holder_ref, holder_label=holder_label)
+
+
+def hold_for_server(user_id: str, *, holder_ref: str, holder_label: str) -> dict[str, Any]:
+    if not holder_ref.startswith(SERVER_HOLDER_PREFIX):
+        raise ValueError("a server-held lease names its holder agnes:<run or session id>")
+    return _grant(user_id, holder_kind="agnes", holder_ref=holder_ref, holder_label=holder_label).state
+
+
+def release_for_server(user_id: str, *, holder_ref: str) -> bool:
+    try:
+        with _locked(user_id) as locked:
+            if locked is None or locked.lease is None or locked.lease.get("holder_ref") != holder_ref:
+                return False
+            locked.clear(int(locked.lease.get("generation") or 0))
+            return True
+    except sa.exc.OperationalError as exc:
+        if _is_lock_timeout(exc):
+            raise _busy() from exc
+        raise
+
+
+def move_server_hold(user_id: str, *, from_ref: str, to_ref: str, holder_label: str) -> bool:
+    if not to_ref.startswith(SERVER_HOLDER_PREFIX):
+        raise ValueError("a server-held lease names its holder agnes:<run or session id>")
+    try:
+        with _locked(user_id) as locked:
+            lease = locked.lease if locked is not None else None
+            if lease is None or lease.get("holder_ref") != from_ref or not _active(lease, _now()):
+                return False
+            locked.write(
+                holder_kind="agnes",
+                holder_ref=to_ref,
+                holder_label=holder_label,
+                token_hash=str(lease["token_hash"]),
+                generation=int(lease.get("generation") or 0),
+                acquired_at=lease["acquired_at"],
+                expires_at=_now() + settings.lease_ttl(),
+            )
+            return True
+    except sa.exc.OperationalError as exc:
+        if _is_lock_timeout(exc):
+            raise _busy() from exc
+        raise
+
+
+def server_push_refusal(user_id: str, holder_ref: str) -> str | None:
+    state = _leases().snapshot(reader=RepositoryReader.owner(user_id))
+    if state is None:
+        return REPOSITORY_NOT_FOUND
+    _enforced_at, lease = state
+    if not _active(lease, _now()) or lease is None or lease.get("holder_ref") != holder_ref:
+        return LEASE_LOST
+    return None
+
+
+def _grant(user_id: str, *, holder_kind: str, holder_ref: str, holder_label: str) -> Grant:
     try:
         with _locked(user_id) as locked:
             if locked is None:

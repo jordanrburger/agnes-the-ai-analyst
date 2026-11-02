@@ -19,7 +19,7 @@ mount or absorb them.
 - [x] Thread title, falling back to "Untitled chat" — `#chat-thread-title`, `setThreadTitle`
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
-- [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line has no "N tools aren't available to you" warning yet)
+- [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line links "N tools aren't available to you" to the agent's About page from `GET /api/v1/agents/{id}` `tools_unavailable`; audit row U19)
 - [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button; Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
 - [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
@@ -66,7 +66,7 @@ mount or absorb them.
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
-- [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (decided: design-system `AnswerActions` copies; "Message copied" toast on success, failure is the design system's)
+- [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
 - [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
@@ -160,7 +160,7 @@ mount or absorb them.
 - [x] Error copy by kind: conversation cap, monthly budget, sender throttle, model busy, workspace restarting, run budget, rate limited (with retry-after), turn paused, no access, view-as read-only, server fault — `chatErrorCopy`, `chatErrorTone`, `chatErrorDetail`, `SAY`
 - [x] Continue button on a resumable `human_input_timeout` / `turn_paused` stop — `handleFrame` (`canResume`)
 - [x] An earlier "pick up" action is retired once a new message lands — `_retireNoteAction`
-- [x] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame` (no status line yet)
+- [x] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame` (React: `frameLine` sets the status line; audit row U20)
 - [x] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`) (React: refreshes the conversation list query and dispatches `agnes:turn-end`)
 - [x] `session_renamed` updates the header title and the history row live — `applySessionRename` (header only; the history list is slice 6)
 - [x] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
@@ -255,7 +255,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 - [x] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx` (decided: the design-system `QuestionBlock` sits in the answer, scrolled into view; the composer reads "Pick an answer above…")
 - [x] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
-- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle)
+- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle; confirmed by Evgeniia, 2026-11-02, U37)
 - [x] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland` (React: answering, or the close button to dismiss)
 - [x] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx` (React: `AnswerSummary` with the island's words — Skipped, Timed out, Not answered, Nobody could answer)
 - [x] Refused answer reopens the card — `reopenQuestionCard`
@@ -320,7 +320,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Empty "No files here yet — …", "Showing the most recent files only.", load error, engine sandbox note — `#chat-files-status`, `#chat-files-error`
 - [x] Publish dialog: Title, Design system, Visibility, Cancel / Publish; "Published to your Artifacts"; errors — files drawer publish dialog (React: errors show inside the dialog)
 - [x] Drawer opens by itself when a turn writes a deliverable — files drawer `agnes:turn-end` (decided: the Jinja page never opens the drawer; a deliverable lands as a chip on the answer and a deck opens its pane, both done here)
-- [x] File preview modal with "Open file page" — `file_preview.js` (decided: no "Open file page" for chat files, the Jinja drawer passes no detail link either; text previews show the source, without Jinja's grid drawing of markdown pipe tables)
+- [x] File preview modal with "Open file page" — `file_preview.js` (decided: no "Open file page" for chat files, the Jinja drawer passes no detail link either; text previews draw Markdown pipe tables as a grid, `splitMarkdownTables` + `ResultTable`, first 200 rows; audit row U21)
 - [x] File chips under the answer: Download, Save to Library ("Saving…", "In Library ↗"), Preview — `__agnesAttachFileChipsToBubble` (React: history answers carry their files from the server; the chip names open the preview for any file type, Jinja previews decks only)
 
 ### Deck preview
@@ -334,7 +334,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip` (decided: a collapsed row with the count and "N on own judgment" on the toggle, each assumption a bordered row with an origin badge)
 - [x] "Answered from N documents in M collections you can access." — `renderFactsScopeLine` (decided: tallied from the answer's own graph_claims results, so history shows it too)
 - [x] Artifact names in the answer linked — `_linkArtifactIds` (decided: the inline code span becomes a markdown link before rendering, outside fenced code)
-- [x] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel` (decided: a docked `citation` side pane; focus does not return to the chip on close)
+- [x] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel` (React: a docked `citation` side pane; closing it returns focus to the chip, `useCitationPane`; audit row U11)
 - [x] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
 - [x] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
 
@@ -356,9 +356,19 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
 - [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
 - [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
+- [x] Switching agents in the embedded pane: the Agents page posts `agnes:open-agent-conversation` / `agnes:open-session` to the frame — `chat.js` message handler (React: `ConversationPane` reloads the frame on the picked agent or topic, so no message can be lost while the frame loads)
+- [x] Embedded pane handshake: the frame posts `agnes:agent-panel-ready` on load; the Agents page answers with `agnes:agent-context` (agent row, schedules, topics) and `agnes:agent-panel-state` {open} — island `agent-conversation`, removed (React: `useAgentPage`)
+- [x] Header actions reach the Agents page: `agnes:agent-panel` {open}, `agnes:run-details` {runId, inChat}, `agnes:agent-share`, `agnes:agent-look`, `agnes:agent-save-template`, `agnes:agent-duplicate`, `agnes:agent-delete` {agentId} — island `agent-conversation` (React: `useAgentPage`, `agentPageMenu`, `openRunDetails`)
+- [x] `agnes:agent-header-shown` {agentId} once the header shows the agent, so the Agents page lifts its "Opening the conversation" cover — `AgentConversation` (React: `useHeaderShownReport`; without it the cover waits out its 6 s timeout)
+- [x] `agnes:history-painted` {chatId} after the first transcript paint, which releases the Agents page and history rail paint gates — `loadAndRenderHistory` (React: `useHistoryPaintedReport`, also after an embedded new chat's landing paints)
+- [x] `agnes:agent-conversation-session` {agentId, sessionId, pinned} whenever the shown conversation or its pinned state changes (history pick, new chat, back to current, topic) — `AgentConversation` (React: `useSessionReport`, `shownSession`)
+- [x] `agnes:agent-schedules-changed` {agentId} after a schedule proposal card is confirmed or declined, so the Agents page reloads that agent's schedules and the agents index — new in React, no Jinja counterpart (`schedule-proposals/actions.tsx` sends it; `ConversationPane` checks origin, source and agentId)
+- [x] `agnes:agent-panel-focus` from the Agents page focuses the panel toggle after the panel closes — `AgentConversation` (React: `useAgentPage` focuses `AgentPanelButton`; `ConversationPane` waits until the closing panel hands focus back to the frame, and `ChatLayout` keeps the conversation mounted across the phone width so the button survives a docked panel closing)
+- [x] Rail refresh reaches the Agents page from the frame (`agnes:agent-conversations-updated` on the parent document, `railAgents.reload()` in the parent) — `chat.js` (React: `reloadRail` reloads the parent's chat history and dispatches the event on a same-origin parent's document, which reloads its agents rail and topic lists)
+- [x] `agnes:prefetch` and `agnes:agent-list-shown` from the Agents page — `chat.js`, `AgentConversation` (decided: dropped; React already keeps recently opened conversations in the query cache, and the thread header no longer changes with the list's visibility, so `ConversationPane` stops sending both)
 - [x] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards` (the `agent-conversation` RunCard, polled 20 s or 5 s while one works)
 - [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
-- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation)
+- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation, then shows the run once its runs load: `useTopicFirstShowRun`)
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
 - [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time)
 
@@ -388,7 +398,7 @@ No @mentions or mode chips exist on the Jinja page.
 ### Hero
 
 - [x] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting` (React: `greeting.ts`)
-- [x] Orb, brand mark or brand monogram — `#chat-hero` (decided: a branded instance shows the brand monogram through `LogoOrMonogram`; the bootstrap carries `has_logo`, not the mark SVG)
+- [x] Orb, brand mark or brand monogram — `#chat-hero` (React: a branded instance shows `logo_mark_svg` through `LogoOrMonogram` `src`, from `nav.brand.logo_mark` (an uploaded `<img>` mark resolved to its image by `rail_model._logo_image_uri`), and the monogram only when no mark is set; ported, U12, TEAG-1187)
 - [x] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar` (`AgentAvatar` `track`)
 - [x] Agent name as the page heading and picker — `#chat-agent-select` (slice 2's `AgentPicker`, moved into the hero as its `h1`)
 - [x] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription` (topic copy on an empty topic too)
@@ -430,7 +440,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce` (React: a local reply after the first message while the journey's `onboarded` is false; decided: no machine note — chat.js never passes `synced`, so the Jinja note cannot show)
 - [x] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour` (React: `useWelcomeTour` launches the shared `tour.js` on a newcomer's first visit and the first send takes it down; Replay is the rail checklist's button)
 - [x] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney` (decided: the rail mounts the same `chat_onboarding.js` checklist on the React page, as on every non-Jinja-chat page)
-- [x] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver` (React: `GapResolverCard`; decided: the question is sent again after the packages are added, so it shows twice — the Jinja page re-sent its own bubble)
+- [x] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver` (React: `GapResolverCard`; after the packages are added the held question's own bubble is sent, `send` with `reuse`, so it shows once, as the Jinja page did; audit row U15)
 - [x] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge` (React: `useNotifyNudge` + `NotifyOfferCard`)
 
 ### Team topics
@@ -490,6 +500,12 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
 - [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
 - [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
+
+## Decided changes from the chat audit (Evgeniia, 30 Oct)
+
+- [x] Before the first words the thinking orb and a quiet activity line show instead of the plain spinner (`ChatThinking`)
+- [x] A finished answer's step line drops its status mark; a failed or declined run keeps it (AIKit `InlineStepGroup statusMark`)
+- [x] Sources and assumptions are one quiet line, "N sources · N not checked · N assumptions"; the list shows on hover, focus, click or tap, grouped into used, named, named but not checked, and assumptions; a source opens its detail in the side panel, which stays for details only (`ChatFootHover`, `ChatSourceList`; AIKit `AnswerSources` stays for the classic look)
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 
 ## Boot hand-offs

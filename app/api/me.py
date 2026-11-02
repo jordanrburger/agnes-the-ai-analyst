@@ -146,7 +146,7 @@ def _me_payload(request: Request, user: dict) -> dict:
 
 
 def _rail_capabilities(user: object) -> dict[str, bool]:
-    from app.web.router import rail_capabilities
+    from app.web.chrome_state import rail_capabilities
 
     try:
         return rail_capabilities(user if isinstance(user, dict) else None)
@@ -260,6 +260,24 @@ def post_onboarded(
         result="success",
     )
     return {"status": "ok", "onboarded": target}
+
+
+class UseAnywhereResponse(BaseModel):
+    use_anywhere: bool
+
+
+@router.post("/journey/use-anywhere", response_model=UseAnywhereResponse)
+def post_use_anywhere(user: dict = Depends(get_current_user)) -> UseAnywhereResponse:
+    """Record that the caller opened the connect and CLI setup on ``/home``.
+
+    Ticks the onboarding step ``use_anywhere`` (taking the workspace to your tools)
+    and retires the chat landing's one-time tools offer. True-only and
+    best-effort, like every other journey milestone.
+    """
+    from app.services.journey import mark_journey
+
+    mark_journey(user.get("id"), use_anywhere=True)
+    return UseAnywhereResponse(use_anywhere=True)
 
 
 class OnboardingStatusResponse(BaseModel):

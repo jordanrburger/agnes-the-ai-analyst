@@ -57,6 +57,8 @@ from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
+from cli.lib.local_state import require_local_state
+from cli.lib.user_input import not_utf8, read_user_file, read_user_text_or_stdin, unreadable
 
 
 def column_metadata_repo():
@@ -388,17 +390,18 @@ def add_user(
         False,
         "--invite",
         help=(
-            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
-            "sends it only by email."
+            "Also issue an invitation link, to sign-in or to set a password, and email it (needs SMTP_HOST). "
+            "The link is printed too, unless the server sends it only by email."
         ),
     ),
 ):
     """Add a new user, optionally inviting them.
 
-    Without --invite the account exists but carries no way in yet — issue the
-    setup link later with `agnes admin reset-password <email>`. New users also
-    start with no group memberships — to make them admin, add them to the Admin
-    group separately:
+    Without --invite nothing is sent. The person can still sign in with Google,
+    Microsoft or SSO if their email domain is allowed there; for password
+    sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    New users join the Everyone group — to make them admin, add them to the
+    Admin group separately:
 
         agnes admin group add-member <admin-group-id> <email>
     """
@@ -442,7 +445,7 @@ def add_user(
             "  Warning: email transport not configured — send this link to the user yourself.",
             err=True,
         )
-    typer.echo(f"  Setup link: {setup_url}")
+    typer.echo(f"  Invitation link: {setup_url}")
 
 
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
@@ -633,7 +636,7 @@ def register_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            source_query = sql_path.read_text(encoding="utf-8").strip()
+            source_query = read_user_file(sql_path).strip()
         else:
             source_query = query.strip()
 
@@ -728,7 +731,7 @@ def register_table(
             if not wf_path.exists():
                 typer.echo(f"Error: where_filters file not found: {wf_path}", err=True)
                 raise typer.Exit(2)
-            wf_text = wf_path.read_text(encoding="utf-8")
+            wf_text = read_user_file(wf_path)
         else:
             wf_text = where_filters_json
         try:
@@ -1241,7 +1244,7 @@ def update_table(
             if not sql_path.exists():
                 typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
                 raise typer.Exit(2)
-            payload["source_query"] = sql_path.read_text(encoding="utf-8").strip()
+            payload["source_query"] = read_user_file(sql_path).strip()
         else:
             payload["source_query"] = query.strip()
     if policy is not None:
@@ -1252,7 +1255,7 @@ def update_table(
             if not policy_path.exists():
                 typer.echo(f"Error: policy SQL file not found: {policy_path}", err=True)
                 raise typer.Exit(2)
-            payload["access_policy_sql"] = policy_path.read_text(encoding="utf-8").strip()
+            payload["access_policy_sql"] = read_user_file(policy_path).strip()
         else:
             typer.echo(
                 "Error: --policy requires `@path/to.sql` (inline SQL is not "
@@ -1489,7 +1492,7 @@ def table_policy_preview(
         if not sql_path.exists():
             typer.echo(f"Error: SQL file not found: {sql_path}", err=True)
             raise typer.Exit(2)
-        payload["sql"] = sql_path.read_text(encoding="utf-8").strip()
+        payload["sql"] = read_user_file(sql_path).strip()
 
     if matrix:
         payload["personas"] = personas
@@ -1690,15 +1693,25 @@ def metadata_apply(
 ):
     """Apply a metadata proposal JSON to DuckDB."""
     import os
+    from pathlib import Path
 
     if not os.path.exists(proposal_path):
         typer.echo(f"Proposal file not found: {proposal_path}", err=True)
         raise typer.Exit(1)
 
-    with open(proposal_path, "r", encoding="utf-8") as f:
-        proposal = json.load(f)
-
-    tables = proposal.get("tables", {})
+    try:
+        proposal = json.loads(Path(proposal_path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        unreadable(proposal_path, exc)
+    except UnicodeDecodeError as exc:
+        not_utf8(proposal_path, exc)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Error: {proposal_path} is not valid JSON: {exc}", err=True)
+        raise typer.Exit(1) from None
+    tables = proposal.get("tables", {}) if isinstance(proposal, dict) else None
+    if not isinstance(tables, dict):
+        typer.echo(f"Error: {proposal_path} must hold a JSON object with a `tables` mapping", err=True)
+        raise typer.Exit(1)
     total = sum(len(t.get("columns", {})) for t in tables.values())
 
     if dry_run:
@@ -1712,19 +1725,9 @@ def metadata_apply(
                 )
         return
 
-    from src.db import get_system_db
-    from src.repositories import use_pg
-
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        repo = column_metadata_repo()
-        count = repo.import_proposal(proposal_path)
-        typer.echo(f"Imported {count} column(s) from proposal.")
-    finally:
-        if conn is not None:
-            conn.close()
+    require_local_state()
+    count = column_metadata_repo().import_proposal(proposal_path)
+    typer.echo(f"Imported {count} column(s) from proposal.")
 
     if push_to_source:
         for table_id in tables:
@@ -2123,6 +2126,7 @@ def grant_list(
             ("resource_type", "RESOURCE TYPE", 22),
             ("resource_id", "RESOURCE ID", 40),
             ("requirement", "REQUIREMENT", 12),
+            ("access_level", "LEVEL", 6),
             ("assigned_by", "ASSIGNED BY", 24),
         ],
     )
@@ -2279,10 +2283,17 @@ def grant_create(
     resource_id: str = typer.Argument(
         ..., help="Resource id (e.g. foundry-ai/metrics-plugin, or a data package's id such as pkg_1a2b3c4d5e6f)"
     ),
-    requirement: str = typer.Option(
-        "available",
+    requirement: str | None = typer.Option(
+        None,
         "--requirement",
-        help="'available' (user opts in via stack) or 'required' (auto-in-stack for all group members)",
+        help="'available' (user opts in via stack; the default for a new grant) or 'required' "
+        "(auto-in-stack for all group members). Left out, an existing grant keeps its tier.",
+    ),
+    level: str | None = typer.Option(
+        None,
+        "--level",
+        help="Collections only: 'read' (list, open, search, download; the default) or 'edit' "
+        "(also upload, replace, move, delete and re-ingest files). Sets the level of an existing grant too.",
     ),
 ):
     """Grant a group access to a specific resource.
@@ -2299,6 +2310,7 @@ def grant_create(
         agnes admin grant create analysts table order_economics
         agnes admin grant create analysts marketplace_plugin foundry-ai/metrics
         agnes admin grant create critical-ops data_package pkg_1a2b3c4d5e6f --requirement required
+        agnes admin grant create finance collection col_1a2b3c4d --level edit
 
     v49: the optional ``--requirement`` flag controls whether the grant
     is opt-in (``available``, default) or always-in-stack (``required``).
@@ -2310,21 +2322,23 @@ def grant_create(
     PUT to flip the requirement (idempotent if it's already at the
     desired level).
     """
-    if requirement not in ("available", "required"):
+    if requirement is not None and requirement not in ("available", "required"):
         typer.echo(
             f"--requirement must be 'available' or 'required', got {requirement!r}",
             err=True,
         )
         raise typer.Exit(2)
+    if level is not None:
+        normalized = {"read": "read", "reader": "read", "edit": "edit", "editor": "edit"}.get(level.strip().lower())
+        if normalized is None:
+            typer.echo(f"--level must be 'read' or 'edit', got {level!r}", err=True)
+            raise typer.Exit(2)
+        level = normalized
     gid = _resolve_group_id(group_ref)
-    resp = api_post(
-        "/api/admin/grants",
-        json={
-            "group_id": gid,
-            "resource_type": resource_type,
-            "resource_id": resource_id,
-        },
-    )
+    body = {"group_id": gid, "resource_type": resource_type, "resource_id": resource_id}
+    if level is not None:
+        body["access_level"] = level
+    resp = api_post("/api/admin/grants", json=body)
     if resp.status_code == 409:
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
@@ -2345,19 +2359,22 @@ def grant_create(
             )
             raise typer.Exit(1)
         grant_id = existing["id"]
-        current = existing.get("requirement") or "available"
-        if current == requirement:
+        changes: dict[str, str] = {}
+        if requirement is not None and (existing.get("requirement") or "available") != requirement:
+            changes["requirement"] = requirement
+        if level is not None and existing.get("access_level") != level:
+            changes["access_level"] = level
+        if not changes:
             typer.echo(
-                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with requirement={requirement}"
+                f"Grant {group_ref}: {resource_type}/{resource_id} already exists with "
+                f"requirement={existing.get('requirement') or 'available'}"
             )
             return
-        upd = api_put(
-            f"/api/admin/grants/{grant_id}",
-            json={"requirement": requirement},
-        )
+        upd = api_put(f"/api/admin/grants/{grant_id}", json=changes)
         if upd.status_code != 200:
             _fail(upd)
-        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} requirement={requirement}")
+        updated = " ".join(f"{k}={v}" for k, v in upd.json().items() if k in changes)
+        typer.echo(f"Updated existing grant {group_ref}: {resource_type}/{resource_id} {updated}")
         return
     if resp.status_code != 201:
         _fail(resp)
@@ -2413,7 +2430,10 @@ def grant_batch(
     A create item also takes ``requirement`` and ``scope``. When any item is
     refused nothing changes, and every refused item is listed with its error.
     """
-    raw = typer.get_text_stream("stdin").read() if path == "-" else open(path, encoding="utf-8").read()
+    try:
+        raw = read_user_text_or_stdin(path)
+    except OSError as exc:
+        unreadable(path, exc)
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -2561,9 +2581,9 @@ def break_glass_grant_admin(
     The DuckDB file must not be locked by a running app process — stop the
     app or use a separate replica before running this.
     """
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-    from src.repositories import use_pg
+    from src.db import SYSTEM_ADMIN_GROUP
 
+    require_local_state()
     if not yes:
         confirm = typer.confirm(
             f"Grant Admin-group membership to {email!r} (break-glass)?",
@@ -2573,42 +2593,32 @@ def break_glass_grant_admin(
             typer.echo("Aborted.")
             raise typer.Exit(1)
 
-    # Repo work routes through the factory (PG or DuckDB); the system DuckDB
-    # must never be opened on a Postgres instance (get_system_db raises there).
-    conn = None if use_pg() else get_system_db()
-    try:
-        users = users_repo()
-        groups = user_groups_repo()
-        members = user_group_members_repo()
+    users = users_repo()
+    groups = user_groups_repo()
+    members = user_group_members_repo()
 
-        admin_group = groups.get_by_name(SYSTEM_ADMIN_GROUP)
-        if admin_group is None:
-            typer.echo(
-                f"FATAL: '{SYSTEM_ADMIN_GROUP}' group missing. Start the app "
-                "once so _seed_system_groups can recreate it, then retry.",
-                err=True,
-            )
-            raise typer.Exit(2)
-
-        user_id = _break_glass_account(users, email)
-
-        if members.has_membership(user_id, admin_group["id"]):
-            typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
-            return
-
-        members.add_member(
-            user_id=user_id,
-            group_id=admin_group["id"],
-            source="cli_break_glass",
-            added_by="cli:break-glass",
+    admin_group = groups.get_by_name(SYSTEM_ADMIN_GROUP)
+    if admin_group is None:
+        typer.echo(
+            f"FATAL: '{SYSTEM_ADMIN_GROUP}' group missing. Start the app "
+            "once so _seed_system_groups can recreate it, then retry.",
+            err=True,
         )
-        typer.echo(f"Granted Admin to {email}. Audit source='cli_break_glass'.")
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        raise typer.Exit(2)
+
+    user_id = _break_glass_account(users, email)
+
+    if members.has_membership(user_id, admin_group["id"]):
+        typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
+        return
+
+    members.add_member(
+        user_id=user_id,
+        group_id=admin_group["id"],
+        source="cli_break_glass",
+        added_by="cli:break-glass",
+    )
+    typer.echo(f"Granted Admin to {email}. Audit source='cli_break_glass'.")
 
 
 def _break_glass_account(users, email: str) -> str:
@@ -2638,31 +2648,26 @@ def break_glass_grant_super_admin(
     admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
     """
     from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
-    from src.db import SYSTEM_SUPER_ADMIN_GROUP, get_system_db
-    from src.repositories import use_pg
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP
 
+    require_local_state()
     if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
         typer.echo("Aborted.")
         raise typer.Exit(1)
-    conn = None if use_pg() else get_system_db()
+    user_id = _break_glass_account(users_repo(), email)
     try:
-        user_id = _break_glass_account(users_repo(), email)
-        try:
-            added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
-        except SuperAdminGroupUnavailable:
-            typer.echo(
-                f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
-                "Rename it, then retry.",
-                err=True,
-            )
-            raise typer.Exit(2)
-        if not added:
-            typer.echo(f"{email} is already a super admin.")
-            return
-        typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
-    finally:
-        if conn is not None:
-            conn.close()
+        added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
+    except SuperAdminGroupUnavailable:
+        typer.echo(
+            f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
+            "Rename it, then retry.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    if not added:
+        typer.echo(f"{email} is already a super admin.")
+        return
+    typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
 
 
 @admin_app.command("duplicate-accounts", rich_help_panel=_SECTION_USERS)
@@ -2700,18 +2705,8 @@ def duplicate_accounts(
     diagnostic for whoever is about to run the reconciliation, and that person
     already has database access.
     """
-    from src.db import get_system_db
-    from src.repositories import use_pg
-
-    conn = None if use_pg() else get_system_db()
-    try:
-        groups = users_repo().list_case_variant_duplicates()
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+    require_local_state()
+    groups = users_repo().list_case_variant_duplicates()
 
     shown = groups[:limit] if limit > 0 else groups
 

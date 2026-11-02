@@ -368,7 +368,9 @@ RULES: tuple[Rule, ...] = (
             and (s.mergeable == "CONFLICTING" or s.ejection == "merge_conflict")
         ),
         "This PR adds an Alembic revision and conflicts with main: another PR's migration landed on the same "
-        "parent. git fetch origin && git merge origin/main, then before resolving anything list the conflicts: "
+        "parent. When migrations/HEAD is the only conflict, the migration-renumber workflow renumbers and "
+        "pushes it within minutes of the landing and comments the result; wait for that comment and pull. "
+        "Otherwise: git fetch origin && git merge origin/main, then before resolving anything list the conflicts: "
         "git diff --name-only --diff-filter=U. If one is under migrations/versions/, both PRs added a revision "
         "with the same id: stop, git merge --abort, and tell the human you work for, since a database this "
         "branch's image migrated may already carry that id and needs the manual repair in docs/migrations.md. "

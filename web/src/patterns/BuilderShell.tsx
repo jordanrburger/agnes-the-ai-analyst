@@ -9,9 +9,10 @@ import {
   ResizablePanelGroup,
   SuggestedPrompt,
   ThinkingIndicator,
+  useFileDropTarget,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard, type LeaveCopy } from './leaveGuard'
 import { Note } from './Note'
@@ -38,6 +39,7 @@ interface BuilderShellBase {
   config: ReactNode
   configLabel: string
   configHint?: string
+  configAside?: ReactNode
   dirty?: boolean
   leave?: LeaveCopy
   tabParam?: string
@@ -53,6 +55,7 @@ export interface BuilderConversationLead {
   preview?: never
   chat?: never
   chatLabel?: never
+  chatDrop?: never
 }
 
 export interface BuilderPreview {
@@ -70,11 +73,18 @@ export interface BuilderPreviewLead {
   approvals?: never
   chat?: never
   chatLabel?: never
+  chatDrop?: never
+}
+
+export interface BuilderChatDrop {
+  onFiles: (files: File[]) => void
+  disabled?: boolean
 }
 
 export interface BuilderChatLead {
   chat: ReactNode
   chatLabel: string
+  chatDrop?: BuilderChatDrop
   conversation?: never
   preview?: never
   intro?: never
@@ -115,10 +125,29 @@ function Conversation({
   approvals,
 }: Omit<BuilderConversationLead, 'preview'>) {
   const [value, setValue] = useState('')
-  const { messages, suggestions, engine, pending, error, ask, stop } = conversation
+  const { messages, suggestions, engine, pending, streaming, error, ask, stop } = conversation
+  const log = useRef<HTMLDivElement | null>(null)
+  const following = useRef(true)
+  const send = (text: string) => {
+    following.current = true
+    ask(text)
+  }
+  useLayoutEffect(() => {
+    const pane = log.current
+    if (pane && following.current) pane.scrollTop = pane.scrollHeight
+  }, [streaming, messages.length, pending])
   return (
     <section className="builder-shell__chat" aria-label="Conversation">
-      <div className="builder-shell__messages" role="log" aria-live="polite">
+      <div
+        ref={log}
+        className="builder-shell__messages"
+        role="log"
+        aria-live="polite"
+        onScroll={() => {
+          const pane = log.current
+          if (pane) following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24
+        }}
+      >
         <MessageBubble variant="assistant">
           <ProseBlock source={intro} />
         </MessageBubble>
@@ -127,7 +156,13 @@ function Conversation({
             {message.role === 'user' ? message.text : <ProseBlock source={message.text} />}
           </MessageBubble>
         ))}
-        {pending && <ThinkingIndicator label="Working on it" />}
+        {pending && streaming ? (
+          <MessageBubble variant="assistant">
+            <ProseBlock source={streaming} />
+          </MessageBubble>
+        ) : (
+          pending && <ThinkingIndicator label="Working on it" />
+        )}
         {approvals}
       </div>
       <div className="builder-shell__composer">
@@ -147,16 +182,17 @@ function Conversation({
                 label={suggestion}
                 variant="bubble"
                 icon={<></>}
-                onClick={() => ask(suggestion)}
+                onClick={() => send(suggestion)}
               />
             ))}
           </div>
         )}
         <PromptInput
+          className="builder-shell__prompt"
           value={value}
           onValueChange={setValue}
           onSend={(text) => {
-            ask(text)
+            send(text)
             setValue('')
           }}
           onAbort={stop}
@@ -173,10 +209,12 @@ function Conversation({
 export interface BuilderSectionProps {
   number: number
   title: string
+  note?: string
   summary?: ReactNode
   defaultOpen?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  id?: string
   actions?: ReactNode
   children: ReactNode
 }
@@ -184,10 +222,12 @@ export interface BuilderSectionProps {
 export function BuilderSection({
   number,
   title,
+  note,
   summary,
   defaultOpen = true,
   open: controlled,
   onOpenChange,
+  id,
   actions,
   children,
 }: BuilderSectionProps) {
@@ -198,13 +238,14 @@ export function BuilderSection({
     onOpenChange?.(next)
   }
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
+    <Collapsible open={open} onOpenChange={setOpen} className="builder-section" id={id}>
       <div className="builder-section__head">
         <Collapsible.Trigger className="builder-section__toggle">
-          <span className="builder-section__number" aria-hidden>
-            {number}
-          </span>
-          <h3>{title}</h3>
+          <span className="builder-section__number">{number}</span>
+          <h3>
+            {title}
+            {note && <span className="builder-section__note"> {note}</span>}
+          </h3>
           {summary && <span className="builder-section__summary">{summary}</span>}
           <ChevronRight className="builder-section__chevron" aria-hidden />
         </Collapsible.Trigger>
@@ -338,6 +379,37 @@ export function BuilderLink({
   )
 }
 
+function ChatPane({
+  label,
+  drop,
+  children,
+}: {
+  label: string
+  drop?: BuilderChatDrop
+  children: ReactNode
+}) {
+  const target = useFileDropTarget({
+    disabled: !drop || drop.disabled,
+    noClick: true,
+    noKeyboard: true,
+    onFilesChange: drop?.onFiles,
+  })
+  const skipHandledDrop = (event: DragEvent<HTMLElement>) => {
+    if (event.defaultPrevented) event.stopPropagation()
+  }
+  const classes = ['builder-shell__chat', 'builder-shell__chat--framed']
+  if (target.isDragActive) classes.push('tw:ring-2', 'tw:ring-primary')
+  return (
+    <section
+      {...(drop ? target.getRootProps({ role: 'region', onDrop: skipHandledDrop }) : {})}
+      className={classes.join(' ')}
+      aria-label={label}
+    >
+      {children}
+    </section>
+  )
+}
+
 function Blocked({ blocked }: { blocked: BuilderBlocked }) {
   const { action } = blocked
   return (
@@ -381,7 +453,17 @@ function Pane({
 }
 
 export function BuilderShell(props: BuilderShellProps) {
-  const { header, config, configLabel, configHint, dirty = false, leave, tabParam, blocked } = props
+  const {
+    header,
+    config,
+    configLabel,
+    configHint,
+    configAside,
+    dirty = false,
+    leave,
+    tabParam,
+    blocked,
+  } = props
   const stacked = useNarrow(BUILDER_STACK_QUERY)
   if (blocked)
     return (
@@ -393,12 +475,9 @@ export function BuilderShell(props: BuilderShellProps) {
     )
   const lead =
     props.chatLabel !== undefined ? (
-      <section
-        className="builder-shell__chat builder-shell__chat--framed"
-        aria-label={props.chatLabel}
-      >
+      <ChatPane label={props.chatLabel} drop={props.chatDrop}>
         {props.chat}
-      </section>
+      </ChatPane>
     ) : props.preview ? (
       <Pane label={props.preview.label} hint={props.preview.hint}>
         {props.preview.children}
@@ -416,7 +495,7 @@ export function BuilderShell(props: BuilderShellProps) {
     <Pane
       label={configLabel}
       hint={configHint}
-      progress={props.conversation && <Progress conversation={props.conversation} />}
+      progress={props.conversation ? <Progress conversation={props.conversation} /> : configAside}
     >
       {config}
     </Pane>

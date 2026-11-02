@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Nav } from '../bootstrap'
 import { AppLink } from '../patterns/AppLink'
 import { RailFooter } from './RailFooter'
+import type { RailCards } from './RailCards'
 import { Glyphs, MenuIcon, ThemeGlyphs } from './railIcons'
 import type { useRailMenu } from './useRailMenu'
 
@@ -137,11 +138,13 @@ export function RailAccount({
   path,
   adminPage,
   menus,
+  cards,
 }: {
   nav: Nav
   path: string
   adminPage: boolean
   menus: Menus
+  cards: RailCards
 }) {
   const { user, can, brand } = nav
   const account = menus.menu('account')
@@ -175,10 +178,15 @@ export function RailAccount({
         </button>
         <div className="app-user-menu-panel" id="userMenuPanel" role="menu" {...account.panel}>
           <div className="app-user-menu-header">
-            {user.name ? <div className="app-user-menu-name">{user.name}</div> : null}
+            {user.name ? (
+              <div className="app-user-menu-name">
+                <span className="app-user-menu-name-txt">{user.name}</span>
+                {user.admin ? <span className="app-user-menu-role">Admin</span> : null}
+              </div>
+            ) : null}
             <div className="app-user-menu-email">
               {user.email}
-              {user.admin ? <span className="app-user-menu-role">Admin</span> : null}
+              {user.admin && !user.name ? <span className="app-user-menu-role">Admin</span> : null}
             </div>
           </div>
           {user.admin ? (
@@ -223,6 +231,17 @@ export function RailAccount({
           >
             Your activity
           </MenuLink>
+          {nav.can.can_wallet && nav.can.home_dashboard ? (
+            <MenuLink
+              className="app-user-menu-item"
+              icon="wallet"
+              href="/wallet"
+              id="nav-wallet"
+              active={path === '/wallet' || path.startsWith('/wallet/')}
+            >
+              Wallet
+            </MenuLink>
+          ) : null}
           <div className="app-user-menu-sep" role="separator" />
           <ThemeToggle />
           <div className="app-user-menu-sep" role="separator" />
@@ -286,17 +305,12 @@ export function RailAccount({
           <MenuLink
             className="rail-help-item"
             icon="compass"
-            href="/how-it-works"
-            active={path === '/how-it-works'}
+            href="/documentation/getting-started"
+            active={path === '/documentation/getting-started'}
           >
             How {brand.short} works
           </MenuLink>
-          <MenuLink
-            className="rail-help-item"
-            icon="plug"
-            href="/how-it-works#connect"
-            id="nav-connect"
-          >
+          <MenuLink className="rail-help-item" icon="plug" href="/home#connect" id="nav-connect">
             Take {brand.short} to your tools
           </MenuLink>
           {can.can_agnes_features ? (
@@ -351,6 +365,17 @@ export function RailAccount({
               News
             </MenuLink>
           ) : null}
+          {user.admin ? (
+            <MenuLink
+              className="rail-help-item"
+              icon="doc"
+              href="/documentation/api"
+              id="rail-api-docs"
+              active={path.startsWith('/documentation/api')}
+            >
+              API docs
+            </MenuLink>
+          ) : null}
           <button
             type="button"
             className="rail-help-item has-ico rail-help-shortcuts"
@@ -366,10 +391,58 @@ export function RailAccount({
             <MenuIcon name="keyboard" />
             <span>Keyboard shortcuts</span>
           </button>
+          {cards.setupPending ? (
+            cards.setupCard || path === '/admin' ? (
+              <button
+                type="button"
+                className="rail-help-item has-ico"
+                role="menuitem"
+                id="rail-show-setup"
+                aria-controls={cards.setupCard ? 'rail-setupchain-panel' : 'admin-setup'}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  help.close()
+                  cards.showSetup()
+                }}
+              >
+                <MenuIcon name="checklist" />
+                <span>Show setup steps</span>
+              </button>
+            ) : null
+          ) : cards.getStarted ? (
+            <button
+              type="button"
+              className="rail-help-item has-ico"
+              role="menuitem"
+              id="rail-restart-onboarding"
+              onClick={() => {
+                help.close()
+                cards.restartJourney(true)
+              }}
+            >
+              <MenuIcon name="checklist" />
+              <span>Restart getting started</span>
+            </button>
+          ) : null}
           {nav.can.look_next ? (
             <>
-              <div className="rail-help-sep rail-help-foot-sep" role="separator" />
-              <RailFooter nav={nav} />
+              <a
+                className="rail-help-item has-ico"
+                role="menuitem"
+                id="rail-privacy"
+                {...(nav.footer?.privacy_url
+                  ? { href: nav.footer.privacy_url, target: '_blank', rel: 'noopener' }
+                  : { href: '/privacy', 'data-open-modal': 'privacy-modal' })}
+              >
+                <MenuIcon name="lock" />
+                <span>Privacy</span>
+              </a>
+              {nav.user.admin ? (
+                <>
+                  <div className="rail-help-sep rail-help-foot-sep" role="separator" />
+                  <RailFooter />
+                </>
+              ) : null}
             </>
           ) : null}
         </div>

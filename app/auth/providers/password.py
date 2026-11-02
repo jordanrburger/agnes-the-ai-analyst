@@ -17,10 +17,10 @@ from app.auth.access import is_user_admin
 from app.auth.dependencies import _get_db, is_local_dev_mode, require_session_token
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
 from app.auth.login_audit import ACCOUNT_ACTIVATED, SETUP_LINK_REQUESTED, audit_auth_event, audit_login_success
-from app.auth.provider_registry import require_provider
+from app.auth.provider_registry import require_provider, sign_in_door_for_email
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
-from app.auth.token_hash import hash_token
+from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -126,6 +126,14 @@ def build_reset_url(request: Request, email: str, token: str) -> str:
 
 def build_setup_url(request: Request, email: str, token: str) -> str:
     return f"{_base_url(request)}/auth/password/setup?email={quote(email, safe='')}&token={token}"
+
+
+def build_sign_in_url(request: Request, path: str) -> str:
+    return f"{_base_url(request)}{path}"
+
+
+def _any_row_holds_password(rows: list[dict]) -> bool:
+    return any(row.get("password_hash") and bool(row.get("active", True)) for row in rows)
 
 
 def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:
@@ -267,45 +275,7 @@ def _form_error(error: str, reason: str = "") -> JSONResponse:
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
-    if _wants_json(request):
-        return JSONResponse({"title": title, "message": message}, status_code=status_code)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, page_title=title, page_message=message)
-    return templates.TemplateResponse(request, "_message.html", ctx, status_code=status_code)
-
-
-def _render_reset_request_form(request: Request, email: str = "", error: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, email=email, error=error)
-    return templates.TemplateResponse(request, "password_reset_request.html", ctx)
-
-
-def _render_reset_form(request: Request, email: str, token: str, error: str = "", reason: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error, reason)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(
-        request,
-        email=email,
-        token=token,
-        error=error,
-        forced_rotation=(reason == "must_change"),
-    )
-    return templates.TemplateResponse(request, "password_reset.html", ctx)
-
-
-def _render_setup_form(request: Request, email: str, token: str, name: str = "", error: str = ""):
-    if error and _wants_json(request):
-        return _form_error(error)
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(request, email=email, token=token, name=name, error=error)
-    return templates.TemplateResponse(request, "password_setup.html", ctx)
+    return JSONResponse({"title": title, "message": message}, status_code=status_code)
 
 
 def _send_mail(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> bool:
@@ -357,6 +327,20 @@ def send_setup_email(request: Request, email: str, token: str) -> bool:
     if not _has_email_transport():
         return False
     subject, body_text, body_html = invite_email(email, link, SETUP_TOKEN_TTL)
+    return _send_mail(email, subject, body_text, body_html)
+
+
+def send_sign_in_invite_email(email: str, link: str, door_label: str | None) -> bool:
+    from app.auth.email_templates import sign_in_invite_email
+
+    if is_local_dev_mode():
+        logger.warning("=" * 60)
+        logger.warning("Sign-in invitation for %s (LOCAL_DEV_MODE):", email)
+        logger.warning("    %s", link)
+        logger.warning("=" * 60)
+    if not _has_email_transport():
+        return False
+    subject, body_text, body_html = sign_in_invite_email(email, link, door_label)
     return _send_mail(email, subject, body_text, body_html)
 
 
@@ -470,12 +454,6 @@ async def password_login_web(
             status_code=303,
         )
 
-    # The shared rule, not a fourth copy of it: `safe_next_path` carries the
-    # same open-redirect guard PLUS the `_is_own_data_app_origin` exception,
-    # without which signing in with a password lands on the home route while
-    # OAuth and magic-link return you to the app you came from. `user_id`
-    # lets it send a not-yet-onboarded person to /how-it-works#connect instead
-    # of the home route.
     from app.auth._common import safe_next_path
 
     target = safe_next_path(next, user_id=user["id"])
@@ -507,7 +485,7 @@ async def password_setup(
     """
     repo = users_repo()
     email = (request_body.email or "").strip()
-    if sso_forced_for_email(email):
+    if sign_in_door_for_email(email):
         raise HTTPException(status_code=400, detail="Invalid setup token")
     # The invitation is minted by user id, so it can sit on a case variant the
     # oldest-wins lookup does not return — resolve by the token it carries.
@@ -572,12 +550,13 @@ async def reset_request(
         # Nothing could have been sent, so the "Check your email" copy below
         # would be false — re-ask for the address instead. An empty submission
         # reveals nothing, so anti-enumeration does not apply to this branch.
-        return _render_reset_request_form(request, error="Enter your email address.")
+        return _form_error("Enter your email address.")
     if sso_forced_for_email(email):
         # Forced to the sso door: no reset token may be minted for this
         # address (it would re-open the password door for an account whose
         # access control the operator delegated to the external tenant).
         return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email)
     repo = users_repo()
     user = repo.get_by_email_ci(email)
     # Issue #1534: a service account is treated exactly like "no such
@@ -585,7 +564,8 @@ async def reset_request(
     # token minted, no email attempted. It never holds a password Agnes
     # would let anyone reset; the only credential it can hold is a PAT an
     # admin mints for it (POST /api/admin/service-accounts/{id}/tokens).
-    if user and bool(user.get("active", True)) and not is_service_account(user):
+    may_hold_password = bool(door is None or _any_row_holds_password(repo.list_by_email_ci(email)))
+    if user and bool(user.get("active", True)) and not is_service_account(user) and may_hold_password:
         token = secrets.token_urlsafe(32)
         repo.update(
             id=user["id"],
@@ -704,12 +684,19 @@ async def reset_confirm(
     # itself, so this leaks nothing a holder did not already know.
     if user is not None and colliding and not bool(colliding[0].get("active", True)):
         user = None
+    if (
+        user is not None
+        and not token.startswith(ADMIN_RESET_TOKEN_PREFIX)
+        and not _any_row_holds_password(colliding)
+        and sign_in_door_for_email(email)
+    ):
+        user = None
     token_valid = user is not None
     if not token_valid:
         # Generic copy regardless of whether the account exists or is
         # flagged for forced rotation — the caller hasn't proven they
         # hold the token yet.
-        return _render_reset_form(request, email=email, token=token, error="Invalid or expired reset link.")
+        return _form_error("Invalid or expired reset link.")
 
     # From here the caller has proven token ownership, so it's safe to
     # derive the forced-rotation copy from the account's own state and
@@ -719,15 +706,9 @@ async def reset_confirm(
     # forced-rotation user thinking their correct password was rejected.
     reason = _forced_rotation_reason(user)
     if password != confirm_password:
-        return _render_reset_form(request, email=email, token=token, error="Passwords do not match.", reason=reason)
+        return _form_error("Passwords do not match.", reason)
     if len(password) < MIN_PASSWORD_LEN:
-        return _render_reset_form(
-            request,
-            email=email,
-            token=token,
-            error=f"Password must be at least {MIN_PASSWORD_LEN} characters.",
-            reason=reason,
-        )
+        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.", reason)
 
     # Atomic compare-and-swap to consume the reset token. Mirrors the
     # magic-link CAS in app/auth/providers/email.py::_consume_token (issue
@@ -747,25 +728,19 @@ async def reset_confirm(
     except Exception as exc:
         err = str(exc).lower()
         if "conflict" in err or "transaction" in err:
-            return _render_reset_form(
-                request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-            )
+            return _form_error("Invalid or expired reset link.", reason)
         raise
     if not won:
         # Token never matched, expired, account deactivated, or the race was
         # lost. Single error keeps the UX simple and avoids leaking which.
-        return _render_reset_form(
-            request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-        )
+        return _form_error("Invalid or expired reset link.", reason)
 
     # Won the race — fetch the row the CAS stamped (not a second address
     # lookup, which could resolve a different case variant) and apply the
     # password change.
     user = repo.get_by_id(won)
     if not user:
-        return _render_reset_form(
-            request, email=email, token=token, error="Invalid or expired reset link.", reason=reason
-        )
+        return _form_error("Invalid or expired reset link.", reason)
 
     ph = PasswordHasher()
     repo.update(
@@ -826,10 +801,9 @@ async def setup_request(
     # mixed-case row an admin stored as-is is still found when the person types
     # their address in lower case.
     email = (email or "").strip()
-    if email and sso_forced_for_email(email):
-        # Forced to the sso door — never mint a setup token that would give
-        # this address a password.
-        return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email) if email else None
+    if door:
+        return _redirect(request, door.path, status_code=303)
     if email:
         repo = users_repo()
         user = repo.get_by_email_ci(email)
@@ -891,37 +865,24 @@ async def setup_confirm(
     unbounded RPS in case a partial token leaks via logs / referer.
     """
     email = (email or "").strip()
-    if sso_forced_for_email(email):
-        # The redemption leg: an invite minted before the domain joined the
-        # allowlist must not still redeem.
-        return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email)
+    if door:
+        return _redirect(request, door.path, status_code=303)
     if password != confirm_password:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Passwords do not match.")
+        return _form_error("Passwords do not match.")
     if len(password) < MIN_PASSWORD_LEN:
-        return _render_setup_form(
-            request,
-            email=email,
-            token=token,
-            name=name,
-            error=f"Password must be at least {MIN_PASSWORD_LEN} characters.",
-        )
+        return _form_error(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
 
     repo = users_repo()
     # Resolved by the token, not the oldest-row tie-break — see
     # `_row_holding_setup_token`.
     user, identity_active = _row_holding_setup_token(repo, email, token)
     if user is None:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+        return _form_error("Invalid or expired setup link.")
     if not _token_is_fresh(user.get("setup_token_created"), SETUP_TOKEN_TTL):
-        return _render_setup_form(
-            request,
-            email=email,
-            token=token,
-            name=name,
-            error="Setup link has expired. Ask an administrator for a new one.",
-        )
+        return _form_error("Setup link has expired. Ask an administrator for a new one.")
     if not bool(user.get("active", True)) or not identity_active:
-        return _render_setup_form(request, email=email, token=token, name=name, error="This account is deactivated.")
+        return _form_error("This account is deactivated.")
 
     ph = PasswordHasher()
     password_hash = ph.hash(password)
@@ -933,7 +894,7 @@ async def setup_confirm(
         name=name.strip() or None,
     )
     if not won:
-        return _render_setup_form(request, email=email, token=token, name=name, error="Invalid or expired setup link.")
+        return _form_error("Invalid or expired setup link.")
     user = repo.get_by_id(won) or user
 
     from app.api.source_credentials import sign_in_landing
@@ -1002,9 +963,9 @@ async def password_change(
     via `DELETE /auth/tokens/{id}`, same as every other password door in
     this module (reset, setup, admin reset).
     """
-    from app.web.router import _web_csrf_ok
+    from app.web.csrf import web_csrf_ok
 
-    if not _web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+    if not web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
         raise HTTPException(status_code=403, detail="csrf_check_failed")
 
     repo = users_repo()

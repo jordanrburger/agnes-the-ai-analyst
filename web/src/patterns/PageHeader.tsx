@@ -27,10 +27,12 @@ export interface PageHeaderProps {
   help?: ReactNode
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
+  crumbs?: { href: string; label: string }[]
   /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */
   actions?: ReactNode
   media?: PageHeaderMedia
   badges?: ReactNode
+  tags?: ReactNode
   kind?: KindTileProps['kind']
   mark?: ReactNode
   facts?: PageHeaderFact[]
@@ -104,6 +106,27 @@ function HeaderMedia({ name, src, seed, shape = 'cover', node }: PageHeaderMedia
   )
 }
 
+const backTrail = (back: PageHeaderProps['back'], crumbs: PageHeaderProps['crumbs']): ReactNode => {
+  if (!back) return null
+  const link = (
+    <a className="page-header__back" href={back.href}>
+      <span aria-hidden="true">←</span> {back.label}
+    </a>
+  )
+  if (!crumbs || crumbs.length === 0) return link
+  return (
+    <nav className="page-header__trail" aria-label="Breadcrumb">
+      {link}
+      {crumbs.map((crumb) => (
+        <span key={crumb.href} className="page-header__crumb">
+          <span aria-hidden="true">/</span>
+          <a href={crumb.href}>{crumb.label}</a>
+        </span>
+      ))}
+    </nav>
+  )
+}
+
 /** The shared page-header markup every Jinja page already renders — see
     app/web/static/style-custom.css `.page-header` family. `back`, when given,
     is a plain link placed above the title, not a new class; its arrow is
@@ -115,9 +138,11 @@ export function PageHeader({
   help,
   subtitle,
   back,
+  crumbs,
   actions,
   media,
   badges,
+  tags,
   kind,
   mark,
   facts,
@@ -191,16 +216,13 @@ export function PageHeader({
           {subtitle}
         </p>
       )}
+      {tags && <div className="page-header__tags">{tags}</div>}
     </>
   )
   if ((kind || mark) && !media) {
     return (
       <section className="page-header page-header--plain page-header--entity">
-        {back && (
-          <a className="page-header__back" href={back.href}>
-            <span aria-hidden="true">←</span> {back.label}
-          </a>
-        )}
+        {backTrail(back, crumbs)}
         <div className="page-header__card">
           <div className="page-header__head">
             {mark ?? (kind ? <KindTile kind={kind} size={40} /> : null)}
@@ -217,6 +239,7 @@ export function PageHeader({
               )}
             </div>
             {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+            {tags && <div className="page-header__tags">{tags}</div>}
             {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
           </div>
         </div>
@@ -229,11 +252,7 @@ export function PageHeader({
       className={`page-header page-header--plain${actionNodes ? ' page-header--with-actions' : ''}`}
     >
       <div className="page-header__main">
-        {back && (
-          <a className="page-header__back" href={back.href}>
-            <span aria-hidden="true">←</span> {back.label}
-          </a>
-        )}
+        {backTrail(back, crumbs)}
         {media ? (
           <div className="page-header__identity">
             <HeaderMedia key={media.src ?? ''} {...media} />

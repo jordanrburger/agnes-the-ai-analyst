@@ -2144,6 +2144,7 @@ def extraction_status(
     connection's state.
     """
     connection = _sharepoint_connection_or_404(connection_id)
+    from connectors.sharepoint.access.gates import content_sync
     from src.repositories import extraction_runs_repo
 
     repo = extraction_runs_repo()
@@ -2241,6 +2242,7 @@ def extraction_status(
         # connection is `off` or the instance-wide sweep has no cadence
         # configured at all.
         "next_run_at": _crawl_schedule_next_run_at(connection, now=now),
+        "content_sync": content_sync(connection),
         "as_of": now.isoformat(),
     }
 
@@ -2660,7 +2662,10 @@ class FactsPruneExcludedResult(BaseModel):
     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
     real call reports what it deleted and swept and whether it is ``done``.
     ``shared_collections_skipped`` counts collections another connection
-    also routes into, which a prune leaves alone."""
+    routes into with no exclude paths, where nothing can match.
+    ``files_kept_for_copy`` and ``claims_kept_for_copy``, in a dry run and on
+    the ``done`` call, count excluded files left in place because a kept
+    byte-identical copy relies on their claims."""
 
     connection_id: Optional[str] = None
     dry_run: bool
@@ -2669,6 +2674,8 @@ class FactsPruneExcludedResult(BaseModel):
     files_excluded: Optional[int] = None
     files_with_claims: Optional[int] = None
     claims: Optional[int] = None
+    files_kept_for_copy: Optional[int] = None
+    claims_kept_for_copy: Optional[int] = None
     files_pruned: Optional[int] = None
     claims_deleted: Optional[int] = None
     more_files: Optional[bool] = None
@@ -2680,7 +2687,7 @@ class FactsPruneExcludedResult(BaseModel):
 
 @router.post(
     "/connections/{connection_id}/facts/prune-excluded",
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_admin), Depends(require_graph_enabled)],
     response_model=FactsPruneExcludedResult,
     response_model_exclude_none=True,
 )
@@ -2699,15 +2706,21 @@ def prune_excluded_facts(
     repeatedly until ``done`` is true; ``agnes admin sharepoint
     facts-prune-excluded`` does that loop. ``dry_run`` returns the counts
     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
-    nothing. A collection another SharePoint connection also routes into is
-    left alone, because its claims may come from that connection's passes.
+    nothing. In a collection other SharePoint connections also route into, a
+    file is pruned only when every one of them excludes it, because any other
+    connection would extract it again. An excluded file holding claims is
+    also left in place when a byte-identical copy in its collection is not
+    excluded, because that copy's evidence sits on it and nothing would
+    re-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``
+    count these, in a dry run and on the ``done`` call.
 
     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
     ``exclude_paths``; ``409 facts_extraction_running`` while a
-    facts-extraction pass runs for it and ``409 facts_batch_in_flight`` while
-    any of its documents sit in a submitted batch, so no extraction result
-    can land after the prune.
+    facts-extraction pass runs for it or another connection feeding a pruned
+    collection and ``409 facts_batch_in_flight`` while any of their documents
+    sit in a submitted batch, so no extraction result can land after the
+    prune.
     """
     from connectors.sharepoint.facts_exclusions import (
         PruneRefused,
@@ -2747,6 +2760,8 @@ def prune_excluded_facts(
                 "files_excluded",
                 "files_with_claims",
                 "claims",
+                "files_kept_for_copy",
+                "claims_kept_for_copy",
                 "files_pruned",
                 "claims_deleted",
                 "edges_swept",
@@ -3101,11 +3116,12 @@ def _config_row(
 
 def _ner_model_row() -> Dict[str, Any]:
     from app.instance_config import get_value
+    from src.anonymization_ner import FALLBACK_MODEL
 
     raw = get_value("extraction", "model", default=None)
     if raw:
         return _config_row("NER model", ("extraction", "model"), default=None, value=raw)
-    row = _config_row("NER model", (), default="claude-haiku-4-5")
+    row = _config_row("NER model", (), default=FALLBACK_MODEL)
     row["note"] = "nothing configured — the built-in fallback. Set extraction.model to pin one."
     return row
 

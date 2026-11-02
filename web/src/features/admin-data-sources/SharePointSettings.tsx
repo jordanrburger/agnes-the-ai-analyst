@@ -126,68 +126,75 @@ export function SharePointSettings({ source, client, connection }: Props) {
 
       {connection ? (
         <>
-          <SidePanelSection title="Crawl schedule">
-            {forms.body(
-              {
-                id: 'crawl-schedule',
-                title: 'Crawl schedule',
-                fields: [
-                  {
-                    kind: 'select',
-                    name: 'choice',
-                    label: 'Schedule',
-                    options: [
-                      { value: 'instance', label: 'Follow instance cadence (default)' },
-                      { value: 'off', label: 'Off — manual trigger only' },
-                      { value: 'custom', label: 'Custom cadence…' },
-                    ],
-                    help: (
-                      <>
-                        {stored.schedule
-                          ? `Currently: ${stored.schedule} (connection).`
-                          : 'Currently: following the instance-wide cadence.'}{' '}
-                        {nextRun ? (
-                          <>
-                            Next run: <Timestamp value={nextRun} />.
-                          </>
-                        ) : (
-                          'Next run: not scheduled.'
-                        )}
-                      </>
-                    ),
+          {source.file_source?.content_sync ? (
+            <SidePanelSection
+              title="Crawl schedule"
+              description="The content sync keeps documents current, so this connection is not crawled on a schedule. Run now crawls by hand."
+            />
+          ) : (
+            <SidePanelSection title="Crawl schedule">
+              {forms.body(
+                {
+                  id: 'crawl-schedule',
+                  title: 'Crawl schedule',
+                  fields: [
+                    {
+                      kind: 'select',
+                      name: 'choice',
+                      label: 'Schedule',
+                      options: [
+                        { value: 'instance', label: 'Follow instance cadence (default)' },
+                        { value: 'off', label: 'Off — manual trigger only' },
+                        { value: 'custom', label: 'Custom cadence…' },
+                      ],
+                      help: (
+                        <>
+                          {stored.schedule
+                            ? `Currently: ${stored.schedule} (connection).`
+                            : 'Currently: following the instance-wide cadence.'}{' '}
+                          {nextRun ? (
+                            <>
+                              Next run: <Timestamp value={nextRun} />.
+                            </>
+                          ) : (
+                            'Next run: not scheduled.'
+                          )}
+                        </>
+                      ),
+                    },
+                    {
+                      kind: 'text',
+                      name: 'custom',
+                      label: 'Custom cadence',
+                      placeholder: 'every 6h, daily 03:00, cron 0 3 * * *',
+                      visibleWhen: (values) => values.choice === 'custom',
+                    },
+                  ],
+                  revision: stored.schedule ?? '',
+                  values: {
+                    choice: scheduleChoice(stored.schedule),
+                    custom: stored.schedule && stored.schedule !== 'off' ? stored.schedule : '',
                   },
-                  {
-                    kind: 'text',
-                    name: 'custom',
-                    label: 'Custom cadence',
-                    placeholder: 'every 6h, daily 03:00, cron 0 3 * * *',
-                    visibleWhen: (values) => values.choice === 'custom',
+                  submitLabel: 'Save schedule',
+                  disableSubmitUntilDirty: true,
+                  onSubmit: async (values) => {
+                    const value = scheduleValue(
+                      String(values.choice) as ScheduleChoice,
+                      String(values.custom ?? ''),
+                    )
+                    if (value instanceof Error) throw fieldError('custom', value.message)
+                    await saveCrawl({ min_modified: stored.minModified, schedule: value })
+                    toast.success(
+                      value === null
+                        ? 'Crawl schedule set to the instance cadence.'
+                        : `Crawl schedule set to ${value}.`,
+                    )
                   },
-                ],
-                revision: stored.schedule ?? '',
-                values: {
-                  choice: scheduleChoice(stored.schedule),
-                  custom: stored.schedule && stored.schedule !== 'off' ? stored.schedule : '',
                 },
-                submitLabel: 'Save schedule',
-                disableSubmitUntilDirty: true,
-                onSubmit: async (values) => {
-                  const value = scheduleValue(
-                    String(values.choice) as ScheduleChoice,
-                    String(values.custom ?? ''),
-                  )
-                  if (value instanceof Error) throw fieldError('custom', value.message)
-                  await saveCrawl({ min_modified: stored.minModified, schedule: value })
-                  toast.success(
-                    value === null
-                      ? 'Crawl schedule set to the instance cadence.'
-                      : `Crawl schedule set to ${value}.`,
-                  )
-                },
-              },
-              recordKey,
-            )}
-          </SidePanelSection>
+                recordKey,
+              )}
+            </SidePanelSection>
+          )}
           <SidePanelSection
             title="Default crawl filter"
             description="Defaults apply to scopes that do not set their own value."

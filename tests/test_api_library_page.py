@@ -198,6 +198,7 @@ def test_narrowed_mode(seeded, monkeypatch):
     [
         ("data_packages", {"data_package", "recipe"}, True),
         ("memory", {"memory_domain"}, False),
+        ("marketplace", {"skill", "plugin", "mcp_source"}, False),
     ],
 )
 def test_named_destination(seeded, monkeypatch, destination, sections, package):
@@ -225,7 +226,7 @@ def test_destination_is_refused_when_unknown_or_switched_off(seeded, monkeypatch
     monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: False)
     assert get("data_packages").status_code == 404
     monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
-    assert get("marketplace").status_code == 422
+    assert get("agents").status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -328,14 +329,13 @@ def test_facets_alias(seeded, monkeypatch):
     assert set(alias.json()) == {"values"}
 
 
-
-
 @pytest.mark.parametrize(
     ("named", "plugins", "query", "expected"),
     [
         (False, True, "sel=mcp_source%3Alin", None),
         (False, False, "view=plugins&sel=plugin%3Ax", "/library?view=skills&sel=plugin%3Ax"),
         (True, True, "sel=mcp_source%3Alin&connected=lin", "/settings/connections?source=lin&connected=lin"),
+        (True, False, "view=skills&q=lint", "/marketplace?view=skills&q=lint"),
     ],
 )
 def test_plugins_keeps_the_named_destinations_layout(named, plugins, query, expected, monkeypatch):
@@ -349,6 +349,29 @@ def test_plugins_keeps_the_named_destinations_layout(named, plugins, query, expe
         {"type": "http", "method": "GET", "path": "/plugins", "query_string": query.encode(), "headers": []}
     )
     assert REDIRECTS["plugins_named"](request, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("named", "plugins", "query", "expected"),
+    [
+        (True, False, "", None),
+        (True, False, "tab=my", "/marketplace?stack=in_stack"),
+        (True, False, "section=plugin&avail=Not+added", "/marketplace?view=plugins&avail=Not+added"),
+        (False, True, "tab=my", "/plugins?avail=Added%2CAlways+on"),
+        (False, False, "", "/library?scope=available"),
+    ],
+)
+def test_marketplace_is_the_plugins_page_only_with_named_destinations(named, plugins, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: named)
+    monkeypatch.setattr("app.web.spa.get_plugins_destination_enabled", lambda: plugins)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/marketplace", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["marketplace_named"](request, None) == expected
 
 
 @pytest.mark.parametrize(

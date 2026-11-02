@@ -1189,7 +1189,50 @@ class ArtifactKnowledgeAsOf(_Out):
     generated_at: str
 
 
+class ArtifactKnowledgePage(_Out):
+    reader_url: str | None = None
+    source_type: Literal["markdown", "html"] = "markdown"
+    id: str
+    title: str
+    head_version: int | None = None
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgePages(_Out):
+    total: int
+    data: list[ArtifactKnowledgePage]
+
+
+class ArtifactKnowledgeCollectionMember(_Out):
+    group_label: str | None = None
+    url: str | None = None
+    id: str
+    title: str
+    mcp: str
+    cli: str
+
+
+class ArtifactKnowledgeCollection(_Out):
+    navigation_enabled: bool | None = None
+    index_error: Literal["collection_index_too_large"] | None = Field(
+        default=None,
+        description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+    )
+    home_mode: Literal["authored", "index"] | None = None
+    index_layout: Literal["cards", "compact", "list"] | None = None
+    revision: int | None = None
+    index_mcp: str | None = None
+    index_cli: str | None = None
+    next_offset: int | None = None
+    is_collection: bool
+    partial: bool
+    members: list[ArtifactKnowledgeCollectionMember]
+
+
 class ArtifactKnowledgeResponse(_Out):
+    pages: ArtifactKnowledgePages
+    collection: ArtifactKnowledgeCollection
     artifact: ArtifactKnowledgeArtifact
     outline: ArtifactKnowledgeOutline
     decisions: ArtifactKnowledgeDecisions
@@ -1200,3 +1243,157 @@ class ArtifactKnowledgeResponse(_Out):
     omitted: list[ArtifactKnowledgeOmitted]
     as_of: ArtifactKnowledgeAsOf
     max_chars: int
+
+
+class ArtifactReachCheck(_Out):
+    tone: Literal["ok", "warn", "danger"]
+    text: str
+
+
+class ArtifactReachWho(_Out):
+    text: str
+    detail: str | None = None
+
+
+class ArtifactReachData(_Out):
+    text: str
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReach(_Out):
+    who: ArtifactReachWho
+    data: ArtifactReachData
+    checks: list[ArtifactReachCheck]
+    ok: bool | None = None
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactEditEntry(_Out):
+    state: str = Field(description="edit: the caller may open an editor; final: the artifact is final.")
+    route: str = Field(description="editor: the in-app editor; agnes: edited through a chat with the assistant.")
+    reason: str | None = None
+    agnes_url: str | None = None
+
+
+class ArtifactChatAgentOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactChatQuestionsLimits(_Out):
+    max: int
+    max_chars: int
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactSharedGroup(_Out):
+    id: str
+    name: str
+    level: str
+    is_everyone: bool = False
+    members: int | None = None
+
+
+class ArtifactSharedPerson(_Out):
+    user_id: str
+    name: str
+    level: str
+
+
+class ArtifactHeadSystem(_Out):
+    label: str
+    href: str | None = Field(
+        default=None, description="The system's page; null when it no longer resolves or the caller cannot see it."
+    )
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = Field(default_factory=list)
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactCadenceChoice(_Out):
+    seconds: int
+    label: str
+
+
+class ArtifactDataPanel(_Out):
+    settings: ArtifactDataSettings | None = None
+    backing_accounts: list[ArtifactBackingAccount] = Field(default_factory=list)
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors
+    cadence_choices: list[ArtifactCadenceChoice] = Field(default_factory=list)
+
+
+class ArtifactAskContext(_Out):
+    title: str
+    back_url: str = Field(
+        description="The artifact page, or its reader link for a caller admitted only by the public link."
+    )
+    discuss_url: str | None = Field(
+        default=None, description="The artifact's Discuss conversation; null when the caller may not start a chat."
+    )
+
+
+class ArtifactPageContext(_Out):
+    collection_reader_enabled: bool = False
+    knowledge_spaces_enabled: bool = False
+    is_collection: bool = False
+    has_pages: bool = False
+    level: Literal["read", "contribute", "manage", "owner", "admin"]
+    is_owner: bool
+    is_page_admin: bool
+    owner_label: str
+    threads_open: int
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's private labels; null when labels are unavailable or it is in the trash."
+    )
+    can_edit_summary: bool
+    summary_ai_available: bool
+    tags_link_to_list: bool
+    public_links: bool
+    ask_url: str | None = None
+    fold_url: str | None = Field(
+        default=None, description="Chat that folds a comment into a new version; Editors on a live artifact only."
+    )
+    edit: ArtifactEditEntry | None = None
+    reach: ArtifactReach
+    chat_switch: bool = False
+    remind_agent_ref: str | None = Field(default=None, description="Editors only: the reminder agent's slug.")
+    author_slides: int | None = Field(
+        default=None, description="Editors only: slides the head version marks itself; 0 when it marks none."
+    )
+    chat_agent_options: list[ArtifactChatAgentOption] = Field(default_factory=list)
+    chat_questions_limits: ArtifactChatQuestionsLimits | None = None
+    reader_menu_items: list[ArtifactReaderMenuItem] = Field(default_factory=list)
+    data_panel: ArtifactDataPanel | None = None
+    shared_groups: list[ArtifactSharedGroup] = Field(default_factory=list)
+    shared_people: list[ArtifactSharedPerson] = Field(
+        default_factory=list, description="Direct (per-person) grants; named to the owner or an admin only."
+    )
+    shared_people_count: int = Field(default=0, description="How many people the artifact is shared with directly.")
+    head_content_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The content system the head version was written with; null when it has none."
+    )
+    head_design_system: ArtifactHeadSystem | None = Field(
+        default=None, description="The design system the head version was written with; null when it has none."
+    )

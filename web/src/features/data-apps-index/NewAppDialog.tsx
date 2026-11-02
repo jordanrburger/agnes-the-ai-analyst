@@ -113,7 +113,16 @@ export function NewAppDialog({
           <Button
             type="button"
             variant={!ready || create.isPending ? 'secondary' : 'primary'}
-            disabled={!ready || create.isPending}
+            disabled={create.isPending}
+            disabledReason={
+              name.trim() === ''
+                ? 'Enter a name.'
+                : !slugValid
+                  ? 'Enter a valid slug: lowercase letters, digits and hyphens.'
+                  : ready
+                    ? undefined
+                    : 'Enter the app’s address, starting with http:// or https://.'
+            }
             onClick={() => create.mutate()}
           >
             {create.isPending ? 'Creating…' : 'Create'}

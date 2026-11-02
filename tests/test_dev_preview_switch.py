@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PARTIAL = ROOT / "app" / "web" / "templates" / "_dev_preview.html"
 BASE = ROOT / "app" / "web" / "templates" / "base_ds.html"
 ROUTER = ROOT / "app" / "web" / "router.py"
+DEV_PREVIEW = ROOT / "app" / "web" / "dev_preview.py"
 
 
 @pytest.fixture(scope="module")
@@ -40,7 +41,7 @@ class TestItIsOnEveryPage:
         the /chat route, which is why the parameter was inert everywhere
         else."""
         router = ROUTER.read_text(encoding="utf-8")
-        assert "def _resolve_dev_preview(" in router
+        assert "def resolve_dev_preview(" in DEV_PREVIEW.read_text(encoding="utf-8")
         assert '"dev_preview": _preview,' in router
 
     def test_the_links_carry_the_current_page(self, partial):
@@ -97,9 +98,9 @@ class TestItStaysADevTool:
         assert ("data-devsw" in html) is rendered
 
     def test_the_gate_is_local_dev_mode(self):
-        router = ROUTER.read_text(encoding="utf-8")
-        assert "def _dev_preview_enabled(" in router
-        assert "is_local_dev_mode()" in router
+        source = DEV_PREVIEW.read_text(encoding="utf-8")
+        assert "def dev_preview_enabled(" in source
+        assert "is_local_dev_mode()" in source
 
     def test_only_the_known_modes_are_honoured(self):
         """A value we do not recognise must be ignored outright, not
@@ -112,7 +113,7 @@ class TestItStaysADevTool:
         — no journey row is written, so leaving the preview restores the real
         state.
         """
-        from app.web.router import DEV_PREVIEW_MODES
+        from app.web.dev_preview import DEV_PREVIEW_MODES
 
         assert set(DEV_PREVIEW_MODES) == {"member", "admin", "empty", "newcomer", "tools"}
 
@@ -128,19 +129,19 @@ class TestItStaysADevTool:
         half-honoured, `admin` names the real view and so normalizes away, and
         the survivors come back in a canonical order however they were typed.
         """
-        from app.web.router import _dev_preview_tokens
+        from app.web.dev_preview import dev_preview_tokens
 
-        assert _dev_preview_tokens("member,newcomer") == ("member", "newcomer")
+        assert dev_preview_tokens("member,newcomer") == ("member", "newcomer")
         # Canonical order, whatever order they arrive in — so the switch can
         # highlight itself and two spellings cannot be two "states".
-        assert _dev_preview_tokens("newcomer,member") == ("member", "newcomer")
-        assert _dev_preview_tokens("tools,empty") == ("empty", "tools")
+        assert dev_preview_tokens("newcomer,member") == ("member", "newcomer")
+        assert dev_preview_tokens("tools,empty") == ("empty", "tools")
         # Whitespace is tolerated; unknown and inert tokens are dropped.
-        assert _dev_preview_tokens("empty, member") == ("empty", "member")
-        assert _dev_preview_tokens("admin") == ()
-        assert _dev_preview_tokens("bogus") == ()
-        assert _dev_preview_tokens(None) == ()
-        assert _dev_preview_tokens("") == ()
+        assert dev_preview_tokens("empty, member") == ("empty", "member")
+        assert dev_preview_tokens("admin") == ()
+        assert dev_preview_tokens("bogus") == ()
+        assert dev_preview_tokens(None) == ()
+        assert dev_preview_tokens("") == ()
 
     def test_the_rail_tests_membership_not_equality(self):
         """The rail suppresses its admin surfaces on `member`, and it must keep
@@ -181,9 +182,6 @@ class TestTheOldInlineSwitchIsGone:
         assert "cset-devsw" not in css, "dead styles for a switch that no longer exists"
 
 
-# The rail's route to /how-it-works#connect. Same label as the chat landing's
-# door, the onboarding checklist's step and the tour's closing button — one
-# door, one name, so a reader who meets it twice knows it is the same place.
 _ROW = "Take {{ instance_brand_short }} to your tools"
 
 
@@ -193,16 +191,7 @@ class TestTakeAgnesToYourTools:
         return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
 
     def test_it_links_to_the_section_not_the_page(self, rail):
-        """`/how-it-works` alone drops you at the top of a long page you then
-        have to scan for the thing you came for."""
-        assert 'href="/how-it-works#connect"' in rail
-
-    def test_the_anchor_it_points_at_exists(self):
-        """A fragment that matches no id fails silently — you land at the top
-        of the page and nothing says why."""
-        page = (ROOT / "app" / "web" / "templates" / "how_it_works.html").read_text(encoding="utf-8")
-        assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
-        assert "Set up your tools" in page
+        assert 'href="/home#connect"' in rail
 
     def test_it_lives_in_the_help_menu(self, rail):
         row = rail.index(_ROW)
@@ -227,20 +216,10 @@ class TestTheCollapsedRailKeepsItsSearch:
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
-    @pytest.fixture(scope="class")
-    def rail(self) -> str:
-        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
         assert ".rail-search," not in block.group(1)
-
-    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
-        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
-        assert 'class="rail-i rail-search-row"' in rail
-        assert "agnes.icon('search')" in row
-        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
     def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
@@ -268,7 +247,7 @@ class TestTheFlagHasExactlyOneDefinition:
             for line in router.splitlines()
             if "dev_preview_available" in line and not line.strip().startswith("#")
         ]
-        assert assigns == ['"dev_preview_available": _dev_preview_enabled(),'], (
+        assert assigns == ['"dev_preview_available": dev_preview_enabled(),'], (
             f"dev_preview_available must be set in exactly one place (_chrome_ctx); found: {assigns}"
         )
 

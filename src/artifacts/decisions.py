@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
-from src.artifacts.errors import InsufficientLevel, InvalidContent, InvalidState, NotFound, QuotaExceeded
+from sqlalchemy.engine import Connection
+
+from src.artifacts.errors import InvalidContent, InvalidState, NotFound, QuotaExceeded
 from src.repositories.artifact_decisions_pg import SupersedeConflict
 
 DECISION_OUTCOMES = ("accepted", "rejected", "deferred")
@@ -65,7 +68,7 @@ class Decisions:
         self.repo = repo
 
     def list_decisions(self, *, actor: Any, artifact_id: str) -> dict:
-        from app.artifacts.access import at_least
+        from src.artifacts.content_access import ArtifactContentAccess
 
         artifact = self.svc._require(artifact_id)
         rows = self.repo.list(artifact_id)
@@ -73,8 +76,9 @@ class Decisions:
         names = self._decision_names(rows)
         return {
             "data": [self._public_decision(artifact, row, threads, names) for row in rows],
-            "may_manage": bool(self.svc._user_id(actor, required=False))
-            and at_least(self.svc._level(actor, artifact), "manage"),
+            "may_manage": artifact.get("status") != "trashed"
+            and bool(self.svc._user_id(actor, required=False))
+            and ArtifactContentAccess(self.svc).may_edit(actor, artifact),
             "artifact_status": artifact.get("status"),
         }
 
@@ -121,6 +125,7 @@ class Decisions:
             created = self.repo.create(
                 artifact_id,
                 recorded_by=self.svc._user_id(actor, required=False),
+                before_write=self._authorize_mutation(actor, artifact_id),
                 **fields,
             )
         except SupersedeConflict as exc:
@@ -167,7 +172,9 @@ class Decisions:
         if "supersedes_id" in given:
             fields["supersedes_id"] = self._decision_supersedes(artifact_id, decision_id, given["supersedes_id"])
         try:
-            updated = self.repo.update(artifact_id, decision_id, **fields)
+            updated = self.repo.update(
+                artifact_id, decision_id, before_write=self._authorize_mutation(actor, artifact_id), **fields
+            )
         except SupersedeConflict as exc:
             raise _already_superseded() from exc
         if updated is None:
@@ -179,7 +186,7 @@ class Decisions:
 
     def delete_decision(self, *, actor: Any, artifact_id: str, decision_id: str) -> None:
         self.require_editor(actor, artifact_id)
-        if not self.repo.delete(artifact_id, decision_id):
+        if not self.repo.delete(artifact_id, decision_id, before_write=self._authorize_mutation(actor, artifact_id)):
             raise NotFound("no such decision")
         self._reindex(artifact_id)
 
@@ -190,16 +197,24 @@ class Decisions:
         enqueue_index(artifact_id)
 
     def require_editor(self, actor: Any, artifact_id: str) -> dict:
-        from app.artifacts.access import at_least
+        from src.artifacts.content_access import ArtifactContentAccess
 
         artifact = self.svc._require(artifact_id)
-        if not at_least(self.svc._level(actor, artifact), "manage"):
-            raise InsufficientLevel(
-                "only an Editor may record decisions on this artifact",
-                hint="ask the owner to make you an Editor",
-            )
+        ArtifactContentAccess(self.svc).require_edit(actor, artifact)
         self.svc._refuse_if_trashed(artifact)
         return artifact
+
+    def _authorize_mutation(self, actor: Any, artifact_id: str) -> Callable[[Connection], None]:
+        from src.artifacts.content_access import ArtifactContentAccess
+
+        def authorize(conn: Connection) -> None:
+            artifact = self.svc.repo.get_in(conn, artifact_id, for_update=True)
+            if artifact is None:
+                raise NotFound("no such artifact")
+            self.svc._refuse_if_trashed(artifact)
+            ArtifactContentAccess(self.svc).require_edit(actor, artifact)
+
+        return authorize
 
     def _require_decision(self, artifact_id: str, decision_id: str) -> dict:
         row = self.repo.get(artifact_id, decision_id)

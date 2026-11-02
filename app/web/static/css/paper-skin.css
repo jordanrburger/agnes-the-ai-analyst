@@ -258,8 +258,7 @@
    stays emerald.) Scoped to the connect banner's CTA rather than the whole
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta,
-[data-theme="paper"] .aic-flow {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta {
     --ds-primary: var(--ds-agnes);
     --ds-primary-dark: #065f46;
     --ds-primary-light: #ecfdf5;

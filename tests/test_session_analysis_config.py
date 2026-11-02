@@ -125,3 +125,21 @@ def test_string_enabled_truthy_values_still_enable(monkeypatch, truthy_string):
 def test_interval_accepts_durations(monkeypatch, block, expected):
     _patch_config(monkeypatch, {"enabled": True, **block})
     assert get_session_analysis_config()["interval_minutes"] == expected
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        ({"enabled": True, "quiet_window_enabled": True}, 5),
+        ({"enabled": True, "quiet_window_enabled": True, "quiet_minutes": 30}, 30),
+        ({"enabled": True, "quiet_window_enabled": True, "quiet_minutes": 1}, 5),
+        ({"enabled": True, "quiet_window_enabled": True, "quiet_minutes": 99999}, 1440),
+        ({"enabled": True, "quiet_window_enabled": True, "quiet_minutes": "soon"}, 5),
+        ({"enabled": True, "quiet_minutes": 30}, 5),
+    ],
+)
+def test_quiet_minutes_applies_only_with_its_switch_and_is_clamped(monkeypatch, block, expected):
+    from app.instance_config import session_analysis_quiet_minutes
+
+    _patch_config(monkeypatch, block)
+    assert session_analysis_quiet_minutes() == expected

@@ -1,6 +1,11 @@
 import { Tooltip } from '@keboola/design'
 import { Lock } from '@keboola/design/icons'
-import { displayName, isOrganizationOwner, ORGANIZATION_OWNER } from './display'
+import {
+  displayName,
+  isOrganizationOwner,
+  ORGANIZATION_OWNER,
+  publishedByOrganization,
+} from './display'
 import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   AccessCell,
@@ -19,6 +24,7 @@ import {
   type DisplayField,
   type KindGlyphProps,
   type OverflowMenuItem,
+  type TrustLevel,
   shortDate,
   toDate,
 } from '../../patterns'
@@ -207,6 +213,7 @@ const setBySelf = (entry: Entry) =>
   entry.page.visibility === 'private'
 function trustText(entry: Entry, showUnverified: boolean): string {
   const { page } = entry
+  if (publishedByOrganization(entry)) return 'Organization'
   if (page.verified) return 'Verified'
   if (showUnverified && page.trust_level === 'unverified') return 'Community'
   return ''
@@ -250,10 +257,12 @@ function facts(
     covered.has('sharing') || !setBySelf(entry) || !accessLabel(entry) ? (
       ''
     ) : (
-      <AccessCell
-        {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
-        size="inline"
-      />
+      <span data-share-info>
+        <AccessCell
+          {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
+          size="inline"
+        />
+      </span>
     ),
   ].filter((fact, i, all) => fact && all.indexOf(fact) === i)
 }
@@ -355,14 +364,10 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   items: { width: '120px', text: (entry) => entry.page.meta_text },
   trust: {
     width: '130px',
-    text: (entry, ctx) =>
-      trustText(entry, ctx.showUnverifiedTrust) ||
-      (entry.page.trust_level === 'org' ? 'Organization' : ''),
+    text: (entry, ctx) => trustText(entry, ctx.showUnverifiedTrust),
     cell: (entry, ctx) =>
       trustText(entry, ctx.showUnverifiedTrust) ? (
         <TrustBadge entry={entry} showUnverified={ctx.showUnverifiedTrust} />
-      ) : entry.page.trust_level === 'org' ? (
-        muted('Organization')
       ) : (
         muted('—')
       ),
@@ -404,8 +409,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   sharing: {
     width: '190px',
     text: (entry) => accessLabel(entry),
-    cell: (entry, ctx) =>
-      ownsIt(entry) && accessLabel(entry) ? <AccessCell {...accessProps(entry, ctx)} /> : null,
+    cell: (entry, ctx) => <SharingBadge entry={entry} ctx={ctx} anchor="data-share" />,
   },
   access: { width: '130px', text: (entry) => entry.page.requirement_label },
   added: { width: '130px', text: (entry) => addedText(entry.page.added_iso) },
@@ -505,6 +509,23 @@ export function cardWho(entry: Entry): string {
   return personOwner(entry)
 }
 
+function SharingBadge({
+  entry,
+  ctx,
+  anchor,
+}: {
+  entry: Entry
+  ctx: ColumnContext
+  anchor: 'data-share' | 'data-card-share'
+}) {
+  if (!ownsIt(entry) || !accessLabel(entry)) return null
+  return (
+    <span {...{ [anchor]: '' }}>
+      <AccessCell {...accessProps(entry, ctx)} />
+    </span>
+  )
+}
+
 const ownsIt = (entry: Entry) =>
   entry.page.ownership === 'mine' || entry.page.ownership === 'shared_by_me'
 
@@ -519,7 +540,8 @@ export function cardAttention(entry: Entry): string {
   return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
 }
 
-function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {
+function trustLevel(entry: Entry, showUnverified: boolean): TrustLevel | null {
+  if (publishedByOrganization(entry)) return 'org'
   if (entry.page.verified) return 'verified'
   if (entry.page.owner_label === 'You' || ownsIt(entry)) return null
   if (showUnverified && entry.page.trust_level === 'unverified') return 'community'
@@ -610,7 +632,7 @@ export function card(ctx: ColumnContext) {
               <AppLink href={ctx.detailsHref(entry)} data-card-title {...detailsLink(entry, ctx)}>
                 {displayName(entry)}
               </AppLink>
-              {trust === 'verified' && <AuthorTrust level="verified" iconOnly />}
+              {trust && trust !== 'community' && <AuthorTrust level={trust} iconOnly />}
             </span>
             <span className="library-card__line" title={cardLine(entry)}>
               {cardLine(entry)}
@@ -626,6 +648,7 @@ export function card(ctx: ColumnContext) {
             {cardMeta(entry)}
           </span>
           <span className="library-card__end">
+            <SharingBadge entry={entry} ctx={ctx} anchor="data-card-share" />
             <CardState entry={entry} />
             {actions}
           </span>

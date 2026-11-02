@@ -228,7 +228,7 @@ export function AgentSetup({
           <div className="tw:flex tw:flex-col tw:gap-2">
             <CopyValue label="Connector URL" value={`${origin}/api/mcp/http`} />
             <p className="tw:m-0 tw:text-sm">
-              <AppLink href={`/how-it-works?tool=${encodeURIComponent(agent.id)}#connect`}>
+              <AppLink href={`/home?tool=${encodeURIComponent(agent.id)}#connect`}>
                 Step-by-step for {agent.label} →
               </AppLink>
             </p>

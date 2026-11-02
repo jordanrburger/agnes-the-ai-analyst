@@ -4,13 +4,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, MemoryReader, Scope
+from src.corporate_memory.scope import KIND_AGENT, KIND_AGENT_USER, KIND_USER, MemoryReader, Scope
 
 ORGANISATION_REVIEW = "organisation-review"
 ORGANISATION_CAPTURE = "organisation-capture"
 PERSONAL_REPO = "personal_repo"
 PRIVATE_SOURCE_NOTE = "private_source_note"
 REPOSITORY_DERIVED_NOTE = "repository_derived_note"
+REPOSITORY_NOTE_NOT_SHARED = "repository_note_not_shared"
 MEMORY_NOT_SHAREABLE = "memory_not_shareable"
 
 Move = Literal["share", "unshare"]
@@ -31,6 +32,7 @@ class ScopeMovePermit:
     source: str
     target: str
     issuer: object = field(repr=False, compare=False)
+    actor_user_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.issuer is not _ISSUER:
@@ -56,8 +58,48 @@ def rescope_target(note: Mapping[str, Any]) -> str | None:
     return None
 
 
-def live_private(note: Mapping[str, Any]) -> bool:
-    return note.get("source_kind") == PERSONAL_REPO
+def _repository_owner(note: Mapping[str, Any]) -> str | None:
+    scope = _scope(note.get("scope"))
+    if scope is not None and scope.kind == KIND_USER:
+        return scope.user_id
+    owner = note.get("owner_user_id")
+    return str(owner) if owner else None
+
+
+def _source_page(note: Mapping[str, Any]) -> tuple[str, str] | None:
+    ref = note.get("source_ref")
+    path = ref.get("path") if isinstance(ref, Mapping) else None
+    owner = _repository_owner(note)
+    return (owner, str(path)) if path and owner else None
+
+
+def _page_label(note: Mapping[str, Any], conn: Any) -> tuple[str, str | None] | None:
+    page = _source_page(note)
+    if page is None:
+        return None
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.knowledge_repository.reader import RepositoryReader
+    from src.repositories import RequiresPostgresBackend, knowledge_repository_index_repo
+
+    try:
+        return knowledge_repository_index_repo().page_label(
+            reader=RepositoryReader.privacy(page[0]), path=page[1], conn=conn
+        )
+    except (RequiresPostgresBackend, SQLAlchemyError):
+        return None
+
+
+def live_private(note: Mapping[str, Any], *, conn: Any = None) -> bool:
+    if note.get("source_kind") != PERSONAL_REPO:
+        return False
+    label = _page_label(note, conn)
+    return label is None or label[0] != "normal"
+
+
+def live_shared(note: Mapping[str, Any], *, conn: Any = None) -> bool:
+    label = _page_label(note, conn)
+    return label is not None and label[1] == "org"
 
 
 def refuse_leaving(
@@ -65,6 +107,7 @@ def refuse_leaving(
     target: str,
     *,
     private_now: Callable[[Mapping[str, Any]], bool] = live_private,
+    shared_now: Callable[[Mapping[str, Any]], bool] = live_shared,
 ) -> None:
     if target == str(note.get("scope") or ""):
         return
@@ -72,6 +115,8 @@ def refuse_leaving(
         raise ScopeMoveRefused(422, REPOSITORY_DERIVED_NOTE)
     if note.get("private_source_at") is not None or private_now(note):
         raise ScopeMoveRefused(422, PRIVATE_SOURCE_NOTE)
+    if note.get("source_kind") == PERSONAL_REPO and not shared_now(note):
+        raise ScopeMoveRefused(422, REPOSITORY_NOTE_NOT_SHARED)
 
 
 def move(note_id: str, action: Move, *, reader: MemoryReader) -> dict[str, Any] | None:
@@ -94,3 +139,35 @@ def move(note_id: str, action: Move, *, reader: MemoryReader) -> dict[str, Any] 
     permit = ScopeMovePermit(note_id=note_id, source=str(scope), target=target, issuer=_ISSUER)
     repo.rescope(note_id, permit=permit, reader=reader)
     return repo.get(note_id, reader=reader)
+
+
+def promote(
+    note_id: str, statement: str, *, actor_user_id: str, writes_per_hour: int, reader: MemoryReader
+) -> dict[str, Any] | None:
+    from src.corporate_memory import promotion
+    from src.repositories import memory_notes_repo
+
+    note = memory_notes_repo().get(note_id, reader=reader)
+    if note is None:
+        return None
+    promotion.check_promotable(note, actor_user_id)
+    refuse_leaving(note, ORGANISATION_REVIEW)
+    permit = ScopeMovePermit(
+        note_id=note_id,
+        source=str(note["scope"]),
+        target=ORGANISATION_REVIEW,
+        issuer=_ISSUER,
+        actor_user_id=actor_user_id,
+    )
+    return promotion.submit(permit, note, statement, actor_user_id=actor_user_id, writes_per_hour=writes_per_hour)
+
+
+def withdraw(note_id: str, *, reader: MemoryReader) -> bool:
+    from src.corporate_memory import promotion
+    from src.repositories import memory_notes_repo
+
+    note = memory_notes_repo().get(note_id, reader=reader)
+    if note is None:
+        return False
+    promotion.withdraw(note, reader=reader)
+    return True

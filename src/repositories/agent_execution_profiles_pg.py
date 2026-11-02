@@ -24,7 +24,7 @@ from sqlalchemy.engine import Engine
 
 _SELECT = (
     "SELECT agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-    "run_budget_usd, updated_by, updated_at FROM agent_execution_profiles"
+    "run_budget_usd, max_run_minutes, updated_by, updated_at FROM agent_execution_profiles"
 )
 
 
@@ -50,6 +50,7 @@ def _row(r: Any) -> dict[str, Any]:
         "max_turns": m["max_turns"],
         "tool_timeout_s": m["tool_timeout_s"],
         "run_budget_usd": float(budget) if budget is not None else None,
+        "max_run_minutes": m["max_run_minutes"],
         "updated_by": m["updated_by"],
         "updated_at": m["updated_at"].isoformat() if m["updated_at"] else None,
     }
@@ -76,6 +77,7 @@ class AgentExecutionProfilesPgRepository:
         tool_timeout_s: int | None,
         run_budget_usd: float | None,
         updated_by: str | None,
+        max_run_minutes: int | None = None,
     ) -> dict[str, Any]:
         assert_unmanaged(agent_id)
         """Replace the agent's profile (PUT semantics — every field is written)."""
@@ -86,6 +88,7 @@ class AgentExecutionProfilesPgRepository:
             "m": max_turns,
             "to": tool_timeout_s,
             "b": run_budget_usd,
+            "r": max_run_minutes,
             "u": updated_by,
         }
         with self._engine.begin() as conn:
@@ -93,18 +96,19 @@ class AgentExecutionProfilesPgRepository:
                 sa.text(
                     "INSERT INTO agent_execution_profiles "
                     "(agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-                    " run_budget_usd, updated_by, updated_at) "
-                    "VALUES (:a, :t, :e, :m, :to, :b, :u, CURRENT_TIMESTAMP) "
+                    " run_budget_usd, max_run_minutes, updated_by, updated_at) "
+                    "VALUES (:a, :t, :e, :m, :to, :b, :r, :u, CURRENT_TIMESTAMP) "
                     "ON CONFLICT (agent_id) DO UPDATE SET "
                     "  sandbox_template = EXCLUDED.sandbox_template, "
                     "  egress_allow = EXCLUDED.egress_allow, "
                     "  max_turns = EXCLUDED.max_turns, "
                     "  tool_timeout_s = EXCLUDED.tool_timeout_s, "
                     "  run_budget_usd = EXCLUDED.run_budget_usd, "
+                    "  max_run_minutes = EXCLUDED.max_run_minutes, "
                     "  updated_by = EXCLUDED.updated_by, "
                     "  updated_at = CURRENT_TIMESTAMP "
                     "RETURNING agent_id, sandbox_template, egress_allow, max_turns, tool_timeout_s, "
-                    "  run_budget_usd, updated_by, updated_at"
+                    "  run_budget_usd, max_run_minutes, updated_by, updated_at"
                 ),
                 params,
             ).first()

@@ -29,16 +29,21 @@ def collection(seeded_app):
     return body
 
 
-def _page(seeded_app, slug, query=""):
-    return seeded_app["client"].get(f"/library/{slug}{query}", headers=_auth(seeded_app["admin_token"])).text
+def _page(seeded_app, slug, q):
+    resp = seeded_app["client"].get(
+        f"/api/library/collections/{slug}", params={"q": q}, headers=_auth(seeded_app["admin_token"])
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 def test_the_size_counts_only_files_under_the_folder_not_every_search_match(seeded_app, collection, feed, monkeypatch):
     _seed_files_direct(collection["id"], ["c.pdf", "d.pdf"], path_prefix="Archive/Reports/Q1-old")
     monkeypatch.setattr(route_module, "FOLDER_SIZE_NOTICE_FILES", 2)
-    html = _page(seeded_app, collection["slug"], "?q=Reports/Q1")
-    assert "Reindex folder “Reports/Q1”" in html
-    assert 'id="folder-reindex-confirm"' not in html
+    panel = _page(seeded_app, collection["slug"], "Reports/Q1")["folder_reindex"]
+    assert panel["path"] == "Reports/Q1"
+    assert panel["files_in_folder"] == 2
+    assert panel["size_level"] is None
 
 
 def test_a_reload_during_a_reindex_hands_the_page_the_running_job(seeded_app, collection, feed):
@@ -64,7 +69,7 @@ def test_no_button_on_the_duckdb_app_state_backend(seeded_app, collection, feed,
         raise RequiresPostgresBackend("corpus_file_sources")
 
     monkeypatch.setattr(route_module, "_require_postgres_app_state", _duckdb)
-    assert 'id="folder-reindex-btn"' not in _page(seeded_app, collection["slug"], "?q=Reports/Q1")
+    assert _page(seeded_app, collection["slug"], "Reports/Q1")["folder_reindex"] is None
 
 
 def test_a_link_to_another_host_is_refused_without_any_graph_call(seeded_app, collection, feed, monkeypatch):
@@ -72,5 +77,6 @@ def test_a_link_to_another_host_is_refused_without_any_graph_call(seeded_app, co
         raise AssertionError("no Graph lookup for a non-SharePoint host")
 
     monkeypatch.setattr(route_module, "resolve_link", _never)
-    html = _page(seeded_app, collection["slug"], "?q=https://intranet.example.com/projects")
-    assert "This SharePoint link is not a folder of this collection that you can reindex." in html
+    page = _page(seeded_app, collection["slug"], "https://intranet.example.com/projects")
+    assert page["folder_link_refused"] is True
+    assert page["folder_reindex"] is None

@@ -207,7 +207,7 @@ package query it on the server, and `agnes pull` does not copy it to laptops.
 The app writes the table, so its columns can change under the package.
 
 Deleting an app also deletes the code {{ brand }} hosts for it with the whole git history, who it
-is shared with, and the tables it collected, so you can later create an app with the same name and start fresh. Whoever
+is shared with, the tables it collected, and the files the app cached under `~/.cache`, so you can later create an app with the same name and start fresh. Whoever
 creates an app with that name later gets an empty repository. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
 
@@ -272,6 +272,28 @@ repository. The
 history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.
+
+## The deploy check
+
+Before a deploy goes live, {{ brand }} scans the app's code for a few common
+mistakes that expose more than the app means to. It is a quick pattern match
+over the files, a second look for a person rather than a security guarantee.
+By default a finding is only a warning and the deploy goes ahead; an admin can
+make findings block the deploy, or turn the check off. The findings show in
+the deployment's **Details** and in the output of `agnes app deploy`.
+
+| Finding | What it flags |
+|---|---|
+| `DA001` (JavaScript), `DA002` (Python) | A static-file server whose root is the whole project instead of a named subfolder, so it would serve your source and configuration files. |
+| `DA003` | An nginx `root` or `alias` that serves `/`, `/app` or a bare top-level folder, or `autoindex on`. |
+| `DA004` | The app's whole environment written into a response. |
+| `DA005` | One of the credentials {{ brand }} gives the app (`AGNES_TOKEN`, `AGNES_VIEWER_SECRET` or the `X-Agnes-Viewer-Token` header) echoed back in a response. |
+| `DA006` | Debug mode or raw error details left on, which would show stack traces to viewers (informational). |
+
+To fix a finding, serve static files from a dedicated folder such as
+`public/`, return only the values a page needs, and turn debug mode off. An
+app hosted outside {{ brand }} cannot be scanned, because its code never
+reaches {{ brand }}.
 
 ## Settings, secrets and environment variables
 
@@ -348,11 +370,11 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows how long the app's queries ran in total, how many queries it ran (and how many failed), how much data they scanned, and a chart of query time by person. For BigQuery it also shows how much data was billed. The owner, collaborators and admins see it.
 
-Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
+Query time, queries and data scanned are shown for every source. Data billed appears only when BigQuery billed data for the app's queries, because other sources do not report it. It is not a price: {{ brand }} shows consumption, not dollars, so multiply it by your own rate if you need a cost.
 
-The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its spend shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs its queries as the owner, so its usage shows under the owner; queries from before it was switched still show the people who ran them. It counts queries the app ran, including on {{ brand }}'s own internal tables. Repeated requests the app's query cache answers run nothing and are not counted again. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
 
 The chart and the command name the people behind the queries, and the owner, collaborators and admins see them. Tell the people who use your app that its queries are recorded under their name while tracking is on.
 

@@ -148,3 +148,34 @@ class MemoryItemDismissal(Base):
         PrimaryKeyConstraint("user_id", "item_id", name="pk_memory_item_dismissals"),
         Index("idx_memory_item_dismissals_item", "item_id"),
     )
+
+
+class MemoryItemLink(Base):
+    __tablename__ = "memory_item_links"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    personal_item_id: Mapped[str] = mapped_column(
+        String, ForeignKey("memory_items.id", ondelete="CASCADE", name="fk_memory_item_links_item"), nullable=False
+    )
+    signal_id: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="submitted")
+    target_kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_action: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('submitted', 'applied', 'not_applied', 'withdrawn')", name="ck_memory_item_links_status"
+        ),
+        Index("idx_memory_item_links_item", "personal_item_id"),
+        Index("idx_memory_item_links_signal", "signal_id"),
+        Index(
+            "uq_memory_item_links_one_submitted",
+            "personal_item_id",
+            unique=True,
+            postgresql_where=text("status = 'submitted'"),
+        ),
+        Index("idx_memory_item_links_submitted", "created_at", "id", postgresql_where=text("status = 'submitted'")),
+    )

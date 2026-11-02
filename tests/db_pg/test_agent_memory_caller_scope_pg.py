@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import ClassVar
 
 import pytest
 
@@ -143,6 +144,62 @@ def test_a_note_from_a_private_source_is_never_shared_and_the_refusal_is_audited
     assert "Vendor X" not in _notebook(sessions["analyst@test.com"])
     rows, _ = audit_repo().query(action="agent.memory.share", limit=20)
     assert [row["result"] for row in rows if row["resource"] == f"agent:{pinned}"] == ["denied:private_source_note"]
+
+
+class _Draft:
+    prompts: ClassVar[list[str]] = []
+
+    def extract_json(self, **kwargs):
+        self.prompts.append(kwargs["prompt"])
+        return {"statement": "Volumes are reported in hectolitres."}
+
+
+@pytest.mark.pg_only
+def test_the_owner_drafts_suggests_and_withdraws_a_note_for_everyone(shared_agent, monkeypatch):
+    import app.api.agents_admin as facade
+    from src.corporate_memory import explicit_capture, promotion
+
+    env, agent_id = shared_agent["env"], shared_agent["agent_id"]
+    note = f"/api/v1/agents/{agent_id}/memories/{shared_agent['owner_note']}"
+    owner, analyst = _bearer(env["admin_token"]), _bearer(env["analyst_token"])
+    monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(explicit_capture, "_enqueue", lambda: True)
+    monkeypatch.setattr(promotion, "_draft_extractor", lambda: _Draft())
+
+    monkeypatch.setattr(facade, "_promotion_on", lambda: False)
+    off = env["client"].patch(note, json={"action": "promote", "content": "x"}, headers=owner)
+    assert (off.status_code, off.json()["detail"]["code"]) == (404, "promotion_unavailable")
+    monkeypatch.setattr(facade, "_promotion_on", lambda: True)
+
+    assert env["client"].post(f"{note}/promotion-draft", headers=analyst).status_code == 404
+    drafted = env["client"].post(f"{note}/promotion-draft", headers=owner)
+    assert drafted.status_code == 200, drafted.text
+    statement = drafted.json()["statement"]
+    assert statement == "Volumes are reported in hectolitres."
+    edited = env["client"].post(
+        f"{note}/promotion-draft", json={"content": "Brewery volumes are always reported in hectolitres."}, headers=owner
+    )
+    assert edited.status_code == 200, edited.text
+    assert "Brewery volumes are always reported in hectolitres." in _Draft.prompts[-1]
+    assert "Brewery volumes" not in _Draft.prompts[-2]
+
+    too_long = env["client"].patch(note, json={"action": "promote", "content": "x" * 601}, headers=owner)
+    assert (too_long.status_code, too_long.json()["detail"]["code"]) == (413, "statement_too_long")
+    promoted = env["client"].patch(note, json={"action": "promote", "content": statement}, headers=owner)
+    assert promoted.status_code == 200, promoted.text
+    assert promoted.json()["promotion"] == {"status": "submitted", "target_kind": None, "mark": None}
+    again = env["client"].patch(note, json={"action": "promote", "content": statement}, headers=owner)
+    assert (again.status_code, again.json()["detail"]["code"]) == (409, "promotion_pending")
+
+    listed = env["client"].get(f"/api/v1/agents/{agent_id}/memories", headers=owner).json()
+    assert listed["can_suggest"] is True
+    assert [row.get("promotion", {}).get("status") for row in listed["data"]] == ["submitted"]
+
+    assert env["client"].patch(note, json={"action": "withdraw"}, headers=owner).status_code == 200
+    listed = env["client"].get(f"/api/v1/agents/{agent_id}/memories", headers=owner).json()
+    assert all("promotion" not in row for row in listed["data"])
+    gone = env["client"].patch(note, json={"action": "withdraw"}, headers=owner)
+    assert (gone.status_code, gone.json()["detail"]["code"]) == (409, "promotion_not_submitted")
 
 
 @pytest.mark.pg_only

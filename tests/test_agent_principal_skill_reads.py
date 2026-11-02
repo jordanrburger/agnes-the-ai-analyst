@@ -70,6 +70,7 @@ def client(seeded_app):
         "/api/store/entities/{id}",
         "/api/store/entities/{id}/markdown",
         "/api/marketplace/flea/{id}/detail",
+        "/api/marketplace/flea/{id}/viewer",
     ],
 )
 def test_approved_detail_reads_are_a_typed_refusal_for_an_agent(client, path):
@@ -83,6 +84,7 @@ def test_approved_detail_reads_are_a_typed_refusal_for_an_agent(client, path):
         "/api/store/entities/{id}",
         "/api/store/entities/{id}/markdown",
         "/api/marketplace/flea/{id}/detail",
+        "/api/marketplace/flea/{id}/viewer",
         "/api/store/entities/{id}/files",
     ],
 )

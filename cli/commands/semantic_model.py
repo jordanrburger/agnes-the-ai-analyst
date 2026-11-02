@@ -33,6 +33,7 @@ from pathlib import Path
 import typer
 
 from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
+from cli.lib.user_input import read_user_text
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
@@ -214,7 +215,7 @@ def export_model(
         _fail(resp)
     text = resp.text
     if output:
-        Path(output).write_text(text)
+        Path(output).write_text(text, encoding="utf-8")
         typer.echo(f"Wrote {output}")
         return
     typer.echo(text, nl=not text.endswith("\n"))
@@ -278,7 +279,7 @@ def validate_document(
 
     from src.semantic.document_validation import validate_document as _validate
 
-    result = _validate(p.read_text())
+    result = _validate(read_user_text(p))
     if result.ok:
         typer.echo(f"OK — spec version {result.spec_version}")
         return
@@ -312,7 +313,7 @@ def apply(
         typer.echo(f"File not found: {path}", err=True)
         raise typer.Exit(1)
 
-    payload: dict = {"document": p.read_text()}
+    payload: dict = {"document": read_user_text(p)}
     if description is not None:
         payload["description"] = description
     if expect_hash is not None:

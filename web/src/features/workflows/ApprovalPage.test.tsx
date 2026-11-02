@@ -19,6 +19,12 @@ describe('Workflow approval page', () => {
     expect(screen.getByRole('link', { name: 'Open the workflow' })).toBeInTheDocument()
   })
 
+  it('names the action in plain words and keeps the contract id as a secondary line', async () => {
+    renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
+    expect(await screen.findByText('Post to Slack')).toBeInTheDocument()
+    expect(screen.getByText('slack.post_message')).toBeInTheDocument()
+  })
+
   it('says where each field of the action comes from, or that it could not be determined', async () => {
     renderAt(PAGE, { [DETAIL]: () => json(APPROVAL_DETAIL) })
     expect(await screen.findByRole('heading', { name: 'Where the values come from' })).toBeVisible()

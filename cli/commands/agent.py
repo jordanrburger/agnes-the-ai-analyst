@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -67,6 +68,7 @@ from typer.core import TyperGroup
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.user_input import read_user_text
 from cli.session_handoff import announce_session, session_files
 from cli.toolset_render import render_toolset
 from cli.v2_client import V2ClientError, api_get_stream
@@ -85,6 +87,12 @@ class GraphModeChoice(StrEnum):
 class RuntimeChoice(StrEnum):
     sandbox = "sandbox"
     tools = "tools"
+
+
+class RunReviewChoice(StrEnum):
+    off = "off"
+    background = "background"
+    always = "always"
 
 
 class MemoryWriteModeChoice(StrEnum):
@@ -147,6 +155,10 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
+
+from cli.commands.agent_exchange import exchange_app
+
+agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
 
 credential_app = typer.Typer(help="Manage the credentials an agent holds in its own right.")
 agent_app.add_typer(credential_app, name="credential", rich_help_panel=_SECTION_ACCESS)
@@ -327,6 +339,12 @@ def _print_agent(row: dict) -> None:
         f"runtime:           {runtime}"
         + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
     )
+    run_review = row.get("run_review") or "off"
+    reviewed = row.get("effective_run_review") or run_review
+    typer.echo(
+        f"run_review:        {run_review}"
+        + ("" if reviewed == run_review else " (not reviewed now: needs the tools runtime and Route AI calls by task)")
+    )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -395,6 +413,7 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         typer.echo(
             f"{r.get('id', ''):<36}  {r.get('slug', ''):<{slug_w}}  {r.get('name', ''):<{name_w}}  "
             f"{r.get('model') or 'server default (no model policy)'}"
+            + ("  [personal agent]" if r.get("personal_agent") else "")
         )
 
 
@@ -640,7 +659,7 @@ def edit_agent_template(
         if value is not None:
             body[key] = value
     if instructions_file is not None:
-        body["instructions"] = instructions_file.read_text(encoding="utf-8")
+        body["instructions"] = read_user_text(instructions_file)
     if data or clear_data:
         body["suggested_data"] = [] if clear_data else list(data)
     if not body:
@@ -711,7 +730,7 @@ def _read_prompt_file(prompt_file: str) -> str:
     if not path.exists():
         typer.echo(f"Error: prompt file not found: {path}", err=True)
         raise typer.Exit(2)
-    return path.read_text(encoding="utf-8").strip()
+    return read_user_text(path).strip()
 
 
 @agent_app.command("create", rich_help_panel=_SECTION_AGENTS)
@@ -739,6 +758,11 @@ def create_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off (default), background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -762,6 +786,7 @@ def create_agent(
         "template_entity_id": template,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -806,6 +831,11 @@ def update_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off, background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings.
@@ -832,6 +862,7 @@ def update_agent(
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -846,7 +877,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review.",
             err=True,
         )
         raise typer.Exit(2)
@@ -1775,10 +1806,18 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
+_LONE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 @agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
-    prompt: str = typer.Argument(..., help="Prompt to send"),
+    ctx: typer.Context,
+    slug: str = typer.Argument(
+        ...,
+        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
+        metavar="[SLUG]",
+    ),
+    prompt: str | None = typer.Argument(None, help="Prompt to send", show_default=False, metavar="PROMPT"),
     background: bool = typer.Option(
         False, "--background", help="Start the run, print its job and run ids and exit without waiting"
     ),
@@ -1801,7 +1840,10 @@ def ask(
 ):
     """Ask an agent one question and print its answer.
 
-    One-shot request/response over an agent (`POST /responses`).
+    One-shot request/response over an agent (`POST /responses`). With only
+    a prompt (`agnes ask "<question>"`) it asks your Chief of Staff, the
+    personal agent bound to you, which answers with your own context,
+    connections and memory.
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
     the timeout (or the server degraded immediately) — this command polls
@@ -1815,12 +1857,25 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
+        typer.echo(
+            f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
+            'To ask your Chief of Staff, use agnes ask "<question>".',
+            err=True,
+        )
+        raise typer.Exit(2)
+    if prompt is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        prompt, slug, retry_cmd = slug, chief_of_staff_slug(), "agnes ask"
+    else:
+        retry_cmd = f"agnes agent ask {shlex.quote(slug)}"
     target = _resolve_runtime_ref(slug)
     key = idempotency_key or str(uuid.uuid4())
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
+    retry = f"{retry_cmd} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:
@@ -2155,7 +2210,11 @@ def _print_memory(row: dict) -> None:
     typer.echo(f"created_at: {row.get('created_at')}")
 
 
-@memory_app.command("list")
+_MEMORY_NOTES = "Notes"
+_MEMORY_SHARING = "Sharing"
+
+
+@memory_app.command("list", rich_help_panel=_MEMORY_NOTES)
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
     status: str | None = typer.Option(
@@ -2191,7 +2250,7 @@ def memory_list(
         _print_memory(r)
 
 
-@memory_app.command("approve")
+@memory_app.command("approve", rich_help_panel=_MEMORY_NOTES)
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2219,7 +2278,7 @@ def memory_approve(
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
 
 
-@memory_app.command("revert")
+@memory_app.command("revert", rich_help_panel=_MEMORY_NOTES)
 def memory_revert(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2242,7 +2301,7 @@ def memory_revert(
     typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
 
 
-@memory_app.command("archive")
+@memory_app.command("archive", rich_help_panel=_MEMORY_NOTES)
 def memory_archive(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2279,7 +2338,7 @@ def _set_memory_shared(slug: str, memory_id: str, action: str, as_json: bool) ->
     typer.echo(f"Memory {memory_id} {verdict}")
 
 
-@memory_app.command("share")
+@memory_app.command("share", rich_help_panel=_MEMORY_SHARING)
 def memory_share(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2293,7 +2352,7 @@ def memory_share(
     _set_memory_shared(slug, memory_id, "share", as_json)
 
 
-@memory_app.command("unshare")
+@memory_app.command("unshare", rich_help_panel=_MEMORY_SHARING)
 def memory_unshare(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2306,7 +2365,7 @@ def memory_unshare(
     _set_memory_shared(slug, memory_id, "unshare", as_json)
 
 
-@memory_app.command("suggest")
+@memory_app.command("suggest", rich_help_panel=_MEMORY_SHARING)
 def memory_suggest(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2333,7 +2392,70 @@ def memory_suggest(
     typer.echo(f"Memory {memory_id} suggested for everyone (queued for review)")
 
 
-@memory_app.command("add")
+@memory_app.command("promote", rich_help_panel=_MEMORY_SHARING)
+def memory_promote(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The statement to suggest; without it Agnes drafts one for you to confirm"
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Suggest the draft without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest an active note for everyone; the note stays in the notebook.
+
+    Only the statement goes to the organisation's reviewers. Without --statement, Agnes drafts one from the note
+    and asks you to confirm it. Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/memories/{memory_id}"
+    if statement is None and as_json and not yes:
+        typer.echo("With --json, pass --statement or confirm the draft with --yes.", err=True)
+        raise typer.Exit(2)
+    if statement is None:
+        drafted = api_post(f"{path}/promotion-draft", json={})
+        if drafted.status_code != 200:
+            _fail(drafted)
+        statement = drafted.json().get("statement")
+        if not statement:
+            typer.echo("Agnes could not draft this note for everyone; write it yourself with --statement.", err=True)
+            raise typer.Exit(2)
+        if not yes:
+            typer.echo(f"Agnes drafted, for everyone: {statement}")
+            if not typer.confirm("Send it to your organization's reviewers?"):
+                raise typer.Abort()
+    resp = api_patch(path, json={"action": "promote", "content": statement})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} suggested for everyone; it stays in the notebook while a reviewer decides")
+
+
+@memory_app.command("withdraw", rich_help_panel=_MEMORY_SHARING)
+def memory_withdraw(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Take back a note suggested for everyone while it still waits for review.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "withdraw"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} is no longer waiting for review")
+
+
+@memory_app.command("add", rich_help_panel=_MEMORY_NOTES)
 def memory_add(
     slug: str = typer.Argument(..., help="Agent slug"),
     content: str = typer.Argument(..., help="The note text"),
@@ -2354,7 +2476,7 @@ def memory_add(
     typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
 
 
-@memory_app.command("edit")
+@memory_app.command("edit", rich_help_panel=_MEMORY_NOTES)
 def memory_edit(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
@@ -2378,7 +2500,7 @@ def memory_edit(
     typer.echo(f"Memory {memory_id} edited")
 
 
-@memory_app.command("restore")
+@memory_app.command("restore", rich_help_panel=_MEMORY_NOTES)
 def memory_restore(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
@@ -2399,7 +2521,7 @@ def memory_restore(
     typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
 
 
-@memory_app.command("delete")
+@memory_app.command("delete", rich_help_panel=_MEMORY_NOTES)
 def memory_delete(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),

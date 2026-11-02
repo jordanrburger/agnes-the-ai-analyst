@@ -1,4 +1,5 @@
-import { Button, Markdown, PasswordInput } from '@keboola/design'
+import { Button, PasswordInput } from '@keboola/design'
+import { Markdown } from '../../patterns/markdown'
 import { useState } from 'react'
 import { ConfirmAction } from '../../patterns'
 import type { ConnectionSource, MyConnectionsApi } from './api'

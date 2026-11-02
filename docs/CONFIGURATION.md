@@ -170,6 +170,10 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
+`POST /api/admin/server-config` refuses a key that is not declared in the
+`memory` and `acl_sync` sections (`_CLOSED_SCHEMA_SECTIONS`), so a new key there
+needs its `_KNOWN_FIELDS` entry or `Switch` first.
+
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
 | Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`, with its default in the resolver code | `get_value("section", "key", default=...)` from `app/instance_config.py`, inside the function that uses it, on every call | `/admin/server-config`, wired in `app/api/admin.py`. Declare the key in `_KNOWN_FIELDS`: the panel renders only declared keys and keys the overlay already holds, and the declared kind stops a numeric or boolean key whose name contains `token`, `secret` or `key` from being masked as a credential. A new section also goes into `_STATIC_EDITABLE_SECTIONS` and gets a classification in `_SECTION_BASELINE_EFFECT`; an editable section without one fails the module import. An on/off/mode knob is a `Switch` in `app/switches.py` instead (see [`feature-flags.md`](feature-flags.md)). |
@@ -324,13 +328,14 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
-| One memory budget per chat session, in tokens (about four characters each), shared by the organisation's items, the person's notes and the agent's notes; `rules_share_organisation`, `rules_share_personal` and `rules_share_agent` (defaults 0.4, 0.4, 0.2) split it, normalised to sum to 1, and a share one part leaves unused goes to the others. `rules_share_repository` (default 0.5) is the part of the personal share notes drawn from the person's Personal Knowledge Repository may take; the rest stays for the notes they saved themselves. Mistyped values are clamped (total 0 to 200000) | — | `memory.rules_budget_tokens` | `15000` | `get_memory_rules_budget()` |
+| One memory budget per chat session, in tokens (about four characters each), shared by the organisation's items, the person's notes and the agent's notes; `rules_share_organisation`, `rules_share_personal` and `rules_share_agent` (defaults 0.4, 0.4, 0.2) split it, normalised to sum to 1, and a share one part leaves unused goes to the others. `rules_share_repository` (default 0.5) is the part of the personal share notes drawn from the person's Personal Knowledge Repository may take; the rest stays for the notes they saved themselves. Values outside the ranges (total 0 to 200000, shares 0 to 1) are refused when saved in Instance settings or through `POST /api/admin/server-config`; a value edited directly in `instance.yaml` is clamped | — | `memory.rules_budget_tokens` | `15000` | `get_memory_rules_budget()` |
+| Suggest a memory note for everyone without giving it up: the owner sends a general version drafted from the note, only that text reaches the organisation's reviewers, and the note stays. `false` makes promoting and drafting answer 404; suggestions already sent keep being decided and can still be taken back. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `memory.promotion_enabled` | `false` | `switch_value("memory_promotion")` |
 | How many decision requests one person, or their agents, may file a minute. Clamped to 1 to 120 | — | `company_decisions.request_file_per_minute` | `6` | `get_company_decisions_request_file_per_minute()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the Help menu's "Restart getting started" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
-| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
+| Show the Home page at `/dashboard` and its rail item: what needs you, your agents' reports, recent chats and artifacts, and pinned live-data numbers. The sidebar then also leads with one "Ask or search" field in place of New chat and Search, groups its rows, and moves Wallet into the account menu. Off: `/dashboard` redirects to Chat (or the Library without a chat grant) and `/api/me/home/*` answers 404. Pins and layouts need a Postgres-backed instance. See [`feature-flags.md`](feature-flags.md) | — | `features.home_dashboard_enabled` | `false` | `get_home_dashboard_enabled()` |
 | Give named agents a glass-bot look: a colour and shape that tell them apart, chosen by Agnes and changeable by the owner. Off: the avatar routes answer 404 and agent payloads carry no `avatar`. Owner choices are stored on Postgres only. See [`feature-flags.md`](feature-flags.md) | — | `features.agent_glass_avatars_enabled` | `false` | `app.agent_looks.avatars_enabled()` |
 | Show the "What Agnes knows" map of the Knowledge Graph at the top of the Library's All view. Needs `graph` on; hides itself while the graph is empty. UI only. See [`feature-flags.md`](feature-flags.md) | — | `features.library_knowledge_map` | `false` | `get_library_knowledge_map_enabled()` |
 | Fold Apps into Artifacts: `/apps` opens Artifacts filtered to apps, the Apps sidebar row hides, and Artifacts gets Kind and Hosting filters. Needs Artifacts and data apps on. Off: `/apps` keeps its own page. See [`feature-flags.md`](feature-flags.md) | — | `features.artifacts_apps_merged_enabled` | `false` | `get_artifacts_apps_merged_enabled()` |
@@ -341,7 +346,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
 | Allowed MCP OAuth redirect-URI prefixes, read on every registration, authorization and consent submission. Absent uses the built-in Claude, VS Code, ChatGPT, Cursor, Google Antigravity, Gemini Enterprise and Vertex AI Search callback list; an explicit list replaces it, and `[]` permits only loopback; a value that is not a list also permits only loopback. Scheme, host and port must match; a path ending in `/` admits paths with that prefix, other paths match exactly. HTTP(S) loopback (`127.0.0.1`, `::1`, `localhost`, any port and path) is always allowed. Editable live in `/admin/server-config`. | none | `mcp.oauth_redirect_uri_allowlist` | built-in callback list | `get_mcp_oauth_redirect_uri_allowlist()` |
-| Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/how-it-works#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
+| Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/home#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
 ### Onboarding & `/home`
@@ -535,6 +540,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Telemetry export statement bound (seconds, `0` = no bound; a read over it answers 504) | `telemetry.export_statement_timeout_s` | `300` | `get_usage_export_statement_timeout_ms()` |
 | `audit_log` retention (days, `0` = keep forever) | `audit.retention_days` | `365` | `get_audit_retention_days()` |
 | `sync_history` retention (days, `0` = keep forever) | `retention.sync_history_days` | `0` | `get_sync_history_retention_days()` |
 | `llm_usage` retention (days, `0` = keep forever) | `retention.llm_usage_days` | `0` | `get_llm_usage_retention_days()` |
@@ -575,7 +581,20 @@ ceiling or outside an allowlist. See [`agents.md`](agents.md).
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD) | `get_agent_execution_config()` |
+| Allowed sandbox templates, egress host globs, and the `max_turns_ceiling` / `tool_timeout_s_ceiling` / `run_budget_usd_ceiling` / `max_run_minutes_ceiling` bounds | `agents.execution` | `{}` (no templates or extra egress allowed; ceilings 200 turns / 3600 s / 50 USD / 30 minutes) | `get_agent_execution_config()` |
+
+### AI model routing
+
+Behind the `llm_model_routing` switch ([`feature-flags.md`](feature-flags.md)).
+Keys are read on every call and take effect on the next extractor built. See
+[`llm-routing.md`](llm-routing.md#model-routing-llm_model_routing) for the
+resolution order, the cascade and the refusals.
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Model for each tier: `light`, `standard`, `heavy` (aliases `haiku`, `sonnet`, `opus`) | `ai.tiers` | unset: each tier uses today's `MODEL_TIERS` | `connectors/llm/routing.py::resolve_tier()`, every call |
+| Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+| Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
 
 ### Session analysis (conversation facet extraction)
 
@@ -661,6 +680,9 @@ embedding above which naming waits. See
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
+| Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
+| Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
 (default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
@@ -683,6 +705,15 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 `teaching_min_users` (default `3`, clamped `1`-`10000`). See
 [`session-analysis.md`](session-analysis.md#topic-findings).
 
+Agent findings (the `agent_instruction_proposals` switch, `features.agent_instruction_proposals`) reuse
+`window_days` and read their own keys under `session_analysis.findings.agent`, on each run:
+`gap_points` (default `15`, clamped `1`-`100`), `min_conversations` (default `20`, clamped `1`-`100000`),
+`min_users` (default `3`, clamped `3`-`10000`), `min_behavioral_share` (default `0.6`, clamped `0`-`1`),
+`min_topics` (default `2`, clamped `2`-`1000`), `min_failures_per_topic` (default `2`, clamped `1`-`100000`)
+and `max_person_share` (default `0.333`, clamped `0.05`-`0.333`). The floors on people, Topics and one person's
+share are privacy floors: a setting can make them stricter, never looser. See
+[`session-analysis.md`](session-analysis.md#agent-findings).
+
 ### Corporate memory
 
 | Knob | `instance.yaml` path | Default | Resolver |
@@ -691,6 +722,7 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default) | `get_memory_config()` |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
@@ -698,6 +730,7 @@ each run: `window_days` (default `30`, clamped `1`-`365`);
 | How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
 | Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
+| Under `approval_policy: auto`, settle proposals whose checks show no gain | `corporate_memory_v2.settle_unproven` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -741,13 +774,13 @@ restart; a running call keeps the settings it started with.
 |------|----------------------|---------|----------|
 | On/off (the `voice_calls` switch) | `voice.enabled` | `false` | `voice_config()` |
 | Speech provider (only `gemini`) | `voice.provider` | `gemini` | `voice_config()` |
-| Gemini Live model and API version | `voice.model`, `voice.api_version` | `gemini-3.1-flash-live-preview`, `v1alpha` | `voice_config()` |
+| Gemini Live model and API version | `voice.model`, `voice.api_version` | `gemini-3.1-flash-live-preview`, `v1beta` | `voice_config()` |
 | Concurrent calls, whole instance / per agent | `voice.max_concurrent_calls`, `voice.agent_max_concurrent_calls` | `20`, `10` | `voice_config()` |
 | Longest call (minutes; a spoken warning two minutes before) | `voice.max_call_minutes` | `20` | `voice_config()` |
 | Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
 | Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
-| Speak a workflow call's opening lines (the phone line's own voice, before the agent connects) in the agent's voice when Google offers it as a Chirp 3 HD voice | `voice.say_voice_follow_agent` | `false` | `twilio.chirp3_hd_voice()` |
-| Tell the speech recogniser the call language (`inputAudioTranscription.languageCodes`); unverified on `v1alpha`, so off until proven; applies to every call, inbound and outbound | `voice.transcription_language_hint` | `false` | `gemini_live._input_transcription()` |
+| Speak a workflow call's opening lines (the phone line's own voice, before the agent connects) in the agent's voice when Twilio offers it as a Chirp 3 HD voice for the call's language (not Czech) | `voice.say_voice_follow_agent` | `false` | `twilio.chirp3_hd_voice()` |
+| Tell the speech recogniser the call language (`inputAudioTranscription.languageCodes`); verified on `v1beta` (29 Oct 2026 dev call); off by default until rolled out; applies to every call, inbound and outbound | `voice.transcription_language_hint` | `false` | `gemini_live._input_transcription()` |
 | Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
 | Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |

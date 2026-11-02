@@ -221,10 +221,10 @@ class TestDevinRoundOne:
         [("", 15), ("900", 15), ("60", 1), ("15m", 15), ("0", 15), ("-5", 15), ("30", 1), ("7200", 120)],
     )
     def test_sync_cycle_hint_never_raises_on_a_bad_interval(self, monkeypatch, raw, expected):
-        from app.web.router import _sync_cycle_minutes_for_display
+        from app.web.source_state import sync_cycle_minutes_for_display
 
         monkeypatch.setenv("SCHEDULER_DATA_REFRESH_INTERVAL", raw)
-        assert _sync_cycle_minutes_for_display() == expected
+        assert sync_cycle_minutes_for_display() == expected
 
 
 class TestDevinRoundTwo:

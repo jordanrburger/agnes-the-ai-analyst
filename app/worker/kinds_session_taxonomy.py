@@ -117,11 +117,17 @@ def _model(policy: NamingPolicy) -> str:
     return fallback.strip() if isinstance(fallback, str) else ""
 
 
-def build_naming_extractor(policy: NamingPolicy) -> Any:
-    from app.worker.kinds_session_facets import resolve_ai_config
-    from connectors.llm import create_extractor_from_env_or_config
+def naming_legacy_model() -> str | None:
+    from app.worker.kinds_session_facets import session_analysis_legacy_model
+    from src.corporate_memory.llm_client import ai_block
 
-    return create_extractor_from_env_or_config(resolve_ai_config(_model(policy) or None))
+    return session_analysis_legacy_model(_model(get_session_analysis_taxonomy_config()) or None, ai_block())
+
+
+def build_naming_extractor(policy: NamingPolicy) -> Any:
+    from app.worker.kinds_session_facets import session_analysis_extractor
+
+    return session_analysis_extractor(_model(policy) or None, "session_taxonomy")
 
 
 @dataclass
@@ -171,6 +177,9 @@ def _name_topic(
     *,
     with_category: bool,
 ) -> NamingProposal | None:
+    if not samples:
+        namer.bump("no_visible_samples")
+        return None
     drifted = bool(topic["drifted"])
     current = (topic["name"] or "", topic["description"] or "") if drifted else None
     schema = naming_schema(with_category=with_category, drifted=drifted)

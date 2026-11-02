@@ -88,6 +88,11 @@ export function runNote(run: Pick<WorkflowRun, 'state'>): string | null {
   }
 }
 
+export function runRowNote(run: Pick<WorkflowRun, 'state'>): string | null {
+  if (run.state === 'failed') return 'Open the run to see why.'
+  return runNote(run)
+}
+
 export function modeLabel(run: Pick<WorkflowRun, 'mode'>): string {
   return run.mode === 'test' ? 'Test run' : 'Live run'
 }
@@ -162,6 +167,25 @@ export function simulatedReceipt(step: Pick<RunStep, 'decision'>): SimulatedRece
   }
 }
 
+export type PlannedTestAction =
+  | { kind: 'action'; content: Record<string, unknown> }
+  | { kind: 'too_large'; bytes: number | null; hash: string | null }
+
+export function plannedAction(step: Pick<RunStep, 'decision'>): PlannedTestAction | null {
+  const raw: unknown = step.decision?.planned
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const planned = raw as Record<string, unknown>
+  if (planned.too_large === true) {
+    return {
+      kind: 'too_large',
+      bytes: typeof planned.bytes === 'number' ? planned.bytes : null,
+      hash: typeof planned.payload_hash === 'string' ? planned.payload_hash : null,
+    }
+  }
+  if (!('payload' in planned)) return null
+  return { kind: 'action', content: planned }
+}
+
 export function invocationsOf(invocations: RunInvocation[], step: Pick<RunStep, 'id'>) {
   return invocations.filter((invocation) => invocation.step_run_id === step.id)
 }
@@ -234,7 +258,12 @@ export function startedBy(
 }
 
 export function money(value: string): string {
-  return `$${Number(value).toFixed(Number(value) < 1 ? 4 : 2)}`
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return `$${value}`
+  if (amount <= 0 || amount >= 1) return `$${amount.toFixed(2)}`
+  const precise = amount.toFixed(4).replace(/0+$/, '')
+  const decimals = precise.split('.')[1] ?? ''
+  return `$${decimals.length < 2 ? amount.toFixed(2) : precise}`
 }
 
 const RESERVED_NOTE = 'includes money set aside'

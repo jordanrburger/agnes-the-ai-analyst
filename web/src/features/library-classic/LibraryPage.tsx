@@ -83,6 +83,7 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from '../library/MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const HIGHLIGHT_MS = 6000
@@ -124,7 +125,7 @@ export interface LibraryView {
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
 
-const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
   data_packages: 'data',
   memory: 'memory',
 }
@@ -198,7 +199,7 @@ export function useLibraryPage({
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = data?.narrowed === true
   const view: ViewId = destination
-    ? DESTINATION_VIEW[destination.key]
+    ? (DESTINATION_VIEW[destination.key] ?? 'all')
     : narrowedPage
       ? 'all'
       : entryView(search, sections)
@@ -599,7 +600,7 @@ export function useLibraryPage({
         }}
       >
         Connect your AI tools to give them access to the same knowledge.{' '}
-        <AppLink href="/how-it-works#connect">Take {brand} to your tools →</AppLink>
+        <AppLink href="/home#connect">Take {brand} to your tools →</AppLink>
       </Note>
     ) : null
   const loadErrors =
@@ -633,6 +634,12 @@ export function useLibraryPage({
     viewsModel,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+          loadFailed={data?.load_errors.includes('memory') === true}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>

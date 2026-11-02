@@ -54,6 +54,8 @@ const PickerAgentSchema = z.object({
   card: z.object({ ownership: OwnershipSchema }).nullish(),
 })
 
+const AgentToolsSchema = z.object({ tools_unavailable: z.array(z.unknown()).nullish() })
+
 const PickerSchema = z.union([
   z.object({ data: z.array(PickerAgentSchema) }),
   z.array(PickerAgentSchema),
@@ -448,6 +450,13 @@ export const chatApi = (api: ApiClient) => {
           body: { action, ...(content !== undefined ? { content } : {}) },
         }),
       ),
+    promotionDraft: (agentId: string, memoryId: string, content?: string) =>
+      call(
+        api.POST('/api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft', {
+          params: { path: { agent_id: agentId, memory_id: memoryId } },
+          body: content === undefined ? undefined : { content },
+        }),
+      ),
     deleteMemory: async (agentId: string, memoryId: string, keepalive = false): Promise<void> => {
       const { response } = await api.DELETE('/api/v1/agents/{agent_id}/memories/{memory_id}', {
         params: { path: { agent_id: agentId, memory_id: memoryId } },
@@ -463,6 +472,13 @@ export const chatApi = (api: ApiClient) => {
       const parsed = PickerSchema.safeParse(body)
       if (!parsed.success) return []
       return Array.isArray(parsed.data) ? parsed.data : parsed.data.data
+    },
+    unavailableToolCount: async (agentId: string): Promise<number> => {
+      const body: unknown = await call(
+        api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
+      )
+      const parsed = AgentToolsSchema.safeParse(body)
+      return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
     journeys: async (samples: JourneySample[]): Promise<number> => {
       const { response } = await api.POST('/api/telemetry/web-journeys', { body: { samples } })

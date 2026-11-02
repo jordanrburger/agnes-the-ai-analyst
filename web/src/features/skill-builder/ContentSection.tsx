@@ -12,7 +12,8 @@ export function ContentSection({ builder }: { builder: SkillBuilder }) {
   return (
     <BuilderSection
       number={2}
-      title={`${config.secTitle} — ${config.secNote}`}
+      title={config.secTitle}
+      note={config.secNote}
       summary={bodyStats({ type, draft, bundle })}
       open={open.content}
       onOpenChange={(content) => setOpen((now) => ({ ...now, content }))}

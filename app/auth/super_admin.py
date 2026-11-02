@@ -269,6 +269,12 @@ def require_audit_log_access(
     return _require_right(user, conn, ResourceType.AUDIT_LOG_ACCESS, AUDIT_LOG_ACCESS_REQUIRED)
 
 
+def audit_viewer_id(user: dict) -> str:
+    from src.source_access.principal import is_view_as
+
+    return "" if is_view_as(user) else str(user["id"])
+
+
 SUPER_ADMIN_GATES: tuple = (require_super_admin, require_transcript_access, require_audit_log_access)
 
 

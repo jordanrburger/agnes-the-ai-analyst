@@ -45,7 +45,9 @@ const COULD_NOT_CHECK: Record<string, string> = {
   incomplete: 'the run never finished',
   stale: 'the run never finished',
   abandoned: 'the run stopped',
-  audience_not_checkable: 'checks cannot run as a group',
+  audience_not_checkable: 'it is shared with a group, and checks run only as everyone',
+  domains_deleted: 'every memory domain it names was deleted',
+  no_domain: 'it is in no memory domain',
   directive_flagged: 'it reads as an instruction',
 }
 
@@ -62,6 +64,8 @@ export const checkWaitText = (wait: CheckWait): string => {
   const place = `this proposal is number ${wait.position} in the queue`
   if (wait.budget_too_small)
     return `The daily check budget is smaller than one check, so no check can run until an admin raises it; ${place}.`
+  if (wait.runs_at && !wait.budget_spent)
+    return `These checks need more than what is left of today's check budget. They run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
   if (wait.runs_at)
     return `Today's check budget is spent. The checks run after it resets (${dayAndClock(wait.runs_at)}); ${place}.`
   return `The checks run again on the next check run; ${place}.`
@@ -89,10 +93,15 @@ const couldNotCheck = (subject: CheckSubject, reason: string): CheckState => ({
   passed: false,
 })
 
+export const skillChecked = (subject: CheckSubject): boolean =>
+  subject.target_kind === 'skill' &&
+  (subject.status === 'evaluating' || Boolean(subject.evaluation))
+
 export const checkState = (subject: CheckSubject): CheckState => {
   const evaluation = subject.evaluation
-  if (subject.target_kind !== 'memory') return plain('not_checked')
-  if (subject.status === 'evaluating' || evaluation?.status === 'running') return plain('checking')
+  if (subject.target_kind !== 'memory' && !skillChecked(subject)) return plain('not_checked')
+  if (subject.status === 'evaluating' || evaluation?.status === 'running')
+    return plain('checking', subject.check_wait ? checkWaitText(subject.check_wait) : undefined)
   const decidedWithout = DECIDED_WITHOUT[subject.status]
   if (decidedWithout && (!evaluation || evaluation.status === 'abandoned'))
     return {
@@ -105,8 +114,10 @@ export const checkState = (subject: CheckSubject): CheckState => {
   if (evaluation.status === 'verified') return { ...plain('verified'), passed: true }
   if (evaluation.status === 'abandoned') return couldNotCheck(subject, 'abandoned')
   const reason = evaluation.reason ?? ''
-  if (reason === 'no_lift')
+  if (reason === 'no_lift' || reason === 'checks_redrafted')
     return { ...plain('no_gain'), reason: 'not enough gain to pass', failed: true }
+  if (reason === 'unproven')
+    return { ...plain('no_gain'), reason: 'checks could not show this helps', failed: true }
   if (reason === 'regression')
     return { ...plain('failed'), reason: 'a check got worse with it', failed: true }
   return couldNotCheck(subject, reason)

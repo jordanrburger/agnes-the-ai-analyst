@@ -39,6 +39,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, error_detail_object
+from cli.lib.user_input import read_user_file
 from cli.query_hints import volatile_count_lines
 from src.semantic.adapters import adapter_names
 
@@ -234,13 +235,16 @@ def import_model(
     if not p.exists():
         typer.echo(f"Path not found: {path}", err=True)
         raise typer.Exit(1)
-    text = p.read_text()
+    text = read_user_file(p)
     payload = {"document": text}
     if description is not None:
         payload["description"] = description
     resp = api_post(_MODELS_PATH, json=payload)
     if resp.status_code == 422:
         body = error_detail_object(resp) or {}
+        if isinstance(body, dict) and body.get("code") == "slug_reserved":
+            typer.echo(f"Failed: {body.get('message')}", err=True)
+            raise typer.Exit(1)
         errors = body.get("errors") if isinstance(body, dict) else None
         typer.echo("Document failed schema validation:", err=True)
         for e in errors or [body]:
@@ -436,7 +440,7 @@ def add_source(
         if not p.exists():
             typer.echo(f"Path not found: {file}", err=True)
             raise typer.Exit(1)
-        config = {"documents": [p.read_text()]}
+        config = {"documents": [read_user_file(p)]}
     elif kind == "connection":
         config = {}
     else:
@@ -556,6 +560,8 @@ def sync_source(
         f"pruned {len(report.get('models_pruned') or [])}  "
         f"invalid {len(report.get('invalid') or [])}"
     )
+    if report.get("prune_skipped"):
+        typer.echo(f"nothing pruned: {report['prune_skipped']} Stored models were kept.")
     for bad in report.get("invalid") or []:
         errors = bad.get("errors") or []
         typer.echo(f"  skipped a document: {'; '.join(errors)}", err=True)
@@ -763,6 +769,10 @@ def coverage_tag(
     if resp.status_code == 409:
         typer.echo(f"Already tagged: {resource_type} {resource_id!r} → {source_id}", err=True)
         typer.echo("  See the current tags: agnes admin semantic coverage --json", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 404 and _detail(resp).get("error") == "unknown_resource":
+        typer.echo(f"No {resource_type} {resource_id!r}.", err=True)
+        typer.echo("  Pass its id, not its name: <marketplace_id>/<plugin_name> for a plugin.", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404:
         typer.echo(f"No source connection {source_id!r}.", err=True)

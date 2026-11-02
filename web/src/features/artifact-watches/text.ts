@@ -6,6 +6,7 @@ const EVENT_LABELS: Record<string, string> = {
   version: 'New version',
   comment: 'Comment',
   read: 'Read',
+  expiry: 'Expiry',
 }
 
 const RUN_LABELS: Record<string, string> = {

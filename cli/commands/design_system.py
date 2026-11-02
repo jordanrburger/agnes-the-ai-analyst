@@ -11,11 +11,13 @@ starter bundles under `docs/examples/design-systems/*.json` (shape
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
 
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import AgnesTransportError, api_delete, api_get, api_post, api_put
+from cli.lib.user_input import read_user_text
 
 design_system_app = typer.Typer(help="Manage design systems (DTCG token bundles)", no_args_is_help=True)
 
@@ -49,10 +51,46 @@ def _fail(resp) -> None:
 
 def _load_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(read_user_text(path))
     except (OSError, json.JSONDecodeError) as exc:
         typer.echo(f"Could not read {path}: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+
+_PAGE = 200
+
+
+def _updated_at(row: dict) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(str(row.get("updated_at")))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+
+
+def _list_all(params: dict) -> list[dict]:
+    by_id: dict[str, dict] = {}
+    query = {**params, "order": "id", "limit": _PAGE}
+    while True:
+        resp = api_get(_BASE, params=query)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json().get("data", [])
+        before = len(by_id)
+        by_id.update((row.get("id", ""), row) for row in page)
+        if len(page) < _PAGE:
+            break
+        if len(by_id) == before:
+            typer.echo(
+                f"Warning: the server ignored paging and returned only its newest {len(by_id)} design systems; "
+                "upgrade the server to list them all.",
+                err=True,
+            )
+            break
+        query["after"] = page[-1]["id"]
+    rows = sorted(by_id.values(), key=lambda r: r.get("id", ""))
+    rows.sort(key=_updated_at, reverse=True)
+    return rows
 
 
 @design_system_app.command("list")
@@ -61,11 +99,7 @@ def list_design_systems(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """The design system catalogue — readable by any signed-in user."""
-    params = {"owner": "me"} if mine else None
-    resp = api_get(_BASE, params=params)
-    if resp.status_code != 200:
-        _fail(resp)
-    rows = resp.json().get("data", [])
+    rows = _list_all({"owner": "me"} if mine else {})
     if as_json:
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
@@ -150,9 +184,35 @@ def import_examples(as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"conflicts (changed since shipped, untouched): {', '.join(row.get('conflicts') or []) or '(none)'}")
 
 
+def _report_unsettled(ds: dict) -> None:
+    typer.echo(
+        f"The bundle upload for {ds['id']} (slug={ds['slug']}) did not finish cleanly, so it may still be stored; "
+        f"check it with: agnes design-system show {ds['slug']}",
+        err=True,
+    )
+
+
+def _discard_unversioned(ds: dict) -> None:
+    try:
+        removed = api_delete(f"{_BASE}/{ds['id']}").status_code == 204
+    except AgnesTransportError:
+        removed = False
+    if removed:
+        typer.echo(f"Nothing registered: removed {ds['id']} (slug={ds['slug']}) again.", err=True)
+    else:
+        typer.echo(
+            f"Could not remove {ds['id']} (slug={ds['slug']}), which has no version; "
+            f"delete it with: agnes design-system delete {ds['slug']}",
+            err=True,
+        )
+
+
 @design_system_app.command("register")
 def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help="starter bundle JSON")):
-    """Register a new design system from a starter file (`{slug, name, description?, bundle}`)."""
+    """Register a new design system from a starter file (`{slug, name, description?, bundle}`).
+
+    A refused bundle registers nothing: the design system created for it is deleted again.
+    """
     doc = _load_json(file)
     bundle = doc.get("bundle")
     if bundle is None:
@@ -165,8 +225,16 @@ def register(file: Path = typer.Argument(..., exists=True, dir_okay=False, help=
     if resp.status_code != 201:
         _fail(resp)
     ds = resp.json()
-    resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
+    try:
+        resp = api_post(f"{_BASE}/{ds['id']}/versions", json={"bundle": bundle})
+    except AgnesTransportError:
+        _report_unsettled(ds)
+        raise
     if resp.status_code != 201:
+        if resp.status_code < 500:
+            _discard_unversioned(ds)
+        else:
+            _report_unsettled(ds)
         _fail(resp)
     version = resp.json()
     typer.echo(f"registered {ds['id']} (slug={ds['slug']}) — v{version.get('number')}")

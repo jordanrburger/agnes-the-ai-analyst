@@ -12,6 +12,7 @@ instead of routing non-admins through the moderation queue.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from src.store_categories import STORE_CATEGORIES
 
@@ -20,7 +21,7 @@ from src.store_categories import STORE_CATEGORIES
 class StudioField:
     key: str
     label: str
-    type: str = "text"  # text | textarea | select
+    type: Literal["text", "textarea", "select"] = "text"
     placeholder: str = ""
     required: bool = False
     options: tuple[str, ...] = ()

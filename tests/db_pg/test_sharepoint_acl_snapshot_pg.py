@@ -369,10 +369,9 @@ def test_library_detail_shows_visible_to_line_for_admin_when_a_snapshot_exists(
     )
     acl_sync.run_acl_sync({"connection_id": conn_id})
 
-    r = client.get(f"/library/{slug}", headers=_auth(token))
+    r = client.get(f"/api/library/collections/{slug}", headers=_auth(token))
     assert r.status_code == 200
-    assert "In SharePoint, this folder is visible to" in r.text
-    assert "carol@example.com" in r.text
+    assert "carol@example.com" in r.json()["sharepoint_visible_to"]
 
 
 def test_library_detail_omits_visible_to_line_for_a_non_admin(tmp_path, monkeypatch, pg_engine_at_head):
@@ -413,6 +412,6 @@ def test_library_detail_omits_visible_to_line_for_a_non_admin(tmp_path, monkeypa
     from app.auth.jwt import create_access_token
 
     analyst_token = create_access_token("analyst1", "analyst@test.com")
-    r = client.get(f"/library/{slug}", headers=_auth(analyst_token))
+    r = client.get(f"/api/library/collections/{slug}", headers=_auth(analyst_token))
     assert r.status_code == 200
-    assert "In SharePoint, this folder is visible to" not in r.text
+    assert r.json()["sharepoint_visible_to"] is None

@@ -117,6 +117,8 @@ import typer
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
 from cli.config import get_token
+from cli.error_render import plain_sentence
+from cli.lib.user_input import not_utf8, read_user_text
 from cli.query_hints import data_app_error_hint, data_app_not_found_hint, data_app_parent_hint
 from src.data_apps import sizes, tables
 from src.data_apps.runtime_settings import PLATFORM_PREFIX, VAR_NAME_RE
@@ -318,22 +320,12 @@ _RUNNER_HINTS = {
 }
 
 
-def _plain_sentence(text: str) -> str:
-    text = text.strip()
-    for prefix in ("Value error, ", "Assertion failed, "):
-        text = text.removeprefix(prefix)
-    if not text:
-        return text
-    text = text[0].upper() + text[1:]
-    return text if text.endswith((".", "!", "?")) else f"{text}."
-
-
 def _validation_message(items: list) -> str:
     first = items[0] if items else None
     if isinstance(first, dict) and isinstance(first.get("msg"), str):
-        return _plain_sentence(first["msg"])
+        return plain_sentence(first["msg"])
     if isinstance(first, str):
-        return _plain_sentence(first)
+        return plain_sentence(first)
     return "The server did not accept that request. Check the values you passed."
 
 
@@ -359,7 +351,7 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         return f"--mode must be one of: {_joined(info['valid'])}."
     if code == "invalid_name":
         if isinstance(info.get("message"), str):
-            return _plain_sentence(info["message"])
+            return plain_sentence(info["message"])
         return f"Use 1 to {info.get('max_length', 100)} characters for the name."
     if code == "invalid_description":
         return f"Keep the description to {info.get('max_length', 500)} characters or fewer."
@@ -372,7 +364,7 @@ def _code_message(code: str, detail: dict | None = None, names: tuple[str, ...] 
         if info.get("duplicates"):
             parts.append(f"listed twice: {_joined(info['duplicates'])}")
         if parts:
-            return _plain_sentence("; ".join(parts))
+            return plain_sentence("; ".join(parts))
     return _ERROR_MESSAGES.get(code, code)
 
 
@@ -447,7 +439,10 @@ def _print_tables_result(result: dict | None) -> None:
     if not result or result.get("status") == "skipped":
         return
     if result.get("status") == "error":
-        typer.echo(f"Tables: error applying agnes-config/tables.json ({result.get('error')})")
+        error = result.get("error")
+        if result.get("error_class"):
+            error = f"{error}: {result['error_class']}"
+        typer.echo(f"Tables: error applying agnes-config/tables.json ({error})")
         return
     lines: list[str] = []
     for table in result.get("created") or []:
@@ -1042,6 +1037,17 @@ class QueryCostPeriod(str, Enum):
     last_90_days = "last_90_days"
 
 
+def _duration_label(ms: int) -> str:
+    if 0 < ms < 50:
+        return f"{ms} ms"
+    seconds = ms / 1000
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    if seconds < 3600:
+        return f"{seconds / 60:.1f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
 def _bytes_label(n: int) -> str:
     value = float(n)
     for unit in ("B", "KiB", "MiB", "GiB"):
@@ -1059,7 +1065,7 @@ def query_cost_app(
 ):
     """Show what an app's queries cost.
 
-    Lists the queries an app ran, the data they scanned and an estimated spend, and who was
+    Lists the queries an app ran, how long they ran, the data they scanned and billed, and who was
     using the app. For the owner, collaborators and admins, once an admin has turned on query
     cost tracking.
     """
@@ -1081,11 +1087,11 @@ def query_cost_app(
         return
     summary = body["summary"]
     typer.echo(f"Period:          {body['since']} to {body['until']}")
-    typer.echo(
-        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
-    )
+    typer.echo(f"Query time:      {_duration_label(summary['duration_ms'])}")
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
+    if summary["bytes_billed"]:
+        typer.echo(f"Data billed:     {_bytes_label(summary['bytes_billed'])}")
     if body["data_identity"] == "owner":
         typer.echo(
             "This app reads data as its owner, so its queries are counted under the owner. "
@@ -1093,11 +1099,13 @@ def query_cost_app(
         )
     if not body["by_user"]:
         return
-    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'BILLED':>10s} {'SPEND':>9s}")
+    typer.echo(f"\n{'PERSON':40s} {'QUERIES':>8s} {'TIME':>10s} {'SCANNED':>10s} {'BILLED':>10s}")
     for person in body["by_user"]:
         label = person.get("email") or person["name"]
+        billed = _bytes_label(person["bytes_billed"]) if person["bytes_billed"] else "-"
         typer.echo(
-            f"{label:40s} {person['queries']:>8d} {_bytes_label(person['bytes_billed']):>10s} ${person['spend_usd']:>8.2f}"
+            f"{label:40s} {person['queries']:>8d} {_duration_label(person['duration_ms']):>10s} "
+            f"{_bytes_label(person['bytes_scanned']):>10s} {billed:>10s}"
         )
 
 
@@ -1978,7 +1986,7 @@ def tables_declare(
     payload: dict = {}
     if schema_file:
         try:
-            data = json_lib.loads(Path(schema_file).read_text())
+            data = json_lib.loads(read_user_text(schema_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --schema-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2079,7 +2087,7 @@ def tables_append(
 
     if rows_file:
         try:
-            rows = json_lib.loads(Path(rows_file).read_text())
+            rows = json_lib.loads(read_user_text(rows_file))
         except (OSError, json_lib.JSONDecodeError) as exc:
             typer.echo(f"Could not read --rows-file: {exc}", err=True)
             raise typer.Exit(1) from exc
@@ -2096,15 +2104,18 @@ def tables_append(
                 raise typer.Exit(1) from exc
     elif not sys.stdin.isatty():
         rows = []
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json_lib.loads(line))
-            except json_lib.JSONDecodeError as exc:
-                typer.echo(f"Invalid NDJSON line: {exc}", err=True)
-                raise typer.Exit(1) from exc
+        try:
+            for line in sys.stdin:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json_lib.loads(line))
+                except json_lib.JSONDecodeError as exc:
+                    typer.echo(f"Invalid NDJSON line: {exc}", err=True)
+                    raise typer.Exit(1) from exc
+        except UnicodeDecodeError as exc:
+            not_utf8("stdin", exc)
         # An empty pipe reads no different from no `--rows-file`/`--row` at
         # all under a non-interactive stdin (e.g. `CliRunner`'s default empty
         # stream) — proceeding here would silently POST `{"rows": []}`.

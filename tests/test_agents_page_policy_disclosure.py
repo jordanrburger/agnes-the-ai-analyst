@@ -1,19 +1,11 @@
-"""Design doc §12 — the `/agents` builder page renders the same self-audit
+"""Design doc §12 — the `/agents/build` builder carries the same self-audit
 disclosure the management API carries, for a data package the caller could
-ground an agent in (`knowledge_sources_for`, embedded as the page's
-``ag-knowledge-data`` script tag) — a candidate the JS picker offers is
+ground an agent in (`knowledge_sources_for`, served as ``knowledge`` by
+``GET /api/v1/agent-builder/page-context``) — a candidate the picker offers is
 "selectable for" an agent's scope exactly as much as an already-attached one.
-
-Only the DATA (server-rendered JSON) side is asserted here — the client-side
-callout it feeds (``policyDisclosureNote`` in ``agents.html``) is plain JS
-with no server-side render to snapshot; the wiring is a straight ``if
-(ids.length)`` read off this same payload.
 """
 
 from __future__ import annotations
-
-import json
-import re
 
 import pytest
 
@@ -22,14 +14,10 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _knowledge_data(body: str) -> list:
-    m = re.search(
-        r'<script type="application/json" id="ag-knowledge-data">(.*?)</script>',
-        body,
-        re.DOTALL,
-    )
-    assert m, "ag-knowledge-data script tag not found in /agents page"
-    return json.loads(m.group(1))
+def _knowledge_data(client, token: str) -> list:
+    resp = client.get("/api/v1/agent-builder/page-context", headers=_auth(token))
+    assert resp.status_code == 200, resp.text
+    return resp.json()["knowledge"]
 
 
 ORDERS_POLICY_SQL = "SELECT * FROM orders WHERE list_contains($user_groups, unit)"
@@ -61,17 +49,15 @@ def analyst_with_policied_package(seeded_app, mock_extract_factory):
     return {**seeded_app, "pkg_id": pkg_id}
 
 
-def test_agents_page_flags_a_policied_data_package(analyst_with_policied_package):
+def test_the_page_context_flags_a_policied_data_package(analyst_with_policied_package):
     c = analyst_with_policied_package["client"]
-    resp = c.get("/agents/build", headers=_auth(analyst_with_policied_package["analyst_token"]))
-    assert resp.status_code == 200, resp.text
-    rows = _knowledge_data(resp.text)
+    rows = _knowledge_data(c, analyst_with_policied_package["analyst_token"])
     entry = next(r for r in rows if r["id"] == analyst_with_policied_package["pkg_id"])
     assert entry["access_policy"] is True
     assert entry["policied_tables"][0]["table_id"] == "tbl_orders"
 
 
-def test_agents_page_does_not_flag_an_unpolicied_package(seeded_app, mock_extract_factory):
+def test_the_page_context_does_not_flag_an_unpolicied_package(seeded_app, mock_extract_factory):
     from src.db import get_system_db
     from src.orchestrator import SyncOrchestrator
     from src.repositories.table_registry import TableRegistryRepository
@@ -90,9 +76,7 @@ def test_agents_page_does_not_flag_an_unpolicied_package(seeded_app, mock_extrac
         conn.close()
 
     c = seeded_app["client"]
-    resp = c.get("/agents/build", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200, resp.text
-    rows = _knowledge_data(resp.text)
+    rows = _knowledge_data(c, seeded_app["analyst_token"])
     entry = next(r for r in rows if r["id"] == pkg_id)
     assert entry["access_policy"] is False
     assert entry["policied_tables"] == []

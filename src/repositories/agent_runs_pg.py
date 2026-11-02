@@ -830,6 +830,17 @@ class AgentRunsPgRepository:
             ).first()
         return str(row[0]) if row else None
 
+    def live_run_id_for_session(self, session_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"SELECT id FROM agent_runs WHERE session_id = :sid AND status NOT IN ({_TERMINAL_SQL}) "
+                    "ORDER BY started_at DESC, id DESC LIMIT 1"
+                ),
+                {"sid": session_id},
+            ).first()
+        return str(row[0]) if row else None
+
     def attach_job(self, id: str, job_id: str) -> bool:
         """Bind a run to the job that will execute it; False if none bound.
 
@@ -1119,6 +1130,17 @@ class AgentRunsPgRepository:
                 sa.text("UPDATE agent_runs SET acknowledged_by = NULL WHERE acknowledged_by = :u"), {"u": user_id}
             )
         return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
+
+    def end_detail_for_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT end_detail FROM agent_runs WHERE session_id = :sid AND turn_id = :tid "
+                    "ORDER BY started_at DESC NULLS LAST, id LIMIT 1"
+                ),
+                {"sid": session_id, "tid": turn_id},
+            ).first()
+        return row.end_detail if row is not None and isinstance(row.end_detail, dict) else None
 
     def record_end_facts(
         self,

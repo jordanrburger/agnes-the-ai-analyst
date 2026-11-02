@@ -547,8 +547,8 @@ class TestForcedRotationSurvivesFormErrors:
                 "confirm_password": "new-pass-124",  # typo — does not match
             },
         )
-        assert resp.status_code == 200
-        assert "one-time password" in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] == "must_change"
         assert "Passwords do not match." in resp.text
         # The account must still be flagged — the mismatched attempt never
         # touched the database.
@@ -580,8 +580,8 @@ class TestForcedRotationSurvivesFormErrors:
                 "confirm_password": "short",
             },
         )
-        assert resp.status_code == 200
-        assert "one-time password" in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] == "must_change"
         assert "at least 8 characters" in resp.text
         user = _get_user("short@test.com")
         assert user["must_change_password"] is True
@@ -616,8 +616,8 @@ class TestResetConfirmAntiEnumeration:
                 "confirm_password": "new-pass-124",  # also mismatched — the oracle vector
             },
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
     def test_invalid_token_gets_generic_copy_for_nonexistent_account(self, app_client, fresh_db):
@@ -633,8 +633,8 @@ class TestResetConfirmAntiEnumeration:
                 "confirm_password": "new-pass-124",
             },
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
     def test_expired_token_gets_generic_copy_regardless_of_flag(self, app_client, fresh_db):
@@ -659,8 +659,8 @@ class TestResetConfirmAntiEnumeration:
                 "confirm_password": "new-pass-124",
             },
         )
-        assert resp.status_code == 200
-        assert "one-time password" not in resp.text
+        assert resp.status_code == 400
+        assert resp.json()["reason"] != "must_change"
         assert "Invalid or expired reset link." in resp.text
 
 

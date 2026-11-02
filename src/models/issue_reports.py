@@ -13,7 +13,19 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Sequence, String, Text, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,7 +44,7 @@ ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "o
 #: tracker's own workflow name, or every rename over there becomes a migration
 #: here.
 ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
-IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked")
+IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked", "released")
 #: A LIST FILTER, never a stored value: no row ever holds it. The list filter
 #: is exact equality (``issue_reports_pg._list``), so filtering on ``open``
 #: alone would drop a report the tracker moved to ``awaiting_customer`` out of
@@ -57,7 +69,7 @@ ISSUE_SURFACES: tuple[str, ...] = ("web", "cli", "mcp")
 #: no CHECK -- so the two sets below are derived from this one and
 #: ``tests/test_issue_comment_author_kinds.py`` holds them to it. A value that
 #: is not here is a value nothing can store.
-COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support")
+COMMENT_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "support", "participant")
 
 #: What the inbound push may say, and what each one is stored as.
 #:
@@ -77,12 +89,13 @@ WIRE_AUTHOR_KINDS: dict[str, str] = {
     "reporter": "reporter",
     "admin": "support",
     "support": "support",
+    "participant": "participant",
 }
 
 #: The kinds the outbound queue may send: everything written HERE. ``support``
 #: is excluded because it ARRIVED from the tracker, and sending it back would
 #: put the tracker's own words on its own ticket twice.
-OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin")
+OUTBOUND_AUTHOR_KINDS: tuple[str, ...] = ("reporter", "admin", "participant")
 
 #: The same set as one SQL fragment, so the queue query, the overtake guard
 #: and the partial index predicate cannot drift apart. Composed from the tuple
@@ -520,4 +533,82 @@ class IssueCommentUpload(Base):
         # No uniqueness beyond the primary key: two files with one name on one
         # comment is a thing a person legitimately does, and the id is minted
         # here rather than supplied by anyone.
+    )
+
+
+class IssueParticipant(Base):
+    __tablename__ = "issue_participants"
+
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    added_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    external_participant_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    tracker_key: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("source IN ('agnes', 'support_tracker')", name="ck_issue_participants_source"),
+        Index("idx_issue_participants_user", "user_id", "issue_id"),
+    )
+
+
+class IssueParticipantEvent(Base):
+    __tablename__ = "issue_participant_events"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    event: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email: Mapped[str | None] = mapped_column(String, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'agnes'"))
+    reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "event IN ('added', 'removed', 'left', 'skipped', 'not_on_ticket')",
+            name="ck_issue_participant_events_event",
+        ),
+        CheckConstraint("source IN ('agnes', 'support_tracker')", name="ck_issue_participant_events_source"),
+        Index("idx_issue_participant_events_issue", "issue_id", "at"),
+    )
+
+
+class IssueParticipantSend(Base):
+    __tablename__ = "issue_participant_sends"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    issue_id: Mapped[str] = mapped_column(String, ForeignKey("issue_reports.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_participant_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("action IN ('add', 'remove')", name="ck_issue_participant_sends_action"),
+        Index(
+            "idx_issue_participant_sends_pending",
+            "issue_id",
+            "user_id",
+            "created_at",
+            postgresql_where=text("answered_at IS NULL AND error IS NULL"),
+        ),
     )

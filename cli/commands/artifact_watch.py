@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.lib import auth_header as auth_header_lib
+from cli.lib.user_input import read_user_text
 
 _ME = "/api/me/artifact-watch-channels"
 
@@ -119,7 +120,7 @@ def channel_add(
         typer.echo("Error: give exactly one of --url or --agent", err=True)
         raise typer.Exit(2)
     if instruction_file is not None:
-        instruction = instruction_file.read_text(encoding="utf-8")
+        instruction = read_user_text(instruction_file)
     body: dict = {"name": name, "digest_minutes": digest_minutes}
     auth_header = auth_header_lib.header_from_options(header, header_stdin)
     if auth_header is not None:
@@ -160,7 +161,7 @@ def channel_update(
     Rename, retune or switch a channel on/off (switching on clears its failure streak).
     """
     if instruction_file is not None:
-        instruction = instruction_file.read_text(encoding="utf-8")
+        instruction = read_user_text(instruction_file)
     body: dict = {
         k: v
         for k, v in {

@@ -31,7 +31,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
+from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
+from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -85,13 +87,22 @@ class InternalTable:
     # disambiguating, not decorative.
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
+    conversation_rows: str | None = None
+    conversation_readable: str | None = None
     transcript_derived_rows: str | None = None
     private_rows: str | None = None
     transcript_derived_columns: tuple[str, ...] = ()
     columns: tuple[str, ...] = ()
+    participant_rows: str | None = None
 
 
 _RESTRICTED_ISSUE_PAGES = restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT))
+_PARTICIPANT = "<participant>"
+_PARTICIPANT_ISSUES = (
+    "(SELECT p.issue_id FROM issue_participants p JOIN issue_reports r ON r.id = p.issue_id "
+    f"WHERE p.user_id = '{_PARTICIPANT}' AND r.source_surface <> '{SESSION_ANALYSIS_SURFACE}' "
+    f"AND NOT COALESCE({restricted_page_sql((TRANSCRIPT_RIGHT, AUDIT_RIGHT), 'r.page_url')}, FALSE))"
+)
 
 
 def _personal_purpose_rows() -> str:
@@ -99,6 +110,20 @@ def _personal_purpose_rows() -> str:
 
     listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_purpose_rows() -> str:
+    from src.observability.llm_context import OWNER_ONLY_PURPOSES
+
+    listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(OWNER_ONLY_PURPOSES))
+    return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _owner_only_audit_rows() -> str:
+    from src.audit_events import OWNER_ONLY_ACTIONS
+
+    listed = ", ".join("'" + action.replace("'", "''") + "'" for action in sorted(OWNER_ONLY_ACTIONS))
+    return f"CAST(action AS VARCHAR) IN ({listed})"
 
 
 def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
@@ -276,8 +301,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "instance — API calls, queries, syncs, admin operations. You see "
             "your own rows; everyone's rows need the audit log access right on "
             "a full-surface credential (an admin holds it unless the instance "
-            "reserves it to named people). Server-side only; query with `agnes query`."
+            "reserves it to named people), except the rows recording what went into "
+            "another person's own memory, which only that person sees. "
+            "Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_owner_only_audit_rows(),
         column_descriptions={
             "timestamp": "When the action happened.",
             "user_id": "Who performed it (users.id); the row-level filter keys on this.",
@@ -470,11 +498,14 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         filter_column="created_by",
         filter_kind="user_id",
         transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}' OR {_RESTRICTED_ISSUE_PAGES}",
+        participant_rows=f"id IN {_PARTICIPANT_ISSUES}",
         display_name="My issue reports",
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "Own rows only — a reporter sees the issues they filed, and, with participants on, the issues they take part "
+            "in as a participant (except the restricted ones below); an admin sees all from the browser or "
+            "`agnes init --as-admin`, "
             "except the issues session analysis files automatically and reports filed from a transcript or "
             "audit log page, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
@@ -530,16 +561,18 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_comments",
         filter_column="issue_owner_id",
         filter_kind="user_id",
+        participant_rows=f"issue_id IN {_PARTICIPANT_ISSUES}",
         transcript_derived_rows=(
             f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}' "
             f"OR issue_id IN (SELECT id FROM issue_reports WHERE {_RESTRICTED_ISSUE_PAGES})"
         ),
         display_name="Comments on my issue reports",
         description=(
-            "Public replies on issue reports — by the reporter or an admin. Own rows only: "
-            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "Public replies on issue reports — by the reporter, a participant, a responder or an admin. Own rows only: "
+            "a reporter sees every comment on the issues they filed, and a participant every comment on the issues they "
+            "take part in; an admin sees all from the browser or `agnes init --as-admin`, "
             "except the comments on issues session analysis files automatically, which need the transcript access right. "
+            "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -549,9 +582,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "author_id": "Who wrote it (user id).",
             "author_email": "Who wrote it (email).",
             "author_kind": (
-                "reporter | admin | support. reporter filed the issue; admin is another user "
-                "of this instance; support wrote it on the external support tracker and it "
-                "was synced in (those rows have no author_id or author_email)."
+                "reporter | admin | participant | support. reporter filed the issue; admin is an "
+                "admin of this instance or a member of the group that responds to the issue; "
+                "participant is another person who takes part in the issue (a user of this instance, "
+                "or someone on the support tracker's ticket, whose rows have no author_id); support "
+                "wrote it on the external support tracker and it was synced in (those rows have no "
+                "author_id or author_email)."
             ),
             "body": "The comment text.",
             "created_at": "When it was written.",
@@ -573,10 +609,16 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
             "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
-            "for another person's own memory, which only that person sees). "
+            "for another person's own memory, which only that person sees, and the call that captures a person's standing "
+            "instruction, which only that person and whoever may read that conversation see). "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
         owner_only_rows=_personal_purpose_rows(),
+        conversation_rows=_owner_only_purpose_rows(),
+        conversation_readable=(
+            "EXISTS (SELECT 1 FROM chat_sessions WHERE chat_sessions.id = llm_calls.session_id "
+            "AND chat_sessions.knowledge_repository_touched_at IS NULL)"
+        ),
         column_descriptions={
             "id": "Call id (uuid).",
             "created_at": "When the call ended (when the row was written).",
@@ -604,7 +646,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "latency_ms": "Call duration in milliseconds, when measured.",
             "status": "ok or error.",
             "error_type": "Error classification, when status=error.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "error_reason": f"Why the call failed, from a closed list ({', '.join(LLM_ERROR_REASONS)}); never the provider's message. A failure with no message to read (a stream that broke after it started) is `other` unless the status says more. NULL when status is ok and on calls recorded before this column existed.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "prompt_chars": "Character length of the prompt content, when captured.",
             "completion_chars": "Character length of the completion content, when captured.",
             "stop_reason": "Model's own stop/finish reason, when reported.",
@@ -638,6 +681,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "cost_usd": "Summed USD cost as priced at write time.",
             "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
             "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "cache_read_tokens": "Summed prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Summed prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the bucket's calls went through; `mixed` when the bucket spans more than one.",
+            "batch_calls": "Calls in the bucket priced at a batch discount.",
+            "cache_cost_usd": "Estimated USD share of cost_usd that came from cache reads and writes, derived from each call's recorded rates.",
         },
     ),
     InternalTable(
@@ -811,11 +859,49 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "purpose": "Fine-grained call-site label.",
             "model": "Model the caller asked for.",
             "error_type": "Error classification; `other` replaces any value that is not a short label.",
-            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker or the SDK exposed one.",
             "latency_ms": "Call duration in milliseconds, when measured.",
             "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
             "span_id": "Exported span's own id (hex), when OTLP export is on.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "error_reason": f"Why the call failed, from a closed list: {', '.join(LLM_ERROR_REASONS)}. Never the provider's message.",
+        },
+    ),
+    _ops_table(
+        "llm_error_links_recent",
+        "Ops: how each recent failed LLM call relates to its chat turn",
+        "One row per failed call of `llm_errors_recent` (the same 200 calls, same `id`): the chat turn and session "
+        "it ran in and how many calls of the same purpose that turn made, so a failure that a later call recovered "
+        "can be told from one that ended the turn. No account, prompt or response; calls made for a person's own "
+        "memory are left out.",
+        {
+            "id": "Call id (uuid); joins `llm_errors_recent.id`.",
+            "created_at": "When the call ended.",
+            "turn_id": "Chat turn the call ran in; empty for background work and for a call in a conversation marked private. Joins `turn_outcomes_recent.turn_id`.",
+            "session_id": "Chat session the call ran in; empty when there is none or the conversation is marked private.",
+            "calls_same_purpose_in_turn": "Calls of the same purpose the turn made, failures included; empty without a turn.",
+            "ok_after": "Of those, calls that succeeded after this failure; empty without a turn.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_recent",
+        "Ops: recent chat turns with their outcome and cost",
+        "The 2000 most recent chat turns of the last 90 days, one row per turn, with how it ended and what its LLM "
+        "calls cost in total, retries included. Turns of a conversation marked private are left out, as are calls "
+        "made for a person's own memory. No account, prompt or answer.",
+        {
+            "turn_id": "Chat turn id; joins `llm_calls_recent.turn_id` and `llm_error_links_recent.turn_id`.",
+            "session_id": "Chat session the turn belongs to; joins `llm_calls_recent.session_id`.",
+            "started_at": "When the turn was reserved.",
+            "ended_at": "When the outcome was recorded; empty while the turn is open.",
+            "exec_state": "reserved, delivered, ambiguous, ended or quiesced.",
+            "outcome": "How the turn ended, as recorded; empty while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "duration_ms": "Milliseconds from reservation to the recorded outcome.",
+            "calls": "LLM calls attributed to the turn, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of the turn's calls.",
         },
     ),
     _ops_table(
@@ -841,6 +927,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "turn_id": "Chat turn id, when known.",
             "session_id": "Chat session id, when the call happened inside one.",
             "job_id": "Worker job id, when the call ran inside a background job.",
+            "cache_read_tokens": "Prompt-cache READ tokens (input served from cache, billed far below input_tokens).",
+            "cache_creation_tokens": "Prompt-cache WRITE tokens (input written into the cache, billed above input_tokens).",
+            "provider": "Provider the call went through.",
+            "batch": "Whether the call was priced at a batch discount.",
         },
     ),
     _ops_table(
@@ -979,6 +1069,12 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "check_status": "Latest memory-check result: verified or unverified; NULL when none.",
             "baseline_rate": "Share of check runs that passed without the proposal.",
             "candidate_rate": "Share of check runs that passed with the proposal.",
+            "check_evaluations": "How many memory-check evaluations have run for the proposal.",
+            "check_runs_per_arm": "Runs per arm of the latest evaluation; the sample size behind both rates.",
+            "check_attempts": "Check attempts the latest evaluation's runs made, both arms together.",
+            "check_cost_usd": "USD cost of the latest evaluation, drafting included, recorded when it finishes; NULL while it runs.",
+            "check_samples_baseline": "Check attempts behind baseline_rate: the sample size of the arm without the proposal.",
+            "check_samples_candidate": "Check attempts behind candidate_rate: the sample size of the arm with the proposal.",
         },
     ),
     _ops_table(
@@ -1024,6 +1120,22 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "kind": "Pipeline stage: session-facets, corporate-memory-improve, corporate-memory-check, corporate-memory-recheck.",
             "status": "queued, running, succeeded, failed, …",
             "runs": "Runs in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_checks_daily",
+        "Ops: memory check evaluations per day",
+        "Memory-check evaluations of organisation-wide proposals and items per UTC day, trigger and status over the "
+        "last 90 days, with how many ended with both arms at 0 %, the attempts they made and what those cost. "
+        "Counts and cost only.",
+        {
+            "day": "UTC day the evaluation started.",
+            "trigger_kind": "What started it: proposal, manual or recheck.",
+            "status": "running, verified, unverified or abandoned.",
+            "evaluations": "Evaluations in the bucket.",
+            "no_signal": "Of those, evaluations whose baseline and candidate rate were both 0.",
+            "attempts": "Summed check attempts the evaluations' runs made.",
+            "cost_usd": "Summed USD cost of the finished evaluations, drafting included.",
         },
     ),
     _ops_table(
@@ -1192,6 +1304,7 @@ def build_filter_clause(
     *,
     withhold_transcript_derived: bool = False,
     shared: bool = False,
+    reads_transcripts: bool = False,
 ) -> str:
     """Return the WHERE clause for one internal table.
 
@@ -1218,11 +1331,27 @@ def build_filter_clause(
     """
     if table.filter_kind == "aggregate":
         return ""
+    from src.source_access.principal import is_view_as
+
+    hidden = [rows for rows in (table.owner_only_rows, table.conversation_rows) if rows is not None]
+    viewing_as = bool(hidden) and is_view_as(user)
     if is_admin:
         conditions = []
-        if table.owner_only_rows is not None:
-            own = _filter_value(user, table.filter_kind).replace("'", "''")
-            conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+        if viewing_as:
+            conditions.extend(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
+        else:
+            own = _filter_value(user, table.filter_kind).replace("'", "''") if hidden else ""
+            if table.owner_only_rows is not None:
+                conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+            if table.conversation_rows is not None:
+                readable = (
+                    f" OR COALESCE({table.conversation_readable}, FALSE)"
+                    if reads_transcripts and table.conversation_readable
+                    else ""
+                )
+                conditions.append(
+                    f"(NOT COALESCE({table.conversation_rows}, FALSE) OR {table.filter_column} = '{own}'{readable})"
+                )
         if withhold_transcript_derived and table.transcript_derived_rows is not None:
             conditions.append(f"NOT COALESCE({table.transcript_derived_rows}, FALSE)")
         return f"WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -1236,8 +1365,12 @@ def build_filter_clause(
         own = f"({table.filter_column} = '{safe}' OR {table.legacy_username_column} = '{legacy}')"
     else:
         own = f"{table.filter_column} = '{safe}'"
+    if table.participant_rows is not None and participants_on():
+        own = f"({own} OR {table.participant_rows.replace(_PARTICIPANT, safe)})"
     if shared:
         return _shared_filter_clause(table, own)
+    if viewing_as:
+        return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"
 
 
@@ -1619,6 +1752,7 @@ def execute_internal_query(
     shared_tables: frozenset[str] = frozenset(),
     withhold_transcript_derived: bool = False,
     withhold_transcript_columns: bool = False,
+    reads_transcripts: bool = False,
     plan_only: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
@@ -1729,6 +1863,7 @@ def execute_internal_query(
             table_id in unscoped_tables,
             withhold_transcript_derived=withhold_transcript_derived,
             shared=table_id in shared_tables,
+            reads_transcripts=reads_transcripts,
         )
         for table_id in refs
     }

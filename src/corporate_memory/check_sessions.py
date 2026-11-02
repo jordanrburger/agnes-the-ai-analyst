@@ -12,10 +12,14 @@ from src.corporate_memory.scope import MemoryReader
 logger = logging.getLogger(__name__)
 EVALUATING = "evaluating"
 MEMORY = "memory"
+SKILL = "skill"
 CANDIDATE_ARM = "candidate"
 BASELINE_ARM = "baseline"
 RECHECK = "recheck"
 ACTIVE = "active"
+AUDIENCE_NOT_CHECKABLE = "audience_not_checkable"
+DOMAINS_DELETED = "domains_deleted"
+NO_DOMAIN = "no_domain"
 
 
 def runner_domain_ids() -> frozenset[str]:
@@ -49,6 +53,12 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
     return DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(domain_ids) | readers)
 
 
+def not_checkable_reason(subject: Mapping) -> str:
+    if str(subject.get("scope") or AUDIENCE_ALL) != AUDIENCE_ALL:
+        return AUDIENCE_NOT_CHECKABLE
+    return DOMAINS_DELETED if subject.get("domain_ids") else NO_DOMAIN
+
+
 def rules_fingerprint(files: Mapping[str, str]) -> str:
     digest = hashlib.sha256()
     for name in sorted(files):
@@ -77,6 +87,23 @@ def _recheck_delivery(session_id: str, evaluation: Mapping) -> CheckDelivery | N
     return CheckDelivery(session_id=session_id, arm=BASELINE_ARM, audience=audience, overlay=None)
 
 
+def _skill_delivery(
+    session_id: str, user_email: str, arm: str, proposal: Mapping, audience: DeliveryAudience
+) -> CheckDelivery:
+    from src.session_analysis.skill_checks import arm_skill, landed
+
+    skill = arm_skill(proposal, arm)
+    if skill is not None and not landed(session_id, user_email, skill):
+        skill = None
+    return CheckDelivery(
+        session_id=session_id,
+        arm=CANDIDATE_ARM if arm == CANDIDATE_ARM else BASELINE_ARM,
+        audience=audience,
+        overlay=None,
+        skill_fingerprint=skill.fingerprint() if skill else None,
+    )
+
+
 def check_delivery_for_session(session_id: str | None, user_email: str | None) -> CheckDelivery | None:
     if not session_id or not is_check_runner(user_email) or not delivery_enabled():
         return None
@@ -91,11 +118,13 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
         return _recheck_delivery(session_id, evaluation)
     proposals = improvement_proposals_repo()
     subject = proposals.get(evaluation["proposal_id"], reader=MemoryReader.organisation()) if evaluation else None
-    if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:
+    if subject is None or (subject.get("target_kind") or MEMORY) not in (MEMORY, SKILL):
         return None
     audience = check_audience(subject.get("payload") or {}, domain_ids=runner_domain_ids())
     if audience is None:
         return None
+    if subject.get("target_kind") == SKILL:
+        return _skill_delivery(session_id, str(user_email), attempt["arm"], subject, audience)
     if attempt["arm"] != CANDIDATE_ARM:
         return CheckDelivery(session_id=session_id, arm=BASELINE_ARM, audience=audience, overlay=None)
     proposal_ids = list(dict.fromkeys(attempt.get("proposal_ids") or []))

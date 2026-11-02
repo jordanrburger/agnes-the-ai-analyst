@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
 from cli.error_render import render_error
+from cli.lib.user_input import read_user_text
 
 trigger_app = typer.Typer(help="Manage the webhooks that start an agent run.")
 
@@ -144,7 +145,11 @@ def trigger_create(
         help="Jinja2 template; variables: payload, event, delivery_id, trigger",
     ),
     prompt_file: Optional[Path] = typer.Option(
-        None, "--prompt-file", help="Read the prompt template from a file (mutually exclusive with --prompt-template)"
+        None,
+        "--prompt-file",
+        exists=True,
+        dir_okay=False,
+        help="Read the prompt template from a file (mutually exclusive with --prompt-template)",
     ),
     event: list[str] = typer.Option(
         [], "--event", help="Accepted event type (repeatable; e.g. Comment.create or Comment). Default: all"
@@ -173,7 +178,7 @@ def trigger_create(
     if (prompt_template is None) == (prompt_file is None):
         typer.echo("Provide exactly one of --prompt-template or --prompt-file.", err=True)
         raise typer.Exit(1)
-    template = prompt_template if prompt_template is not None else prompt_file.read_text()  # type: ignore[union-attr]
+    template = prompt_template if prompt_template is not None else read_user_text(prompt_file)  # type: ignore[arg-type]
     payload: dict = {"name": name, "verifier": verifier, "prompt_template": template, "enabled": not disabled}
     if event:
         payload["event_filter"] = event

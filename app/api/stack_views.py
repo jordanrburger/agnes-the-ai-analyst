@@ -391,6 +391,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
 async def view_memory_domain(
     slug: str,
     source: str | None = Query(None, description="Originating page hint for telemetry (browse|my-stack)"),
+    track: bool = Query(True, description="False for an access check that is not a visit, so no view is recorded"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -402,7 +403,8 @@ async def view_memory_domain(
     if not dom:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     _require_access(user, ResourceType.MEMORY_DOMAIN, dom["id"], conn, slug)
-    _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
+    if track:
+        _emit_view(event_type="memory_domain.view", user=user, slug=slug, source=source)
     payload = domain_detail_payload(dom["id"], user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")

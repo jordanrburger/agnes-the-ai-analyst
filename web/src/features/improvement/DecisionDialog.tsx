@@ -157,7 +157,14 @@ export function DecisionDialog({
           </Button>
           <Button
             onClick={() => onApprove(decisionBody(proposal, draft, seen, asNewItem))}
-            disabled={busy || blocked}
+            disabled={busy}
+            disabledReason={
+              changedMeanwhile
+                ? 'Someone changed this statement meanwhile. Reopen it to see the latest.'
+                : blocked
+                  ? 'Fill in the text first.'
+                  : undefined
+            }
           >
             {approveLabel(busy, asNewItem, unchecked, warnings.length > 0)}
           </Button>

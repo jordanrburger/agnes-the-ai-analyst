@@ -1,22 +1,19 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { syncRailBadge } from './railBadge'
+import { syncAgentsBadge } from '../agents-list/pendingAcks'
+import { syncRailBadge, useRailBell } from './railBadge'
 
 const STATIC_JS = join(__dirname, '..', '..', '..', '..', 'app', 'web', 'static', 'js')
-const RUN_STATUS = readFileSync(join(STATIC_JS, 'components', 'run_status.js'), 'utf8')
 const RAIL_MENU = readFileSync(join(STATIC_JS, 'rail_menu.js'), 'utf8')
-
-type RunStatus = { setAttentionCount: (n: number) => void }
 
 function rail() {
   document.body.innerHTML =
     '<button id="rail-collapse-toggle" class="has-unread"></button>' +
     '<a id="nav-notifications"><span class="rail-i-attn" data-rail-badge="notifications">5</span></a>' +
     '<a id="nav-agents"><span class="rail-i-attn">3</span></a>'
-  new Function(RUN_STATUS)()
   new Function(RAIL_MENU)()
-  return (window as unknown as { runStatus: RunStatus }).runStatus
 }
 
 const counts = (needs_you: number, needs_you_new: number, updates_unread: number) => ({
@@ -36,11 +33,11 @@ afterEach(() => {
 
 describe('rail badges', () => {
   it('the agents setter never touches the notifications badge', () => {
-    const runStatus = rail()
-    runStatus.setAttentionCount(7)
+    rail()
+    syncAgentsBadge(7)
     expect(badge('nav-agents')?.textContent).toBe('7')
     expect(badge('nav-notifications')?.textContent).toBe('5')
-    runStatus.setAttentionCount(0)
+    syncAgentsBadge(0)
     expect(badge('nav-agents')).toBeNull()
     expect(badge('nav-notifications')?.textContent).toBe('5')
   })
@@ -107,5 +104,26 @@ describe('rail badges', () => {
     syncRailBadge(counts(4, 1, 0))
     expect(menu()?.classList.contains('has-unread')).toBe(true)
     expect(menu()?.getAttribute('aria-label')).toBe('Menu — new notifications')
+  })
+
+  it('the React rail follows every sync without a reload', () => {
+    rail()
+    const first = { needs_you: 4, needs_you_new: true, updates_unread: false, label: 'Inbox' }
+    const { result } = renderHook(() => useRailBell(first))
+    act(() => syncRailBadge({ ...counts(3, 0, 1), agents_need_you: 2 }))
+    expect(result.current).toMatchObject({
+      needs_you: 3,
+      needs_you_new: false,
+      updates_unread: true,
+    })
+    expect(result.current.label).toBe(bell()?.getAttribute('aria-label'))
+    document.documentElement.setAttribute('data-agents-inbox-next', '')
+    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 1 }))
+    expect(result.current).toMatchObject({
+      needs_you: 6,
+      needs_you_new: true,
+      updates_unread: false,
+    })
+    expect(result.current.label).toBe(bell()?.getAttribute('aria-label'))
   })
 })

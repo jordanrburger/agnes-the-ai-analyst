@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 from src.corporate_memory.scope import MemoryReader
-from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, ScopeMoveRefused, refuse_leaving
+from src.corporate_memory.scope_moves import (
+    ORGANISATION_REVIEW,
+    PERSONAL_REPO,
+    REPOSITORY_DERIVED_NOTE,
+    ScopeMoveRefused,
+    refuse_leaving,
+)
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from app.instance_config import get_memory_config, get_session_analysis_config
 from src.anonymization import find_contact_details, redact_contact_details
@@ -67,13 +75,22 @@ def _enqueue() -> bool:
     return enqueue_direct_improvement()
 
 
+INVALID_ORGANIZATION_NOTE = "invalid_organization_note"
+
+
+def not_suggestable(note: Mapping[str, Any]) -> bool:
+    return note.get("origin") == "observed" or bool((note.get("replaces_id") or "").strip())
+
+
 def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -> dict:
     from src.repositories import memory_signals_repo
 
+    if note.get("source_kind") == PERSONAL_REPO:
+        raise SuggestRefused(422, REPOSITORY_DERIVED_NOTE)
     if not organization_capture_available():
         raise SuggestRefused(501, "organization_scope_unavailable")
-    if note.get("origin") == "observed" or (note.get("replaces_id") or "").strip():
-        raise SuggestRefused(400, "invalid_organization_note")
+    if not_suggestable(note):
+        raise SuggestRefused(400, INVALID_ORGANIZATION_NOTE)
     if note.get("status") != "pending":
         raise SuggestRefused(409, "memory_not_pending")
     try:

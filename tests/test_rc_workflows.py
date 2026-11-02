@@ -141,3 +141,16 @@ def test_no_cross_repo_gh_workflow_run_without_a_ref():
         for call in re.findall(r"gh workflow run[^\n;|&]*", script):
             if "--repo" in call or "-R " in call:
                 assert "--ref" in call, f"{name}: {call}"
+
+
+STACK_COMPOSE = ROOT / "tests" / "remote" / "stack" / "docker-compose.yml"
+PRIVATE_REGISTRY_PREFIX = "europe-west1-docker.pkg.dev/agnes-fleet-control/"
+
+
+def test_the_ephemeral_stack_names_no_public_registry_image():
+    services = yaml.safe_load(STACK_COMPOSE.read_text())["services"]
+    for name, service in services.items():
+        image = service["image"]
+        assert "build" not in service, name
+        required_input = re.fullmatch(r"\$\{[A-Z_]+:\?[^}]+\}", image)
+        assert required_input or image.startswith(PRIVATE_REGISTRY_PREFIX), f"{name}: {image}"

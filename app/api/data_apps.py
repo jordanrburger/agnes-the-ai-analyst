@@ -3252,8 +3252,8 @@ async def _deploy_locked(
                     may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
             except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
-                logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
-                tables_result = {"status": "error", "error": "internal_error"}
+                logger.exception("deploy_data_app: apply_tables_file failed for %s", slug)
+                tables_result = {"status": "error", "error": "internal_error", "error_class": type(exc).__name__}
 
         try:
             # OFF the event loop. `redeploy_current` ends in a synchronous
@@ -3553,7 +3553,7 @@ async def _teardown_draft(repo, parent_slug: str, draft: dict, conn: duckdb.Duck
         if current is None or current["id"] != draft["id"]:
             return
         try:
-            await run_in_threadpool(_runner().stop, draft_slug, "recreate")
+            await run_in_threadpool(_runner().stop, draft_slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("_teardown_draft: runner stop failed for %s (continuing)", draft_slug)
 
@@ -3739,7 +3739,7 @@ async def delete_data_app(
         # (there'd otherwise be no way to remove an app whose container host is
         # gone).
         try:
-            await run_in_threadpool(_runner().stop, slug, "recreate")
+            await run_in_threadpool(_runner().stop, slug, "purge")
         except (RunnerUnavailable, RunnerError):
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 

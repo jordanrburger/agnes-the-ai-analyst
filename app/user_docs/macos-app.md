@@ -29,8 +29,8 @@ install the CLI as described in
 The app's built-in CLI runs only the commands the app itself needs: signing in,
 your library, chats, agents, artifacts, channels and the inbox. Other commands,
 such as `agnes query` and `agnes pull`, answer that they are not part of the
-app's built-in CLI. To use them, install the full CLI from the **How it works**
-page of your {{ brand }} server.
+app's built-in CLI. To use them, install the full CLI from **Set up your tools** on the
+**Home** page of your {{ brand }} server.
 
 ## First sign-in
 
@@ -67,8 +67,8 @@ The app uses the CLI's sign-in, and its account menu says which state it is in:
 
 ## Downloading the app
 
-Open [How it works](/how-it-works#cli), choose the **Terminal & data agent**
-tab, and use the download buttons in the **macOS app** block. The block also
+Open **Set up your tools** on [Home](/home#cli), choose the
+**Terminal & data agent** tab, and use the download buttons in the **macOS app** block. The block also
 shows the file sizes and each file's SHA-256 checksum.
 
 Choose the download for your Mac:
@@ -99,7 +99,7 @@ another Mac, and `--json` for a machine-readable report. Against an instance
 older than the light version, `--lite` says it cannot be honored and downloads
 the app that instance publishes.
 
-If the block is missing from How it works, or the command says this instance
+If the block is missing from **Set up your tools**, or the command says this instance
 has no app to download, your administrator has not turned the download on, or
 this server's release was built without the app (a local build, or one whose
 macOS build failed). Ask them.
@@ -129,7 +129,7 @@ under Rosetta: in Finder select the app, choose **File → Get Info** and clear
 
 ## Open in the Agnes app
 
-If the app is already installed, the **macOS app** block on How it works has an
+If the app is already installed, the **macOS app** block on Home has an
 **Open in the Agnes app** link. It opens the app and proposes signing in to
 that instance. The app always asks you to confirm first, and it names what
 would change: when the CLI is already signed in to a different instance, the
@@ -141,5 +141,5 @@ password, code or token.
 ## Updating
 
 Download the app again after your instance is upgraded. The version on
-How it works is always the one this server ships. The CLI inside the app
+Home is always the one this server ships. The CLI inside the app
 updates only this way, so the app never changes its own CLI.

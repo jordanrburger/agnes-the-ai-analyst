@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -105,6 +106,27 @@ def compute_file_hash(path: Path) -> str:
 #: ``summary``, ``file-history-snapshot`` … — and a reader that wants the
 #: conversation must drop it rather than enumerate it.
 CONVERSATION_TURN_TYPES = frozenset({"user", "assistant"})
+
+INJECTED_PROMPT_PREFIXES = (
+    "<task-notification>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<local-command-caveat>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<ci-monitor-event>",
+    "<side-sessions-event>",
+    "<cross-session-message",
+    "<scheduled-task",
+    "<environment_context>",
+    "<user_instructions>",
+    "<recommended_plugins>",
+    "<turn_aborted>",
+    "# AGENTS.md instructions",
+    "[Request interrupted by user",
+    "This session is being continued from a previous conversation",
+)
+LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
 
 
 def flatten_text_content(content: object) -> str:

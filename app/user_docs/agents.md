@@ -248,6 +248,22 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
   only, not in Slack or Teams. Your time zone is the one in your personal
   agent settings, else the instance default.
 
+- **Ask your agent to change them:** where the chat card is switched on, say
+  in plain words what you want about the agent's schedules: "move the morning
+  report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
+  check", "run it in Prague time". The agent looks at the agent's schedules
+  first; if your words could mean several, it asks you once which one, then
+  puts one card under its reply. The card says what it will do (Change
+  schedule, Pause, Resume or Delete), shows each changed field as before and
+  after, and the next runs after the change. Press **Apply change**, **Pause**,
+  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
+  page updates by itself. Nothing changes until you press the button. If the
+  schedule was edited after the card appeared, or the agent proposed again for
+  the same schedule, the card says so and has no buttons: ask the agent again.
+  A deleted schedule stops future runs; a run already queued or running
+  finishes and the run history stays. Pausing and deleting also work while the
+  agent is paused.
+
 **When a schedule needs you.** A scheduled run that failed, asked you a question
 or had a tool call refused while nobody was watching adds to the count beside
 [Agents](/agents). On [Agents](/agents), **Needs you** lists the agents with
@@ -577,13 +593,18 @@ about. `agnes personal-agent runs` shows each of its recent wakes,
 how many changes it messaged you about and how many it left alone.
 
 **Your daily digest.** Once a day, at the time and in the time zone you choose,
-or your instance's defaults until you choose, your agent sends one notification with what it
-parked for you and a count of the changes it judged not worth a message. Open it
-to read the digest at [Your artifact agent](/me/personal-agent), which also shows
+or your instance's defaults until you choose, your agent sends one digest with what it
+parked for you and a short list of the changes it judged not worth a message.
+When your agent writes to you in a conversation, the digest is posted there in
+full, with links to the artifacts; otherwise you get one notification. You can
+also read it at [Your artifact agent](/me/personal-agent), which also shows
 the agent's state, this month's spend, your rules, its latest wakes and your
-settings. Everything in a digest is checked against what you can read each time
-you open it: something you lost access to is only counted as no longer
-available. If the agent left alone a change you wanted to hear about, press
+settings. A digest posted in your conversation is checked against what you can
+read at the moment it is posted, and stays in the conversation afterwards. The
+digest on [Your artifact agent](/me/personal-agent) is checked every time you
+open it: something you lost access to is only counted as no longer
+available. Ask your agent "what did you skip?" or to "show the rest" to go
+through what a digest left out. If the agent left alone a change you wanted to hear about, press
 **Report a missed change** next to it, or run `agnes personal-agent missed
 EVENT_ID`; `agnes personal-agent digests` lists them. Set the digest time on
 the same page and pick the time zone from the list (choose the instance default
@@ -646,6 +667,14 @@ them.
 - Only an agent's notes can be shared. Notes about you, kept by your default
   assistant, stay yours, and a note that came from your knowledge repository or
   from a private note is never shared with anyone.
+- Where your organization has turned it on, you can suggest an active note for
+  everyone without giving it up: `agnes agent memory promote <slug> <memory-id>`
+  shows a general statement drafted from the note, without names, and sends it
+  to your organization's reviewers once you confirm it (`--statement` writes your
+  own). Only that statement leaves the notebook, and the note stays as it is.
+  `agnes agent memory list --json` shows whether it is still under review, was
+  shared with your organization or led to a correction, and
+  `agnes agent memory withdraw` takes back a suggestion that is still waiting.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the notes you shared and your own.
@@ -731,6 +760,31 @@ runtime. If it is turned off later, an agent set to tools only runs in a
 sandbox again until it is turned back on. The same setting is
 `agnes agent update <slug> --runtime tools` (or `--runtime sandbox`), and
 `runtime` in the agent API; `agnes agent show <slug>` prints it.
+
+Your admin can also turn on **shadow runs**, which measure whether a cheaper
+model would answer as well as the one your agent uses. Some runs of agents on
+tools only, the ones that only read, are then repeated in the background on
+other models after the real answer is delivered, and a model compares the two
+answers. A shadow run can only read: it changes nothing, is never delivered or
+shown to you, and does not count toward your daily spend or the agent's
+budgets. Admins can see its answer and the comparison, and the results per
+model with `agnes admin telemetry shadow-runs`. A private
+conversation, or one that read your Personal Knowledge Repository, is never
+repeated, and when a conversation becomes private later, the answers kept
+from its shadow runs are removed.
+
+Where your admin has turned on **Route AI calls by task**, an agent on tools
+only can also have its answers **reviewed before delivery**. Under **Review answers
+before delivery** in the Execution section, choose Off (the default), Runs
+nobody waits for (schedules, triggers and background API calls) or Every
+run. A reviewer model then checks each answer against what the agent did,
+and the agent fixes it once when the reviewer finds a problem; only the
+final answer is delivered. A run someone waits for takes longer by one or
+two model calls, and the review is paid from the same budgets as the run.
+If the reviewer fails or runs out of time, the answer is delivered
+unreviewed. The same setting is `agnes agent update <slug> --run-review
+background` (`off`, `background` or `always`), and `run_review` in the
+agent API.
 
 ## For technical users: CLI and API
 

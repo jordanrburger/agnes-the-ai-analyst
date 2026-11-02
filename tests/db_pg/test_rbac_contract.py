@@ -695,6 +695,18 @@ def test_list_resource_ids_for_user_returns_distinct_grants(rbac_repos):
     assert set(ids) == {finance_id, legal_id}
 
 
+def test_missing_resource_ids_names_only_the_absent_ids(rbac_repos):
+    repos, _, _ = rbac_repos
+    domain_id = repos["domains"].create(
+        name="Present", slug="present", description=None, icon=None, color=None, created_by="admin@x.com"
+    )
+
+    grants = repos["grants"]
+    assert grants.missing_resource_ids("memory_domain", [domain_id, "absent-1", "absent-2"]) == {"absent-1", "absent-2"}
+    assert grants.missing_resource_ids("memory_domain", []) == set()
+    assert grants.missing_resource_ids("collection", ["anything"]) == set()
+
+
 def test_list_resource_ids_for_user_empty_when_no_membership(rbac_repos):
     repos, _, _ = rbac_repos
     grants = repos["grants"]
@@ -888,3 +900,34 @@ def test_move_all_members_preserves_source_and_add_all_users_backfills(rbac_repo
     assert added == len(users.list_all())
     # Idempotent — a second pass adds nobody.
     assert members.add_all_users(src["id"], source="system_seed", added_by="test") == 0
+
+
+def test_collection_grant_access_level_is_read_by_default_and_edit_only_on_pg(rbac_repos):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repos, _, backend = rbac_repos
+    grp = repos["groups"].create(name="collection-editors", created_by="admin@x.com")
+    grants = repos["grants"]
+    grant_id = grants.create(group_id=grp["id"], resource_type="collection", resource_id="col_levels")
+
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="read") is True
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="edit") is False
+    assert grants.update_access_level(grant_id, "read") == "read"
+    assert grants.update_access_level("missing-grant", "read") is None
+    with pytest.raises(ValueError):
+        grants.update_access_level(grant_id, "admin")
+
+    if backend == "duckdb":
+        with pytest.raises(RequiresPostgresBackend):
+            grants.update_access_level(grant_id, "edit")
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(group_id=grp["id"], resource_type="collection", resource_id="col_other", access_level="edit")
+        return
+
+    assert grants.update_access_level(grant_id, "edit") == "read"
+    assert grants.get(grant_id)["access_level"] == "edit"
+    assert grants.has_grant([grp["id"]], "collection", "col_levels", access_level="edit") is True
+    with pytest.raises(ValueError):
+        grants.create(
+            group_id=grp["id"], resource_type="marketplace_plugin", resource_id="m/p", access_level="edit"
+        )

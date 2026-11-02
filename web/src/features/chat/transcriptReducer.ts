@@ -20,6 +20,7 @@ import {
   isReadOnlyKind,
 } from './errorCopy'
 import type {
+  ApprovalCard,
   ApprovalDecision,
   ChatMessage,
   ChatNotice,
@@ -44,6 +45,7 @@ export type TranscriptAction =
       clientMsgId: string
       text: string
       at: string
+      reuse?: boolean
       artifacts?: readonly string[]
       quote?: string
       about?: ChatAbout
@@ -56,6 +58,7 @@ export type TranscriptAction =
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
   | { type: 'notice'; notice: ChatNotice }
   | { type: 'turn'; inFlight: boolean }
+  | { type: 'connected'; inFlight: boolean }
   | { type: 'readOnly'; text: string }
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
@@ -242,6 +245,14 @@ const mapMessages = (
     return next ? [messageItem(next)] : []
   })
 
+const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
+  items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.clientMsgId === clientMsgId,
+  )
+
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
     items,
@@ -381,7 +392,7 @@ const addDecision = (
   }
 }
 
-const approvalCard = (frame: ApprovalRequestFrame): DecisionCard => ({
+export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   kind: 'approval',
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,
@@ -393,7 +404,7 @@ const approvalCard = (frame: ApprovalRequestFrame): DecisionCard => ({
   sending: false,
 })
 
-const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
+export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
   frame.questions.flatMap((q) =>
     q.question
       ? [
@@ -945,6 +956,12 @@ export const transcriptReducer = (
       }
     }
     case 'send':
+      if (action.reuse && hasMessage(state.items, action.clientMsgId))
+        return {
+          ...state,
+          turnInFlight: true,
+          items: setDelivery(state.items, action.clientMsgId, 'sending'),
+        }
       return {
         ...state,
         turnInFlight: true,
@@ -1030,6 +1047,9 @@ export const transcriptReducer = (
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'connected':
+      if (action.inFlight) return { ...state, turnInFlight: true }
+      return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
       const rows = action.messages
         .filter((row) => !knownMessage(state.items, row.id))

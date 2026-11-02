@@ -47,6 +47,17 @@ export const loadTour = async (): Promise<Tour | null> => {
   }
 }
 
+export const launchTourAt = async (id: string, step?: string): Promise<boolean> => {
+  const tour: unknown = await loadTour()
+  if (!isObject(tour) || !('launchTour' in tour) || typeof tour.launchTour !== 'function') {
+    return false
+  }
+  const indexOf = 'tourIndexOf' in tour ? tour.tourIndexOf : null
+  const index: unknown = step && typeof indexOf === 'function' ? indexOf(id, step) : 0
+  tour.launchTour(id, typeof index === 'number' ? index : 0)
+  return true
+}
+
 let tourDismissed = false
 
 export const tourWasDismissed = () => tourDismissed

@@ -1,22 +1,28 @@
 import { Button } from '@keboola/design'
+import { useState } from 'react'
 import type { BuilderShellProps } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { ConfigPane } from './ConfigPane'
+import { ConfigProgress } from './ConfigProgress'
 import { HeaderButton } from './HeaderButton'
-import { LeadPane } from './LeadPane'
+import { ConversationPane, type ConversationTab } from './ConversationPane'
 import { publishBlocker, progress, type ProgressStage } from './model'
+import { takeChatFiles } from './takeChatFiles'
 import { TypeMenu } from './TypeMenu'
 import { NO_REVIEW_TEXT, TYPES, type Home } from './types'
 import { libraryHref } from './useSaveFlow'
+import type { Conversation } from './useConversation'
 import type { SkillBuilder } from './useSkillBuilder'
 
 const BUSY_LABEL = { check: 'Checking…', save: 'Saving…', precheck: 'Reviewing with AI…' }
 
 export function useSkillBuilderShell(
   builder: SkillBuilder,
+  conversation: Conversation,
   home: Home,
   destination: string,
 ): BuilderShellProps {
+  const [tab, setTab] = useState<ConversationTab>('create')
   const { type, draft, subject, editing, justSaved, reviewing, ready, slots, flow } = builder
   const config = type ? TYPES[type] : null
   const busy = flow.busy
@@ -91,14 +97,24 @@ export function useSkillBuilderShell(
       menuLabel: `More actions for ${title}`,
     },
     configLabel: 'Configuration',
-    configHint: line
-      ? `${config ? `Everything this ${config.label.toLowerCase()} is, editable by hand. ` : ''}${line.lead} · ${line.text}`
+    configHint: config
+      ? `everything this ${config.label.toLowerCase()} is, editable by hand`
       : undefined,
+    configAside: line && <ConfigProgress lead={line.lead} text={line.text} />,
     config: <ConfigPane builder={builder} home={home} destination={destination} />,
-    preview: {
-      label: 'About',
-      hint: config ? config.label : undefined,
-      children: <LeadPane builder={builder} destination={destination} />,
+    chatLabel: 'Builder conversation',
+    chatDrop: {
+      onFiles: (files) => takeChatFiles(conversation, files),
+      disabled: tab !== 'create',
     },
+    chat: (
+      <ConversationPane
+        builder={builder}
+        conversation={conversation}
+        destination={destination}
+        tab={tab}
+        onTab={setTab}
+      />
+    ),
   }
 }

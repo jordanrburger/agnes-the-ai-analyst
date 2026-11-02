@@ -1875,6 +1875,7 @@ clamps saved profiles at the next run. How each field lands per provider:
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) | `sandbox_profile.tool_timeout_ms` |
 | `sandbox_template` | image from `chat.docker_images` (unmapped → `chat.docker_image`) | `sandbox_profile.template` → `KAI_SANDBOX_IMAGES` on the local gateway, or an E2B template |
 | `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide | `sandbox_profile.allow_out` (E2B backend only) |
+| `max_run_minutes` | how long the `agent_response` job waits for the run, in place of the default 30 minutes; needs `scout_runtime` | same |
 
 `chat.docker_images` is a mapping like `docker_image` itself
 (`{python-heavy: agnes-chat-sandbox:heavy}`); the apps-runner's
@@ -1884,6 +1885,73 @@ claim is `{template?, allow_out, max_turns?, tool_timeout_ms?, turn_budget_usd?}
 no profile, so an engine that predates it sees the token it always did. The
 profile table is Postgres-only; on the DuckDB app-state backend the routes
 answer `501` and every enforcement point runs with the instance defaults.
+
+`max_run_minutes` is bounded by `agents.execution.max_run_minutes_ceiling`
+(default 30, so nothing changes until an operator raises it; 60 is the
+recommendation for Scout Runs). It sets how long one agent API, schedule or
+trigger run waits on the `agent_response` job path, and only while
+`scout_runtime` is on; with the switch off a saved value is kept but ignored. A durable `agent_run`
+(`agent_job_durable_runs` on) has no wall-clock limit of its own, so the
+setting does not shorten it. Three other clocks still apply to a long run and
+are not changed by it: the runner's per-turn idle limit
+(`AGNES_TURN_IDLE_SECONDS`, 300 s without any agent activity, so a long step
+should print progress), the per-turn tool-call budget
+(`chat.tool_calls_per_turn_budget`, 50), and the session's active-time cap
+(`chat.max_session_seconds`, four hours).
+
+### Sandbox templates
+
+A template is a second image an agent's profile may pick. The repository
+ships one, `scout`, for Scout Runs: `Dockerfile.scout` next to the chat
+sandbox `Dockerfile` builds on that image and adds the Scout engine's runtime
+dependencies (`jinja2`, `python-ulid`, `watchdog`, `requests`, the `hatchling`
+build backend), `uv` and the GitHub CLI `gh`. It carries no Scout code: the
+engine comes from the Scout plugin the marketplace installs per session, and
+installs offline over these packages, so a Scout Run works under
+`docker_egress_mode: none`.
+
+```bash
+docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox
+docker build -f app/initial_workspace_default/docker-sandbox/Dockerfile.scout \
+  --build-arg BASE_IMAGE=agnes-chat-sandbox:latest \
+  -t agnes-chat-sandbox:scout app/initial_workspace_default/docker-sandbox
+```
+
+```yaml
+chat:
+  docker_images: {scout: "agnes-chat-sandbox:scout"}
+agents:
+  execution:
+    allowed_templates: [scout]
+    max_run_minutes_ceiling: 60
+```
+
+Rebuild the `scout` image whenever you rebuild the base image. On-prem builds
+the same two images.
+
+### The sandbox repository route
+
+With `scout_runtime` and `knowledge_repository` on, a sandbox of an agent its
+starter owns gets `AGNES_KNOWLEDGE_REPOSITORY_URL`, the relay's
+`/knowledge-repository` leg, and clones and pushes the owner's Personal
+Knowledge Repository there with plain `git`. The relay forwards it on the
+session's `main` ticket to `/api/broker/knowledge-repository`, which serves the
+repository in-process through the same receive checks as
+`/knowledge-repository.git`; no credential enters the sandbox and nothing
+leaves the server. The first use makes the conversation private. A push takes
+the Repository Writer Lease for the run (`agnes:<run id>`), or for the
+conversation when there is no run; the chat manager renews it every minute
+while the sandbox is live and frees it as soon as the run ends, and the TTL
+(`knowledge_repository.lease_ttl_minutes`) covers a gateway that died. A
+conversation's lease (`agnes:<session id>`) is not tied to a run: it lapses at
+the TTL once the sandbox stops, unless the conversation gives it back with
+`DELETE $AGNES_KNOWLEDGE_REPOSITORY_URL/lease`. A Slack DM conversation, which
+may read only non-private notes, is refused
+`knowledge_repository_private_notes_excluded`: a clone cannot leave notes out. A run
+that holds the lease is not respawned after a sandbox crash. `POST
+$AGNES_KNOWLEDGE_REPOSITORY_URL/lease` takes the lease before a clone, which is
+what a run that will write should do first. Reference:
+[api-reference.md](api-reference.md) → `/api/broker/knowledge-repository`.
 
 ### Refused turns — named frames
 

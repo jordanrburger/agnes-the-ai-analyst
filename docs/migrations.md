@@ -199,6 +199,21 @@ fall through to a paid model call). Every other role/process is
 unaffected. The resolved pool settings are logged once, at engine
 creation.
 
+Worker threads (FastAPI's sync handlers, `asyncio.to_thread`, the job
+worker, and any thread running its own `asyncio.run` loop) share all but two
+of those connections; the last two are kept for code running on the app's
+event loop, which the lifespan registers at startup. A pool of three or fewer
+connections keeps one for the threads and reserves only the rest. A synchronous database call on the loop
+blocks every request until it gets a connection, so without the reserve a
+burst of threads that drains the pool froze the whole process for up to
+`pool_timeout` (live finding, 2026-10-28: about 90 memory-check sessions in
+20 minutes on the default 5 + 10 pool). Threads queue for their share first
+come, first served. A thread waits up to `pool_timeout` for its turn and
+then fails with the pool's usual `TimeoutError`. If the event loop is
+holding more than its two connections at that moment, the thread can wait up
+to `pool_timeout` once more for a connection. New code still keeps database
+calls off the loop.
+
 ## Running migrations
 
 ```bash
@@ -238,16 +253,68 @@ your own line without re-parenting leaves two heads that the same test catches
 on the pull request.
 
 `scripts/dev/pr_next_step.py` reports such a pull request as
-`migration-parent-taken` and prints the steps below. When a migration lands on
-`main`, the `migration-reparent-notice` workflow
-(`scripts/ci/migration_reparent_notice.py`) also comments the renumber plan on
-every open, non-draft pull request it left on an old parent. It reads the
-revision files as data and never runs a pull request's code, and it edits its
-comment instead of adding one until the author pushes. To resolve it, merge
-`main` and run:
+`migration-parent-taken` and prints the steps below.
+
+**Usually nobody has to.** When a migration lands on `main`, the
+`migration-renumber` workflow (`scripts/ci/migration_auto_renumber.py`) looks
+at every open, non-draft pull request from this repository that it left on an
+old parent, and renumbers it itself when merging `main` conflicts in
+`migrations/HEAD` and nowhere else:
+
+1. *select* lists them, reading revision files as data. A fork, a pull request
+   based on another branch, an id `main` now holds with other content, and the
+   `no-auto-renumber` label each leave a pull request to the notice below.
+2. *prepare* first refuses a branch with a symlink that `main` does not have at
+   the same path with the same target (added, retargeted, or gone from `main`).
+   It decides from git objects, before reading or writing a file, because the
+   renumber follows symlinks and runs again in the job that holds the push
+   token; the tree it would push is checked the same way. A pull request that
+   adds a symlink, such as a new `.agents/skills/` link, is renumbered by hand.
+   Then it merges `main` at the commit that triggered the run and runs
+   `renumber_migration.py --merge` on the branch with `main`'s copy of the
+   script. It refuses, untouched, a merge that conflicts outside
+   `migrations/HEAD`, and a renumber that prints a warning (a pushed copy whose
+   repair cannot be right).
+3. *prove* runs the checks a person would, in a job whose token can only read:
+   `alembic heads` names the one new head, `tests/test_alembic_revision_ratchet.py`
+   and `tests/test_alembic_revision_id_length.py` pass, an empty database
+   upgrades to the head, and for each old id with a boot repair a database
+   upgraded to that id on the branch's previous commit reaches the head through
+   `ensure_pg_at_head()`. Postgres is the `pixeltable-pgserver` binary the test
+   suite uses, so no container image is pulled.
+4. *push*, in the `migration-renumber` environment, prepares again with
+   `main`'s script, without running the branch's code, and commits only a merge
+   whose parents are the selected head and `main` and whose tree is the proven
+   one. The pull request's checkout and everything up to here use the Actions
+   token. The commit is copied into a new bare repository the pull request never
+   touched. Only then does the job mint a one-hour GitHub App token, limited to
+   contents and workflows on this repository, and hand it to the one step that
+   pushes from that repository. The push is a fast-forward: a branch that moved
+   meanwhile is left alone. It comments the old and new ids, the repair files and
+   the proof on the pull request. If the token cannot be minted, or the push is
+   rejected though the branch did not move, the pull request gets the notice and
+   the run goes red.
+
+CI runs again on the new head. A person's approval carries over, because
+`main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
+Devin's verdict is withdrawn and comes back once Devin has analysed the new
+head clean. The author pulls before their next push. Anything the workflow
+refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
+`MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
+`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:
+a push with the default Actions token would start no CI on the new head. The
+environment allows only `main`, so a manual dispatch from another branch has its
+`push` job refused by GitHub, while `select` and `notice` still run.
+
+Otherwise, the same workflow's notice job
+(`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
+open, non-draft pull request it left on an old parent. It reads the revision
+files as data and never runs a pull request's code, and it edits its comment
+instead of adding one until the author pushes. To resolve it by hand, merge
+`main` and run the script, or let the script do both:
 
 ```bash
-python3 scripts/dev/renumber_migration.py
+python3 scripts/dev/renumber_migration.py --merge
 ```
 
 Before resolving anything, list the conflicts (`git diff --name-only

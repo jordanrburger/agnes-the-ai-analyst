@@ -99,11 +99,7 @@ _META_TABLE_DDL = """CREATE TABLE IF NOT EXISTS _meta (
 )"""
 
 _SCHEMA_PART_NAME = "_schema.parquet"
-
-_BOOTSTRAP_RETRIES = 5
-_BOOTSTRAP_RETRY_DELAY_S = 0.2
-_DROP_RETRIES = 5
-_DROP_RETRY_DELAY_S = 0.2
+_EXTRACT_DB_NAME = "extract.duckdb"
 
 
 class LockBusyError(Exception):
@@ -255,15 +251,37 @@ def _write_schema_parquet(dest: Path, columns: list[dict]) -> int:
     return dest.stat().st_size
 
 
-def bootstrap_table(
-    source_dir: Path,
-    view: str,
-    columns: list[dict],
-    *,
-    description: str = "",
-    retries: int = _BOOTSTRAP_RETRIES,
-    retry_delay_s: float = _BOOTSTRAP_RETRY_DELAY_S,
-) -> int:
+@contextmanager
+def _extract_writer(source_dir: Path) -> Iterator[duckdb.DuckDBPyConnection]:
+    ext_db = source_dir / _EXTRACT_DB_NAME
+    wal = ext_db.with_name(f"{ext_db.name}.wal")
+    with table_lock(source_dir, _EXTRACT_DB_NAME), atomic_publish(ext_db) as staged:
+        staged_wal = staged.with_name(f"{staged.name}.wal")
+        staged.unlink(missing_ok=True)
+        staged_wal.unlink(missing_ok=True)
+        if ext_db.exists():
+            shutil.copyfile(ext_db, staged)
+            if wal.exists():
+                shutil.copyfile(wal, staged_wal)
+        conn = _open_duckdb(str(staged))
+        try:
+            yield conn
+            conn.execute("CHECKPOINT")
+        finally:
+            conn.close()
+        wal.unlink(missing_ok=True)
+
+
+def _create_inner_view(conn: duckdb.DuckDBPyConnection, source_dir: Path, view: str) -> None:
+    glob = str(_table_dir(source_dir, view) / "*.parquet")
+    conn.execute(_META_TABLE_DDL)
+    conn.execute(
+        f"CREATE OR REPLACE VIEW {quote_ident(view)} AS "
+        f"SELECT * FROM read_parquet('{_escape(glob)}', union_by_name=true)"
+    )
+
+
+def bootstrap_table(source_dir: Path, view: str, columns: list[dict], *, description: str = "") -> int:
     """Create a brand-new table: schema part, `_meta` row, and inner view.
 
     Caller holds `table_lock(source_dir, view)`. Returns the schema part's
@@ -272,56 +290,22 @@ def bootstrap_table(
     The schema part is written BEFORE `extract.duckdb` is ever opened — a
     `CREATE VIEW` over an empty glob raises `duckdb.IOException` on DuckDB
     1.5.2 (verified in `tests/test_data_app_tables_store.py`), so a table
-    without at least one parquet part could never get a view at all. The
-    `extract.duckdb` write is retried on `duckdb.IOException` (a transient
-    concurrent-reader collision, not a permanent failure) but must succeed —
-    if every retry fails, the schema part is left behind as an inert file
-    (no `_meta` row, no view) and a later retry of the whole declaration is
-    idempotent: `_write_schema_parquet` just rewrites the same content.
+    without at least one parquet part could never get a view at all.
     """
     table_dir = _table_dir(source_dir, view)
     table_dir.mkdir(parents=True, exist_ok=True)
-    schema_path = table_dir / _SCHEMA_PART_NAME
-    schema_size = _write_schema_parquet(schema_path, columns)
-
-    ext_db = source_dir / "extract.duckdb"
-    glob = str(table_dir / "*.parquet")
-
-    last_exc: duckdb.IOException | None = None
-    for attempt in range(retries):
-        try:
-            conn = _open_duckdb(str(ext_db))
-            try:
-                conn.execute(_META_TABLE_DDL)
-                conn.execute(
-                    f"CREATE OR REPLACE VIEW {quote_ident(view)} AS "
-                    f"SELECT * FROM read_parquet('{_escape(glob)}', union_by_name=true)"
-                )
-                conn.execute("DELETE FROM _meta WHERE table_name = ?", [view])
-                conn.execute(
-                    "INSERT INTO _meta VALUES (?, ?, 0, ?, ?, 'local')",
-                    [view, description, schema_size, datetime.now(UTC)],
-                )
-                conn.execute("CHECKPOINT")
-            finally:
-                conn.close()
-            return schema_size
-        except duckdb.IOException as exc:
-            last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(retry_delay_s)
-    assert last_exc is not None
-    raise last_exc
+    schema_size = _write_schema_parquet(table_dir / _SCHEMA_PART_NAME, columns)
+    with _extract_writer(source_dir) as conn:
+        _create_inner_view(conn, source_dir, view)
+        conn.execute("DELETE FROM _meta WHERE table_name = ?", [view])
+        conn.execute(
+            "INSERT INTO _meta VALUES (?, ?, 0, ?, ?, 'local')",
+            [view, description, schema_size, datetime.now(UTC)],
+        )
+    return schema_size
 
 
-def write_schema_part(
-    source_dir: Path,
-    view: str,
-    columns: list[dict],
-    *,
-    retries: int = _BOOTSTRAP_RETRIES,
-    retry_delay_s: float = _BOOTSTRAP_RETRY_DELAY_S,
-) -> int:
+def write_schema_part(source_dir: Path, view: str, columns: list[dict]) -> int:
     """Additive schema evolution: rewrite `_schema.parquet` with the FULL new
     column set, then re-create the inner view in `extract.duckdb`. Caller
     holds the lock.
@@ -330,44 +314,15 @@ def write_schema_part(
     DuckDB re-binds a view's SQL text on every query, so a new part with a new
     column IS visible through the existing view (pinned by
     `test_write_schema_part_evolve_old_parts_read_back_null`). The view is
-    still re-created here — same DDL, same transient-I/O retry posture as
-    `bootstrap_table` — so the stored view definition never depends on that
+    still re-created here so the stored view definition never depends on that
     re-binding behaviour and a reader that DID cache the bound schema gets a
     fresh one. No orchestrator rebuild is needed: the master view is
     `SELECT * FROM <source>.<view>` over this inner view.
     """
-    schema_path = _table_dir(source_dir, view) / _SCHEMA_PART_NAME
-    size = _write_schema_parquet(schema_path, columns)
-    _recreate_inner_view(source_dir, view, retries=retries, retry_delay_s=retry_delay_s)
+    size = _write_schema_parquet(_table_dir(source_dir, view) / _SCHEMA_PART_NAME, columns)
+    with _extract_writer(source_dir) as conn:
+        _create_inner_view(conn, source_dir, view)
     return size
-
-
-def _recreate_inner_view(source_dir: Path, view: str, *, retries: int, retry_delay_s: float) -> None:
-    """`CREATE OR REPLACE` the inner glob view for `view` in `extract.duckdb`,
-    retrying transient `duckdb.IOException`s like `bootstrap_table`. Caller
-    holds the table lock. Raises the last `IOException` if every retry fails."""
-    ext_db = source_dir / "extract.duckdb"
-    glob = str(_table_dir(source_dir, view) / "*.parquet")
-    last_exc: duckdb.IOException | None = None
-    for attempt in range(retries):
-        try:
-            conn = _open_duckdb(str(ext_db))
-            try:
-                conn.execute(_META_TABLE_DDL)
-                conn.execute(
-                    f"CREATE OR REPLACE VIEW {quote_ident(view)} AS "
-                    f"SELECT * FROM read_parquet('{_escape(glob)}', union_by_name=true)"
-                )
-                conn.execute("CHECKPOINT")
-            finally:
-                conn.close()
-            return
-        except duckdb.IOException as exc:
-            last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(retry_delay_s)
-    assert last_exc is not None
-    raise last_exc
 
 
 def _ts_component(*, with_micros: bool) -> str:
@@ -833,35 +788,18 @@ def recount(source_dir: Path, view: str) -> tuple[int, int, int]:
     return rows, size_bytes, part_count
 
 
-def refresh_meta(source_dir: Path, view: str, *, rows: int, size_bytes: int, retries: int = 1) -> bool:
-    """Best-effort `_meta` stats refresh. NEVER raises on `duckdb.Error`.
-
-    The legacy read path opens fresh read-only connections and ATTACHes
-    every extract per request (`src/db.py`), so a same-process read-write
-    open here can transiently collide with one of those. `retries` attempts
-    total (default 1 — i.e. no retry) before giving up and logging at INFO;
-    nightly compaction's own `refresh_meta` call is the authoritative catch-up.
-    """
-    ext_db = source_dir / "extract.duckdb"
-    last_exc: duckdb.Error | None = None
-    for attempt in range(max(1, retries)):
-        try:
-            conn = _open_duckdb(str(ext_db))
-            try:
-                conn.execute(
-                    "UPDATE _meta SET rows = ?, size_bytes = ?, extracted_at = ? WHERE table_name = ?",
-                    [rows, size_bytes, datetime.now(UTC), view],
-                )
-                conn.execute("CHECKPOINT")
-            finally:
-                conn.close()
-            return True
-        except duckdb.Error as exc:
-            last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(0.05)
-    logger.info("refresh_meta failed for %s (source %s) after %d attempt(s): %s", view, source_dir, retries, last_exc)
-    return False
+def refresh_meta(source_dir: Path, view: str, *, rows: int, size_bytes: int) -> bool:
+    """Best-effort `_meta` stats refresh. NEVER raises on `duckdb.Error`."""
+    try:
+        with _extract_writer(source_dir) as conn:
+            conn.execute(
+                "UPDATE _meta SET rows = ?, size_bytes = ?, extracted_at = ? WHERE table_name = ?",
+                [rows, size_bytes, datetime.now(UTC), view],
+            )
+    except (duckdb.Error, OSError) as exc:
+        logger.info("refresh_meta failed for %s (source %s): %s", view, source_dir, exc)
+        return False
+    return True
 
 
 def drop_table(source_dir: Path, view: str) -> bool:
@@ -871,27 +809,10 @@ def drop_table(source_dir: Path, view: str) -> bool:
     caller is then responsible for removing the whole source directory,
     including `.locks`), `False` if other tables remain in this source.
     """
-    ext_db = source_dir / "extract.duckdb"
-    remaining = None
-    last_exc: duckdb.Error | None = None
-    for attempt in range(_DROP_RETRIES):
-        try:
-            conn = _open_duckdb(str(ext_db))
-            try:
-                conn.execute(f"DROP VIEW IF EXISTS {quote_ident(view)}")
-                conn.execute("DELETE FROM _meta WHERE table_name = ?", [view])
-                remaining = conn.execute("SELECT count(*) FROM _meta").fetchone()[0]
-                conn.execute("CHECKPOINT")
-            finally:
-                conn.close()
-            break
-        except duckdb.Error as exc:
-            last_exc = exc
-            if attempt < _DROP_RETRIES - 1:
-                time.sleep(_DROP_RETRY_DELAY_S)
-    if remaining is None:
-        assert last_exc is not None
-        raise last_exc
+    with _extract_writer(source_dir) as conn:
+        conn.execute(f"DROP VIEW IF EXISTS {quote_ident(view)}")
+        conn.execute("DELETE FROM _meta WHERE table_name = ?", [view])
+        remaining = conn.execute("SELECT count(*) FROM _meta").fetchall()[0][0]
 
     table_dir = _table_dir(source_dir, view)
     if table_dir.exists():

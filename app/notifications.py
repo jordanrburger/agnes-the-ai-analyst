@@ -59,10 +59,12 @@ _REASONS: dict[str, str] = {
     "agent_question": "An agent you can run asked you a question",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
+    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "issue_participant": "You take part in this report",
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
@@ -80,6 +82,7 @@ _REASONS: dict[str, str] = {
     "folder_reindex": "You asked to reindex this folder",
     "memory_auto_default": "Your memory setting changed",
     "memory_capture": "You keep notes about yourself",
+    "memory_sensitive_archive": "You keep notes about yourself",
     "decision_confirmation_requested": "A decision was recorded in your name",
     "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
@@ -88,8 +91,10 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory domain",
     "memory_curator_role": "Your group was given curation of this memory domain",
+    "issue_responder": "Your group responds to this report",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
@@ -110,6 +115,8 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "decision_request_draft",
         "metric_owner",
         "memory_curator",
+        "issue_responder",
+        "semantic_sync_prune_skipped",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

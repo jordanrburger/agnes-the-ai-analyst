@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from src.repositories import resource_grants_repo
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -334,12 +336,9 @@ class TestADanglingGrantIsVisibleInstanceWide:
         c = seeded_app["client"]
         admin = _auth(seeded_app["admin_token"])
         g = c.post("/api/admin/groups", json={"name": "tcrd268-never-existed"}, headers=admin)
-        gr = c.post(
-            "/api/admin/grants",
-            json={"group_id": g.json()["id"], "resource_type": "data_package", "resource_id": "pkg_never_existed"},
-            headers=admin,
+        resource_grants_repo().create(
+            group_id=g.json()["id"], resource_type="data_package", resource_id="pkg_never_existed"
         )
-        assert gr.status_code == 201, gr.text
 
         signal = _resolve_dangling_grants()
         assert signal is not None
@@ -366,11 +365,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             headers=admin,
         ).raise_for_status()
         c.delete(f"/api/admin/data-packages/{pkg_id}", headers=admin)
-        c.post(
-            "/api/admin/grants",
-            json={"group_id": gid, "resource_type": "data_package", "resource_id": "pkg_never_existed_2"},
-            headers=admin,
-        ).raise_for_status()
+        resource_grants_repo().create(group_id=gid, resource_type="data_package", resource_id="pkg_never_existed_2")
 
         signal = _resolve_dangling_grants()
         assert signal is not None
@@ -398,11 +393,9 @@ class TestADanglingGrantIsVisibleInstanceWide:
             headers=admin,
         ).raise_for_status()
         c.delete(f"/api/admin/data-packages/{pkg_id}", headers=admin)
-        c.post(
-            "/api/admin/grants",
-            json={"group_id": gid, "resource_type": "data_package", "resource_id": "pkg_never_existed_overview"},
-            headers=admin,
-        ).raise_for_status()
+        resource_grants_repo().create(
+            group_id=gid, resource_type="data_package", resource_id="pkg_never_existed_overview"
+        )
 
         overview = c.get("/api/admin/access-overview", headers=admin).json()
         by_rid = {r["resource_id"]: r for r in overview["grants"] if r["group_id"] == gid}

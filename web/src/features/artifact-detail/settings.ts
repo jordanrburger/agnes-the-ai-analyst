@@ -1,0 +1,112 @@
+import type { FormValue, FormValues } from '../../patterns/FormPage'
+import type { ArtifactDetail, ReaderMenuItem, SettingsUpdate } from './api'
+
+const text = (value: FormValue | undefined) =>
+  typeof value === 'string' ? value : value == null ? '' : String(value)
+const flag = (value: FormValue | undefined) => value === true || value === 'true'
+
+export const MENU_FIELD = 'menu:'
+
+export const lifecycleValues = (artifact: ArtifactDetail, agentRef: string): FormValues => ({
+  status: artifact.status === 'final' ? 'final' : 'draft',
+  expires_at: artifact.expires_at ? String(artifact.expires_at).slice(0, 10) : '',
+  expiry_reminder_days: artifact.expiry_reminder_days ?? null,
+  expiry_reminder_agent_id: agentRef,
+  expiry_remind_editors: Boolean(artifact.expiry_remind_editors),
+})
+
+export const REMIND_DAYS_PROBLEM =
+  'Remind before expiry (days) must be a whole number between 0 and 365.'
+
+export const lifecycleBody = (
+  values: FormValues,
+  initial: FormValues,
+  enforced: boolean,
+  owner: boolean,
+): SettingsUpdate => {
+  const status = text(values.status) === 'final' ? 'final' : 'draft'
+  const days = values.expiry_reminder_days
+  const parsed = days === null || days === '' ? null : Number(days)
+  if (!enforced && parsed !== null && !(Number.isInteger(parsed) && parsed >= 0 && parsed <= 365))
+    throw new Error(REMIND_DAYS_PROBLEM)
+  const expires = text(values.expires_at)
+  const agent = text(values.expiry_reminder_agent_id).trim()
+  return {
+    status,
+    ...(status === 'final' && expires !== text(initial.expires_at)
+      ? { expires_at: expires || null }
+      : {}),
+    ...(enforced ? {} : { expiry_reminder_days: parsed }),
+    expiry_remind_editors: flag(values.expiry_remind_editors),
+    ...(owner && agent !== text(initial.expiry_reminder_agent_id)
+      ? { expiry_reminder_agent_id: agent || null }
+      : {}),
+  }
+}
+
+export const PRESENTATION_OPTIONS = [
+  { value: 'off', label: 'Off' },
+  { value: 'available', label: 'Available from the menu' },
+  { value: 'start', label: 'Open as a presentation' },
+]
+
+export const readersValues = (artifact: ArtifactDetail, items: ReaderMenuItem[]): FormValues => ({
+  presentation: artifact.presentation ?? 'available',
+  reader_menu: artifact.reader_menu !== false,
+  ...Object.fromEntries(items.map((item) => [`${MENU_FIELD}${item.key}`, item.checked])),
+})
+
+export const readersBody = (values: FormValues, items: ReaderMenuItem[]): SettingsUpdate => ({
+  presentation: text(values.presentation),
+  reader_menu: flag(values.reader_menu),
+  ...(flag(values.reader_menu)
+    ? {
+        reader_menu_hidden: items
+          .filter((item) => !flag(values[`${MENU_FIELD}${item.key}`]))
+          .map((item) => item.key),
+      }
+    : {}),
+})
+
+export const readersStatus = (
+  artifact: ArtifactDetail,
+  slides: number | null | undefined,
+  hidden: number,
+) =>
+  [
+    artifact.presentation === 'off'
+      ? 'Presentation off'
+      : artifact.presentation === 'start'
+        ? 'Opens as a presentation'
+        : 'Present from the menu',
+    ...(slides ? ["author's slides"] : []),
+    ...(artifact.reader_menu === false
+      ? ['menu off']
+      : hidden
+        ? [`${hidden} shortcut${hidden === 1 ? '' : 's'} hidden`]
+        : []),
+  ].join(' · ')
+
+export const chatValues = (artifact: ArtifactDetail): FormValues => ({
+  chat_enabled: Boolean(artifact.chat_enabled),
+  chat_agent_id: artifact.chat_agent_id ?? '',
+  chat_suggested_questions: (artifact.chat_suggested_questions ?? []).join('\n'),
+})
+
+export const chatBody = (values: FormValues, initial: FormValues): SettingsUpdate => {
+  const questions = text(values.chat_suggested_questions)
+    .split('\n')
+    .map((q) => q.trim())
+    .filter(Boolean)
+  return {
+    ...(flag(values.chat_enabled) !== flag(initial.chat_enabled)
+      ? { chat_enabled: flag(values.chat_enabled) }
+      : {}),
+    ...(text(values.chat_agent_id) !== text(initial.chat_agent_id)
+      ? { chat_agent_id: text(values.chat_agent_id) || null }
+      : {}),
+    ...(text(values.chat_suggested_questions) !== text(initial.chat_suggested_questions)
+      ? { chat_suggested_questions: questions }
+      : {}),
+  }
+}

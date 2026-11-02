@@ -70,9 +70,8 @@ def test_sample_internal_rows_admin_sees_all_on_both_backends(_env):
     audit_repo().log(user_id="u_b", action="probe.b", resource="r")
 
     audit_def = INTERNAL_TABLES_BY_ID["agnes_audit"]
-    # Admin → empty where clause → unscoped.
     where = build_filter_clause(audit_def, {"id": "admin1"}, is_admin=True)
-    assert where == ""
+    assert "memory.personal_capture" in where and "user_id = 'admin1'" in where
     rows = sample_internal_rows(audit_def, where, 50)
     actions = {r.get("action") for r in rows}
     assert {"probe.a", "probe.b"} <= actions, (

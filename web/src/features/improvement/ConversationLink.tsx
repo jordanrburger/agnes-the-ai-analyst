@@ -25,6 +25,7 @@ interface ConversationLinkProps {
 }
 
 export const ConversationLink = ({ source, threadId, url }: ConversationLinkProps) => {
+  if (source === 'promotion') return null
   const text = conversationLabel(source, threadId)
   return url ? <AppLink href={url}>{`Open ${text.toLowerCase()}`}</AppLink> : text
 }

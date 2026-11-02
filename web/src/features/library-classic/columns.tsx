@@ -232,10 +232,12 @@ function facts(
     covered.has('sharing') || !setBySelf(entry) || !accessLabel(entry) ? (
       ''
     ) : (
-      <AccessCell
-        {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
-        size="inline"
-      />
+      <span data-share-info>
+        <AccessCell
+          {...accessProps(entry, { instanceName, onShare: noop, onMakePrivate: noop })}
+          size="inline"
+        />
+      </span>
     ),
   ].filter((fact, i, all) => fact && all.indexOf(fact) === i)
 }
@@ -386,8 +388,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   sharing: {
     width: '190px',
     text: (entry) => accessLabel(entry),
-    cell: (entry, ctx) =>
-      ownsIt(entry) && accessLabel(entry) ? <AccessCell {...accessProps(entry, ctx)} /> : null,
+    cell: (entry, ctx) => <SharingBadge entry={entry} ctx={ctx} anchor="data-share" />,
   },
   access: { width: '130px', text: (entry) => entry.page.requirement_label },
   added: { width: '130px', text: (entry) => addedText(entry.page.added_iso) },
@@ -487,6 +488,23 @@ export function cardWho(entry: Entry): string {
   return personOwner(entry)
 }
 
+function SharingBadge({
+  entry,
+  ctx,
+  anchor,
+}: {
+  entry: Entry
+  ctx: ColumnContext
+  anchor: 'data-share' | 'data-card-share'
+}) {
+  if (!ownsIt(entry) || !accessLabel(entry)) return null
+  return (
+    <span {...{ [anchor]: '' }}>
+      <AccessCell {...accessProps(entry, ctx)} />
+    </span>
+  )
+}
+
 const ownsIt = (entry: Entry) =>
   entry.page.ownership === 'mine' || entry.page.ownership === 'shared_by_me'
 
@@ -538,6 +556,7 @@ function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
           </span>
         )}
       </span>
+      <SharingBadge entry={entry} ctx={ctx} anchor="data-card-share" />
       {attention ? (
         <span className="tw:shrink-0 tw:whitespace-nowrap">
           {signIn ? <SignInStatus state={signIn} /> : <StatusMark tone="draft" label={attention} />}

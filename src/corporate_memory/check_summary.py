@@ -14,7 +14,7 @@ from src.corporate_memory.check_scoring import (
     clears_margin,
     got_worse,
 )
-from src.repositories.memory_checks_pg import SANDBOX_FULL
+from src.repositories.memory_checks_pg import SANDBOX_FULL, STOPPED_EARLY
 
 COUNTED = frozenset({"passed", "failed"})
 
@@ -31,14 +31,18 @@ PROBLEM_WORDS = {
     "lease_lost": "the check was interrupted",
 }
 UNKNOWN_PROBLEM = "something went wrong"
-SCORED_REASONS = frozenset({"no_lift", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"})
+SCORED_REASONS = frozenset(
+    {"no_lift", "checks_redrafted", "unproven", "regression", "recheck_passed", "recheck_failed", "recheck_flaky"}
+)
 UNFINISHED_WORDS = {
     "no_checks": "no checks could be drafted",
     "error": "a run errored",
     "budget_exhausted": "the daily check budget was spent",
     "incomplete": "the run never finished",
     "stale": "the run never finished",
-    "audience_not_checkable": "checks cannot run as a group",
+    "audience_not_checkable": "it is shared with a group, and checks run only as everyone",
+    "domains_deleted": "every memory domain it names was deleted",
+    "no_domain": "it is in no memory domain",
     "directive_flagged": "it reads as an instruction",
 }
 UNKNOWN_UNFINISHED = "it did not finish"
@@ -59,7 +63,7 @@ def expectation_text(expectations: Mapping) -> tuple[str | None, list[str]]:
         expect = parse_expect(expectations)
     except ExpectError:
         return None, []
-    return expected_claim(expect), list(expect.must_not_contain)
+    return expected_claim(expect) or ("; ".join(expect.rubric) or None), list(expect.must_not_contain)
 
 
 def problem_text(reason: object) -> str:
@@ -202,6 +206,7 @@ class EvaluationTally:
     with_item: ArmTotal | None
     without_item: ArmTotal | None
     worse: tuple[CheckComparison, ...]
+    stopped_early: bool
 
 
 def _total(runs: Sequence[Mapping]) -> ArmTotal:
@@ -238,4 +243,9 @@ def tally_evaluation(runs: Sequence[Mapping]) -> EvaluationTally:
         with_item=_total([r for r in own if r["arm"] == ARM_CANDIDATE]) if countable else None,
         without_item=_total([r for r in own if r["arm"] == ARM_BASELINE]) if countable else None,
         worse=tuple(c for c in comparisons if _worse(c)),
+        stopped_early=stopped_early(runs),
     )
+
+
+def stopped_early(runs: Sequence[Mapping]) -> bool:
+    return any((r.get("detail") or {}).get(STOPPED_EARLY) for r in runs)

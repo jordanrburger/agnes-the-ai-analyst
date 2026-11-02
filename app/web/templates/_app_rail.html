@@ -44,7 +44,7 @@
 {% import "macros/_icon.html" as ico %}
 {% import "macros/_agnes_icon.html" as agnes %}
 {% macro _mi(name) %}{{ ico.icon(name, 16, 'rail-menu-ico') }}{% endmacro %}
-{% set _path = chrome_path(request.url.path) %}
+{% set _path = request.url.path %}
 {# Two shapes, because the builders do not share a URL shape: the source and
    package builders are the `/new` form of a collection route, while the apps
    builder IS its route (/admin/linked-apps — `/admin/linked-apps/new` only
@@ -119,8 +119,9 @@
        that job now, replacing the old admin-only `#rail-icon-toggle`
        tap affordance the same way it replaces the old always-icon-mode
        derivation. #}
+    {% set _ask_unified = not _admin_mode and can_chat and home_dashboard_enabled() %}
     <div class="rail-logo-row">
-        <a class="rail-logo" href="{{ '/admin' if _admin_mode else (home_route or '/dashboard') }}" aria-label="{{ 'Admin overview' if _admin_mode else 'Home' }}">
+        <a class="rail-logo" href="{{ home_route or '/dashboard' }}" aria-label="Home">
             {# A custom lockup is ONE element, and the collapsed strip is 40px
                wide — so the wordmark used to be clipped mid-glyph there (#1898
                item 5: half of a tenant's wordmark, reading as a rendering bug).
@@ -166,7 +167,6 @@
                 {% set _brand = instance_brand or config.INSTANCE_NAME or 'Agnes' %}
                 {% if _admin_mode %}
                 <span class="rail-logo-name">Admin</span>
-                <span class="rail-logo-sub">{{ config.INSTANCE_NAME or _brand }}</span>
                 {% else %}
                 <span class="rail-logo-name">{{ _brand }}</span>
                 {% if config.INSTANCE_NAME and config.INSTANCE_NAME != _brand %}
@@ -180,10 +180,10 @@
            default above; js/rail_toggle.js re-syncs both to the ACTUAL class
            on load (a stored preference may have overridden the default
            before this ever paints) and again on every click. #}
-        <button type="button" class="rail-toggle rail-search-icon" data-search-trigger
-                aria-haspopup="dialog" aria-controls="agnes-search" aria-label="Search" aria-keyshortcuts="Meta+K Control+K">
+        <button type="button" class="rail-toggle rail-search-icon{% if _ask_unified %} rail-search-icon--row{% endif %}" data-search-trigger
+                aria-haspopup="dialog" aria-controls="agnes-search" aria-label="{{ 'Ask or search' if _ask_unified else 'Search' }}" aria-keyshortcuts="Meta+K Control+K">
             {{ agnes.icon('search') }}
-            <span class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>
+            <span class="rail-icon-tip" aria-hidden="true" data-shortcut-label="search" data-shortcut-text="⌘K">{{ 'Ask or search' if _ask_unified else 'Search' }}</span>
         </button>
         {% if not _admin_mode %}
         <button type="button" class="rail-toggle" id="rail-toggle"
@@ -292,6 +292,7 @@
     {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
                         else (rail_library_bands and _band_on_memory) %}
     {% set _rail_next = look_next() %}
+    {% set _sectioned = home_dashboard_enabled() %}
     {% set _show_plugins = plugins_destination_enabled() and not named_browse_destinations %}
     {% set _on_plugins = _show_plugins and (
                              _path.startswith('/plugins') or _path.startswith('/marketplace')
@@ -354,10 +355,10 @@
         {% endif %}
     {% endset %}
     {% set _search_row %}
-        <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
+        <button type="button" class="rail-i rail-search-row{% if _ask_unified %} rail-search-row--shown rail-search-row--field{% endif %}" id="rail-search-trigger"
                 aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
             {{ agnes.icon('search') }}
-            <span class="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">Search</span>
+            <span class="rail-i-label" data-shortcut-label="search" data-shortcut-text="⌘K">{{ 'Ask or search' if _ask_unified else 'Search' }}</span>
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-search-shortcut>⌘K</kbd>
         </button>
     {% endset %}
@@ -366,7 +367,7 @@
         {% set _on_notifications = _path == '/inbox' %}
         <a class="rail-i {% if _on_notifications %}on{% endif %}" href="{{ '/inbox?from=admin' if _admin_mode else '/inbox' }}" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
            aria-label="{{ _bell.label or 'Inbox' }}">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            {{ agnes.icon('inbox') }}
             <span class="rail-i-label">Inbox</span>
             {% if _bell.needs_you %}
             <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true" title="{{ _bell.needs_you }} {{ 'item needs' if _bell.needs_you == 1 else 'items need' }} you">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
@@ -382,7 +383,6 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Exit admin</span>
         </a>
-        {{ _inbox_row }}
         {{ _search_row }}
     </div>
     {% set admin_nav_placement = 'rail' %}
@@ -413,7 +413,7 @@
            conversation you're viewing is highlighted in the recent-chats list
            below instead. The rail logo above lands on the same surface (its
            href is home_route, which defaults to /dashboard → /chat). #}
-        <a class="rail-i {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
+        <a class="rail-i{% if _ask_unified %} rail-i--unified-hidden{% endif %} {% if _path == '/chat' and not request.query_params.get('session') %}on{% endif %}"
            id="new-chat" href="/chat"{% if _path == '/chat' and not request.query_params.get('session') %} aria-current="page"{% endif %}
            aria-keyshortcuts="Shift+Meta+O Shift+Control+O">
             {{ agnes.icon('new-chat') }}
@@ -421,8 +421,9 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
+        {% if _ask_unified %}{{ _search_row }}{% endif %}
         {% if not _rail_next %}{{ _inbox_row }}{% endif %}
-        {{ _search_row }}
+        {% if not _ask_unified %}{{ _search_row }}{% endif %}
         {% if home_dashboard_enabled() %}
         <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
             {{ agnes.icon('home') }}
@@ -430,11 +431,11 @@
         </a>
         {% endif %}
         {% if _rail_next %}{{ _inbox_row }}{% endif %}
-        {% if named_browse_destinations or not _rail_next %}{{ _chats_row }}{% endif %}
-        {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
+        {% if named_browse_destinations or not _rail_next or _sectioned %}{{ _chats_row }}{% endif %}
+        {% if named_browse_destinations and can_agent_profiles and not _sectioned %}{{ _agents_row }}{% endif %}
     </div>
-    <div class="rail-nav rail-nav-browse">
-        {% if _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+    <div class="rail-nav rail-nav-browse{% if _sectioned %} rail-nav--sectioned{% endif %}">
+        {% if can_agent_profiles and (_sectioned or (_rail_next and not named_browse_destinations)) %}{{ _agents_row }}{% endif %}
         {% if can_artifacts %}
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             {{ agnes.icon('artifacts') }}
@@ -447,6 +448,14 @@
             <span class="rail-i-label">Apps</span>
         </a>
         {% endif %}
+        {% set _workflows_row %}
+        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Workflows</span>
+        </a>
+        {% endset %}
+        {% if can_workflows and _sectioned %}{{ _workflows_row }}{% endif %}
+        {% if _sectioned %}<div class="rail-gap" aria-hidden="true"></div>{% endif %}
         {% if can_company_decisions %}
         <a class="rail-i {% if _on_decisions %}on{% endif %}" href="/decisions" id="nav-decisions"{% if _on_decisions %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -462,13 +471,8 @@
             {% if memory_review_nav.ready %}<span class="rail-i-count" aria-hidden="true" title="{{ _review_hint }}">{{ memory_review_nav.ready if memory_review_nav.ready < 100 else '99+' }}</span>{% endif %}
         </a>
         {% endif %}
-        {% if can_workflows %}
-        <a class="rail-i {% if _on_workflows %}on{% endif %}" href="/workflows" id="nav-workflows"{% if _on_workflows %} aria-current="page"{% endif %}>
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="4" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="14.5" y="15" width="6" height="5" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M9.5 6.5H13a2 2 0 0 1 2 2v1.5M12 9.5v3.5a2 2 0 0 0 2 2h.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="rail-i-label">Workflows</span>
-        </a>
-        {% endif %}
-        {% if not _rail_next and can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
+        {% if can_workflows and not _sectioned %}{{ _workflows_row }}{% endif %}
+        {% if not _rail_next and can_agent_profiles and not named_browse_destinations and not _sectioned %}{{ _agents_row }}{% endif %}
         {% if named_browse_destinations %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}
@@ -488,20 +492,22 @@
             <span class="rail-i-label">Library</span>
         </a>
         {% if rail_library_bands and not named_browse_destinations %}
+        {% if not _show_plugins %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}
             <span class="rail-i-label">Marketplace</span>
         </a>
+        {% endif %}
         <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/library?section=data_package" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
             {{ agnes.icon('data') }}
-            <span class="rail-i-label">Data Packages</span>
+            <span class="rail-i-label">Data packages</span>
         </a>
         <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
             {{ agnes.icon('memory') }}
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
-        {% if can_wallet %}
+        {% if can_wallet and not home_dashboard_enabled() %}
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
             {{ agnes.icon('wallet') }}
             <span class="rail-i-label">Wallet</span>
@@ -513,8 +519,8 @@
             <span class="rail-i-label">Plugins</span>
         </a>
         {% endif %}
-        {% if _rail_next and not named_browse_destinations %}{{ _chats_row }}{% endif %}
-        {% if named_browse_destinations %}
+        {% if _rail_next and not named_browse_destinations and not _sectioned %}{{ _chats_row }}{% endif %}
+        {% if named_browse_destinations and not home_dashboard_enabled() %}
         <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
             {{ agnes.icon('activity') }}
@@ -598,42 +604,7 @@
        an admin rail beside a member page and answers the wrong question. It
        changes the RENDER only — the caller keeps every permission they had,
        and /admin still answers if they type it. See _dev_preview.html. #}
-    {% if session.user.is_admin and 'member' not in dev_preview_on %}
-    {# Admin — the last thing in the bottom zone, behind the nav's only divider
-       (rail.css): a different KIND of destination from Library/Agents
-       (operating the instance vs. using it).
-
-       ONE PLAIN LINK, on every page. No flyout, no <details>, no sub-rows.
-       What was here: a hover/focus flyout listing seven "areas", each opening
-       a panel of links beside the rail — a second, hand-written copy of the
-       admin inventory that had already drifted from the real one in
-       `app/web/admin_nav.py` (different labels, different grouping, and three
-       `/documentation` links that are not admin pages at all — that route is
-       gated by `get_current_user`, not `require_admin`). Two IAs for one
-       section is a maintenance trap, and the flyout was the wrong half to
-       keep: it could only ever be a menu, where `/admin` is a page that
-       explains itself (a card grid of every area, `admin_hub.html`, which is
-       also where the Documentation links live on).
-
-       So Admin goes where Admin goes: to `/admin`. From there the admin
-       sidebar (`_admin_nav.html`) carries the sections, and it is the single
-       inventory both surfaces read. Active on the whole `/admin` subtree,
-       since every one of those pages IS this destination. #}
-    <div class="rail-admin">
-        <a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"{% if _admin_page %} aria-current="page"{% endif %}>
-            {{ ico.icon('settings', 18) }}
-            <span class="rail-i-label">Admin</span>
-            {# No count rides here. It did for one build, and a bare numeral
-               next to a navigation row has exactly one established meaning —
-               unread things waiting for you, as in every mail and chat client —
-               which is not what "your instance is not finished setting up" is.
-               The number could not explain itself, and the row it decorated is
-               a permanent destination that will outlive setup by years.
-               Unfinished setup is a TASK, so it gets its own row that says so
-               and then goes away: see `.rail-setup` further down. #}
-        </a>
-    </div>
-    {% elif session.user.is_admin_paused %}
+    {% if session.user.is_admin_paused and not (session.user.is_admin and 'member' not in dev_preview_on) %}
     {# Elevation is paused for this browser, so `is_admin` is False and the row
        above is correctly gone — every /admin page would 403
        (`admin_elevation_paused`). Silence would read as a bug though ("where
@@ -1068,8 +1039,9 @@
             </button>
             <div class="app-user-menu-panel" id="userMenuPanel" role="menu" hidden>
                 <div class="app-user-menu-header">
-                    {% if session.user.name %}<div class="app-user-menu-name">{{ session.user.name }}</div>{% endif %}
-                    <div class="app-user-menu-email">{{ session.user.email }}{% if session.user.is_admin and 'member' not in dev_preview_on %}<span class="app-user-menu-role">Admin</span>{% endif %}</div>
+                    {% set _role_badge = session.user.is_admin and 'member' not in dev_preview_on %}
+                    {% if session.user.name %}<div class="app-user-menu-name"><span class="app-user-menu-name-txt">{{ session.user.name }}</span>{% if _role_badge %}<span class="app-user-menu-role">Admin</span>{% endif %}</div>{% endif %}
+                    <div class="app-user-menu-email">{{ session.user.email }}{% if _role_badge and not session.user.name %}<span class="app-user-menu-role">Admin</span>{% endif %}</div>
                 </div>
                 {% if session.user.is_admin and 'member' not in dev_preview_on %}
                 <a class="app-user-menu-item has-ico {% if _admin_page %}is-active{% endif %}" role="menuitem" href="/admin" id="rail-admin-link">{{ _mi('settings') }}<span>Admin</span></a>
@@ -1080,6 +1052,9 @@
                 {% endif %}
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/settings') %}is-active{% endif %}" role="menuitem" href="/settings/profile">{{ _mi('user') }}<span>Settings</span></a>
                 <a class="app-user-menu-item has-ico {% if _path.startswith('/me/activity') %}is-active{% endif %}" role="menuitem" href="/me/activity">{{ _mi('activity') }}<span>Your activity</span></a>
+                {% if can_wallet and home_dashboard_enabled() %}
+                <a class="app-user-menu-item has-ico {% if _on_wallet %}is-active{% endif %}" role="menuitem" href="/wallet" id="nav-wallet">{{ _mi('wallet') }}<span>Wallet</span></a>
+                {% endif %}
                 <div class="app-user-menu-sep" role="separator"></div>
                 {% with theme_toggle_icon=_mi('sun') %}{% include "_theme_toggle.html" %}{% endwith %}
                 <div class="app-user-menu-sep" role="separator"></div>
@@ -1109,9 +1084,9 @@
                 <div class="rail-help-sep" role="separator"></div>
                 {% endif %}
 
-                <a class="rail-help-item has-ico {% if _path == '/how-it-works' %}is-active{% endif %}"
-                   role="menuitem" href="/how-it-works">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
-                <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/how-it-works#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
+                <a class="rail-help-item has-ico {% if _path == '/documentation/getting-started' %}is-active{% endif %}"
+                   role="menuitem" href="/documentation/getting-started">{{ _mi('compass') }}<span>How {{ instance_brand_short }} works</span></a>
+                <a class="rail-help-item has-ico" role="menuitem" id="nav-connect" href="/home#connect">{{ _mi('plug') }}<span>Take {{ instance_brand_short }} to your tools</span></a>
                 {% if can_agnes_features %}
                 <a class="rail-help-item has-ico {% if _path == '/features' or (_path.startswith('/features/') and not _path.startswith('/features/whats-new')) %}is-active{% endif %}"
                    role="menuitem" href="/features">{{ _mi('book') }}<span>Agnes features</span></a>
@@ -1127,6 +1102,10 @@
                 <a class="rail-help-item has-ico {% if _path.startswith('/news') %}is-active{% endif %}"
                    role="menuitem" href="/news">{{ _mi('news') }}<span>News</span></a>
                 {% endif %}
+                {% if session.user.is_admin and 'member' not in dev_preview_on %}
+                <a class="rail-help-item has-ico {% if _path.startswith('/documentation/api') %}is-active{% endif %}"
+                   role="menuitem" id="rail-api-docs" href="/documentation/api">{{ _mi('doc') }}<span>API docs</span></a>
+                {% endif %}
                 <button type="button" class="rail-help-item has-ico rail-help-shortcuts" role="menuitem"
                         id="rail-shortcuts-open" aria-haspopup="dialog" aria-controls="rail-shortcuts">{{ _mi('keyboard') }}<span>Keyboard shortcuts</span></button>
                 {% if _setup_pending %}
@@ -1137,8 +1116,15 @@
                         id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Restart getting started</span></button>
                 {% endif %}
                 {% if look_next() %}
+                {% if config.PRIVACY_POLICY_URL %}
+                <a class="rail-help-item has-ico" role="menuitem" id="rail-privacy" href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">{{ _mi('lock') }}<span>Privacy</span></a>
+                {% else %}
+                <a class="rail-help-item has-ico" role="menuitem" id="rail-privacy" href="/privacy" data-open-modal="privacy-modal">{{ _mi('lock') }}<span>Privacy</span></a>
+                {% endif %}
+                {% if session.user.is_admin and 'member' not in dev_preview_on %}
                 <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
-                {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}
+                {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = true, footer_build_plain = true, footer_build_only = true %}{% include '_footer.html' %}{% endwith %}
+                {% endif %}
                 {% endif %}
             </div>
             </div>

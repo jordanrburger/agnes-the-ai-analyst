@@ -252,6 +252,12 @@ async def test_docker_sandbox(image: str | None = None, *, timeout: float = 8.0)
     return {"ok": bool(result.get("ok")), "detail": str(result.get("detail") or "")}
 
 
+def probe_model() -> str:
+    from app.chat.auto_title import _TITLE_MODEL
+
+    return _TITLE_MODEL
+
+
 def _test_anthropic_sync(key: str, timeout: float) -> dict:
     try:
         import anthropic

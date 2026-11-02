@@ -8,6 +8,7 @@ import {
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
   LOOK_MESSAGE,
+  PANEL_FOCUS_MESSAGE,
   PANEL_MESSAGE,
   PANEL_READY_MESSAGE,
   PANEL_STATE_MESSAGE,
@@ -15,6 +16,7 @@ import {
   SESSION_MESSAGE,
   SHARE_MESSAGE,
 } from '../agent-conversation/model'
+import { AGENT_PANEL_BUTTON_ID } from './AgentPanelButton'
 
 const tellParent = (message: Record<string, unknown>) =>
   window.parent.postMessage(message, window.location.origin)
@@ -28,7 +30,9 @@ export function agentPageMenu(
   const named = !agent.is_default
   const say = (type: string) => () => tell({ type, agentId: agent.id })
   return [
-    ...(owner && named ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }] : []),
+    ...(owner && named && !agent.personal_agent
+      ? [{ label: 'Share…', onSelect: say(SHARE_MESSAGE) }]
+      : []),
     ...(owner && named && agent.editable
       ? [{ label: 'Edit agent', onSelect: () => goTo(builderHref(agent)) }]
       : []),
@@ -57,6 +61,7 @@ export function useAgentPage(enabled: boolean) {
       if (typeof data !== 'object' || data === null) return
       const type = Reflect.get(data, 'type')
       if (type === PANEL_STATE_MESSAGE) setOpen(Reflect.get(data, 'open') === true)
+      else if (type === PANEL_FOCUS_MESSAGE) document.getElementById(AGENT_PANEL_BUTTON_ID)?.focus()
       else if (type === AGENT_CONTEXT_MESSAGE) {
         const row: unknown = Reflect.get(data, 'agent')
         if (row && typeof row === 'object' && typeof Reflect.get(row, 'id') === 'string') {

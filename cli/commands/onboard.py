@@ -435,6 +435,8 @@ def _run_cli(args: list[str], *, timeout: int = 300, cwd: Path | None = None) ->
         [sys.executable, "-m", "cli.main", "--profile", active_profile(), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=env,
         timeout=timeout,
         # The child must run IN the workspace, not in whatever directory the
@@ -834,7 +836,7 @@ def _step_marketplace(*, workspace: Path, quiet: bool, clients: list[str] | None
         return _row(
             "marketplace",
             "failed",
-            f"`agnes refresh-marketplace --bootstrap` exited {code} — re-run it on its own to see the git output.",
+            f"`agnes refresh-marketplace --bootstrap` exited {code} — re-run it on its own to see the error.",
         )
 
 

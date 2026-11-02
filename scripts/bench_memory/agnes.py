@@ -419,8 +419,7 @@ def backdate_conversation(session_id: str, moment: datetime) -> int:
 
 def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]:
     from app.instance_config import get_session_analysis_config
-    from app.worker.kinds_session_facets import _chat_records, record_from_conversation, resolve_ai_config
-    from connectors.llm import create_extractor_from_env_or_config
+    from app.worker.kinds_session_facets import _chat_records, record_from_conversation, session_analysis_extractor
     from scripts.bench_memory.refusal import raise_if_refused
     from src.corporate_memory.capture import CaptureStatus, capture_memory_signals
     from src.corporate_memory.llm_client import build_memory_extractor
@@ -432,7 +431,7 @@ def capture_in_process(user: BenchUser, thread_ids: list[str]) -> dict[str, Any]
     cfg = get_session_analysis_config()
     if cfg is None:
         raise CaptureFailed("session analysis is off")
-    extractor = create_extractor_from_env_or_config(resolve_ai_config(cfg["model"]))
+    extractor = session_analysis_extractor(cfg["model"], "session_facets")
     memory_extractor = build_memory_extractor()
     model = extractor_model(extractor) or cfg["model"] or "unknown"
     label = f"bench-capture-{uuid.uuid4().hex}"

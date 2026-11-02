@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -84,6 +85,18 @@ class Ctx:
     branch: str = ""
     iteration: int = 0
     rework: ReworkRef | None = None
+
+
+PLANNED_LIMIT_BYTES = 262144
+
+
+def planned_view(plan: EffectPlan, payload_hash: str) -> dict[str, Any]:
+    envelope = {"payload": plan.payload, "destination": plan.destination}
+    text = json.dumps(envelope, ensure_ascii=False, sort_keys=True)
+    size = len(text.encode("utf-8"))
+    if size <= PLANNED_LIMIT_BYTES:
+        return envelope
+    return {"too_large": True, "bytes": size, "characters": len(text), "payload_hash": payload_hash}
 
 
 @dataclass
@@ -681,7 +694,8 @@ class Walk:
             "business_event_key": plan.business_event_key,
         }
         output = {**produced, "simulated": True}
-        self.finish(sr, "succeeded", {"simulated": True, "receipt": receipt}, output)
+        decision = {"simulated": True, "receipt": receipt, "planned": planned_view(plan, receipt["payload_hash"])}
+        self.finish(sr, "succeeded", decision, output)
         self.record_step(scope, name, "succeeded", output)
         return S.DONE
 

@@ -275,6 +275,7 @@ from app.worker.registry import (
     JOB_KINDS,
     LIGHT_LANE,
     ClaimContext,
+    Deferred,
     JobKind,
     register_kind,
 )
@@ -1175,7 +1176,22 @@ def _dispatch_refused_error(exc: Any) -> str:
     return f"{TURN_FAILED_ERROR_PREFIX}{json.dumps({'code': exc.code, 'message': str(exc), 'session_id': None})}"
 
 
-def _agent_response_job_timeout_seconds() -> int:
+def _agent_run_minutes(agent_id: str | None) -> int | None:
+    if not agent_id:
+        return None
+    from app.agent_execution_policy import load_effective_profile
+    from app.switches import switch_value
+
+    if not switch_value("scout_runtime"):
+        return None
+    minutes = (load_effective_profile(agent_id) or {}).get("max_run_minutes")
+    return int(minutes) if minutes else None
+
+
+def _agent_response_job_timeout_seconds(agent_id: str | None = None) -> int:
+    minutes = _agent_run_minutes(agent_id)
+    if minutes:
+        return minutes * 60
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
     if raw is None:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
@@ -1230,7 +1246,7 @@ def _run_agent_response(payload: dict) -> dict:
     from src.repositories.agent_runs_pg import RunDispatchRefused
     from src.wallet.mandates import MandateRefused
 
-    timeout_s = _agent_response_job_timeout_seconds()
+    timeout_s = _agent_response_job_timeout_seconds(payload.get("agent_id"))
     mode = payload.get("mode", "fresh")
     if mode == "continue" and payload.get("runtime") == "tools":
         from app.chat import tool_runtime
@@ -1277,6 +1293,7 @@ def _run_agent_response(payload: dict) -> dict:
             owner_user_id=payload.get("owner_user_id"),
             origin=_agent_response_origin(payload),
             start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
+            background=True,
             **mandate_kwargs,
             **bind_kwargs,
         )
@@ -1503,6 +1520,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     from src.artifacts.summaries import run_summarize_job
 
     return run_summarize_job(payload)
+
+
+def _run_knowledge_repository_capture(payload: dict) -> dict:
+    from src.knowledge_repository.capture import run
+
+    return run(payload)
 
 
 def _run_knowledge_repository_index(payload: dict) -> dict:
@@ -2194,6 +2217,12 @@ def _run_client_session_projection(payload: dict) -> dict:
     return run_client_session_projection(payload)
 
 
+def _run_client_session_reprojection(payload: dict) -> dict | Deferred:
+    from app.worker.kinds_client_session_projection import run_client_session_reprojection
+
+    return run_client_session_reprojection(payload)
+
+
 def _run_private_batch_purge(payload: dict) -> dict:
     from app.worker.kinds_private_batch_purge import run_private_batch_purge
 
@@ -2292,6 +2321,12 @@ def _run_issue_triage_sweep(payload: dict) -> dict:
 
 def _run_session_topic_findings(payload: dict) -> dict:
     from app.worker.kinds_session_topic_findings import run
+
+    return run()
+
+
+def _run_skill_draft(payload: dict) -> dict:
+    from app.worker.kinds_skill_draft import run
 
     return run()
 
@@ -2869,6 +2904,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-capture",
+            handler=_run_knowledge_repository_capture,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=600,
         )
     )
     register_kind(
@@ -3563,6 +3607,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="client-session-reprojection",
+            handler=_run_client_session_reprojection,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
             name="private-session-batch-purge",
             handler=_run_private_batch_purge,
             lane=LIGHT_LANE,
@@ -3667,6 +3720,15 @@ def register_all_kinds() -> None:
             handler=_run_session_topic_findings,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="skill-draft",
+            handler=_run_skill_draft,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=3600,
         )
     )

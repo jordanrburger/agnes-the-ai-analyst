@@ -8,6 +8,7 @@ import {
   Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
@@ -30,19 +31,20 @@ import {
   whyText,
 } from './format'
 import { StatementBody } from './StatementBody'
-import { itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
+import { FINDINGS_PATH, itemPath, proposalPath, SOURCE_GAPS_PATH } from './paths'
 import { proposalTitle } from './proposal-columns'
 import { ReachCell } from './ReachCell'
 import { RetiredItems } from './RetiredItems'
 import { movedToMemory } from './effects'
 import { SemanticEditChange } from './SemanticEditChange'
-import type { Domain, Item, Proposal, ProposalTopicFinding } from './types'
+import type { Domain, Item, Proposal, ProposalTopicFinding, SkillProposal } from './types'
 import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  skillApply?: boolean
   curatedDomainIds?: readonly string[]
   cosign?: (domainId: string) => void
   readable?: boolean
@@ -80,7 +82,15 @@ function cosignButton(proposal: Proposal, handlers: ProposalHandlers, domains: D
   )
 }
 
+const SKILL_DECIDABLE = ['unverified', 'verified']
+
 function primaryButton(proposal: Proposal, handlers: ProposalHandlers, domains: Domain[]) {
+  if (proposal.target_kind === 'skill')
+    return handlers.skillApply &&
+      proposal.can_decide &&
+      SKILL_DECIDABLE.includes(proposal.status) ? (
+      <Button onClick={handlers.approve}>Approve…</Button>
+    ) : undefined
   if (proposal.target_kind !== 'source_gap')
     return proposal.can_decide ? (
       <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
@@ -120,7 +130,12 @@ export function proposalHeader(
   const menu: OverflowMenuItem[] = []
   if (canEditStatement(proposal) && !editIsRecommended)
     menu.push({ label: 'Edit statement', onSelect: handlers.edit })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
+  if (
+    (proposal.target_kind === 'memory' ||
+      (proposal.target_kind === 'skill' && handlers.skillApply === true)) &&
+    REEVALUABLE.includes(proposal.status) &&
+    !requeueIsRecommended
+  )
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
@@ -134,7 +149,9 @@ export function proposalHeader(
       ? { label: 'Moved to memory', tone: 'stopped' }
       : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...(proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')
+      ...((proposal.target_kind === 'memory' &&
+        !(proposal.effects && proposal.action === 'retire')) ||
+      (proposal.target_kind === 'skill' && handlers.skillApply)
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
       { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
@@ -322,7 +339,7 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
 }
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
-  if (proposal.target_kind !== 'memory') return null
+  if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill') return null
   if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
@@ -351,8 +368,19 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean; readable?: boolean },
+  ctx: {
+    client: ImprovementApi
+    current: Item | null
+    isAdmin: boolean
+    readable?: boolean
+    skillApply?: boolean
+  },
 ): DetailSection[] {
+  if (proposal.skill)
+    return [
+      ...skillSections(proposal.skill),
+      ctx.skillApply ? checksSection(proposal, ctx.client) : null,
+    ].filter((s): s is DetailSection => s !== null)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal, ctx.readable ?? false),
@@ -361,6 +389,114 @@ export function proposalSections(
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function skillTarget(skill: SkillProposal): string {
+  const target = skill.target
+  if (target.kind === 'new') return 'A new skill'
+  const where =
+    target.source === 'store'
+      ? 'in the Store'
+      : `in the ${target.marketplace_id ?? ''} marketplace${target.path ? ` (${target.path})` : ''}`
+  return `An update to ${target.name ?? 'an existing skill'} ${where}`
+}
+
+function skillApplied(skill: SkillProposal): DetailSection | null {
+  const applied = skill.applied
+  if (!applied) return null
+  if (applied.destination === 'marketplace_manual')
+    return {
+      id: 'applied',
+      title: 'Hand-off to the marketplace',
+      body: (
+        <>
+          <Note tone="neutral">
+            Agnes cannot change a curated marketplace. Give the drafted skill above to its
+            maintainers to apply.
+          </Note>
+          <FactList
+            facts={[
+              { label: 'Marketplace', value: applied.marketplace_id ?? '' },
+              { label: 'File', value: applied.path ?? '' },
+            ]}
+          />
+        </>
+      ),
+    }
+  return {
+    id: 'applied',
+    title: 'Published to the Store',
+    body: (
+      <>
+        {(applied.groups_failed?.length ?? 0) > 0 && (
+          <Note tone="warn">
+            It could not be installed for {applied.groups_failed?.join(', ')}. Add those groups to
+            it on the Access page.
+          </Note>
+        )}
+        {applied.store_review === 'blocked_llm' && (
+          <Note tone="danger">
+            The Store’s safety review blocked it, so nobody receives it. An admin can review the
+            submission in the Store.
+          </Note>
+        )}
+        <FactList
+          facts={[
+            { label: 'Store review', value: applied.store_review ?? 'Unknown' },
+            {
+              label: 'Installed for',
+              value: applied.groups?.length ? applied.groups.join(', ') : 'Unchanged',
+            },
+            { label: 'Version', value: applied.version ?? '' },
+          ]}
+        />
+      </>
+    ),
+  }
+}
+
+function skillSections(skill: SkillProposal): DetailSection[] {
+  const applied = skillApplied(skill)
+  return [
+    ...(applied ? [applied] : []),
+    {
+      id: 'skill',
+      title: 'Drafted skill',
+      body: (
+        <>
+          <FactList
+            facts={[
+              { label: 'Name', value: skill.name },
+              { label: 'When to use it', value: skill.description },
+              { label: 'Proposes', value: skillTarget(skill) },
+            ]}
+          />
+          <ProseBlock source={skill.body} />
+        </>
+      ),
+    },
+    {
+      id: 'source',
+      title: 'Why it was drafted',
+      body: (
+        <>
+          {!skill.overlap_checked && (
+            <Note tone="warn">
+              The marketplace or the Store could not be listed when this was drafted, so an existing
+              skill may already cover it.
+            </Note>
+          )}
+          <FactList
+            facts={[
+              { label: 'Conversation Topic', value: skill.topic_name || 'Not named yet' },
+              { label: 'Why a skill', value: skill.routing_reason },
+            ]}
+          />
+        </>
+      ),
+      footer: <AppLink href={FINDINGS_PATH}>Open Topic Findings</AppLink>,
+    },
+  ]
 }
 
 function teachingSection(proposal: Proposal): DetailSection | null {
@@ -471,21 +607,25 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
       body: (
         <FactList
           facts={[
-            {
-              label: 'Reaches',
-              value: <ReachCell shared={proposal.shared_with} domains={domains} />,
-            },
-            {
-              label: 'Domain',
-              value: (
-                <DomainCell
-                  domainIds={proposal.domain_ids}
-                  unsharedIds={proposal.shared_with.unshared_domains}
-                  domains={domains}
-                  emptyText="None (admins decide it)"
-                />
-              ),
-            },
+            ...(proposal.skill
+              ? [{ label: 'Reaches', value: 'Not applied yet' }]
+              : [
+                  {
+                    label: 'Reaches',
+                    value: <ReachCell shared={proposal.shared_with} domains={domains} />,
+                  },
+                  {
+                    label: 'Domain',
+                    value: (
+                      <DomainCell
+                        domainIds={proposal.domain_ids}
+                        unsharedIds={proposal.shared_with.unshared_domains}
+                        domains={domains}
+                        emptyText="None (admins decide it)"
+                      />
+                    ),
+                  },
+                ]),
             ...effectFacts(proposal),
             ...(proposal.topic
               ? [

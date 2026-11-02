@@ -219,7 +219,7 @@ let lastFetch = 0
 let inFlight: Promise<void> | null = null
 
 export function refreshLooks(force = false): Promise<void> {
-  if (!current().on || typeof fetch === 'undefined') return Promise.resolve()
+  if (!current().on || !('fetch' in globalThis)) return Promise.resolve()
   const now = Date.now()
   if (inFlight) return force ? inFlight.then(() => refreshLooks(true)) : inFlight
   if (!force && now - lastFetch < 20000) return Promise.resolve()

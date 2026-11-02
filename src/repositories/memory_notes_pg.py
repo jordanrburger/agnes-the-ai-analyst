@@ -359,10 +359,15 @@ class MemoryNotesPgRepository:
             self._archive(conn, id)
         return True
 
-    def archive(self, id: str, *, reader: MemoryReader) -> None:
+    def archive(self, id: str, *, reader: MemoryReader, revision: int | None = None) -> bool:
         with self._engine.begin() as conn:
-            if self._target(conn, id, reader) is not None:
-                self._archive(conn, id)
+            item = self._target(conn, id, reader, for_update=revision is not None)
+            if item is None:
+                return False
+            if revision is not None and (item.current_revision != revision or item.status != "active"):
+                return False
+            self._archive(conn, id)
+        return True
 
     def restore(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
@@ -441,6 +446,21 @@ class MemoryNotesPgRepository:
             if item.private_source_at is None:
                 now = datetime.now(UTC)
                 conn.execute(sa.update(_items).where(_items.c.id == id).values(private_source_at=now, updated_at=now))
+            from src.corporate_memory.promotion import retract_undecided
+
+            retract_undecided([id], conn)
+        return True
+
+    def restamp_source(self, id: str, source_ref: dict[str, Any], *, reader: MemoryReader) -> bool:
+        with self._engine.begin() as conn:
+            item = self._target(conn, id, reader, for_update=True)
+            if item is None or item.source_kind is None:
+                return False
+            conn.execute(
+                sa.update(_items)
+                .where(_items.c.id == id)
+                .values(source_ref=source_ref, updated_at=datetime.now(UTC))
+            )
         return True
 
     def erase(self, id: str, *, reader: MemoryReader) -> bool:
@@ -449,6 +469,11 @@ class MemoryNotesPgRepository:
                 return False
             self._erase_items(conn, [id])
         return True
+
+    def erase_many(self, ids: Ids, *, reader: MemoryReader, conn: Connection) -> int:
+        held = [id for id in dict.fromkeys(ids) if self._target(conn, id, reader, for_update=True) is not None]
+        self._erase_items(conn, held)
+        return len(held)
 
     def erase_agent(self, agent_id: str) -> int:
         with self._engine.begin() as conn:
@@ -501,9 +526,44 @@ class MemoryNotesPgRepository:
             "last_write": last_write.isoformat() if last_write is not None else None,
         }
 
+    def auto_captured_personal_before(self, cutoff: datetime, *, reader: MemoryReader) -> Rows:
+        reader.require_personal_dispatch()
+        current = _revisions.alias("r")
+        first = _revisions.alias("f")
+        stmt = (
+            sa.select(
+                _items.c.id,
+                _items.c.scope_kind,
+                _items.c.scope_user_id.label("owner_user_id"),
+                _items.c.scope_agent_id,
+                _items.c.current_revision.label("revision"),
+                current.c.statement.label("content"),
+            )
+            .select_from(
+                _items.join(
+                    current, sa.and_(current.c.item_id == _items.c.id, current.c.revision == _items.c.current_revision)
+                )
+                .join(first, sa.and_(first.c.item_id == _items.c.id, first.c.revision == 1))
+                .join(_signals, _signals.c.id == first.c.captured_signal_id)
+            )
+            .where(
+                _items.c.scope_kind.in_((KIND_USER, KIND_AGENT_USER)),
+                _items.c.status == "active",
+                _items.c.created_at < cutoff,
+                first.c.origin == "observed",
+                _signals.c.origin == "personal_capture",
+            )
+            .order_by(_items.c.created_at, _items.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
+
     def _erase_items(self, conn: Connection, ids: Ids) -> None:
         if not ids:
             return
+        from src.corporate_memory.promotion import retract_undecided
+
+        retract_undecided(list(ids), conn)
         conn.execute(
             sa.delete(_signals).where(_signals.c.origin.in_(NOTE_SIGNAL_ORIGINS), _signals.c.capture_id.in_(ids))
         )
@@ -592,17 +652,31 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if row is None:
         return None
-    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+    from src.corporate_memory.scope_moves import (
+        ORGANISATION_REVIEW,
+        PERSONAL_REPO,
+        REPOSITORY_DERIVED_NOTE,
+        ScopeMoveRefused,
+        refuse_leaving,
+    )
 
     locked = conn.execute(
-        sa.select(_items.c.id, _items.c.source_kind, _items.c.private_source_at)
+        sa.select(_items.c.id, _items.c.source_kind, _items.c.source_ref, _items.c.private_source_at)
         .where(_items.c.id == id, _items.c.status == "pending")
         .with_for_update()
     ).first()
     if locked is None:
         return None
+    if locked.source_kind == PERSONAL_REPO:
+        raise ScopeMoveRefused(422, REPOSITORY_DERIVED_NOTE)
     refuse_leaving(
-        {"scope": None, "source_kind": locked.source_kind, "private_source_at": locked.private_source_at},
+        {
+            "scope": None,
+            "owner_user_id": owner_user_id,
+            "source_kind": locked.source_kind,
+            "source_ref": locked.source_ref,
+            "private_source_at": locked.private_source_at,
+        },
         ORGANISATION_REVIEW,
     )
     return row

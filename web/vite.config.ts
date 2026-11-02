@@ -37,7 +37,6 @@ export default defineConfig({
         main: 'src/main.tsx',
         // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
         'deck-preview': 'src/islands/deck-preview/main.tsx',
-        'agent-conversation': 'src/islands/agent-conversation/main.tsx',
         'share-request-review': 'src/islands/share-request-review/main.tsx',
         'share-dialog': 'src/islands/share-dialog/main.tsx',
         'decision-panel': 'src/islands/decision-panel/main.tsx',
@@ -48,6 +47,7 @@ export default defineConfig({
         'chat-starters': 'src/islands/chat-starters/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
+        'collection-map': 'src/islands/collection-map/main.tsx',
       },
     },
   },

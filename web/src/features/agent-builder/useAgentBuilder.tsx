@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { flashToast, toast } from '../../patterns/toast'
 import { agentBuilderApi } from './api'
+import { toolsetKey } from './useIngredients'
 import {
   NEW_AGENT_ID,
   displayName,
@@ -26,6 +27,16 @@ export interface BuilderSearch {
   template?: string
   section?: string
   focus?: string
+  schedule?: string
+  newSchedule?: boolean
+  tool?: string
+  tab?: 'preview'
+  share?: boolean
+  fromTemplate?: boolean
+}
+
+export interface BuilderOptions {
+  onCreated?: (created: BuilderAgent) => Promise<unknown>
 }
 
 export type BuilderLoad =
@@ -33,21 +44,47 @@ export type BuilderLoad =
   | { kind: 'failed'; message: string }
   | { kind: 'ready'; agent: BuilderAgent; row: IndexRow | null; context: PageContext }
 
-export function exitAddress(agentId: string | null): string {
-  return agentId && agentId !== NEW_AGENT_ID
-    ? `/agents?open=${encodeURIComponent(agentId)}`
-    : '/agents'
+const LIST_SEARCH_KEY = 'agnes.agents.listSearch'
+
+function rememberedListSearch(): URLSearchParams {
+  try {
+    return new URLSearchParams(sessionStorage.getItem(LIST_SEARCH_KEY) ?? '')
+  } catch {
+    return new URLSearchParams()
+  }
+}
+
+export function exitAddress(
+  agentId: string | null,
+  arrival: Pick<BuilderSearch, 'open' | 'share' | 'fromTemplate'> = {},
+): string {
+  const keep = new URLSearchParams()
+  if (arrival.share && arrival.open) {
+    keep.set('open', arrival.open)
+    keep.set('share', '1')
+  }
+  if (arrival.fromTemplate) keep.set('from_template', '1')
+  const query = keep.toString() ? keep : rememberedListSearch()
+  if (agentId && agentId !== NEW_AGENT_ID && !query.has('open')) query.set('open', agentId)
+  const text = query.toString()
+  return text ? `/agents?${text}` : '/agents'
 }
 
 const INDEX_KEY = ['agents-index'] as const
 const NOT_SHARED = "That agent isn't shared with you."
+
+const adminInventory = (agentId: string) => `/admin/agents#agent-${encodeURIComponent(agentId)}`
 
 function refusedName(context: PageContext | undefined) {
   return ({ id }: { id: string }) =>
     context?.knowledge.find((source) => source.id === id)?.name ?? ''
 }
 
-export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
+export function useAgentBuilder(
+  api: ApiClient,
+  search: BuilderSearch,
+  { onCreated }: BuilderOptions = {},
+) {
   const client = useMemo(() => agentBuilderApi(api), [api])
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -77,6 +114,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const [deleting, setDeleting] = useState(false)
   const [exitTo, setExitTo] = useState<string | null>(null)
   const creating = useRef<Promise<BuilderAgent | null> | null>(null)
+  const createdId = useRef<string | null>(null)
+  const handoff = useRef<string | null>(null)
+  const lastSaveError = useRef<string | null>(null)
 
   const latest = useRef({ agent, baseline })
   latest.current = { agent, baseline }
@@ -86,6 +126,10 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     const fetched = loaded.data
     const { agent: held, baseline: agreed } = latest.current
     const editing = held?.id === fetched.id && agreed !== null && snapshot(held) !== agreed
+    if (handoff.current === fetched.id && held?.id === fetched.id) {
+      handoff.current = null
+      return
+    }
     if (editing) return
     setAgent(fetched)
     setBaseline(snapshot(fetched))
@@ -97,24 +141,36 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     const fresh = newAgent(prefill?.fields)
     setAgent(fresh)
     setBaseline(snapshot(fresh))
-    if (prefill?.error) toast.error(`That template can't be used: ${prefill.error}`)
-  }, [creatingNew, context.data])
+    if (search.template && !prefill?.fields)
+      toast.error(
+        `Could not open that template: ${prefill?.error || 'it is not available to you.'}`,
+        { timeout: 0 },
+      )
+  }, [creatingNew, context.data, search.template])
 
+  const bounce = !!search.fromTemplate || (!!search.share && !!openId)
   useEffect(() => {
-    if (openId || creatingNew) return
-    window.location.replace('/agents')
-  }, [openId, creatingNew])
+    if (!bounce && (openId || creatingNew)) return
+    window.location.replace(exitAddress(null, search))
+  }, [bounce, openId, creatingNew, search])
 
   useEffect(() => {
     const failure = loaded.error
     if (!openId || !(failure instanceof ApiError) || failure.status !== 404) return
     if (context.data?.viewer.is_admin) {
-      window.location.replace(`/admin/agents#agent-${encodeURIComponent(openId)}`)
+      window.location.replace(adminInventory(openId))
       return
     }
     flashToast(NOT_SHARED, 'info')
     window.location.replace('/agents')
   }, [openId, loaded.error, context.data])
+
+  const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  const toAdminInventory = !!openId && othersAgent && !!context.data?.viewer.is_admin
+  useEffect(() => {
+    if (!openId || !toAdminInventory) return
+    window.location.replace(adminInventory(openId))
+  }, [openId, toAdminInventory])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
@@ -128,6 +184,9 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const isNew = agent?.id === NEW_AGENT_ID
   const dirty = !!agent && baseline !== null && snapshot(agent) !== baseline
   const editable = isNew || (row.data?.editable ?? true)
+
+  const apply = (writes: Partial<WorkingCopy>) =>
+    setAgent((current) => (current ? { ...current, ...writes } : current))
 
   const edit = <K extends keyof WorkingCopy>(field: K, value: WorkingCopy[K]) =>
     setAgent((current) => (current ? { ...current, [field]: value } : current))
@@ -144,6 +203,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const create = (draft: BuilderAgent): Promise<BuilderAgent | null> => {
     if (creating.current) return creating.current
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     const run = client
       .create(draft, search.template)
@@ -153,11 +213,19 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         )
         setBaseline(sent)
         toast.success(draft.status === 'ready' ? 'Saved and marked ready.' : 'Saved as a draft.')
-        setExitTo(`/agents/build?open=${encodeURIComponent(created.id)}`)
+        return Promise.resolve(onCreated?.(created)).then(() => created)
+      })
+      .then((created) => {
+        createdId.current = created.id
+        handoff.current = created.id
+        setExitTo(
+          `/agents/build?open=${encodeURIComponent(created.id)}${search.tab ? `&tab=${search.tab}` : ''}`,
+        )
         return created
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`, { timeout: 0 })
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`, { timeout: 0 })
         return null
       })
       .finally(() => {
@@ -171,6 +239,7 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
   const save = (draft: BuilderAgent, { quiet = false } = {}): Promise<BuilderAgent | null> => {
     if (draft.id === NEW_AGENT_ID) return create(draft)
     const sent = snapshot(draft)
+    lastSaveError.current = null
     setSaving(true)
     return client
       .save(draft)
@@ -181,11 +250,13 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
         setBaseline(sent)
         document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'))
         void refresh()
+        void queryClient.invalidateQueries({ queryKey: toolsetKey(draft.id) })
         if (!quiet) toast.success(savedToastText(row.data ?? undefined))
         return updated
       })
       .catch((failure: unknown) => {
-        toast.error(`Could not save: ${failText(failure)}`)
+        lastSaveError.current = failText(failure)
+        toast.error(`Could not save: ${lastSaveError.current}`)
         return null
       })
       .finally(() => setSaving(false))
@@ -217,6 +288,13 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
       .finally(() => setDeleting(false))
   }
 
+  const adoptInstructions = (text: string) => {
+    if (!agent) return
+    const restored = { ...agent, instructions: text }
+    setAgent(restored)
+    setBaseline(snapshot(restored))
+  }
+
   const deleteBody = (() => {
     const sharing = row.data?.sharing
     const lose = !sharing ? [] : sharing.visibility === 'workspace' ? ['Everyone'] : sharing.groups
@@ -231,12 +309,16 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     return `${lead}This can't be undone.`
   })()
 
-  const load: BuilderLoad =
-    context.error || loaded.error
-      ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent && context.data && (!openId || (agent.id === openId && row.isFetched))
-        ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
-        : { kind: 'loading' }
+  const leaving = toAdminInventory || bounce || !!agent?.is_default
+  const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
+  const load: BuilderLoad = failure
+    ? { kind: 'failed', message: failText(failure) }
+    : agent &&
+        context.data &&
+        !leaving &&
+        (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
+      ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
+      : { kind: 'loading' }
 
   return {
     load,
@@ -249,11 +331,16 @@ export function useAgentBuilder(api: ApiClient, search: BuilderSearch) {
     readyBlocker: agent ? readyBlocker(agent) : null,
     deleteBody,
     edit,
-    save: () => (agent ? save(agent) : Promise.resolve(null)),
+    apply,
+    save: (options?: { quiet?: boolean }) => (agent ? save(agent, options) : Promise.resolve(null)),
+    savedToast: () => toast.success(savedToastText(row.data ?? undefined)),
+    saveError: () => lastSaveError.current,
+    failText,
     toggleStatus,
     remove,
     refreshSharing: refresh,
-    exit: exitAddress(openId),
+    adoptInstructions,
+    exit: exitAddress(openId, search),
   }
 }
 

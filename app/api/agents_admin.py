@@ -43,7 +43,6 @@ from app.agents_model import (
     shared_via_by_agent,
     sharing_summaries,
 )
-from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
@@ -53,10 +52,14 @@ from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.chat.tool_runtime import (
+    RUN_REVIEW_OFF,
+    RUN_REVIEWS,
     RUNTIME_SANDBOX,
     RUNTIME_TOOLS,
     RUNTIMES,
+    effective_run_review,
     effective_runtime,
+    stored_run_review,
     stored_runtime,
     tools_runtime_available,
 )
@@ -72,8 +75,11 @@ from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
+from src.corporate_memory.scope_moves import promote as scope_promote
+from src.corporate_memory.scope_moves import withdraw as scope_withdraw
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, to_plain_text
 from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
@@ -144,6 +150,7 @@ _SCOPE_MODE_VALUES = frozenset({"all", "selected"})
 _MEMORY_WRITE_MODE_VALUES = frozenset({"off", "propose", "auto"})
 _GRAPH_MODE_VALUES = frozenset({"all", "none"})
 _RUNTIME_VALUES = frozenset(RUNTIMES)
+_RUN_REVIEW_VALUES = frozenset(RUN_REVIEWS)
 
 # Mirrors `src.repositories.agents._UPDATABLE` minus `slug` (immutable via
 # this API — see `update_agent`; the draft-slug-follow rule still writes it
@@ -162,6 +169,7 @@ _UPDATABLE_FIELDS = frozenset(
         "memory_write_mode",
         "graph_mode",
         "runtime",
+        "run_review",
         # Builder-shape projections (Task C1.1) — the same superset columns
         # the retired `/agents` builder router (`app/api/agents.py`, deleted
         # in Task C1.2) used to write.
@@ -211,6 +219,7 @@ class CreateAgentRequest(BaseModel):
     action_policy: dict[str, dict[str, Any]] | None = None
     graph_mode: str | None = None
     runtime: str | None = None
+    run_review: str | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -229,6 +238,7 @@ class UpdateAgentRequest(BaseModel):
     memory_write_mode: str | None = None
     graph_mode: str | None = None
     runtime: str | None = None
+    run_review: str | None = None
     sign_in_modes: dict[str, str] | None = None
     action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
@@ -521,6 +531,7 @@ def _serialize(
     personal_modes: dict[str, str] | None = None,
     caller_is_admin: bool | None = None,
     index_only: bool = False,
+    personal_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -566,6 +577,8 @@ def _serialize(
     out["graph_mode"] = out.get("graph_mode") or "all"
     out["runtime"] = stored_runtime(out)
     out["effective_runtime"] = effective_runtime(out)
+    out["run_review"] = stored_run_review(out)
+    out["effective_run_review"] = effective_run_review(out)
     out.pop("memory_auto_notice_at", None)
     if out.get("is_default") and use_pg():
         from app.chat.user_memory import write_mode_of
@@ -577,6 +590,9 @@ def _serialize(
         out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
     else:
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
+    if personal_ids is None:
+        personal_ids = _chief_of_staff_ids([out])
+    out["personal_agent"] = str(out.get("id") or "") in personal_ids
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     policies_by_agent = action_policies if action_policies is not None else _action_policies_by_agent([out["id"]])
@@ -796,6 +812,25 @@ def _validate_runtime(runtime: str | None, current: str | None) -> None:
         )
 
 
+def _validate_run_review(run_review: str | None, current: str | None) -> None:
+    from connectors.llm.routing import routing_enabled
+
+    if run_review is None:
+        return
+    if run_review not in _RUN_REVIEW_VALUES:
+        raise _err(
+            400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got '{run_review}'"
+        )
+    if run_review != RUN_REVIEW_OFF and run_review != current and not routing_enabled():
+        if not use_pg():
+            raise RequiresPostgresBackend("agents.run_review")
+        raise _err(
+            409,
+            "run_review_unavailable",
+            "reviewing an agent's runs needs the llm_model_routing switch; the agent's runs stay unreviewed",
+        )
+
+
 def _agent_is_shared(agent_id: str) -> bool:
     from app.services.library_sharing import current_share_group_ids
     from src.repositories import RequiresPostgresBackend, share_requests_repo
@@ -816,7 +851,7 @@ def _validate_status(value: str | None) -> None:
 def _validated_agent_name(value: Any) -> str:
     raw = value if isinstance(value, str) else ""
     name = raw.strip()
-    if not name or len(name) > AGENT_NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
+    if not name or len(name) > AGENT_NAME_MAX or CONTROL_CHAR_RE.search(raw) or has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
@@ -826,9 +861,7 @@ def _validated_agent_name(value: Any) -> str:
 
 
 def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
-    text = _NAME_CONTROL_RE.sub(" ", value or "")
-    text = "".join(ch for ch in text if not _has_invisible_format(ch))
-    return text.strip()[:limit].strip()
+    return to_plain_text(value or "").strip()[:limit].strip()
 
 
 def _validate_description(value: str | None) -> None:
@@ -860,6 +893,15 @@ def _personal_modes(rows: list[dict[str, Any]]) -> dict[str, str]:
     from app.chat.user_memory import personal_modes
 
     return personal_modes(owners)
+
+
+def _chief_of_staff_ids(rows: list[dict[str, Any]]) -> set[str]:
+    from src.chief_of_staff.provisioning import enabled
+    from src.personal_agent.provisioning import personal_agent_ids
+
+    if not rows or not enabled():
+        return set()
+    return personal_agent_ids([str(r["id"]) for r in rows])
 
 
 def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
@@ -1032,10 +1074,19 @@ async def create_agent(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     prefill: dict[str, Any] = {}
+    presets: dict[str, Any] = {}
     if payload.template_entity_id:
+        from app.agent_templates import load_builtin
         from app.api.agents_builder_shared import _template_prefill
+        from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
         prefill = _template_prefill(payload.template_entity_id, user)
+        if payload.template_entity_id.startswith(BUILTIN_PREFIX) and chief_of_staff_enabled():
+            presets = (load_builtin(payload.template_entity_id[len(BUILTIN_PREFIX) :]) or {}).get("presets") or {}
+    from app.agent_template_presets import apply_presets, merged_connections, merged_sign_in_modes, plan_presets
+
+    preset_plan = plan_presets(presets, user["id"])
+    connections = merged_connections(preset_plan, payload.connections)
 
     name = _validated_agent_name(payload.name if payload.name.strip() else _plain_agent_name(prefill.get("name", "")))
     _validate_description(payload.description)
@@ -1084,13 +1135,15 @@ async def create_agent(
 
     from app.api.agents_builder_shared import _validated_connections
 
-    _validated_connections(payload.connections, user["id"])
-    sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
+    _validated_connections(connections, user["id"])
+    sign_in_modes = _validated_sign_in_modes(merged_sign_in_modes(preset_plan, payload.sign_in_modes))
     action_policy = _validated_action_policy(payload.action_policy)
     graph_mode = payload.graph_mode or "all"
     _validate_mode_values({"graph_mode": graph_mode})
     runtime = RUNTIME_SANDBOX if payload.runtime is None else payload.runtime
     _validate_runtime(runtime, None)
+    run_review = RUN_REVIEW_OFF if payload.run_review is None else payload.run_review
+    _validate_run_review(run_review, None)
 
     from app.agent_avatar import new_agent_id
 
@@ -1116,6 +1169,7 @@ async def create_agent(
                 memory_mode="selected",
                 graph_mode=graph_mode,
                 runtime=runtime,
+                run_review=run_review,
                 status=status,
                 role=_field("role", payload.role, ""),
                 tone=_field("tone", payload.tone, "concise"),
@@ -1138,14 +1192,13 @@ async def create_agent(
     # no existing `agent_scope` rows to replace.
     from app.api.agents_builder_shared import _sync_builder_scope
 
-    _sync_builder_scope(
-        agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
-    )
+    _sync_builder_scope(agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=connections)
 
     if sign_in_modes:
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
     if action_policy:
         agent_action_policy_repo().replace(agent_id, action_policy, user["id"])
+    preset_result = apply_presets(agent_id, user["id"], preset_plan, presets) if presets else None
 
     template_id = (payload.template_entity_id or "").strip()
     if template_id and not template_id.startswith(BUILTIN_PREFIX):
@@ -1164,6 +1217,7 @@ async def create_agent(
             "sign_in_modes": sign_in_modes or {},
             "action_tools": sorted(action_policy or {}),
             **({"template_id": template_id} if template_id else {}),
+            **({"presets": preset_result} if preset_result else {}),
         },
     )
     # Same "Create your first agent" onboarding step the retired /agents
@@ -1173,6 +1227,8 @@ async def create_agent(
     created = _serialize(row, uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
     if avatars_enabled() and row:
         created["avatar"] = _avatar_for(row, _avatar_writer(user), _template_look_hint(template_id))
+    if preset_result is not None:
+        created["presets"] = preset_result
     return created
 
 
@@ -1389,6 +1445,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         )
     )
     personal_modes = _personal_modes(rows)
+    personal_ids = _chief_of_staff_ids(rows)
     _lap("rows_sharepoint_personal")
     data = [
         _serialize(
@@ -1409,6 +1466,7 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
             with_toolset=False,
             caller_is_admin=caller_is_admin,
             index_only=index_only,
+            personal_ids=personal_ids,
         )
         for r in rows
     ]
@@ -1464,6 +1522,10 @@ class AgentIndexRow(BaseModel):
     editable: bool = False
     deletable: bool = False
     voice_enabled: bool = False
+    personal_agent: bool = Field(
+        default=False,
+        description="The agent is its owner's Chief of Staff: the one personal agent bound to them.",
+    )
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1542,6 +1604,7 @@ def _index_row(
         editable=bool((management.get("edit") or {}).get("available")),
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
+        personal_agent=bool(d.get("personal_agent")),
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -1984,6 +2047,9 @@ async def update_agent(
     if "runtime" in updates and updates["runtime"] is None:
         raise _err(400, "invalid_mode", f"runtime must be one of {sorted(_RUNTIME_VALUES)}, got null")
     _validate_runtime(updates.get("runtime"), stored_runtime(before))
+    if "run_review" in updates and updates["run_review"] is None:
+        raise _err(400, "invalid_mode", f"run_review must be one of {sorted(_RUN_REVIEW_VALUES)}, got null")
+    _validate_run_review(updates.get("run_review"), stored_run_review(before))
     if "name" in updates and updates["name"] != before.get("name"):
         updates["name"] = _validated_agent_name(updates["name"])
     if "description" in updates and updates["description"] != before.get("description"):
@@ -2364,6 +2430,7 @@ async def duplicate_agent(
             greeting=row.get("greeting"),
             graph_mode=row.get("graph_mode"),
             runtime=effective_runtime(row),
+            run_review=effective_run_review(row),
             knowledge=kept_knowledge,
             plugins=kept_plugins,
             connections=kept_connections,
@@ -2372,6 +2439,8 @@ async def duplicate_agent(
         user=user,
         conn=conn,
     )
+    if stored_run_review(row) != created.get("run_review"):
+        agents_repo().update(created["id"], run_review=stored_run_review(row))
     if kept_tables:
         copy_scope = [(r["item_type"], r["item_id"]) for r in agents_repo().get_scope(created["id"])]
         agents_repo().set_scope(created["id"], copy_scope + [("table", t) for t in kept_tables], granted_by=user["id"])
@@ -2395,6 +2464,10 @@ async def delete_agent(
     row = _load_agent(agent_id, user, conn, require_owner=True)
     if row.get("is_default"):
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
+    from src.chief_of_staff.provisioning import UNDELETABLE_CODE, is_chief_of_staff
+
+    if is_chief_of_staff(row):
+        raise _err(409, UNDELETABLE_CODE, "your Chief of Staff is your personal agent and cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
     from app.services.agent_share_notify import sync_owner_declines
@@ -2824,7 +2897,9 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare"})
+_MEMORY_ACTIONS = frozenset(
+    {"approve", "archive", "revert", "undo", "edit", "restore", "suggest", "share", "unshare", "promote", "withdraw"}
+)
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -2838,6 +2913,16 @@ _SCOPE_MOVE_REFUSALS = {
     "memory_not_shareable": "Only an agent's notes can be shared with its callers; a note about you stays yours",
     "repository_derived_note": "A note from your knowledge repository stays with you; it cannot be shared",
     "private_source_note": "This note's source is private, or can't be confirmed as not private, so it stays with you",
+    "repository_note_not_shared": "Only a note from a repository page labelled normal whose front matter says "
+    "`federation_scope: org` can be suggested for everyone",
+    "memory_not_active": "Only an active note can be suggested for everyone this way",
+    "empty_content": "The statement to suggest cannot be empty",
+    "statement_too_long": "The statement to suggest is too long",
+    "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+    "promotion_pending": "This note was already suggested for everyone and is waiting for review",
+    "promotion_settled": "The suggestion was already decided, so there is nothing to withdraw",
+    "promotion_not_submitted": "This note has no suggestion waiting for review",
+    "invalid_organization_note": _SUGGEST_REFUSALS["invalid_organization_note"],
 }
 
 
@@ -2863,6 +2948,30 @@ class MemoryCreateRequest(BaseModel):
     content: str
 
 
+class MemoryPromotion(BaseModel):
+    status: str
+    target_kind: str | None = None
+    mark: str | None = None
+
+
+class MemoryPromotionDraft(BaseModel):
+    statement: str | None = None
+    reason: str | None = None
+
+
+class MemoryPromotionDraftRequest(BaseModel):
+    content: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="The owner's edited text of a waiting note; the draft is made from it instead of the stored note.",
+    )
+
+
+class MemoryOrganizationStatement(BaseModel):
+    item_id: str
+    statement: str
+
+
 class MemoryRow(BaseModel):
     id: str
     agent_id: str
@@ -2882,12 +2991,15 @@ class MemoryRow(BaseModel):
     added_automatically: bool = False
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
+    promotion: MemoryPromotion | None = None
+    organization_statement: MemoryOrganizationStatement | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_in_budget(self, handler):
         data = handler(self)
-        if data.get("in_budget") is None:
-            data.pop("in_budget", None)
+        for key in ("in_budget", "promotion", "organization_statement"):
+            if data.get(key) is None:
+                data.pop(key, None)
         return data
 
 
@@ -2895,6 +3007,14 @@ class MemoryListResponse(BaseModel):
     data: list[MemoryRow]
     has_more: bool = False
     next_cursor: str | None = None
+    can_suggest: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_can_suggest(self, handler):
+        data = handler(self)
+        if data.get("can_suggest") is None:
+            data.pop("can_suggest", None)
+        return data
 
 
 def _refuse_note_text(content: str) -> None:
@@ -2928,7 +3048,30 @@ def _in_budget_ids(agent: dict[str, Any], reader: MemoryReader) -> set:
     return {m["id"] for m in within_share(active_rows, PERSONAL if agent.get("is_default") else AGENT)}
 
 
-def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]:
+def _promotion_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("memory_promotion"))
+
+
+def _promotions(rows: list[dict[str, Any]], reader: MemoryReader) -> dict[str, Any]:
+    from src.repositories import memory_item_links_repo
+
+    return memory_item_links_repo().latest_for_items([str(r["id"]) for r in rows], reader=reader)
+
+
+def _organization_statements(rows: list[dict[str, Any]], user: dict[str, Any]) -> dict[str, dict]:
+    from src.corporate_memory.note_context import organization_statements_for
+
+    return organization_statements_for(rows, user)
+
+
+def _serialize_memory(
+    row: dict[str, Any],
+    in_budget_ids: set,
+    promotions: dict[str, Any] | None = None,
+    organization: dict[str, dict] | None = None,
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": row["id"],
         "agent_id": row["agent_id"],
@@ -2953,6 +3096,12 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
     # rather than misleadingly reporting `false`.
     if row["status"] == "active":
         out["in_budget"] = row["id"] in in_budget_ids
+    if promotions is not None:
+        from src.corporate_memory.promotion import promotion_state
+
+        out["promotion"] = promotion_state(promotions, str(row["id"]))
+    if organization and str(row["id"]) in organization:
+        out["organization_statement"] = organization[str(row["id"])]
     return out
 
 
@@ -3026,16 +3175,30 @@ async def list_agent_memories(
     viewing_as = is_view_as(user)
     if agent.get("is_default") and (viewing_as or str(agent["owner_user_id"]) != str(user["id"])):
         raise _err(404, "agent_not_found", "Agent not found")
+    return owner_notebook(agent, user, status, viewing_as=viewing_as)
+
+
+def owner_notebook(
+    agent: dict[str, Any], user: dict[str, Any], status: str | None, *, viewing_as: bool = False
+) -> dict[str, Any]:
     reader = MemoryReader.agent_shared(str(agent["id"])) if viewing_as else _notebook_reader(agent, user)
     rows = readable_agent_memories(
         [read_scope_for_request(user)], memory_notes_repo().list(reader=reader, status=status)
     )
     in_budget_ids = _in_budget_ids(agent, reader)
-    return {
-        "data": [_serialize_memory(r, in_budget_ids) for r in rows],
+    curator = not viewing_as and str(agent["owner_user_id"]) == str(user["id"]) and _promotion_on()
+    promotions = _promotions(rows, reader) if curator else None
+    organization = _organization_statements(rows, user) if curator and agent.get("is_default") else None
+    body: dict[str, Any] = {
+        "data": [_serialize_memory(r, in_budget_ids, promotions, organization) for r in rows],
         "has_more": False,
         "next_cursor": None,
     }
+    if curator:
+        from src.corporate_memory.explicit_capture import organization_capture_available
+
+        body["can_suggest"] = organization_capture_available()
+    return body
 
 
 @router.post("/{agent_id}/memories", status_code=201, response_model=MemoryRow)
@@ -3047,13 +3210,17 @@ async def create_agent_memory(
 ):
     """Add a note to an agent's notebook as its owner. It is active at once."""
     agent = _load_agent(agent_id, user, conn, require_owner=True)
-    _refuse_note_text(payload.content)
+    return add_owner_note(agent, user, payload.content)
+
+
+def add_owner_note(agent: dict[str, Any], user: dict[str, Any], content: str) -> dict[str, Any]:
+    _refuse_note_text(content)
     memory_id = str(uuid.uuid4())
     reader = _notebook_reader(agent, user)
     memory_notes_repo().create(
         id=memory_id,
         scope=notebook_scope(agent, str(user["id"])),
-        content=payload.content,
+        content=content,
         status="active",
         created_by=user["id"],
         reader=reader,
@@ -3062,7 +3229,7 @@ async def create_agent_memory(
     from src.sharepoint_access.dependencies import SubjectKind, record
 
     record(SubjectKind.AGENT_MEMORY, memory_id, [])
-    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
+    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": str(agent["id"]), "content_length": len(content)})
     row = memory_notes_repo().get(memory_id, reader=reader)
     return _serialize_memory(row, _in_budget_ids(agent, reader))
 
@@ -3088,8 +3255,14 @@ async def update_agent_memory(
     if target["status"] == "suggested":
         raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
 
-    if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action")
+    if payload.action == "promote":
+        _require_promotion()
+    if payload.content is not None and payload.action not in ("approve", "edit", "suggest", "promote"):
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit, suggest or promote action"
+        )
+    if payload.action == "promote" and payload.content is None:
+        raise _err(400, "content_required", "The promote action needs the statement to suggest")
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
@@ -3098,7 +3271,7 @@ async def update_agent_memory(
         raise _err(409, "memory_not_active", "Only an active note can be edited")
     if payload.action == "restore" and target["status"] != "archived":
         raise _err(409, "memory_not_archived", "Only a removed note can be restored")
-    if payload.content is not None:
+    if payload.content is not None and payload.action != "promote":
         _refuse_note_text(payload.content)
 
     if payload.action == "approve" and agent.get("is_default"):
@@ -3141,6 +3314,25 @@ async def update_agent_memory(
             move(memory_id, "share" if payload.action == "share" else "unshare", reader=reader)
         except ScopeMoveRefused as exc:
             raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
+    elif payload.action == "promote":
+        from app.api.agent_memory import current_memory_config
+
+        try:
+            promoted = scope_promote(
+                memory_id,
+                str(payload.content),
+                actor_user_id=str(user["id"]),
+                writes_per_hour=current_memory_config().agent_memory_writes_per_hour,
+                reader=reader,
+            )
+        except ScopeMoveRefused as exc:
+            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
+        audit_params["statement_length"] = promoted["statement_length"] if promoted else 0
+    elif payload.action == "withdraw":
+        try:
+            scope_withdraw(memory_id, reader=reader)
+        except ScopeMoveRefused as exc:
+            raise _scope_move_refused(user["id"], payload.action, memory_id, agent_id, exc) from exc
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 
@@ -3175,7 +3367,53 @@ async def update_agent_memory(
 
     updated = repo.get(memory_id, reader=reader)
     assert updated is not None
-    return _serialize_memory(updated, _in_budget_ids(agent, reader))
+    promotions = _promotions([updated], reader) if _promotion_on() else None
+    return _serialize_memory(updated, _in_budget_ids(agent, reader), promotions)
+
+
+def _require_promotion() -> None:
+    from src.corporate_memory.explicit_capture import organization_capture_available
+
+    if not _promotion_on():
+        raise _err(404, "promotion_unavailable", "Suggesting a note for everyone is not turned on on this instance")
+    if not organization_capture_available():
+        raise _err(501, "organization_scope_unavailable", "Suggesting a fact for everyone is not turned on on this instance")
+
+
+@router.post("/{agent_id}/memories/{memory_id}/promotion-draft", response_model=MemoryPromotionDraft)
+def draft_agent_memory_promotion(
+    agent_id: str,
+    memory_id: str,
+    body: MemoryPromotionDraftRequest | None = None,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Draft a generalised statement from an active or waiting note for its owner to edit and suggest for everyone.
+
+    `statement` is empty, with a `reason`, when the model gives no usable draft; the note's own text is never
+    offered in its place. Needs an interactive sign-in and the `memory_promotion` switch.
+    """
+    from src.corporate_memory.promotion import check_draftable, draft_statement
+    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+
+    _require_promotion()
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    reader = _notebook_reader(agent, user)
+    target = _load_agent_memory(agent, memory_id, reader)
+    try:
+        check_draftable(target, str(user["id"]))
+        refuse_leaving(target, ORGANISATION_REVIEW)
+    except ScopeMoveRefused as exc:
+        raise _scope_move_refused(user["id"], "promotion_draft", memory_id, agent_id, exc) from exc
+    edited = (body.content or "").strip() if body is not None else ""
+    draft = draft_statement(edited or str(target["content"]), note_id=memory_id)
+    _audit(
+        user["id"],
+        "agent.memory.promotion_draft",
+        memory_id,
+        {"agent_id": agent_id, "drafted": draft.statement is not None, "reason": draft.reason, "edited": bool(edited)},
+    )
+    return {"statement": draft.statement, "reason": draft.reason}
 
 
 @router.delete("/{agent_id}/memories/{memory_id}", status_code=204)

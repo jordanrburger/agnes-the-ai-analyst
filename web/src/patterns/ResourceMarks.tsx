@@ -1,18 +1,35 @@
 import { Badge, Button, Tooltip } from '@keboola/design'
-import { BadgeCheck } from '@keboola/design/icons'
+import { BadgeCheck, Building2 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 export interface TagChipProps {
   children: ReactNode
   active?: boolean
   onSelect?: () => void
   selectLabel?: string
+  icon?: ReactNode
+  title?: string
 }
 
-export function TagChip({ children, active = false, onSelect, selectLabel }: TagChipProps) {
+export function TagChip({
+  children,
+  active = false,
+  onSelect,
+  selectLabel,
+  icon,
+  title,
+}: TagChipProps) {
+  const fit = active ? 'tag-chip tag-chip--active' : 'tag-chip'
+  const named = title ?? (typeof children === 'string' ? children : undefined)
   const badge = (
-    <Badge variant="tag" color={active ? 'blue-inverse' : 'gray-inverse'}>
-      {children}
-    </Badge>
+    <Badge.Root
+      variant="tag"
+      color={active ? 'blue-inverse' : 'gray-inverse'}
+      title={onSelect ? undefined : named}
+      className={fit}
+    >
+      {icon && <Badge.Addon align="inline-start">{icon}</Badge.Addon>}
+      <Badge.Label>{children}</Badge.Label>
+    </Badge.Root>
   )
   if (!onSelect) return badge
   return (
@@ -27,7 +44,7 @@ export function TagChip({ children, active = false, onSelect, selectLabel }: Tag
         event.stopPropagation()
         onSelect()
       }}
-      className="tag-chip__toggle"
+      className={`tag-chip__toggle ${fit}`}
     >
       {badge}
     </Button>
@@ -54,9 +71,14 @@ export function IconFlag({ tooltip, children }: IconFlagProps) {
   )
 }
 
-export type TrustLevel = 'verified' | 'community'
+export type TrustLevel = 'org' | 'verified' | 'community'
 
 const TRUST = {
+  org: {
+    color: 'blue-inverse',
+    label: 'Organization',
+    title: 'Published by your organization',
+  },
   verified: {
     color: 'blue-inverse',
     label: 'Verified',
@@ -96,7 +118,13 @@ export function AuthorTrust({
         role={iconOnly ? 'img' : undefined}
         aria-label={iconOnly ? trust.label : (title ?? trust.title)}
       >
-        {level === 'community' ? <span aria-hidden>·</span> : <BadgeCheck aria-hidden size={14} />}
+        {level === 'community' ? (
+          <span aria-hidden>·</span>
+        ) : level === 'org' ? (
+          <Building2 aria-hidden size={14} />
+        ) : (
+          <BadgeCheck aria-hidden size={14} />
+        )}
         {!iconOnly && <span>{trust.label}</span>}
       </span>
     </Tooltip>

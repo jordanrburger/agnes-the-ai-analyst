@@ -419,3 +419,14 @@ describe('ProseView — typed blocks', () => {
     expect(screen.getByText('Cap')).toBeInTheDocument()
   })
 })
+
+describe('ProseBlock images', () => {
+  it('shows an off-host image in a heading as text inside the heading anchor', () => {
+    const { container } = render(
+      <ProseBlock source={'## ![Chart](https://images.example.com/c.png)\n\ntext'} />,
+    )
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelectorAll('a a')).toHaveLength(0)
+    expect(screen.getByRole('heading', { name: 'Chart' })).toBeInTheDocument()
+  })
+})

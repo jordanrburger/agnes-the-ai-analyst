@@ -101,11 +101,12 @@
     var panel = opts.panel;
     if (!root || !trigger || !panel) return null;
 
+    var openedByPointer = false;
     var surface = {
       isOpen: function () {
         return trigger.getAttribute("aria-expanded") === "true";
       },
-      open: function () { setOpen(true, true); },
+      open: function () { openedByPointer = false; setOpen(true, true); },
       close: function (restoreFocus) { setOpen(false, restoreFocus !== false); },
     };
 
@@ -142,7 +143,15 @@
         // put focus where the user aimed it, and a route change is leaving the
         // page — stealing focus in either case is the bug app.js's own Escape
         // handler was narrowed to avoid.
-        if (restoreFocus && trigger.isConnected) trigger.focus();
+        if (restoreFocus && trigger.isConnected && !openedByPointer) {
+          trigger.focus();
+        } else if (restoreFocus && trigger.isConnected) {
+          trigger.setAttribute("data-quiet-focus", "");
+          trigger.addEventListener("blur", function () {
+            trigger.removeAttribute("data-quiet-focus");
+          }, { once: true });
+          trigger.focus({ focusVisible: false });
+        }
         if (typeof surface.onClosed === "function") surface.onClosed();
       }
     }
@@ -162,6 +171,7 @@
       // the rail is collapsed the click opens the flyout instead of navigating.
       e.preventDefault();
       e.stopPropagation();
+      if (!surface.isOpen()) openedByPointer = e.detail > 0;
       setOpen(!surface.isOpen(), true);
     });
 
@@ -406,6 +416,10 @@
     var canChat = !!link || (!!search && search.dataset.canChat === "1");
     if (!canChat) return;
     e.preventDefault();
+    if (search && search.dataset.unified === "1" && window.AgnesSearch && window.AgnesSearch.open) {
+      window.AgnesSearch.open();
+      return;
+    }
     if (link) link.click();
     else window.location.assign("/chat");
   }
@@ -526,13 +540,6 @@
       root: document.getElementById("railHelpMenu"),
       trigger: document.getElementById("railHelpTrigger"),
       panel: document.getElementById("railHelpPanel"),
-      roving: true,
-    });
-
-    wire({
-      root: document.getElementById("railDocsMenu"),
-      trigger: document.getElementById("railDocsTrigger"),
-      panel: document.getElementById("railDocsPanel"),
       roving: true,
     });
 

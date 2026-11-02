@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post, api_put, error_detail, error_detail_object
+from cli.lib.user_input import read_user_text
 
 admin_ops_export_app = typer.Typer(help="Admin: ops export to Keboola Storage", no_args_is_help=True)
 
@@ -37,7 +38,7 @@ def _fail(resp) -> None:
 
 def _read_token(token_file: Path | None) -> str:
     if token_file is not None:
-        value = token_file.read_text(encoding="utf-8").strip()
+        value = read_user_text(token_file).strip()
     elif sys.stdin.isatty():
         value = typer.prompt("Storage token", hide_input=True).strip()
     else:
@@ -51,8 +52,8 @@ def _read_token(token_file: Path | None) -> str:
 def _print_status(body: dict) -> None:
     typer.echo(f"state={body.get('state')} enabled={body.get('enabled')} instance={body.get('instance')}")
     typer.echo(
-        f"endpoint_host={body.get('endpoint_host')} bucket={body.get('bucket')} token_set={body.get('token_set')} "
-        f"provisioned_at={body.get('provisioned_at')}"
+        f"endpoint_host={body.get('endpoint_host')} bucket={body.get('bucket')} project_id={body.get('project_id')} "
+        f"token_set={body.get('token_set')} provisioned_at={body.get('provisioned_at')}"
     )
     typer.echo(
         f"last_attempt_at={body.get('last_attempt_at')} last_success_at={body.get('last_success_at')} "
@@ -117,7 +118,9 @@ def run(
 @admin_ops_export_app.command("token")
 def token(
     action: str = typer.Argument(..., help="set | clear | status"),
-    token_file: Path | None = typer.Option(None, "--token-file", help="File holding the token (for `set`)."),
+    token_file: Path | None = typer.Option(
+        None, "--token-file", exists=True, dir_okay=False, help="File holding the token (for `set`)."
+    ),
 ):
     """Set, clear or show the Storage token of the ops export.
 
@@ -150,7 +153,12 @@ def setup(
     endpoint: str = typer.Option(..., "--endpoint", help="https://connection.<stack>"),
     bucket: str = typer.Option(..., "--bucket", help="Storage bucket id, for example in.c-<name>."),
     instance_slug: str = typer.Option(..., "--instance-slug", help="Name every exported row carries."),
-    token_file: Path | None = typer.Option(None, "--token-file", help="File holding the Storage token."),
+    project_id: str = typer.Option(
+        "", "--project-id", help="Storage project id (digits); required with a personal access token (kbc_pat_...)."
+    ),
+    token_file: Path | None = typer.Option(
+        None, "--token-file", exists=True, dir_okay=False, help="File holding the Storage token."
+    ),
     interval_hours: int | None = typer.Option(None, "--interval-hours", min=1, max=168),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -164,7 +172,7 @@ def setup(
     when `ops_export.enabled` was never set; an explicit `false` is kept
     (exit 1, `opted_out`). The token is read from `--token-file`, a hidden
     prompt or stdin, never from the command line."""
-    payload: dict = {"endpoint": endpoint, "bucket": bucket, "instance_slug": instance_slug}
+    payload: dict = {"endpoint": endpoint, "bucket": bucket, "instance_slug": instance_slug, "project_id": project_id}
     if interval_hours is not None:
         payload["interval_hours"] = interval_hours
     payload["token"] = _read_token(token_file)

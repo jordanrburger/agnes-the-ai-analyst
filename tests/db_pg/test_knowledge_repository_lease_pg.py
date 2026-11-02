@@ -79,7 +79,7 @@ def test_a_repository_without_a_lease_takes_pushes_until_the_first_lease(world):
     grant = laptop.json()
     assert grant["generation"] == 1 and grant["enforced"] is True
 
-    held = _acquire(world, "agnes:run-1", kind="agnes")
+    held = _acquire(world, "laptop:air")
     assert held.status_code == 409
     detail = held.json()["detail"]
     assert detail["code"] == "repository_lease_held" and detail["holder"]["holder_label"] == "laptop:mac"
@@ -102,7 +102,7 @@ def test_an_expired_lease_is_taken_over_and_its_old_holder_is_fenced(world):
     )
     assert late_release.status_code == 409 and late_release.json()["detail"]["code"] == "repository_lease_lost"
 
-    taken = _acquire(world, "agnes:run-2", kind="agnes")
+    taken = _acquire(world, "laptop:air")
     assert taken.status_code == 201, taken.text
     new = taken.json()
     assert new["generation"] == old["generation"] + 1 and new["took_over"] is True

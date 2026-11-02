@@ -53,6 +53,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from cli import issue_status_filter
+from cli.api_paths import encode_segment
 from cli.client import AgnesTransportError, RedirectHardStop, api_get, api_post
 from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
@@ -594,7 +595,7 @@ def schema(table_id: str) -> dict:
     casting errors and helps pick the right SQL dialect.
     """
     try:
-        return api_get_json(f"/api/v2/schema/{table_id}")
+        return api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"schema({table_id})", exc)) from exc
 
@@ -620,8 +621,8 @@ def describe(table_id: str, rows: int = 5) -> dict:
     """
     rows = min(max(1, rows), 50)
     try:
-        sch = api_get_json(f"/api/v2/schema/{table_id}")
-        sam = api_get_json(f"/api/v2/sample/{table_id}", n=rows)
+        sch = api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
+        sam = api_get_json(f"/api/v2/sample/{encode_segment(table_id)}", n=rows)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"describe({table_id})", exc)) from exc
     return ensure_output_size(
@@ -1491,18 +1492,17 @@ def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
 
     Available only after an admin turns on "Track query cost per data app" in Server
     settings; until then it answers ``query_cost_disabled``. Counts the queries the app
-    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
-    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+    sent, the data they scanned and BigQuery billed, how long they ran (total, per day and per person; only BigQuery reports billed bytes) and who was using the app.
 
     Args:
         slug: The app's slug.
         period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
             ``last_90_days``.
 
-    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
-    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
-    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
-    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    Returns ``{slug, period, since, until, data_identity, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, duration_ms}, daily: [{day, queries,
+    bytes_billed, duration_ms}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, duration_ms, share}]}``. An app with ``data_identity`` ``owner`` runs
     its queries as its owner, so ``by_user`` holds one person for new queries. Mirrors
     ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
     """

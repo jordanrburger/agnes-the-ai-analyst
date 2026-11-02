@@ -99,7 +99,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     # harness can never make true for real. Patched directly, the same way
     # tests/test_issue_dialog_template.py does for the same gate; harmless for
     # every other row.
-    monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+    monkeypatch.setattr("app.web.router.issue_reporting_available", lambda: True)
     from app import switches
     from app.web import spa
 

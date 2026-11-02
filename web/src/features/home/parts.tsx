@@ -10,8 +10,14 @@ const OsContext = createContext<{ os: Os; setOs: (os: Os) => void }>({
   setOs: () => undefined,
 })
 
+function detectOs(): Os {
+  return /^win/i.test(navigator.platform) || /windows/i.test(navigator.userAgent)
+    ? 'windows'
+    : 'unix'
+}
+
 export function OsProvider({ children }: { children: ReactNode }) {
-  const [os, setOs] = useState<Os>('unix')
+  const [os, setOs] = useState<Os>(detectOs)
   return <OsContext.Provider value={{ os, setOs }}>{children}</OsContext.Provider>
 }
 

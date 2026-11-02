@@ -1,6 +1,17 @@
 {
   "path": "/marketplace/flea/{entity_id}",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Marketplace",
+    "chrome": "app",
+    "admin": false,
+    "entity": "store_entity",
+    "detail_back": "plugin"
+  },
+  "gate": {
+    "seed": "marketplace-flea"
   }
 }
