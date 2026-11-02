@@ -11,7 +11,7 @@ export const identOf = (cookie: string): string => {
 
 export const forgetIdentity = (client: QueryClient): void => {
   client.removeQueries({ type: 'inactive' })
-  void client.invalidateQueries()
+  void client.resetQueries()
 }
 
 const openChannel = (): BroadcastChannel | null => {
@@ -33,7 +33,7 @@ export function watchIdentity(
   }
   const recheck = () => {
     const current = identOf(readCookie())
-    if (ident && current !== ident) forget()
+    if (current !== ident) forget()
   }
   const channel = openChannel()
   if (channel)
