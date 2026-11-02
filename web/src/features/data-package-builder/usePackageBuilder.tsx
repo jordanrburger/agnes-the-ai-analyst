@@ -27,7 +27,6 @@ import {
 import { PackageForm } from './PackageForm'
 import { createFailureText, createPackage, updateFailureText, updatePackage } from './save'
 import {
-  CONNECT_HREF,
   discardParkedPackage,
   parkPackageDraft,
   readParkedPackage,
@@ -110,7 +109,7 @@ export function usePackageBuilder(
 
   const [parked] = useState(() => (editing ? null : readParkedPackage()))
   const resumed = useRef(false)
-  const [leaving, setLeaving] = useState(false)
+  const [leaving, setLeaving] = useState<string | null>(null)
   const [draft, setDraft] = useState<PackageDraft>(EMPTY_DRAFT)
   const [saved, setSaved] = useState<PackageDraft>(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
@@ -178,16 +177,16 @@ export function usePackageBuilder(
   }, [parked, tables.data])
 
   useEffect(() => {
-    if (leaving) window.location.assign(CONNECT_HREF)
+    if (leaving) window.location.assign(leaving)
   }, [leaving])
 
-  const connect = () => {
+  const leaveFor = (href: string) => {
     parkPackageDraft({
       draft,
       knownTables: (tables.data ?? []).map((table) => table.id),
       messages: conversation.messages,
     })
-    setLeaving(true)
+    setLeaving(href)
   }
 
   const write = () => {
@@ -303,7 +302,7 @@ export function usePackageBuilder(
         groups={groupChoices}
         editing={editing}
         pending={saving}
-        onConnect={editing ? undefined : connect}
+        onLeave={editing ? undefined : leaveFor}
       />
       <ConfirmAction
         open={confirming}
@@ -326,7 +325,7 @@ export function usePackageBuilder(
       config,
       configLabel: 'Configuration',
       configHint: 'what the package carries and who gets it, editable by hand',
-      dirty: ready && !leaving && !sameDraft(draft, saved),
+      dirty: ready && leaving === null && !sameDraft(draft, saved),
     },
     packageName: stored.data?.pkg.name,
     primaryAction: ready ? (

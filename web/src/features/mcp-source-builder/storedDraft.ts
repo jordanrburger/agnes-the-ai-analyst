@@ -33,6 +33,7 @@ const Stored = z.object({
   tools: z.array(Tool).catch([]),
   groupIds: z.array(z.string()).catch([]),
   messages: z.array(Message).catch([]),
+  savedId: z.string().nullable().catch(null),
 })
 
 export interface StoredMcpDraft {
@@ -40,6 +41,7 @@ export interface StoredMcpDraft {
   tools: BuilderTool[]
   groupIds: string[]
   messages: BuilderMessage[]
+  savedId: string | null
 }
 
 export function readMcpDraft(
@@ -50,7 +52,11 @@ export function readMcpDraft(
     if (!raw) return null
     const parsed = Stored.safeParse(JSON.parse(raw))
     if (!parsed.success) return null
-    return { ...parsed.data, draft: { ...EMPTY_DRAFT, ...parsed.data.draft } }
+    const draft = { ...EMPTY_DRAFT, ...parsed.data.draft }
+    return {
+      ...parsed.data,
+      draft: { ...draft, introspected: draft.introspected && !needsToken(draft) },
+    }
   } catch {
     return null
   }
@@ -73,6 +79,10 @@ export function discardMcpDraft(storage: Storage | null = localStorageOrNull()):
   } catch {
     return
   }
+}
+
+function needsToken(draft: McpDraft): boolean {
+  return draft.auth_method === 'bearer' && !draft.auth_secret_env.trim()
 }
 
 function localStorageOrNull(): Storage | null {

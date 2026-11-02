@@ -29,12 +29,12 @@ function McpSourceBuilderRoute() {
   const { draft, tools, groupIds, groups } = builder
   const messages = builder.conversation.messages
   const [saving, setSaving] = useState(false)
-  const [savedId, setSavedId] = useState<string | null>(null)
+  const [savedId, setSavedId] = useState<string | null>(restored?.savedId ?? null)
   const [message, setMessage] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!saving) writeMcpDraft({ draft, tools, groupIds, messages })
-  }, [draft, tools, groupIds, messages, saving])
+    if (!saving) writeMcpDraft({ draft, tools, groupIds, messages, savedId })
+  }, [draft, tools, groupIds, messages, savedId, saving])
 
   const save = () => {
     setSaving(true)

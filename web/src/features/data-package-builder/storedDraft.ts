@@ -6,6 +6,8 @@ const DRAFT_KEY = 'agnes_pkg_builder_draft_v1'
 
 export const CONNECT_HREF = '/admin/data-sources?add=1&from=package-builder'
 
+export const REGISTER_HREF = '/admin/tables'
+
 const Stored = z.object({
   reason: z.literal('connect'),
   draft: z
