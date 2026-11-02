@@ -112,3 +112,11 @@ export function creationWarning(error: unknown): string {
     ? `${text} It may have been created anyway, so check the page list before trying again.`
     : text
 }
+
+export function shouldClearServerLock(
+  lock: { at: number } | null,
+  listLock: string | null,
+  listUpdatedAt: number,
+): boolean {
+  return lock !== null && listLock === null && listUpdatedAt > lock.at
+}

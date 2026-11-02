@@ -34,15 +34,19 @@ const pages: PageItem[] = [
 function mount(
   overrides: {
     createPage?: ReturnType<typeof vi.fn>
-    onOpen?: (pageId: string | null) => Promise<SwitchResult>
     drafts?: ReadonlySet<string>
   } = {},
 ) {
   const createPage =
     overrides.createPage ?? vi.fn().mockResolvedValue({ id: 'p9', title: 'Roadmap' })
-  const onOpen =
-    overrides.onOpen ??
-    vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc9' } as SwitchResult)
+  const order: string[] = []
+  const refreshPages = vi.fn(async () => {
+    order.push('refresh')
+  })
+  const onCreated = vi.fn(async () => {
+    order.push('created')
+  })
+  const onOpen = vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc9' } as SwitchResult)
   render(
     <PageNavigator
       api={{ createPage } as unknown as EditorApi}
@@ -52,10 +56,12 @@ function mount(
       drafts={overrides.drafts ?? new Set(['home'])}
       locked={false}
       busy={false}
+      refreshPages={refreshPages}
       onOpen={onOpen}
+      onCreated={onCreated}
     />,
   )
-  return { createPage, onOpen }
+  return { createPage, onOpen, onCreated, refreshPages, order }
 }
 
 async function fillAndCreate(title: string) {
@@ -67,7 +73,7 @@ async function fillAndCreate(title: string) {
 describe('the page navigator', () => {
   it('lists the home page and the live pages, marks drafts and sets HTML pages aside', () => {
     mount({ drafts: new Set(['home', 'p1']) })
-    expect(screen.getByText('Home page')).toBeTruthy()
+    expect(screen.getByText('Homepage')).toBeTruthy()
     expect(screen.getByText('Pricing')).toBeTruthy()
     expect(screen.getAllByText('Draft')).toHaveLength(2)
     expect(screen.getByText('HTML page, edited with Agnes')).toBeTruthy()
@@ -80,35 +86,23 @@ describe('the page navigator', () => {
     expect(screen.getByRole('button', { name: 'Create and publish page' })).toBeTruthy()
   })
 
-  it('creates the page once, then opens its draft', async () => {
-    const { createPage, onOpen } = mount()
+  it('creates the page once, refreshes the page list, then hands over the created page', async () => {
+    const { createPage, onCreated, order } = mount()
     await fillAndCreate('Roadmap')
-    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('p9'))
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'p9', title: 'Roadmap' }))
     expect(createPage).toHaveBeenCalledWith('a1', { title: 'Roadmap', markdown: '# Roadmap\n' })
     expect(createPage).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['refresh', 'created'])
   })
 
-  it('keeps the created page and only reopens its draft when opening fails', async () => {
-    const onOpen = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, message: 'Draft limit reached.', handoff: null })
-      .mockResolvedValueOnce({ ok: true, workingCopyId: 'wc9' })
-    const { createPage } = mount({ onOpen })
-    await fillAndCreate('Roadmap')
-    await screen.findByText(/was created and published/)
-    await userEvent.click(screen.getByRole('button', { name: 'Open it again' }))
-    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(2))
-    expect(onOpen).toHaveBeenLastCalledWith('p9')
-    expect(createPage).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not retry the creation on its own when it fails', async () => {
+  it('refreshes the page list but does not retry when the connection drops', async () => {
     const createPage = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
-    const { onOpen } = mount({ createPage })
+    const { onCreated, refreshPages } = mount({ createPage })
     await fillAndCreate('Roadmap')
     await screen.findByText(/check the page list/)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(createPage).toHaveBeenCalledTimes(1)
-    expect(onOpen).not.toHaveBeenCalled()
+    expect(refreshPages).toHaveBeenCalledTimes(1)
+    expect(onCreated).not.toHaveBeenCalled()
   })
 })

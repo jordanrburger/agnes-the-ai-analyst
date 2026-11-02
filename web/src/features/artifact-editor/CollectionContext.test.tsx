@@ -13,7 +13,7 @@ function item(over: Partial<CollectionItem>): CollectionItem {
 }
 
 describe('the collection context', () => {
-  it('offers Edit only on members the viewer may edit, and Open on every one', async () => {
+  it('makes each row a link and offers Edit only on members the viewer may edit', async () => {
     const onEdit = vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc2' })
     render(
       <CollectionContext
@@ -29,12 +29,17 @@ describe('the collection context', () => {
         onEdit={onEdit}
       />,
     )
-    expect(screen.getAllByRole('link', { name: 'Open' })).toHaveLength(2)
+    expect(screen.getByRole('link', { name: /Editable/ }).getAttribute('href')).toBe(
+      'https://reader.test/m1',
+    )
+    expect(screen.getByRole('link', { name: /Read only/ }).getAttribute('href')).toBe(
+      '/artifacts/m2',
+    )
+    expect(screen.queryByRole('link', { name: 'Open' })).toBeNull()
     const edits = screen.getAllByRole('button', { name: 'Edit' })
     expect(edits).toHaveLength(1)
     await userEvent.click(edits[0]!)
     expect(onEdit).toHaveBeenCalledWith('m1')
-    expect(screen.queryByText('Some members are hidden from you.')).toBeNull()
   })
 
   it('says some members are hidden when the list is partial', () => {

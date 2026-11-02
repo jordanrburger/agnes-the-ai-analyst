@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { EditorApi } from './api'
 import { PublishDialog, type PublishMemo } from './PublishDialog'
 
-function mount(pageId: string | null) {
+function mount(pageId: string | null, url: string | null = 'https://reader.test/p1') {
   const api = {
     baseVersion: vi.fn().mockResolvedValue({ summary: 'Earlier', keywords: ['one'] }),
     openComments: vi.fn().mockResolvedValue({ data: [{ id: 't1' }] }),
@@ -14,7 +14,7 @@ function mount(pageId: string | null) {
       page_id: pageId,
       version: 4,
       pinned: false,
-      url: null,
+      url,
     }),
   }
   const memo = {
@@ -57,6 +57,14 @@ describe('the publish dialog', () => {
     expect(api.openComments).not.toHaveBeenCalled()
     expect(captureCover).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Open the page' })).toBeTruthy()
+  })
+
+  it('offers Details, not Open, after a page publish when there is no reader URL', async () => {
+    mount('p1', null)
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await screen.findByText('Version 4 of this page is live.')
+    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open the page' })).toBeNull()
   })
 
   it('for the home page keeps the summary, keywords and open comments', async () => {

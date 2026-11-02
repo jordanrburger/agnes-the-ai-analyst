@@ -7,6 +7,7 @@ import {
   liveSubpages,
   pageLock,
   PAGES_OFF,
+  shouldClearServerLock,
   switchDraft,
 } from './pages'
 
@@ -135,5 +136,14 @@ describe('creating a page', () => {
   it('warns that a dropped connection may still have created the page', () => {
     expect(creationWarning(new TypeError('Failed to fetch'))).toContain('check the page list')
     expect(creationWarning(refusal(409, 'invalid_state'))).not.toContain('check the page list')
+  })
+})
+
+describe('the server lock', () => {
+  it('clears only after a newer page list shows the cause is gone', () => {
+    expect(shouldClearServerLock({ at: 100 }, null, 200)).toBe(true)
+    expect(shouldClearServerLock({ at: 100 }, null, 50)).toBe(false)
+    expect(shouldClearServerLock({ at: 100 }, 'This page is in the trash.', 200)).toBe(false)
+    expect(shouldClearServerLock(null, null, 200)).toBe(false)
   })
 })

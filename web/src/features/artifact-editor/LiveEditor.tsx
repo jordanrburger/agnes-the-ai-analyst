@@ -4,11 +4,11 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Note, useNarrow } from '../../patterns'
+import { Note, StateView, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
-import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
+import { errorCode, KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
@@ -42,8 +42,10 @@ import { PageNavigator } from './PageNavigator'
 import {
   draftPages,
   isPageRefusal,
+  PAGES_OFF,
   pageLock,
   refusalReason,
+  shouldClearServerLock,
   switchDraft,
   type SwitchResult,
 } from './pages'
@@ -109,7 +111,8 @@ export function LiveEditor({
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
-  const [serverLock, setServerLock] = useState<string | null>(null)
+  const [serverLock, setServerLock] = useState<{ reason: string; at: number } | null>(null)
+  const [receipt, setReceipt] = useState<{ id: string; title: string; message: string | null } | null>(null)
   const publishMemo = useRef<PublishMemo>({
     summary: '',
     keywords: '',
@@ -138,6 +141,7 @@ export function LiveEditor({
   const statusRef = useRef<SaveStatus>(status)
   const leavingRef = useRef(false)
   const switchingRef = useRef(false)
+  const lockedRef = useRef(false)
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
@@ -240,7 +244,7 @@ export function LiveEditor({
         try {
           saved = await api.save(copy.id, draft, expected)
         } catch (error) {
-          if (copy.page_id && isPageRefusal(error)) setServerLock(refusalReason(error))
+          if (copy.page_id && isPageRefusal(error)) setServerLock({ reason: refusalReason(error), at: Date.now() })
           throw error
         }
         setRevision(saved.revision)
@@ -260,6 +264,7 @@ export function LiveEditor({
           : UNSAVEABLE
       },
       onStatus: showStatus,
+      suspended: () => lockedRef.current,
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
@@ -439,7 +444,7 @@ export function LiveEditor({
     try {
       return await captureCover({ root, mode: modeRef.current, isClean: unchanged })
     } finally {
-      editor.setEditable(ready && !conflict && !locked)
+      editor.setEditable(ready && !conflict && !frozen)
     }
   }
 
@@ -468,9 +473,31 @@ export function LiveEditor({
     retry: false,
   })
   const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess)
-  const lockReason =
-    pageLock({ pageId, pages: pagesQuery.data, error: pagesQuery.error }) ?? serverLock
+  const listLock = pageLock({ pageId, pages: pagesQuery.data, error: pagesQuery.error })
+  const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
+  const frozen = locked || switchBusy
+  lockedRef.current = locked
+
+  useEffect(() => {
+    if (shouldClearServerLock(serverLock, listLock, pagesQuery.dataUpdatedAt)) setServerLock(null)
+  }, [serverLock, listLock, pagesQuery.dataUpdatedAt])
+
+  const wasLocked = useRef(false)
+  useEffect(() => {
+    if (wasLocked.current && !locked) saverRef.current?.resume()
+    wasLocked.current = locked
+  }, [locked])
+
+  const refreshPages = () =>
+    queryClient.invalidateQueries({ queryKey: KEYS.pages(artifactId ?? '') })
+
+  const reopenCreated = async (made: { id: string; title: string }) => {
+    if (!artifactId) return
+    const result = await openDraft(artifactId, made.id)
+    setReceipt(result.ok ? null : { ...made, message: result.message })
+    return result
+  }
 
   const openDraft = async (targetArtifact: string, targetPage: string | null) => {
     if (switchingRef.current) {
@@ -606,7 +633,7 @@ export function LiveEditor({
 
   useEffect(() => {
     editor?.setEditable(ready && !conflict && !locked)
-  }, [editor, ready, conflict, locked])
+  }, [editor, ready, conflict, frozen])
 
   const keepMine = async () => {
     const saver = saverRef.current
@@ -697,7 +724,7 @@ export function LiveEditor({
   const readiness: EditorReadiness =
     recovery !== null || !ready
       ? 'recovering'
-      : locked
+      : frozen
         ? 'locked'
         : conflict
           ? 'conflict'
@@ -779,13 +806,14 @@ export function LiveEditor({
         }
       : null
   const assistantTab = useAssistantTab(slotContext)
+  const pagesOff = errorCode(pagesQuery.error) === PAGES_OFF
   const pagesTab: PanelTab | null =
-    artifactId && pagesQuery.isSuccess
+    artifactId && !pagesOff
       ? {
           value: 'pages',
           label: 'Pages',
           title: 'Pages',
-          body: (
+          body: pagesQuery.isSuccess ? (
             <PageNavigator
               api={api}
               artifactId={artifactId}
@@ -794,18 +822,45 @@ export function LiveEditor({
               drafts={draftsQuery.data}
               locked={locked}
               busy={switchBusy}
+              refreshPages={refreshPages}
               onOpen={(next) => openDraft(artifactId, next)}
+              onCreated={(made) => {
+                setReceipt({ ...made, message: null })
+                return reopenCreated(made)
+              }}
             />
+          ) : pagesQuery.isError ? (
+            <StateView
+              state="failed"
+              message="The pages of this artifact did not load."
+              action={
+                <Button type="button" variant="secondary" onClick={() => void pagesQuery.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : (
+            <StateView state="loading" message="Loading pages" />
           ),
         }
       : null
   const collectionTab: PanelTab | null =
-    artifactId && pagesQuery.isSuccess && hasCollectionContext(collection)
+    artifactId && pagesQuery.isSuccess && (hasCollectionContext(collection) || collection.failed)
       ? {
           value: 'collection',
           label: 'Collection',
           title: 'Collection',
-          body: (
+          body: collection.failed ? (
+            <StateView
+              state="failed"
+              message="The collection details did not load."
+              action={
+                <Button type="button" variant="secondary" onClick={collection.retry}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : (
             <CollectionContext
               members={collection.members}
               memberships={collection.memberships}
@@ -825,7 +880,7 @@ export function LiveEditor({
   if (refusal) {
     return <RefusedView copy={copy} reason={refusal} />
   }
-  const editable = ready && !conflict && !locked
+  const editable = ready && !conflict && !frozen
 
   return (
     <div
@@ -872,8 +927,28 @@ export function LiveEditor({
       )}
       {lockReason && (
         <div style={{ padding: '8px 16px' }}>
-          <Note tone="warn" heading="This page is read-only">
+          <Note
+            tone="warn"
+            heading="This page is read-only"
+            action={{ label: 'Check again', onClick: () => void pagesQuery.refetch() }}
+          >
             {lockReason}
+          </Note>
+        </div>
+      )}
+      {receipt && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="neutral"
+            heading={`“${receipt.title}” was created and published`}
+            actions={[
+              { label: 'Open it again', onClick: () => void reopenCreated(receipt) },
+            ]}
+            onDismiss={() => setReceipt(null)}
+          >
+            {receipt.message
+              ? `Its draft did not open: ${receipt.message} The page is not created a second time.`
+              : 'Opening its draft.'}
           </Note>
         </div>
       )}

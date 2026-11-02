@@ -104,10 +104,11 @@ export function PublishDialog({
   })
 
   if (done) {
-    const opened = subpage
-      ? (done.url ??
-        `/artifacts/${encodeURIComponent(done.artifact_id)}?page=${encodeURIComponent(done.page_id ?? pageId)}`)
+    const details = subpage
+      ? `/artifacts/${encodeURIComponent(done.artifact_id)}?page=${encodeURIComponent(done.page_id ?? pageId)}`
       : `/artifacts/${encodeURIComponent(done.artifact_id)}`
+    const opened = subpage ? (done.url ?? details) : details
+    const label = !subpage ? 'Open the artifact' : done.url ? 'Open the page' : 'Details'
     return (
       <DialogShell
         open
@@ -124,7 +125,7 @@ export function PublishDialog({
               Keep editing
             </Button>
             <Button type="button" variant="primary" onClick={() => window.location.assign(opened)}>
-              {subpage ? 'Open the page' : 'Open the artifact'}
+              {label}
             </Button>
           </>
         }

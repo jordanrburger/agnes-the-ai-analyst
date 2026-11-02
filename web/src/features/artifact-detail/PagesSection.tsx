@@ -1,7 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useState } from 'react'
-import { ApiError } from '../../api/errors'
 import {
   AppLink,
   ConfirmAction,
@@ -208,14 +207,10 @@ function PageRead({
 }) {
   const [version, setVersion] = useState<number | undefined>()
   const [search, setSearch] = useState('')
-  const [editorRefused, setEditorRefused] = useState(false)
   const openInEditor = useMutation({
     mutationFn: () => client.openEditor(artifactId, page.id),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
-    },
-    onError: (error) => {
-      if (isNotMarkdownRefusal(error)) setEditorRefused(true)
     },
     meta: { errorShownInline: true },
   })
@@ -271,8 +266,7 @@ function PageRead({
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
   const htmlEditingUnavailable = !readerEnabled && content.data?.source_type === 'html'
-  const viaEditor =
-    editorEnabled && !editorRefused && page.source_type === 'markdown' && version === undefined
+  const viaEditor = editorEnabled && page.source_type === 'markdown' && version === undefined
   const openUrl = pageVersion
     ? history.data?.find((row) => row.number === pageVersion)?.reader_url
     : page.reader_url
@@ -307,9 +301,9 @@ function PageRead({
               {openInEditor.isPending ? 'Opening…' : 'Edit in editor'}
             </Button>
           )}
-          {canEdit && !viaEditor && content.data && version === undefined && (
+          {canEdit && content.data && version === undefined && (
             <Button
-              variant="secondary"
+              variant={viaEditor ? 'invisible' : 'secondary'}
               disabled={htmlEditingUnavailable}
               onClick={() =>
                 content.data &&
@@ -324,7 +318,7 @@ function PageRead({
                 })
               }
             >
-              Edit page
+              {viaEditor ? 'Edit as text' : 'Edit page'}
             </Button>
           )}
         </>
@@ -343,12 +337,12 @@ function PageRead({
         content.data && <ProseBlock source={content.data.content} />
       )}
       {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
-      {openInEditor.isError && !editorRefused && (
-        <Note tone="danger">Could not open the editor: {openInEditor.error.message}</Note>
-      )}
-      {canEdit && editorRefused && (
-        <Note tone="neutral">
-          This page cannot be edited in the editor. Use the form to edit it instead.
+      {openInEditor.isError && (
+        <Note
+          tone="danger"
+          action={{ label: 'Retry', onClick: () => openInEditor.mutate() }}
+        >
+          Could not open the editor. Try again, or edit the page as text.
         </Note>
       )}
       {!readerEnabled && version !== undefined && (
@@ -414,16 +408,6 @@ function PageRead({
         }}
       />
     </DialogShell>
-  )
-}
-
-function isNotMarkdownRefusal(error: unknown): boolean {
-  if (!(error instanceof ApiError)) return false
-  const detail = error.detail
-  return (
-    typeof detail === 'object' &&
-    detail !== null &&
-    (detail as { error?: unknown }).error === 'source_not_markdown'
   )
 }
 

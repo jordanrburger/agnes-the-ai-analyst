@@ -3,14 +3,9 @@ import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
 import { GroupHeading, ListRow, Note, StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import type { EditorApi, PageItem } from './api'
+import { isNetworkError, type EditorApi, type PageItem } from './api'
 import { creationWarning, draftKey, liveSubpages, type SwitchResult } from './pages'
 import { editChatPath } from './RefusedView'
-
-interface Created {
-  id: string
-  title: string
-}
 
 export function PageNavigator({
   api,
@@ -20,7 +15,9 @@ export function PageNavigator({
   drafts,
   locked,
   busy,
+  refreshPages,
   onOpen,
+  onCreated,
 }: {
   api: EditorApi
   artifactId: string
@@ -29,7 +26,9 @@ export function PageNavigator({
   drafts: ReadonlySet<string> | undefined
   locked: boolean
   busy: boolean
+  refreshPages: () => Promise<unknown>
   onOpen: (pageId: string | null) => Promise<SwitchResult>
+  onCreated: (page: { id: string; title: string }) => Promise<unknown>
 }) {
   const template = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.edit_prompt
   const titleId = useId()
@@ -37,7 +36,6 @@ export function PageNavigator({
   const [title, setTitle] = useState('')
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [created, setCreated] = useState<Created | null>(null)
   const [openProblem, setOpenProblem] = useState<Extract<SwitchResult, { ok: false }> | null>(null)
   const subpages = liveSubpages(pages)
   const marked = (pageId: string | null) =>
@@ -60,22 +58,16 @@ export function PageNavigator({
     try {
       page = await api.createPage(artifactId, { title: name, markdown: `# ${name}\n` })
     } catch (error) {
+      if (isNetworkError(error)) await refreshPages().catch(() => undefined)
       setProblem(creationWarning(error))
       setPending(false)
       return
     }
-    const made = { id: page.id, title: page.title }
-    setCreated(made)
+    await refreshPages().catch(() => undefined)
     setCreating(false)
     setTitle('')
     setPending(false)
-    await open(made.id, made.title)
-  }
-
-  const openAgain = async () => {
-    if (!created) return
-    const result = await open(created.id, created.title)
-    if (result.ok) setCreated(null)
+    await onCreated({ id: page.id, title: page.title })
   }
 
   const handoff = openProblem?.handoff
@@ -93,7 +85,7 @@ export function PageNavigator({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <GroupHeading label="Pages" count={subpages.length + 1} />
       <ListRow
-        title="Home page"
+        title="Homepage"
         sub={marked(null) ? 'Draft' : undefined}
         selected={currentPageId === null}
         disabled={busy}
@@ -114,7 +106,10 @@ export function PageNavigator({
         )
       })}
       {subpages.length === 0 && (
-        <StateView state="empty" message="This artifact has no other pages yet." />
+        <StateView
+          state="empty"
+          message="This artifact has no other pages yet. Choose New page to add one."
+        />
       )}
       {openProblem && (
         <Note
@@ -126,15 +121,6 @@ export function PageNavigator({
           }
         >
           {openProblem.message}
-        </Note>
-      )}
-      {created && openProblem && (
-        <Note
-          tone="neutral"
-          heading={`“${created.title}” was created and published`}
-          action={{ label: 'Open it again', onClick: () => void openAgain() }}
-        >
-          Only its draft did not open. The page itself is not created a second time.
         </Note>
       )}
       <div>

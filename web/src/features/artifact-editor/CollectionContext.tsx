@@ -1,8 +1,8 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { AppLink, GroupHeading, ListRow, Note } from '../../patterns'
-import { KEYS, type CollectionItem, type EditorApi } from './api'
+import { GroupHeading, ListRow, Note } from '../../patterns'
+import { errorCode, KEYS, type CollectionItem, type EditorApi } from './api'
 import type { SwitchResult } from './pages'
 
 export interface Listing {
@@ -10,10 +10,10 @@ export interface Listing {
   partial: boolean
 }
 
-export function readerHref(item: CollectionItem): { href: string; external: boolean } {
+export function memberLink(item: CollectionItem): { href: string; newTab: boolean } {
   return item.url
-    ? { href: item.url, external: true }
-    : { href: `/artifacts/${encodeURIComponent(item.id)}`, external: false }
+    ? { href: item.url, newTab: true }
+    : { href: `/artifacts/${encodeURIComponent(item.id)}`, newTab: false }
 }
 
 export function useCollectionContext(api: EditorApi, artifactId: string | null, enabled: boolean) {
@@ -39,10 +39,17 @@ export function useCollectionContext(api: EditorApi, artifactId: string | null, 
     retry: false,
     staleTime: 60_000,
   })
+  const failed =
+    (members.isError && errorCode(members.error) !== 'not_found') || memberships.isError
   return {
     members: members.data ?? null,
     memberships: memberships.data ?? null,
     homeMode: homeMode.data ?? null,
+    failed,
+    retry: () => {
+      void members.refetch()
+      void memberships.refetch()
+    },
   }
 }
 
@@ -89,35 +96,27 @@ export function CollectionContext({
             <Note tone="neutral">You can see no members of this collection yet.</Note>
           )}
           {members.data.map((item) => {
-            const link = readerHref(item)
+            const link = memberLink(item)
             return (
               <ListRow
                 key={item.id}
-                interactive={false}
+                href={link.href}
+                newTab={link.newTab}
                 title={item.title}
                 sub={item.group_label ?? undefined}
+                tooltip={link.newTab ? 'Opens the reader' : 'Opens the artifact details'}
                 action={
-                  <span style={{ display: 'flex', gap: 8 }}>
-                    <Button asChild variant="secondary" size="small">
-                      <AppLink
-                        href={link.href}
-                        {...(link.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-                      >
-                        Open
-                      </AppLink>
+                  item.can_edit ? (
+                    <Button
+                      type="button"
+                      variant="invisible"
+                      size="small"
+                      disabled={busy}
+                      onClick={() => void edit(item)}
+                    >
+                      Edit
                     </Button>
-                    {item.can_edit && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="small"
-                        disabled={busy}
-                        onClick={() => void edit(item)}
-                      >
-                        Edit
-                      </Button>
-                    )}
-                  </span>
+                  ) : undefined
                 }
               />
             )
