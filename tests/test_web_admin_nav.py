@@ -45,6 +45,8 @@ from app.web.admin_nav import (
 )
 from app.web.spa import load_spa_routes
 
+pytestmark = pytest.mark.usefixtures("server_rail")
+
 ROUTER_SRC = Path("app/web/server_routes.py").read_text(encoding="utf-8")
 # Admin pages whose routes are NOT declared in the web router. `/admin/chat` is
 # a content-negotiated JSON/HTML route on a router with its own

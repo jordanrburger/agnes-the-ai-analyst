@@ -1517,6 +1517,7 @@ def _forced_mcp_tool_grants_route() -> SpaRoute:
     return dataclasses.replace(route, spa=True)
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_mcp_tool_grants_route_looks_up_the_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     route = _forced_mcp_tool_grants_route()
     assert route.entity == "mcp_tool"
@@ -1552,6 +1553,7 @@ def test_route_entry_carries_the_resolved_detail_back(
     assert "detail_back" not in by_path["/me"]
 
 
+@pytest.mark.usefixtures("server_rail")
 def test_a_sheet_route_paints_the_page_white_like_the_index_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

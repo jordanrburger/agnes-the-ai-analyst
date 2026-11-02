@@ -165,7 +165,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async ({ browser }) => {
   const page = await browser.newPage()
-  await setClientNavigation(page, false)
+  await setClientNavigation(page, null)
   await page.close()
 })
 
