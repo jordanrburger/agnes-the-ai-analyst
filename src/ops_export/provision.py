@@ -110,7 +110,7 @@ def provision(
     from src.repositories import jobs_repo, ops_export_repo
 
     project_id = project_id.strip()
-    validate_destination(endpoint, bucket, instance_slug, project_id or None)
+    validate_destination(endpoint, bucket, instance_slug, project_id)
     require_project_id(token, project_id)
     repo = ops_export_repo()
     values: dict[str, Any] = {

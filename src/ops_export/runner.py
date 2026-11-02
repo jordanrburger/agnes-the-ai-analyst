@@ -308,12 +308,12 @@ def tick(
     refusal: str | None
     try:
         connection_host, import_host = settings.storage_hosts(cfg["endpoint"])
-        valid = settings.valid_bucket(cfg["bucket"]) and settings.valid_slug(slug)
-        refusal = (
-            None
-            if valid and (not cfg["project_id"] or settings.valid_project_id(cfg["project_id"]))
-            else "invalid_destination"
+        valid = (
+            settings.valid_bucket(cfg["bucket"])
+            and settings.valid_slug(slug)
+            and settings.valid_project_id(cfg["project_id"])
         )
+        refusal = None if valid else "invalid_destination"
     except settings.EndpointRefused:
         refusal = "endpoint_refused"
     if refusal is None and state.get("provisioned_slug") != slug:

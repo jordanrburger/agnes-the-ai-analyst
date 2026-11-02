@@ -51,13 +51,12 @@ class StorageClient:
     ) -> None:
         self._connection = f"https://{connection_host}"
         self._import = f"https://{import_host}"
-        if settings.is_pat(token) and not project_id:
+        if not settings.is_pat(token):
+            self._auth_headers = {"X-StorageApi-Token": token}
+        elif project_id:
+            self._auth_headers = {"Authorization": f"Bearer {token}", "X-KBC-ProjectId": project_id}
+        else:
             raise ValueError("a personal access token needs a project id")
-        self._auth_headers = (
-            {"Authorization": f"Bearer {token}", "X-KBC-ProjectId": project_id}
-            if settings.is_pat(token)
-            else {"X-StorageApi-Token": token}
-        )
         self._send = send
         self._sleep = sleep
         self._retry_delays_s = tuple(retry_delays_s)

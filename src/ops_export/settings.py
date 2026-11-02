@@ -13,7 +13,7 @@ CONNECTION_PREFIX = "connection."
 IMPORT_PREFIX = "import."
 
 BUCKET_RE = re.compile(r"^(in|out)\.c-[A-Za-z0-9_-]{1,96}$")
-PROJECT_ID_RE = re.compile(r"^[0-9]{1,12}$")
+PROJECT_ID_RE = re.compile(r"^[0-9]{0,12}$")
 PAT_PREFIX = "kbc_pat_"
 
 INT_SETTINGS: dict[str, tuple[int, int, int]] = {
