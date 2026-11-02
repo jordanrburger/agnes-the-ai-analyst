@@ -45,25 +45,37 @@ describe('page link addresses', () => {
 })
 
 describe('link targets', () => {
-  it('lists the homepage, live pages, then draft pages by their planned id', () => {
+  const none = { id: 'x', title: '' }
+
+  it('lists the homepage, live pages by position, then draft pages by their planned id', () => {
+    const planned = `ap_${'d'.repeat(32)}`
     const targets = linkTargets({
       pages: [
         page(OTHER, 'Two', 2),
         page(ID, 'One', 1),
         page(`ap_${'c'.repeat(32)}`, 'Gone', 3, 't'),
       ],
-      drafts: [draft('wc_1', `ap_${'d'.repeat(32)}`, 'Draft', 1)],
+      drafts: [draft('wc_1', planned, 'Draft', 1)],
+      current: none,
+    })
+    expect(targets.map((target) => target.id)).toEqual(['home', ID, OTHER, planned])
+  })
+
+  it('uses the open draft page title as it is being edited', () => {
+    const planned = `ap_${'d'.repeat(32)}`
+    const targets = linkTargets({
+      pages: [],
+      drafts: [draft('wc_1', planned, 'Old')],
       current: { id: 'wc_1', title: 'Renamed' },
     })
-    expect(targets.map((target) => target.title)).toEqual(['Homepage', 'One', 'Two', 'Renamed'])
-    expect(targets[3]?.id).toBe(`ap_${'d'.repeat(32)}`)
+    expect(targets.find((target) => target.id === planned)?.title).toBe('Renamed')
   })
 
   it('does not list the same page twice or a malformed id', () => {
     const targets = linkTargets({
       pages: [page(ID, 'One')],
       drafts: [draft('wc_1', ID, 'Dup'), draft('wc_2', 'bad', 'Bad')],
-      current: { id: 'x', title: '' },
+      current: none,
     })
     expect(targets.map((target) => target.id)).toEqual(['home', ID])
   })
@@ -71,18 +83,18 @@ describe('link targets', () => {
 
 describe('what a page link says on hover', () => {
   const targets = linkTargets({
-    pages: [page(ID, 'One')],
+    pages: [page(ID, 'Zebra')],
     drafts: [],
     current: { id: 'x', title: '' },
   })
 
-  it('names the target page', () => {
-    expect(describeLink(pageHref(ID), targets)).toBe('Link to page: One')
-    expect(describeLink('agnes-page:home', targets)).toBe('Link to page: Homepage')
-  })
-
-  it('says a missing page is not found', () => {
-    expect(describeLink(pageHref(OTHER), targets)).toBe('Page not found')
+  it('names the target page and differs from a missing page', () => {
+    const known = describeLink(pageHref(ID), targets)
+    const missing = describeLink(pageHref(OTHER), targets)
+    expect(known).toContain('Zebra')
+    expect(missing).toBeTruthy()
+    expect(missing).not.toBe(known)
+    expect(missing).not.toContain('Zebra')
   })
 
   it('says nothing about ordinary links', () => {

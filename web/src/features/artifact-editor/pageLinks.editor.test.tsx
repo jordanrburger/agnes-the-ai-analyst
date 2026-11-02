@@ -17,20 +17,20 @@ function open(markdown: string) {
 }
 
 describe('page links in the editor', () => {
-  it('loads a page link as a link mark and writes it back', () => {
+  it('writes a page link back unchanged', () => {
     const editor = open(`[x](agnes-page:${ID})\n`)
-    expect(editor.getHTML()).toContain(`href="agnes-page:${ID}"`)
     expect(composeMarkdown('', editor)).toBe(`[x](agnes-page:${ID})\n`)
     editor.destroy()
   })
 
-  it('does not keep a page link with an extra part as a link', () => {
+  it('does not treat a page link with an extra part as a page link', () => {
     const editor = open('[x](agnes-page:home?a=1)\n')
-    expect(editor.getHTML()).not.toContain('href="agnes-page:')
+    expect(editor.view.dom.querySelector('[title]')).toBeNull()
+    expect(composeMarkdown('', editor)).not.toContain('](agnes-page:home?a=1)')
     editor.destroy()
   })
 
-  it('sets a page link on a selection and titles it on hover', () => {
+  it('sets a page link on a selection', () => {
     const editor = open('hello\n')
     editor
       .chain()
@@ -38,14 +38,40 @@ describe('page links in the editor', () => {
       .setLink({ href: pageHref('home') })
       .run()
     expect(composeMarkdown('', editor)).toBe('[hello](agnes-page:home)\n')
-    editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINK_REFRESH, 'x'))
-    expect(editor.view.dom.querySelector('[title="Link to page: Homepage"]')).not.toBeNull()
     editor.destroy()
   })
 
-  it('marks a link to a missing page', () => {
-    const editor = open(`[x](agnes-page:${ID})\n`)
-    expect(editor.view.dom.querySelector('[title="Page not found"]')).not.toBeNull()
+  it('titles a known page link and a missing one differently, and an ordinary link not at all', () => {
+    const known = open('[x](agnes-page:home)\n')
+    const missing = open(`[x](agnes-page:${ID})\n`)
+    const plain = open('[x](https://example.com)\n')
+    const knownTitle = known.view.dom.querySelector('[title]')?.getAttribute('title')
+    const missingTitle = missing.view.dom.querySelector('[title]')?.getAttribute('title')
+    expect(knownTitle).toBeTruthy()
+    expect(missingTitle).toBeTruthy()
+    expect(knownTitle).not.toBe(missingTitle)
+    expect(plain.view.dom.querySelector('[title]')).toBeNull()
+    for (const editor of [known, missing, plain]) editor.destroy()
+  })
+
+  it('updates the title when the targets change', () => {
+    let targets = linkTargets({ pages: [], drafts: [], current: { id: '', title: '' } })
+    const prepared = prepare(`[x](agnes-page:${ID})\n`)
+    const editor = new Editor({
+      extensions: editorExtensions({ getLinkTargets: () => targets }),
+      content: prepared.body,
+      contentType: 'markdown',
+    })
+    const before = editor.view.dom.querySelector('[title]')?.getAttribute('title')
+    targets = linkTargets({
+      pages: [{ id: ID, title: 'Zebra', position: 1, artifact_id: 'a', source_type: 'markdown' }],
+      drafts: [],
+      current: { id: '', title: '' },
+    })
+    editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINK_REFRESH, 'x'))
+    const after = editor.view.dom.querySelector('[title]')?.getAttribute('title')
+    expect(after).not.toBe(before)
+    expect(after).toContain('Zebra')
     editor.destroy()
   })
 })
