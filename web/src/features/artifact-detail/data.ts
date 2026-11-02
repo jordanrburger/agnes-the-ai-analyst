@@ -1,5 +1,4 @@
 import { formatTimestamp } from '../../patterns'
-import { relativeAgo } from '../../patterns/moment'
 import type { CodeReview, DataManifest, DataPanel, DataSettingsUpdate } from './api'
 
 export type DataMode = 'none' | 'shared' | 'viewer'
@@ -97,7 +96,7 @@ function freshness(manifest: DataManifest, now: Date): string {
     .flatMap((q) => (q.refreshed_at ? [q.refreshed_at] : []))
     .sort()
     .at(0)
-  return oldest ? `refreshed ${relativeAgo(oldest, now)}` : 'not refreshed yet'
+  return oldest ? `refreshed ${formatTimestamp(oldest, { now })}` : 'not refreshed yet'
 }
 
 export interface StatusLine {
