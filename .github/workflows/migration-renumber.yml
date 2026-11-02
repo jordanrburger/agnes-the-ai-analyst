@@ -142,7 +142,7 @@ jobs:
       - name: Decide whether this run may push
         id: guard
         run: |
-          if [ "$REF" = "refs/heads/main" ] && [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+          if [ "$REF" = "refs/heads/main" ] && [ -n "$APP_CLIENT_ID" ] && [ "$APP_KEY_IS_SET" = "true" ]; then
             echo "can_push=true" >> "$GITHUB_OUTPUT"
           else
             echo "pushes only from main with the migration-renumber GitHub App; $REF will comment instead"
@@ -151,7 +151,7 @@ jobs:
         env:
           REF: ${{ github.ref }}
           APP_CLIENT_ID: ${{ vars.MIGRATION_RENUMBER_APP_CLIENT_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY }}
+          APP_KEY_IS_SET: ${{ secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY != '' }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,9 +180,6 @@ jobs:
           if [ "$CAN_PUSH" = "true" ]; then push=(--can-push); fi
           mkdir -p "$RUNNER_TEMP/push"
           python3 -m scripts.ci.migration_auto_renumber commit --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --prepared "$RUNNER_TEMP/out/prepared.json" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" --push-dir "$RUNNER_TEMP/push" "${push[@]}"
-          if [ -s "$RUNNER_TEMP/push/commit.json" ]; then
-            echo "sha=$(jq -r .sha "$RUNNER_TEMP/push/commit.json")" >> "$GITHUB_OUTPUT"
-          fi
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -193,9 +190,16 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CAN_PUSH: ${{ steps.guard.outputs.can_push }}
 
+      - name: Read the commit to push from a step that prints nothing from the pull request
+        id: ready
+        run: |
+          if sha=$(jq -er '.sha | select(test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/push/commit.json" 2>/dev/null); then
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Mint the push token, limited to contents and workflows on this repository
         id: app-token
-        if: steps.commit.outputs.sha != ''
+        if: steps.ready.outputs.sha != ''
         continue-on-error: true
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -220,16 +224,14 @@ jobs:
           PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           BRANCH: ${{ matrix.target.branch }}
-          SHA: ${{ steps.commit.outputs.sha }}
+          SHA: ${{ steps.ready.outputs.sha }}
 
       - name: Comment the outcome of the push
-        if: steps.commit.outputs.sha != ''
+        if: steps.ready.outputs.sha != ''
         working-directory: trusted
         run: |
           set -euo pipefail
-          pushed=()
-          if [ "$OUTCOME" = "success" ]; then pushed=(--pushed); fi
-          python3 -m scripts.ci.migration_auto_renumber report --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" --push-dir "$RUNNER_TEMP/push" "${pushed[@]}"
+          python3 -m scripts.ci.migration_auto_renumber report --checkout "$GITHUB_WORKSPACE/pr" --branch "$BRANCH" --head-sha "$HEAD_SHA" --base-sha "$BASE_SHA" --proof "$RUNNER_TEMP/out/proof.json" --repo "$REPO" --number "$NUMBER" --run-url "$RUN_URL" --push-dir "$RUNNER_TEMP/push" --push-outcome "$OUTCOME"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

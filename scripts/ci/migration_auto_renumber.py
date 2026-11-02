@@ -383,6 +383,15 @@ def commit(args: argparse.Namespace) -> int:
     return _leave_alone(args, checkout, reason)
 
 
+def _push_failure(args: argparse.Namespace, checkout: Path) -> tuple[str, bool]:
+    if args.push_outcome == "skipped":
+        return "the workflow could not mint its GitHub App token; the run has the reason", True
+    listed = _git(checkout, "ls-remote", "origin", f"refs/heads/{args.branch}").split()
+    if listed[:1] != [args.head_sha]:
+        return "the branch moved before the push, so it was left alone", False
+    return "the push was rejected though the branch had not moved; the run has git's reason", True
+
+
 def report(args: argparse.Namespace) -> int:
     checkout = Path(args.checkout).resolve()
     committed = _load(Path(args.push_dir) / COMMITTED)
@@ -390,9 +399,10 @@ def report(args: argparse.Namespace) -> int:
     if committed is None or proof is None:
         raise RenumberError("the commit step left nothing to report")
     sha, prepared = committed["sha"], committed["prepared"]
-    if not args.pushed:
-        detail = "the push did not go through, most likely because the branch moved; the run has the reason"
-        return _leave_alone(args, checkout, refusal_reason(prepared, {**proof, "detail": detail}, args.run_url))
+    if args.push_outcome != "success":
+        detail, broken = _push_failure(args, checkout)
+        left = _leave_alone(args, checkout, refusal_reason(prepared, {**proof, "detail": detail}, args.run_url))
+        return 1 if broken else left
     body = success_comment(prepared, proof, sha, args.base_sha, args.run_url)
     print(f"#{args.number}: pushed {sha[:9]} onto {args.branch}")
     _summary(body)
@@ -436,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd.add_argument("--run-url", required=True)
         cmd.add_argument("--push-dir", required=True, help="holds the clean repository and the commit result")
     sub.choices["commit"].add_argument("--can-push", action="store_true")
-    sub.choices["report"].add_argument("--pushed", action="store_true")
+    sub.choices["report"].add_argument("--push-outcome", required=True, help="the push step's outcome")
     args = parser.parse_args(argv)
     try:
         if args.command == "select":

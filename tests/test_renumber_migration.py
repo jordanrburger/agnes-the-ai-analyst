@@ -343,6 +343,7 @@ def test_commit_holds_the_renumber_in_a_clean_repo_and_only_that_repo_pushes_it(
     _commit(repo, "mine")
     remote = tmp_path / "remote.git"
     _git(repo, "clone", "-q", "--bare", str(repo), str(remote))
+    _git(repo, "remote", "add", "origin", str(remote))
 
     head, base, push_dir, shared = _committed(repo, tmp_path, monkeypatch, "--can-push")
 
@@ -353,13 +354,18 @@ def test_commit_holds_the_renumber_in_a_clean_repo_and_only_that_repo_pushes_it(
     assert "[remote" not in _read(clean, "config")
     assert _git(remote, "rev-parse", "refs/heads/feature").stdout.strip() == head
 
+    assert auto_main(["report", *shared, "--push-outcome", "skipped"]) == 1
+    assert "could not mint" in capsys.readouterr().out
+    assert auto_main(["report", *shared, "--push-outcome", "failure"]) == 1
+    assert "rejected though the branch had not moved" in capsys.readouterr().out
+
     _git(clean, "push", "-q", str(remote), f"{sha}:refs/heads/feature")
     assert _git(remote, "rev-parse", "refs/heads/feature").stdout.strip() == sha
-    assert auto_main(["report", *shared, "--pushed"]) == 0
+    assert auto_main(["report", *shared, "--push-outcome", "success"]) == 0
     assert f"pushed {sha[:9]} onto feature" in capsys.readouterr().out
 
-    assert auto_main(["report", *shared]) == 0
-    assert "the push did not go through" in capsys.readouterr().out
+    assert auto_main(["report", *shared, "--push-outcome", "failure"]) == 0
+    assert "the branch moved before the push" in capsys.readouterr().out
 
 
 def test_commit_without_a_credential_commits_nothing_and_says_so(tmp_path, monkeypatch, capsys):
@@ -381,7 +387,8 @@ def test_only_the_final_push_step_receives_the_app_token_and_prove_saves_no_uv_c
     assert holding("secrets.MIGRATION_RENUMBER_APP_PRIVATE_KEY") == {"guard", "app-token"}
     assert holding("steps.app-token.outputs.token") == {"push"}
     order = [step.get("id") for step in steps]
-    assert order.index("commit") < order.index("app-token") < order.index("push")
+    assert order.index("commit") < order.index("ready") < order.index("app-token") < order.index("push")
+    assert not any("steps.commit.outputs" in json.dumps(step) for step in steps)
     assert not any("token" in step.get("with", {}) for step in steps)
     minted = {key: value for key, value in steps[order.index("app-token")]["with"].items() if "permission" in key}
     assert minted == {"permission-contents": "write", "permission-workflows": "write"}

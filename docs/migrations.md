@@ -291,7 +291,9 @@ old parent, and renumbers it itself when merging `main` conflicts in
    contents and workflows on this repository, and hand it to the one step that
    pushes from that repository. The push is a fast-forward: a branch that moved
    meanwhile is left alone. It comments the old and new ids, the repair files and
-   the proof on the pull request.
+   the proof on the pull request. If the token cannot be minted, or the push is
+   rejected though the branch did not move, the pull request gets the notice and
+   the run goes red.
 
 CI runs again on the new head. A person's approval carries over, because
 `main`'s ruleset has `dismiss_stale_reviews_on_push: false`; an approval from
