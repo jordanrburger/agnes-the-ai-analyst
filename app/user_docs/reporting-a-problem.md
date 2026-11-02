@@ -11,10 +11,10 @@ Say what you were doing, what you expected and what happened. {{ brand }}
 attaches the page, the chat you were in, your version and recent errors, so
 you don't need to.
 
-The form includes a screenshot of the page. Turn it off if the page shows
-something you don't want to share: if your admins post new reports to a Google
-Chat channel, anyone in it can open the screenshot through a link that needs no
-sign-in for 30 days.
+The built-in form includes a screenshot of the page by default. Turn it off
+if the page shows something you don't want to share: if your admins post new
+reports to a Google Chat channel, anyone in it can open the screenshot through
+a link that needs no sign-in for 30 days.
 
 On some instances the button opens your organization's own reporting form
 instead. A report sent through that form is not listed in My reports.
@@ -25,13 +25,15 @@ chart from it with a comment on the report: say which one.
 
 ## Following up
 
-[My reports](/me/issues) shows each report's status and its conversation with
-support. Support's replies also land in your [Inbox](/inbox).
+[My reports](/me/issues) shows each report's status and its conversation.
+If your reports go to a support team, you also get a notification in your
+[Inbox](/inbox) when support replies, resolves your report, waits for your
+answer or closes it to replies.
 
-You can attach up to five files to a comment, each up to 50 MB on most
-instances. If your reports go to a support team, a file over 3.5 MB reaches
-them as a download link that works for 30 days without signing in, so anyone
-who has the link can download it. If a file from support shows **Not
+You can attach up to five files to a comment, each up to 50 MB (3.5 MB on an
+instance without a public https address). If your reports go to a support
+team, a file over 3.5 MB reaches them as a download link that works for 30
+days without signing in, so anyone who has the link can download it. If a file from support shows **Not
 available**, ask support to attach it again.
 
 When support closes a report for good, it shows **Replies closed**. Use
@@ -40,32 +42,35 @@ tickets, you can still reply, and your reply opens a follow-up ticket.
 
 ## Bringing colleagues in
 
-If your admin has turned this on, add colleagues to a report under
-**Participants** by email, up to 20 per report. They see the report as you do,
-can reply, and get the same notifications. Reports others added you to are on
-the **Shared with me** tab of My reports.
+If your admin has turned this on, the reporter, the team that answers a
+report and admins can add colleagues who use {{ brand }} under
+**Participants**, by email, up to 20 per report. They see the report as the
+reporter does, can reply, and get the same notifications, but can't resolve
+or reassign it. Reports others added you to are on the **Shared with me** tab
+of My reports.
 
 ## Answering reports for your team
 
 If your admin sends some reports to teams instead of a support team, My
 reports has an **Assigned to my teams** tab. Open a report to reply, resolve
 it, or reassign it to another team with a short reason. The reporter doesn't
-see who had it or why it moved. You get an Inbox item when a report is
-assigned to your team.
+see who had it or why it moved. You get a notification in your Inbox when a
+report is assigned to your team.
 
 If your admin has turned on duplicates, use **Mark as duplicate** on a report
 about the same problem as another one. It is resolved, points to the original,
 and its reporter and participants join the original.
 
-If your admin allows it, coordinators can also take a report back from support
-by reassigning it to a team, and send it to support again later.
+Coordinators answer the reports no other team takes. If your admin has turned
+on withdrawing reports from support, they can withdraw one by reassigning it
+to a team. Sending it to support again afterwards is a separate setting.
 
 ## From the command line
 
 ```bash
 agnes issue report "Revenue dashboard shows zero for June" \
     --body "Opened it this morning; May looks fine."
-agnes issue list                       # your reports
+agnes issue list                       # your open reports
 agnes issue show 42                    # one report and its replies
 agnes issue comment 42 "It happens in Firefox too."
 agnes issue shared                     # reports others added you to
@@ -75,4 +80,6 @@ agnes issue assigned                   # reports assigned to your teams
 
 Add `--attach-doctor` to `agnes issue report` to include a summary of your CLI
 setup, for problems that only happen on your computer. It never includes your
-token. `agnes issue --help` lists the other commands.
+token. The list commands show reports that are not resolved; add
+`--status all` to see every one. `agnes issue --help` lists the other
+commands.
