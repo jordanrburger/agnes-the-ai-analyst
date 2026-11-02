@@ -68,8 +68,7 @@ from app.web.chrome_state import (
     admin_nav_attention,
     admin_nav_attention_hints,
     admin_nav_holder_entries,
-    admin_nav_rights,
-    admin_nav_user,
+    admin_nav_visible_sections,
     admin_setup_rail,
     compute_can_chat,
     journey_rail,
@@ -333,7 +332,6 @@ from app.web.admin_nav import (
     resolve_active_section_key,
     resolve_home_active,
     resolve_section_tabs,
-    visible_sections,
 )
 
 vocabulary.install(templates.env)
@@ -345,13 +343,7 @@ templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_k
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
 
 
-@jinja2.pass_context
-def _admin_nav_visible_sections(ctx) -> list[dict]:
-    rights = admin_nav_rights(admin_nav_user(ctx))
-    return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
-
-
-templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+templates.env.globals["admin_nav_visible_sections"] = admin_nav_visible_sections
 templates.env.globals["admin_nav_holder_entries"] = admin_nav_holder_entries
 templates.env.globals["admin_nav_attention"] = admin_nav_attention
 templates.env.globals["admin_nav_attention_hints"] = admin_nav_attention_hints
