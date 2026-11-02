@@ -777,6 +777,7 @@ export const ChatPage = ({
 
   const [gap, setGap] = useState<{
     chatKey: string | null
+    asked: string
     question: string
     candidates: StackCandidate[]
   } | null>(null)
@@ -796,12 +797,12 @@ export const ChatPage = ({
     textareaRef,
   })
 
-  const submit = (text: string, gapChecked = false) => {
+  const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text))
+      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text), reuse)
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
@@ -821,8 +822,8 @@ export const ChatPage = ({
           sendToAgent()
           return
         }
-        session.localExchange(text, GAP_INTRO)
-        setGap({ chatKey: chatId, question: text, candidates })
+        const asked = session.localExchange(text, GAP_INTRO)
+        setGap({ chatKey: chatId, asked, question: text, candidates })
       }, sendToAgent)
     }
     if (attachments.count > 0 || !addSubject(text)) {
@@ -835,7 +836,7 @@ export const ChatPage = ({
     )
   }
 
-  const addFromGap = async (question: string, picks: readonly StackCandidate[]) => {
+  const addFromGap = async (question: string, asked: string, picks: readonly StackCandidate[]) => {
     const results = await Promise.allSettled(
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
@@ -847,7 +848,7 @@ export const ChatPage = ({
     landing.stackDone()
     setGap(null)
     session.localReply(gapDone(results.filter((r) => r.status === 'fulfilled').length))
-    submit(question, true)
+    submit(question, true, asked)
     return true
   }
 
@@ -1401,7 +1402,7 @@ export const ChatPage = ({
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
-                onAdd={(picks) => addFromGap(gap.question, picks)}
+                onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
               />
             </div>
           )}
