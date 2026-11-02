@@ -79,22 +79,18 @@ def _render(
     intro_html: str,
     cta_label: str,
     cta_url: str,
-    validity: str,
+    validity: str | None,
     footer_text: str,
 ) -> tuple[str, str]:
     """Shared layout → ``(body_text, body_html)``."""
-    body_text = (
-        f"{heading}\n"
-        f"\n"
-        f"{intro_text}\n"
-        f"\n"
-        f"{cta_label}:\n"
-        f"{cta_url}\n"
-        f"\n"
-        f"The link is valid for {validity} and can be used once.\n"
-        f"\n"
-        f"{footer_text}\n"
+    validity_text = f"The link is valid for {validity} and can be used once.\n\n" if validity else ""
+    validity_html = (
+        f'<p style="margin:14px 0 0;font-size:12px;color:#64748b;">'
+        f"The link is valid for {_esc(validity)} and can be used once.</p>"
+        if validity
+        else ""
     )
+    body_text = f"{heading}\n\n{intro_text}\n\n{cta_label}:\n{cta_url}\n\n{validity_text}{footer_text}\n"
 
     url = _esc(cta_url)
     body_html = f"""\
@@ -118,7 +114,7 @@ def _render(
                 </td>
               </tr>
             </table>
-            <p style="margin:14px 0 0;font-size:12px;color:#64748b;">The link is valid for {_esc(validity)} and can be used once.</p>
+            {validity_html}
             <p style="margin:20px 0 0;font-size:12px;color:#64748b;">If the button doesn't work, copy this link into your browser:<br>
               <a href="{url}" style="font-size:11px;color:#0369a1;word-break:break-all;">{url}</a></p>
             <hr style="border:none;border-top:1px solid #e2e8f0;margin:22px 0 16px;">
@@ -157,6 +153,28 @@ def invite_email(email: str, link: str, ttl: timedelta) -> tuple[str, str, str]:
             f"{name} at {_link_host(link)}. If you weren't expecting it, you "
             f"can safely ignore this email — no account is active until a "
             f"password is set."
+        ),
+    )
+    return f"You've been invited to {name}", body_text, body_html
+
+
+def sign_in_invite_email(email: str, link: str, door_label: str | None) -> tuple[str, str, str]:
+    """Invitation to an address that signs in without a password → ``(subject, body_text, body_html)``."""
+    name = _instance_name()
+    action = f"Sign in with {door_label}" if door_label else "Sign in"
+    body_text, body_html = _render(
+        instance_name=name,
+        preheader=f"{action} to get started.",
+        heading="You've been invited",
+        intro_text=f"An administrator gave {email} access to {name}. {action} to get started.",
+        intro_html=f"An administrator gave {_strong(email)} access to {_strong(name)}. {_esc(action)} to get started.",
+        cta_label=action,
+        cta_url=link,
+        validity=None,
+        footer_text=(
+            f"You're receiving this because an administrator invited you to "
+            f"{name} at {_link_host(link)}. If you weren't expecting it, you "
+            f"can safely ignore this email."
         ),
     )
     return f"You've been invited to {name}", body_text, body_html

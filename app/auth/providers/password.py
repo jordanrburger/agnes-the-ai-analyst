@@ -128,6 +128,10 @@ def build_setup_url(request: Request, email: str, token: str) -> str:
     return f"{_base_url(request)}/auth/password/setup?email={quote(email, safe='')}&token={token}"
 
 
+def build_sign_in_url(request: Request, path: str) -> str:
+    return f"{_base_url(request)}{path}"
+
+
 def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:
     """Resolve a sign-in by the CREDENTIAL, not by the address tie-break.
 
@@ -319,6 +323,20 @@ def send_setup_email(request: Request, email: str, token: str) -> bool:
     if not _has_email_transport():
         return False
     subject, body_text, body_html = invite_email(email, link, SETUP_TOKEN_TTL)
+    return _send_mail(email, subject, body_text, body_html)
+
+
+def send_sign_in_invite_email(email: str, link: str, door_label: str | None) -> bool:
+    from app.auth.email_templates import sign_in_invite_email
+
+    if is_local_dev_mode():
+        logger.warning("=" * 60)
+        logger.warning("Sign-in invitation for %s (LOCAL_DEV_MODE):", email)
+        logger.warning("    %s", link)
+        logger.warning("=" * 60)
+    if not _has_email_transport():
+        return False
+    subject, body_text, body_html = sign_in_invite_email(email, link, door_label)
     return _send_mail(email, subject, body_text, body_html)
 
 

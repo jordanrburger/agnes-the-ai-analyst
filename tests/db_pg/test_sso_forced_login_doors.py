@@ -272,6 +272,21 @@ def test_setup_page_with_link_redirects_forced_domain_to_sso(forced_env):
     assert r.headers["location"] == "/auth/sso/login"
 
 
+def test_invite_to_forced_domain_links_to_sso_and_mints_no_setup_token(forced_env):
+    client, admin_token = forced_env
+    from src.repositories import users_repo
+
+    r = client.post(
+        "/api/users",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"email": f"invited@{FORCED_DOMAIN}", "name": "Invited", "send_invite": True},
+    )
+
+    assert r.status_code == 201
+    assert r.json()["invite_url"].endswith("/auth/sso/login")
+    assert not users_repo().get_by_email_ci(f"invited@{FORCED_DOMAIN}").get("setup_token")
+
+
 def test_setup_request_forced_domain_redirects_and_mints_nothing(forced_env):
     client, _ = forced_env
     from src.repositories import users_repo

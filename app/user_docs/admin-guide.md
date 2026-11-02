@@ -185,6 +185,10 @@ enter their email and optionally send an invitation link, choose
 are more than a handful of groups, a search box above the list narrows it by
 group name or description.
 
+The invitation depends on how that person signs in. If your identity provider
+accepts their email domain, the invitation takes them straight to sign-in and
+they never set a password. Otherwise, it asks them to set one.
+
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
 

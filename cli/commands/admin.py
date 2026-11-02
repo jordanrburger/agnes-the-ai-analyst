@@ -444,7 +444,7 @@ def add_user(
             "  Warning: email transport not configured — send this link to the user yourself.",
             err=True,
         )
-    typer.echo(f"  Setup link: {setup_url}")
+    typer.echo(f"  Invitation link: {setup_url}")
 
 
 @admin_app.command("list-users", rich_help_panel=_SECTION_USERS)
