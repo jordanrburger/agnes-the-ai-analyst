@@ -590,12 +590,15 @@ def test_editor_grantee_can_upload_reingest_and_delete(admin, seeder, remote_con
     assert cc.wait_searchable(owner, token, collection_id, present=True), "the owner must find the editor's upload"
     reingest = grantee.post(f"/api/collections/{collection_id}/files/{row['file_id']}/reingest")
     assert reingest.status_code == 202, f"editor reingest; {brief(reingest)}"
-    cc.wait_settled(grantee, collection_id, [row["file_id"]])
+    settled = cc.wait_settled(grantee, collection_id, [row["file_id"]]).get(row["file_id"])
+    assert settled and settled["processing_status"] == "indexed", (
+        f"editor reingest must end indexed; {cc.status_line(settled)}"
+    )
     deleted = grantee.delete(f"/api/collections/{collection_id}/files/{row['file_id']}")
     assert deleted.status_code == 204, f"editor file delete; {brief(deleted)}"
-    assert not cc.wait_searchable(owner, token, collection_id, present=False), (
-        "the deleted editor file must leave search"
-    )
+    cc.wait_searchable(owner, token, collection_id, present=False)
+    found, searched = cc.token_searchable(owner, token, collection_id)
+    assert searched.status_code == 200 and not found, f"the deleted editor file must leave search; {brief(searched)}"
 
 
 def test_grantee_cannot_rename_or_delete_the_collection(shared):
@@ -607,18 +610,20 @@ def test_grantee_cannot_rename_or_delete_the_collection(shared):
     assert deleted.status_code == 403, f"grantee collection delete must be refused; {brief(deleted)}"
 
 
-def test_ungranted_persona_cannot_write(shared):
-    corpus, entries, clients = shared
-    outsider = clients["ungranted"]
-    original = clients["owner"].get(f"/api/collections/{corpus.collection_id}")
+def test_ungranted_persona_cannot_write(admin, seeder, remote_config, personas, persona_clients):
+    owner = persona_clients["analyst_b"]
+    outsider = persona_clients["viewer"]
+    collection_id = cc.create_collection(owner, seeder, remote_config, "outsider", cleanup=admin)
+    file_id = _one_file(owner, collection_id, "owner-note.md", b"# owner\n")["file_id"]
+    original = owner.get(f"/api/collections/{collection_id}")
     assert original.status_code == 200, f"owner read before the attempts; {brief(original)}"
-    uploaded = cc.upload(outsider, corpus.collection_id, [("outsider.md", b"# outsider\n")])
-    deleted = outsider.delete(f"/api/collections/{corpus.collection_id}/files/{corpus.file_id(entries[0])}")
-    renamed = outsider.patch(f"/api/collections/{corpus.collection_id}", json={"name": "outsider"})
+    uploaded = cc.upload(outsider, collection_id, [("outsider.md", b"# outsider\n")])
+    deleted = outsider.delete(f"/api/collections/{collection_id}/files/{file_id}")
+    renamed = outsider.patch(f"/api/collections/{collection_id}", json={"name": "outsider"})
     assert uploaded.status_code == 403, f"ungranted upload must be refused; {brief(uploaded)}"
     assert deleted.status_code == 403, f"ungranted file delete must be refused; {brief(deleted)}"
     assert renamed.status_code == 404, f"ungranted rename must answer as for a missing collection; {brief(renamed)}"
-    current = clients["owner"].get(f"/api/collections/{corpus.collection_id}")
+    current = owner.get(f"/api/collections/{collection_id}")
     assert current.status_code == 200, f"owner read after the attempts; {brief(current)}"
     assert current.json()["name"] == original.json()["name"], "the ungranted rename must not change the name"
 
