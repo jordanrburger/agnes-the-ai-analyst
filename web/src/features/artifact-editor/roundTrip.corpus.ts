@@ -154,13 +154,17 @@ export const KEPT: Kept[] = [
   },
   {
     name: 'a fenced block keeps a formula and a shell variable as written',
-    input: '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
-    output: '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
+    input:
+      '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
+    output:
+      '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
   },
   {
     name: 'a formula inside bold, italic, strikethrough and a link keeps its marks',
-    input: '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
-    output: '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
+    input:
+      '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
+    output:
+      '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
   },
   {
     name: 'a formula before a digit inside emphasis and a link is still a formula',
@@ -337,7 +341,12 @@ export const MATH_CORPUS: MathCase[] = [
     inline: [],
     display: ['- x'],
   },
-  { name: 'image_alt_keeps_formula_source', source: '![formula $x$](a.png)', inline: [], display: [] },
+  {
+    name: 'image_alt_keeps_formula_source',
+    source: '![formula $x$](a.png)',
+    inline: [],
+    display: [],
+  },
   { name: 'heading_formula_slug', source: '# $x$\n\n[Jump](#x)', inline: ['x'], display: [] },
   {
     name: 'bracket_block_does_not_swallow_sibling_list_item',
