@@ -64,6 +64,7 @@ def test_data_app_out_keeps_every_field_serialize_returns():
         "can_edit": True,
         "opens_total": None,
         "opens_unique": None,
+        "my_tags": None,
     }
 
     dumped = DataAppOut.model_validate(expected).model_dump()
