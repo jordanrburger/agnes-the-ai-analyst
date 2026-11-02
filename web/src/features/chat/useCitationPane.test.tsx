@@ -15,7 +15,10 @@ function Harness() {
   const pane = useCitationPane(client, 'chat-1', sidePane)
   return (
     <>
-      <button type="button" onClick={() => pane.open({ kind: 'table', ref: 'orders', verified: null }, 'm1:0')}>
+      <button
+        type="button"
+        onClick={() => pane.open({ kind: 'table', ref: 'orders', verified: null }, 'm1:0')}
+      >
         orders
       </button>
       {pane.claim && (
