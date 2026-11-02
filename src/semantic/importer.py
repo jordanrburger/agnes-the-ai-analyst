@@ -173,7 +173,7 @@ def allocate_model_slugs(
             if row.get("sync_mode") == "detached":
                 detached_holder.setdefault(row["slug"], upstream)
 
-    reserved = reserved_model_slugs() - {row["slug"] for row in existing_rows}
+    reserved = reserved_model_slugs()
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
@@ -211,7 +211,7 @@ def _keep_reserved_replacement_slugs(
             row
             for row in existing_rows
             if row["slug"] not in claimed
-            and row["slug"].startswith(f"{name}-")
+            and (row["slug"] == name or row["slug"].startswith(f"{name}-"))
             and _upstream_id(row.get("document_json")) is None
             and _model_name(row.get("document_json")) == name
         ]
