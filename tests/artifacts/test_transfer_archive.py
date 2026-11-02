@@ -18,17 +18,23 @@ from src.artifacts.transfer import (
     ArchiveInvalid,
     ArchiveWriter,
     ArtifactEntry,
+    EditedProjection,
     ExportTooLarge,
     FileRef,
     Manifest,
+    PageEntry,
+    RevisionEntry,
+    RevisionFiles,
     SourceInfo,
     TransferLimits,
-    VersionEntry,
-    VersionFiles,
+    UnsupportedSchema,
     validate_archive,
 )
 from src.artifacts.transfer_export import clean_name
+from src.artifacts.transfer_projection import NameAllocator, safe_stem
 
+H = ".agnes/history/home/v000001/index.html"
+S = ".agnes/history/home/v000001/source.md"
 HTML = b"<h1>Hi</h1>"
 SOURCE = b"# Hi\n"
 LIMITS = TransferLimits(
@@ -54,15 +60,19 @@ def _manifest_dict(files: dict[str, bytes]) -> dict:
             comments_visible=True,
             reader_menu=True,
             form_responses=False,
-            head_mode="latest",
-            head_version=1,
         ),
-        versions=[
-            VersionEntry(
+        pages=[
+            PageEntry(
+                id="home", title="T", position=0, trashed=False, displayed_revision=1, latest_revision=1, head_mode="latest"
+            )
+        ],
+        revisions=[
+            RevisionEntry(
+                page_id="home",
                 number=1,
                 title="T",
                 source_type="markdown",
-                files=VersionFiles(html=refs["versions/v1/index.html"], source=refs["versions/v1/source.md"]),
+                files=RevisionFiles(html=refs[".agnes/history/home/v000001/index.html"], source=refs[".agnes/history/home/v000001/source.md"]),
             )
         ],
     )
@@ -70,13 +80,13 @@ def _manifest_dict(files: dict[str, bytes]) -> dict:
 
 
 def _craft(tmp_path, *, files=None, manifest=None, extra=(), omit=(), compression=zipfile.ZIP_DEFLATED):
-    files = {"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE, **(files or {})}
+    files = {".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE, **(files or {})}
     body = manifest if manifest is not None else _manifest_dict(files)
     path = tmp_path / "x.zip"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with zipfile.ZipFile(path, "w", compression) as zf:
-            zf.writestr("manifest.json", json.dumps(body))
+            zf.writestr(".agnes/manifest.json", json.dumps(body))
             for name, data in files.items():
                 if name not in omit:
                     zf.writestr(name, data)
@@ -96,7 +106,7 @@ def _info(name: str, *, mode: int | None = None, flag_bits: int = 0, compress: i
 
 def _with(**changes):
     def mutate(tmp_path):
-        files = {"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE}
+        files = {".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE}
         body = _manifest_dict(files)
         for key, value in changes.items():
             body[key] = value
@@ -106,35 +116,35 @@ def _with(**changes):
 
 
 def _bad_sha(tmp_path):
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
-    body["versions"][0]["files"]["html"]["sha256"] = "0" * 64
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
+    body["revisions"][0]["files"]["html"]["sha256"] = "0" * 64
     return _craft(tmp_path, manifest=body)
 
 
 def _nul_comment(tmp_path):
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     body["comments"] = [
-        {"id": "c1", "version_number": 1, "body": "a\x00b", "origin": "comment", "status": "open", "replies": []}
+        {"id": "c1", "target": {"page_id": "home", "revision": 1}, "body": "a\x00b", "origin": "comment", "status": "open", "replies": []}
     ]
     return _craft(tmp_path, manifest=body)
 
 
 def _bad_utf8(tmp_path):
-    return _craft(tmp_path, files={"versions/v1/source.md": b"\xff\xfe broken"})
+    return _craft(tmp_path, files={".agnes/history/home/v000001/source.md": b"\xff\xfe broken"})
 
 
 def _oversized_manifest(tmp_path):
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     body["artifact"]["title"] = "x" * (LIMITS.max_manifest_bytes + 10)
     return _craft(tmp_path, manifest=body)
 
 
 def _bomb(tmp_path):
-    return _craft(tmp_path, files={"versions/v1/index.html": b"\x00" * (LIMITS.max_file_bytes + 4096)})
+    return _craft(tmp_path, files={".agnes/history/home/v000001/index.html": b"\x00" * (LIMITS.max_file_bytes + 4096)})
 
 
 def _unknown_key(tmp_path):
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     body["artifact"]["owner_user_id"] = "u1"
     return _craft(tmp_path, manifest=body)
 
@@ -157,16 +167,16 @@ MALICIOUS = {
     "absolute_path": (lambda p: _craft(p, extra=[(_info("/etc/passwd"), b"x")]), "bad_path"),
     "backslash": (lambda p: _craft(p, extra=[(_info("a\\b.txt"), b"x")]), "bad_path"),
     "symlink": (lambda p: _craft(p, extra=[(_info("link", mode=stat.S_IFLNK | 0o777), b"/etc")]), "special_file"),
-    "duplicate_name": (lambda p: _craft(p, extra=[(_info("versions/v1/index.html"), b"other")]), "duplicate"),
+    "duplicate_name": (lambda p: _craft(p, extra=[(_info(".agnes/history/home/v000001/index.html"), b"other")]), "duplicate"),
     "case_collision": (lambda p: _craft(p, extra=[(_info("VERSIONS/v1/INDEX.html"), b"x")]), "duplicate"),
     "undeclared_file": (lambda p: _craft(p, extra=[(_info("extra.txt"), b"x")]), "undeclared_file"),
-    "missing_file": (lambda p: _craft(p, omit=("versions/v1/source.md",)), "missing_file"),
+    "missing_file": (lambda p: _craft(p, omit=(".agnes/history/home/v000001/source.md",)), "missing_file"),
     "bad_checksum": (_bad_sha, "checksum_mismatch"),
     "oversized_manifest": (_oversized_manifest, "manifest_too_large"),
     "zip_bomb": (_bomb, "file_too_large"),
     "encrypted": (_encrypted, "encrypted"),
     "bzip2": (lambda p: _craft(p, extra=[(_info("b.bin", compress=zipfile.ZIP_BZIP2), b"x")]), "compression"),
-    "other_schema": (_with(schema=2), "unsupported_schema"),
+    "other_schema": (_with(schema=3), "unsupported_schema"),
     "other_format": (_with(format="something-else"), "wrong_format"),
     "unknown_manifest_key": (_unknown_key, "manifest_schema"),
     "nul_in_comment": (_nul_comment, "nul_character"),
@@ -207,9 +217,9 @@ def test_too_many_entries_are_refused(tmp_path):
 def test_a_written_archive_validates_and_reports_its_counts(tmp_path):
     path = tmp_path / "ok.zip"
     with path.open("wb") as handle, ArchiveWriter(handle, max_bytes=1 << 20, max_file_bytes=1 << 20) as writer:
-        html = writer.add_bytes("versions/v1/index.html", HTML)
-        source = writer.add_bytes("versions/v1/source.md", SOURCE)
-        body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+        html = writer.add_bytes(".agnes/history/home/v000001/index.html", HTML)
+        source = writer.add_bytes(".agnes/history/home/v000001/source.md", SOURCE)
+        body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
         writer.add_manifest(Manifest.model_validate(body))
     assert (html.sha256, source.size) == (_sha(HTML), len(SOURCE))
     checked = validate_archive(path, LIMITS)
@@ -222,22 +232,22 @@ def test_the_writer_stops_at_its_byte_budget(tmp_path):
         ArchiveWriter(handle, max_bytes=10, max_file_bytes=1 << 20) as writer,
         pytest.raises(TooLarge),
     ):
-        writer.add_bytes("versions/v1/index.html", b"x" * 11)
+        writer.add_bytes(".agnes/history/home/v000001/index.html", b"x" * 11)
 
 
 def _forged_size(tmp_path):
     one = b"x"
-    body = _manifest_dict({"versions/v1/index.html": one, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": one, ".agnes/history/home/v000001/source.md": SOURCE})
     path = tmp_path / "x.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(body))
-        zf.writestr("versions/v1/index.html", b"x" * (4 << 20))
-        zf.writestr("versions/v1/source.md", SOURCE)
+        zf.writestr(".agnes/manifest.json", json.dumps(body))
+        zf.writestr(".agnes/history/home/v000001/index.html", b"x" * (4 << 20))
+        zf.writestr(".agnes/history/home/v000001/source.md", SOURCE)
     data = bytearray(path.read_bytes())
     pos = data.find(b"PK\x01\x02")
     while pos != -1:
         name_len = int.from_bytes(data[pos + 28 : pos + 30], "little")
-        if bytes(data[pos + 46 : pos + 46 + name_len]) == b"versions/v1/index.html":
+        if bytes(data[pos + 46 : pos + 46 + name_len]) == b".agnes/history/home/v000001/index.html":
             data[pos + 16 : pos + 20] = zlib.crc32(one).to_bytes(4, "little")
             data[pos + 24 : pos + 28] = (1).to_bytes(4, "little")
         pos = data.find(b"PK\x01\x02", pos + 4)
@@ -248,49 +258,55 @@ def _forged_size(tmp_path):
 def _craft_raw(tmp_path, text: str):
     path = tmp_path / "raw.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", text.encode("utf-8", "surrogatepass"))
-        zf.writestr("versions/v1/index.html", HTML)
-        zf.writestr("versions/v1/source.md", SOURCE)
+        zf.writestr(".agnes/manifest.json", text.encode("utf-8", "surrogatepass"))
+        zf.writestr(".agnes/history/home/v000001/index.html", HTML)
+        zf.writestr(".agnes/history/home/v000001/source.md", SOURCE)
     return path
 
 
 def _base_text() -> str:
-    return json.dumps(_manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE}))
+    return json.dumps(_manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE}))
 
 
 def _mutated(change):
     def build(tmp_path):
-        body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+        body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
         change(body)
         return _craft(tmp_path, manifest=body)
 
     return build
 
 
-COMMENT = {"id": "c1", "version_number": 1, "body": "b", "origin": "comment", "status": "open", "replies": []}
+COMMENT = {
+    "id": "c1",
+    "target": {"page_id": "home", "revision": 1},
+    "body": "b",
+    "origin": "comment",
+    "status": "open",
+    "replies": [],
+}
 DECISION = {"id": "d1", "title": "t", "outcome": "accepted", "decided_at": "2026-01-01T00:00:00Z"}
 REF = {"sha256": "0" * 64, "size": 0}
 
 
-def _page(page_id="pg1", numbers=(), head=None):
+def _page(page_id="pg1", displayed=None):
     return {
         "id": page_id,
         "title": "t",
         "position": 0,
         "trashed": False,
-        "head_version": head,
-        "versions": [
-            {
-                "number": n,
-                "title": "t",
-                "source_type": "markdown",
-                "files": {
-                    "html": {"path": f"pages/{page_id}/v{n}/index.html", **REF},
-                    "source": {"path": f"pages/{page_id}/v{n}/source.md", **REF},
-                },
-            }
-            for n in numbers
-        ],
+        "displayed_revision": displayed,
+    }
+
+
+def _revision(page_id="pg1", number=1):
+    base = f".agnes/history/{page_id}/v{number:06d}"
+    return {
+        "page_id": page_id,
+        "number": number,
+        "title": "t",
+        "source_type": "markdown",
+        "files": {"html": {"path": f"{base}/index.html", **REF}, "source": {"path": f"{base}/source.md", **REF}},
     }
 
 
@@ -305,15 +321,16 @@ def _set(path, key, value):
 
 
 def _append_version(body):
-    body["versions"].append(dict(body["versions"][0]))
+    body["revisions"].append(dict(body["revisions"][0]))
 
 
 def _two_pages(body):
-    body["pages"] = [_page(), _page()]
+    body["pages"] += [_page(), _page()]
 
 
 def _two_page_versions(body):
-    body["pages"] = [_page(numbers=(1, 1))]
+    body["pages"].append(_page())
+    body["revisions"] += [_revision(number=1), _revision(number=1)]
 
 
 def _two_comments(body):
@@ -348,25 +365,55 @@ def _with_decision(**changes):
 
 
 def _source_bin(body):
-    body["versions"][0]["files"]["source"]["path"] = "versions/v1/source.bin"
+    body["revisions"][0]["files"]["source"]["path"] = ".agnes/history/home/v000001/source.bin"
+
+
+def _no_home(body):
+    body["pages"][0]["id"] = "other"
+    body["revisions"][0]["page_id"] = "other"
+
+
+def _trashed_home(body):
+    body["pages"][0]["trashed"] = True
+
+
+def _orphan_revision(body):
+    body["revisions"].append(_revision(page_id="ghost"))
+
+
+def _comment_page(body):
+    body["comments"] = [{**COMMENT, "target": {"page_id": "ghost", "revision": None}}]
+
+
+def _projection_not_listed(body):
+    body["pages"][0]["projection"] = {"path": "Home.md", **REF}
+
+
+def _projection_in_history(body):
+    body["projections"] = [{"path": ".agnes/history/x.md", "kind": "page", "page_id": "home", **REF}]
 
 
 INCONSISTENT = {
-    "duplicate_version_number": _mutated(_append_version),
+    "duplicate_revision_number": _mutated(_append_version),
     "duplicate_page_id": _mutated(_two_pages),
-    "duplicate_page_version_number": _mutated(_two_page_versions),
+    "duplicate_page_revision_number": _mutated(_two_page_versions),
     "duplicate_comment_id": _mutated(_two_comments),
     "duplicate_reply_id": _mutated(_two_replies),
     "duplicate_decision_id": _mutated(_two_decisions),
-    "dangling_artifact_head": _set(["artifact"], "head_version", 9),
-    "dangling_base_version": _set(["versions", 0], "base_version", 7),
-    "dangling_comment_version": _with_comment(version_number=9),
-    "dangling_addressed_in": _with_comment(status="addressed", addressed_in_version=9),
-    "dangling_decision_version": _with_decision(version_number=9),
+    "no_home_page": _mutated(_no_home),
+    "trashed_home_page": _mutated(_trashed_home),
+    "revision_of_unlisted_page": _mutated(_orphan_revision),
+    "dangling_displayed_revision": _set(["pages", 0], "displayed_revision", 9),
+    "dangling_base_revision": _set(["revisions", 0], "base_revision", 7),
+    "dangling_comment_revision": _with_comment(target={"page_id": "home", "revision": 9}),
+    "comment_on_unlisted_page": _mutated(_comment_page),
+    "dangling_addressed_in": _with_comment(status="addressed", addressed_in_revision=9),
+    "dangling_decision_revision": _with_decision(target={"page_id": "home", "revision": 9}),
     "dangling_supersedes": _with_decision(supersedes="nope"),
     "dangling_source_thread": _with_decision(source_thread_ids=["nope"]),
     "superseding_cycle": _mutated(_cycle),
-    "dangling_page_head": _mutated(lambda body: body.update(pages=[_page(head=3)])),
+    "page_names_an_unlisted_projection": _mutated(_projection_not_listed),
+    "projection_outside_the_reading_area": _mutated(_projection_in_history),
 }
 
 
@@ -389,7 +436,7 @@ RAW_CASES = {
     "not_a_number": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": NaN}]'), "manifest_json"),
     "infinity": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": Infinity}]'), "manifest_json"),
     "lone_surrogate": (lambda: _base_text().replace('"title": "T"', '"title": "a\\ud800b"', 1), "invalid_unicode"),
-    "boolean_schema": (lambda: _base_text().replace('"schema": 1', '"schema": true'), "unsupported_schema"),
+    "boolean_schema": (lambda: _base_text().replace('"schema": 2', '"schema": true'), "unsupported_schema"),
 }
 
 
@@ -439,12 +486,12 @@ def test_the_entry_count_is_checked_before_the_directory_is_parsed(tmp_path, mon
 
 def test_nul_bytes_inside_a_stored_markdown_file_are_kept(tmp_path):
     source = b"# t\x00x"
-    path = _craft(tmp_path, files={"versions/v1/source.md": source})
-    assert validate_archive(path, LIMITS).versions[0].files.source.size == len(source)
+    path = _craft(tmp_path, files={".agnes/history/home/v000001/source.md": source})
+    assert validate_archive(path, LIMITS).revisions[0].files.source.size == len(source)
 
 
 def test_the_writer_refuses_a_manifest_over_its_budget(tmp_path):
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     with (
         (tmp_path / "w.zip").open("wb") as handle,
         ArchiveWriter(handle, max_bytes=1 << 20, max_file_bytes=1 << 20, max_manifest_bytes=100) as writer,
@@ -500,7 +547,7 @@ def test_an_entry_count_that_disagrees_with_the_directory_is_refused(tmp_path):
 def test_a_long_supersession_chain_is_accepted():
     from src.artifacts.transfer import check_consistency
 
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     body["decisions"] = [{**DECISION, "id": f"d{i}", "supersedes": f"d{i - 1}" if i else None} for i in range(100_000)]
     manifest = Manifest.model_validate(body)
     check_consistency(manifest)
@@ -508,7 +555,7 @@ def test_a_long_supersession_chain_is_accepted():
 
 def test_a_manifest_bigger_than_the_html_limit_fits_under_its_own_budget(tmp_path):
     limits = TransferLimits(max_transfer_bytes=512 << 20, max_file_bytes=30 << 20)
-    body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
+    body = _manifest_dict({".agnes/history/home/v000001/index.html": HTML, ".agnes/history/home/v000001/source.md": SOURCE})
     body["comments"] = [{**COMMENT, "id": f"c{i}", "body": "x" * (200 * 1024)} for i in range(160)]
     path = tmp_path / "big.zip"
     with (
@@ -520,8 +567,8 @@ def test_a_manifest_bigger_than_the_html_limit_fits_under_its_own_budget(tmp_pat
             max_manifest_bytes=limits.max_manifest_bytes,
         ) as writer,
     ):
-        writer.add_bytes("versions/v1/index.html", HTML)
-        writer.add_bytes("versions/v1/source.md", SOURCE)
+        writer.add_bytes(".agnes/history/home/v000001/index.html", HTML)
+        writer.add_bytes(".agnes/history/home/v000001/source.md", SOURCE)
         writer.add_manifest(Manifest.model_validate(body))
     assert len(validate_archive(path, limits).comments) == 160
 
@@ -653,3 +700,115 @@ def test_the_zip64_output_of_our_own_writer_is_accepted(tmp_path, monkeypatch):
     path = _craft(tmp_path)
     assert b"PK\x06\x07" in path.read_bytes()
     assert validate_archive(path, LIMITS).counts()["versions"] == 1
+
+
+README_BYTES = b"# Reading copy\n"
+
+
+def _file_ref(path: str, data: bytes) -> dict:
+    return {"path": path, "sha256": _sha(data), "size": len(data)}
+
+
+def _projected(tmp_path, *, files=None, omit=(), extra=()):
+    body = _manifest_dict({H: HTML, S: SOURCE})
+    body["projections"] = [
+        {**_file_ref("Home.md", SOURCE), "kind": "page", "page_id": "home"},
+        {**_file_ref("README.md", README_BYTES), "kind": "readme"},
+    ]
+    body["pages"][0]["projection"] = _file_ref("Home.md", SOURCE)
+    return _craft(
+        tmp_path,
+        files={"Home.md": SOURCE, "README.md": README_BYTES, **(files or {})},
+        manifest=body,
+        omit=omit,
+        extra=extra,
+    )
+
+
+def test_untouched_reading_files_are_accepted(tmp_path):
+    checked = validate_archive(_projected(tmp_path), LIMITS)
+    assert [p.path for p in checked.projections] == ["Home.md", "README.md"]
+    assert checked.link_rewrite == "none" and checked.scope == "history"
+
+
+@pytest.mark.parametrize(
+    ("build", "paths"),
+    [
+        (lambda p: _projected(p, files={"Home.md": b"# Edited\n"}), ["Home.md"]),
+        (lambda p: _projected(p, omit=("README.md",)), ["README.md"]),
+        (lambda p: _projected(p, extra=[(_info("Notes.md"), b"mine")]), ["Notes.md"]),
+        (lambda p: _projected(p, extra=[(_info("folder/Notes.md"), b"mine")]), ["folder/Notes.md"]),
+    ],
+    ids=["changed", "deleted", "added", "added_in_folder"],
+)
+def test_an_edited_reading_file_is_refused_and_named(tmp_path, build, paths):
+    with pytest.raises(EditedProjection) as caught:
+        validate_archive(build(tmp_path), LIMITS)
+    assert caught.value.code == "edited_projection" and caught.value.status == 422
+    assert caught.value.extra["paths"] == paths
+
+
+def test_corrupted_history_is_archive_invalid_even_when_a_reading_file_was_edited(tmp_path):
+    path = _projected(tmp_path, files={"Home.md": b"# Edited\n", S: b"# Tampered\n"})
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, LIMITS)
+    assert not isinstance(caught.value, EditedProjection)
+    assert caught.value.code == "archive_invalid" and caught.value.reason == "checksum_mismatch"
+
+
+def test_an_undeclared_file_inside_the_machine_part_is_not_an_edit(tmp_path):
+    path = _projected(tmp_path, extra=[(_info(".agnes/extra.bin"), b"x")])
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(path, LIMITS)
+    assert caught.value.reason == "undeclared_file" and not isinstance(caught.value, EditedProjection)
+
+
+def test_a_schema_1_archive_is_refused_with_the_re_export_message(tmp_path):
+    path = tmp_path / "old.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"format": "agnes-artifact-export", "schema": 1}))
+        zf.writestr("versions/v1/index.html", HTML)
+    with pytest.raises(UnsupportedSchema) as caught:
+        validate_archive(path, LIMITS)
+    assert caught.value.code == "unsupported_schema" and caught.value.status == 422
+    assert "re-export" in caught.value.message.lower() and caught.value.hint == "re-export from the source instance"
+
+
+def test_a_capability_this_reader_does_not_know_is_refused(tmp_path):
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_with(required_capabilities=["tables"])(tmp_path), LIMITS)
+    assert caught.value.reason == "unsupported_capability"
+
+
+def test_assets_are_not_readable_yet(tmp_path):
+    asset = {"id": "0" * 64, "media_type": "image/png", "size": 1, "path": "assets/x.png", "referenced_by": []}
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_with(assets=[asset])(tmp_path), LIMITS)
+    assert caught.value.reason == "unsupported_capability"
+
+
+def test_reading_file_names_are_safe_unique_and_never_take_the_reserved_ones():
+    names = NameAllocator(("Home", "README"))
+    titles = ("Plan", "plan", "PLAN", "Q3/Q4 \U0001f680 plan", "CON", "con", "Home", "readme", "", "...", "a:b*c?")
+    got = [names.allocate(title, ".md") for title in titles]
+    assert got == [
+        "Plan.md",
+        "plan 2.md",
+        "PLAN 3.md",
+        "Q3-Q4 \U0001f680 plan.md",
+        "_CON.md",
+        "_con.md",
+        "Home 2.md",
+        "readme 2.md",
+        "Untitled.md",
+        "Untitled 2.md",
+        "a-b-c-.md",
+    ]
+    assert len({n.casefold() for n in got}) == len(got)
+
+
+def test_a_long_or_hostile_title_still_makes_a_portable_name():
+    assert len(safe_stem("x" * 500).encode()) <= 120
+    assert len(safe_stem("é" * 500).encode()) <= 120
+    assert safe_stem("a" + chr(0x202E) + "b\x00c\n d") == "abc d"
+    assert safe_stem(".hidden") == "hidden" and safe_stem("a/../b") == "a-..-b"

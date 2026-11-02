@@ -3383,6 +3383,7 @@ class ArtifactsService:
         base_url: str,
         agnes_version: str,
         readable: Any,
+        scope: Literal["history", "current"] = "history",
     ) -> Any:
         """The whole-artifact ZIP (``src.artifacts.transfer_export``) as a verified
         temp file the caller removes after sending. One unit of the caller's
@@ -3398,6 +3399,7 @@ class ArtifactsService:
             base_url=base_url,
             agnes_version=agnes_version,
             readable=readable,
+            scope=scope,
         )
 
     def charge_transfer(self, client_key: str) -> None:

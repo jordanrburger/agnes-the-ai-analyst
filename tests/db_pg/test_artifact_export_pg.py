@@ -81,7 +81,15 @@ def _stream_to(client, headers):
 def _archive(response) -> tuple[zipfile.ZipFile, dict]:
     assert response.status_code == 200, response.text
     zf = zipfile.ZipFile(io.BytesIO(response.content))
-    return zf, json.loads(zf.read("manifest.json"))
+    return zf, json.loads(zf.read(".agnes/manifest.json"))
+
+
+def _home(manifest: dict) -> list[dict]:
+    return [r for r in manifest["revisions"] if r["page_id"] == "home"]
+
+
+def _sub_pages(manifest: dict) -> list[dict]:
+    return [p for p in manifest["pages"] if p["id"] != "home"]
 
 
 def _rich_artifact(c, tok, pg_engine) -> dict:
@@ -156,9 +164,12 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     made = _rich_artifact(c, tok, pg_engine)
     zf, manifest = _archive(c.get(f"/api/artifacts/{made['id']}/archive", headers=tok))
 
-    assert [v["number"] for v in manifest["versions"]] == [1, 3]
-    assert manifest["artifact"]["head_version"] == 3
-    assert manifest["complete"] is False and "unavailable_reference:base_version:v3:2" in manifest["omissions"]
+    assert [v["number"] for v in _home(manifest)] == [1, 3]
+    home_page = next(p for p in manifest["pages"] if p["id"] == "home")
+    assert (home_page["displayed_revision"], home_page["latest_revision"], home_page["head_mode"]) == (3, 3, "latest")
+    assert manifest["schema"] == 2 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
+    assert manifest["required_capabilities"] == [] and manifest["assets"] == []
+    assert manifest["complete"] is False and "unavailable_reference:base_version:home:v3:2" in manifest["omissions"]
     with pg_engine.connect() as conn:
         rows = {
             r.number: r
@@ -169,23 +180,29 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
                 {"id": made["id"]},
             )
         }
-    for entry in manifest["versions"]:
+    for entry in _home(manifest):
         row = rows[entry["number"]]
         html = zf.read(entry["files"]["html"]["path"])
+        assert entry["files"]["html"]["path"] == f".agnes/history/home/v{entry['number']:06d}/index.html"
         assert html == fake_store.objects[row.html_key]
         assert hashlib.sha256(html).hexdigest() == entry["files"]["html"]["sha256"] == row.html_sha256
         assert entry["source_type"] == row.source_type
         if row.source_key:
             assert zf.read(entry["files"]["source"]["path"]) == fake_store.objects[row.source_key]
-    assert {p["id"]: p["trashed"] for p in manifest["pages"]} == {made["page_id"]: False, made["trashed_page_id"]: True}
+    assert {p["id"]: p["trashed"] for p in _sub_pages(manifest)} == {
+        made["page_id"]: False,
+        made["trashed_page_id"]: True,
+    }
     assert sorted(cm["origin"] for cm in manifest["comments"]) == ["comment", "form"]
     commented = next(cm for cm in manifest["comments"] if cm["origin"] == "comment")
     assert commented["author_name"] == "Analyst" and [r["body"] for r in commented["replies"]] == ["Agreed"]
+    assert commented["target"] == {"page_id": "home", "revision": 3, "selector": None}
     assert [d["decided_by_name"] for d in manifest["decisions"]] == ["CEO"]
-    assert [link["target_id"] for link in manifest["related_links"]] == [made["other"]]
+    assert manifest["decisions"][0]["target"] == {"page_id": "home", "revision": 3}
+    assert [link["target_id"] for link in manifest["links"]] == [made["other"]]
     assert (
-        len(manifest["versions"]),
-        len(manifest["pages"]),
+        len(_home(manifest)),
+        len(_sub_pages(manifest)),
         len(manifest["comments"]),
         len(manifest["decisions"]),
     ) == (
@@ -194,6 +211,18 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
         2,
         1,
     )
+    assert manifest["pages"][0]["id"] == "home"
+    paths = {p["path"]: p for p in manifest["projections"]}
+    assert set(paths) == {"README.md", "Home.md", "Appendix.md", ".agnes/trash/Old.md"}
+    assert {p["kind"] for p in paths.values()} == {"readme", "page", "trash"}
+    for projection in manifest["projections"]:
+        assert hashlib.sha256(zf.read(projection["path"])).hexdigest() == projection["sha256"]
+    assert zf.read("Home.md") == zf.read(".agnes/history/home/v000003/source.md")
+    assert set(zf.namelist()) == {".agnes/manifest.json", *paths} | {
+        f
+        for entry in manifest["revisions"]
+        for f in (ref["path"] for ref in entry["files"].values() if ref)
+    }
 
 
 def test_export_names_people_but_carries_no_ids_emails_or_secrets(state_backend, seeded_app_both, monkeypatch):
@@ -220,7 +249,7 @@ def test_export_names_people_but_carries_no_ids_emails_or_secrets(state_backend,
     detail = c.get(f"/api/artifacts/{aid}", headers=tok).json()
     assert detail["share_id"] != aid
     zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
-    blob = zf.read("manifest.json").decode()
+    blob = zf.read(".agnes/manifest.json").decode()
     for forbidden in (
         "analyst1",
         "reader1",
@@ -363,7 +392,7 @@ def test_a_version_published_by_an_agent_is_named_after_the_agent(
             {"id": aid},
         )
     _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
-    assert [v["author_name"] for v in manifest["versions"]] == ["Analyst", "Researcher"]
+    assert [v["author_name"] for v in _home(manifest)] == ["Analyst", "Researcher"]
 
 
 def test_email_addresses_never_reach_a_name_field(state_backend, seeded_app_both, monkeypatch):
@@ -391,7 +420,7 @@ def test_email_addresses_never_reach_a_name_field(state_backend, seeded_app_both
     zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     assert manifest["comments"][0]["author_name"] == "Alice"
     assert manifest["decisions"][0]["decided_by_name"] is None
-    assert "@" not in zf.read("manifest.json").decode()
+    assert "@" not in zf.read(".agnes/manifest.json").decode()
 
 
 def test_names_and_related_links_are_read_inside_the_snapshot(state_backend, seeded_app_both, monkeypatch):
@@ -426,7 +455,10 @@ def test_a_page_without_a_live_version_is_exported_and_the_gap_is_declared(
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM artifact_page_versions WHERE page_id = :p"), {"p": page["id"]})
     _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
-    assert [(p["id"], p["versions"]) for p in manifest["pages"]] == [(page["id"], [])]
+    assert [(p["id"], p["displayed_revision"], p["projection"]) for p in _sub_pages(manifest)] == [
+        (page["id"], None, None)
+    ]
+    assert [r for r in manifest["revisions"] if r["page_id"] == page["id"]] == []
     assert manifest["complete"] is False
     assert any(o.startswith("unavailable_reference:page_head_version") for o in manifest["omissions"])
 
@@ -450,8 +482,9 @@ def test_the_manifest_carries_the_fields_a_byte_exact_importer_needs(state_backe
     art = manifest["artifact"]
     assert art["created_at"] and art["cover_sha256"] == art["cover"]["sha256"]
     assert hashlib.sha256(zf.read(art["cover"]["path"])).hexdigest() == art["cover_sha256"]
-    exported_page = manifest["pages"][0]
-    assert exported_page["trashed"] is True and exported_page["trashed_at"] and exported_page["latest_version"] == 1
+    exported_page = _sub_pages(manifest)[0]
+    assert exported_page["trashed"] is True and exported_page["trashed_at"] and exported_page["latest_revision"] == 1
+    assert art["cover"]["path"].startswith(".agnes/cover.")
     assert {"queries_metrics", "actions", "expires_at", "data_mode", "certified_usage"} <= set(manifest["excluded"])
 
 
@@ -598,5 +631,97 @@ def test_related_links_over_the_cap_are_declared_as_an_omission(state_backend, s
         other = c.post("/api/artifacts", json={"markdown": "# Other"}, headers=tok).json()["id"]
         assert c.post(f"/api/artifacts/{aid}/related", json={"target": other}, headers=tok).status_code == 201
     _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
-    assert len(manifest["related_links"]) == 1
+    assert len(manifest["links"]) == 1
     assert "related_links_truncated:1" in manifest["omissions"] and manifest["complete"] is False
+
+
+def test_reading_files_follow_the_pinned_revision_and_have_safe_unique_names(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One\n\nfirst"}, headers=tok).json()["id"]
+    assert (
+        c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# One\n\nsecond", "base_version": 1}, headers=tok)
+    ).status_code == 201
+    assert c.put(f"/api/artifacts/{aid}/head", json={"mode": "pinned", "number": 1}, headers=tok).status_code == 200
+    for title in ("Same", "Same", "Q3/Q4 \U0001f680 plan", "CON", "Home", "README"):
+        made = c.post(f"/api/artifacts/{aid}/pages", json={"title": title, "markdown": f"# {title}"}, headers=tok)
+        assert made.status_code == 201, made.text
+    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
+    assert zf.read("Home.md") == zf.read(".agnes/history/home/v000001/source.md")
+    assert b"first" in zf.read("Home.md") and b"second" not in zf.read("Home.md")
+    root = sorted(n for n in zf.namelist() if "/" not in n)
+    assert root == sorted(
+        ["Home.md", "README.md", "Same.md", "Same 2.md", "Q3-Q4 \U0001f680 plan.md", "_CON.md", "Home 2.md", "README 2.md"]
+    )
+    home_page = next(p for p in manifest["pages"] if p["id"] == "home")
+    assert (home_page["head_mode"], home_page["displayed_revision"], home_page["latest_revision"]) == ("pinned", 1, 2)
+    readme = zf.read("README.md").decode()
+    assert "link_rewrite: none" in readme and "schema" in readme.lower()
+    assert len({n.casefold() for n in zf.namelist()}) == len(zf.namelist())
+
+
+def test_a_home_page_without_markdown_is_projected_as_html(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    created = c.post("/api/artifacts", json={"html": "<h1>Hand made</h1>", "title": "Plain"}, headers=tok)
+    assert created.status_code == 201, created.text
+    zf, manifest = _archive(c.get(f"/api/artifacts/{created.json()['id']}/archive", headers=tok))
+    assert "Home.html" in zf.namelist() and "Home.md" not in zf.namelist()
+    assert zf.read("Home.html") == zf.read(".agnes/history/home/v000001/index.html")
+    assert "HTML only" in zf.read("README.md").decode()
+    assert _home(manifest)[0]["files"]["source"] is None
+
+
+def test_the_current_scope_carries_only_displayed_revisions_and_no_trash(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = _rich_artifact(c, tok, None)
+    again = c.post(
+        f"/api/artifacts/{made['id']}/pages/{made['page_id']}/versions",
+        json={"markdown": "# Appx two", "base_version": 1},
+        headers=tok,
+    )
+    assert again.status_code == 201, again.text
+    response = c.get(f"/api/artifacts/{made['id']}/archive", params={"scope": "current"}, headers=tok)
+    zf, manifest = _archive(response)
+    assert manifest["scope"] == "current" and manifest["complete"] is False
+    assert [(r["page_id"], r["number"]) for r in manifest["revisions"]] == [("home", 3), (made["page_id"], 2)]
+    assert [p["id"] for p in _sub_pages(manifest)] == [made["page_id"]]
+    assert not [n for n in zf.namelist() if n.startswith(".agnes/trash/")]
+    assert sorted(p["kind"] for p in manifest["projections"]) == ["page", "page", "readme"]
+    assert len(manifest["comments"]) == 2 and len(manifest["decisions"]) == 1
+    assert _home(manifest)[0]["base_revision"] is None
+    assert not any(o.startswith("unavailable_reference:base_version") for o in manifest["omissions"])
+
+
+def test_an_unknown_scope_is_refused(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    assert c.get(f"/api/artifacts/{aid}/archive", params={"scope": "everything"}, headers=tok).status_code == 422
+
+
+def test_the_cli_exports_the_current_scope(state_backend, seeded_app_both, monkeypatch, tmp_path):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from cli.main import app
+    from tests._cli import CliRunner
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _route_cli(monkeypatch, tmp_path, c, tok)
+    aid = c.post("/api/artifacts", json={"markdown": "# CLI"}, headers=tok).json()["id"]
+    target = tmp_path / "now.zip"
+    result = CliRunner().invoke(app, ["artifact", "export", aid, "-o", str(target), "--scope", "current", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["scope"] == "current"
+    assert validate_archive(target, LIMITS).scope == "current"
+    refused = CliRunner().invoke(app, ["artifact", "export", aid, "-o", str(tmp_path / "x.zip"), "--scope", "all"])
+    assert refused.exit_code == 2
