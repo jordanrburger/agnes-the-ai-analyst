@@ -21,7 +21,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("agent_tasks", sa.Column("arrived_note", sa.Text(), nullable=True))
-    op.add_column("chat_channel_messages", sa.Column("agent_id", sa.String(), nullable=True))
+    op.add_column("chat_channel_messages", sa.Column("agent_id", sa.String(), nullable=True), if_not_exists=True)
     op.create_table(
         "agent_exchange_policies",
         sa.Column("owner_user_id", sa.String(), primary_key=True),
