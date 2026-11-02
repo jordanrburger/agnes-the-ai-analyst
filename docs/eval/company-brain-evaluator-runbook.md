@@ -73,7 +73,8 @@ result through `POST /api/graph/ingest`, and checks each user's `GET /api/graph/
 ```
 
 It prints the command, document count and estimate before the first call. It stops at `--max-usd` with exit 3 and a
-resume command. Finished documents are not paid for again but still count toward the cap, so raise `--max-usd` to resume. A provider refusal or usage limit stops it with an error
+resume command. Finished documents are not paid for again but still count toward the cap, so raise `--max-usd` to resume. Checkpoints
+and the ontology are tied to the provider that made them, so a scripted run's results can never reach a paid build. A provider refusal or usage limit stops it with an error
 rather than counting as a document with no facts.
 
 The extraction model is `extraction_model` in the lock, the product's default. The estimate uses `claude-haiku-5-5`
@@ -99,7 +100,9 @@ value that appears only in held-out facts. The manifest records the input docume
 .venv/bin/python -m scripts.eval.run_eval load-build --lock tests/fixtures/eval/outfitters/protocol.lock
 ```
 
-**Step 4.** The score names the facts extraction found and the ones it missed, by fact type and by split. It is its own
+**Step 4.** The score names the facts extraction found and the ones it missed, by fact type and by split. A fact counts
+only when the document `facts.jsonl` names for it yields it, and an edge using the fact's own relation name must point
+the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. It is its own
 block and never feeds the Test B verdict.
 
 ```bash
@@ -107,7 +110,8 @@ block and never feeds the Test B verdict.
 ```
 
 **Step 5.** `check --kind graph` refuses to start unless the lock pins a build, the stack's graph is on, each asker's
-type map matches the build, and the eval agent is scoped to the collections. It names what is missing. A paid check also
+type map matches the build, the eval agent is scoped to the collections, and the stack's facts and edge types are the
+build's own, not just the same counts. It names what is missing. A paid check also
 refuses a build from the scripted extractor, which reads the answer key. This applies on `--provider scripted` too.
 
 `result.json` and `summary.md` report how many answers in each arm called a graph tool, under `graph_tool_use`, next to

@@ -1084,16 +1084,14 @@ def _graph_payload_has_content(value: Any) -> bool:
         try:
             return _graph_payload_has_content(json.loads(value))
         except ValueError:
-            return bool(value.strip())
+            return False
     if isinstance(value, list):
         return any(_graph_payload_has_content(item) for item in value)
     if not isinstance(value, dict):
         return False
-    if "content" in value and "text" not in value:
-        return _graph_payload_has_content(value["content"])
-    if "text" in value:
-        return _graph_payload_has_content(value["text"])
-    return any(value.get(key) for key in _GRAPH_CONTENT_KEYS)
+    if any(value.get(key) for key in _GRAPH_CONTENT_KEYS):
+        return True
+    return any(_graph_payload_has_content(value.get(key)) for key in ("structuredContent", "content", "text"))
 
 
 def _arm_graph_use(answers: Sequence[Answer]) -> dict[str, Any]:

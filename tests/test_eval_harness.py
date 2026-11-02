@@ -1101,6 +1101,22 @@ def test_graph_check_refuses_when_the_graph_is_off_or_empty(tmp_path):
     assert stack.asks == {}
 
 
+def test_a_graph_with_the_right_counts_but_other_facts_is_not_the_build():
+    from scripts.eval.company_build import identity_problems, load_fixture, pinned_build
+
+    lock = load_lock(MINI / "protocol.lock")
+
+    def call(method, path, **_):
+        if path == "/api/graph/type-map":
+            return {"edge_types": [{"type": "manages", "count": 2}]}
+        return {"subjects": [{"aliases": ["other:thing"]}]}
+
+    problems = identity_problems(pinned_build(lock), load_fixture(lock), SimpleNamespace(call=call))
+    assert any("edge types" in p for p in problems)
+    assert any("not in the saved build" in p and "other:thing" in p for p in problems)
+    assert any("lacks" in p for p in problems)
+
+
 @pytest.mark.parametrize(
     ("name", "bad_file"),
     [("build", "saved_build/extracted.jsonl"), ("facts", "facts.jsonl"), ("split", "split.json"), ("documents", "documents/doc-club-terms.md")],
@@ -1131,6 +1147,12 @@ def test_extraction_score_on_a_known_answer_build():
             "edges": [{"src": "vendor:acme", "type": "ships", "dst": "item:tent"}, {"src": "vendor:bolt", "type": "ships", "dst": "item:hat"}],
         }
     ]
+    other_document = [{"doc_id": "d2", "nodes": [], "edges": [{"src": "vendor:acme", "type": "ships", "dst": "item:tent"}]}]
+    assert score_extraction(facts[:1], other_document)["recall"] == 0.0
+    reversed_edge = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "product:tent", "type": "supplies", "dst": "supplier:acme"}]}]
+    assert score_extraction(facts[:1], reversed_edge)["recall"] == 0.0
+    renamed_edge = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "product:tent", "type": "supplied_by", "dst": "supplier:acme"}]}]
+    assert score_extraction(facts[:1], renamed_edge)["recall"] == 1.0
     score = score_extraction(facts, extracted, heldout=["supplies/b"])
     assert (score["recall"], score["precision"]) == (0.6667, 0.5)
     assert score["recall_by_fact_type"]["supplies"] == {"known": 2, "found": 1, "recall": 0.5}

@@ -43,16 +43,23 @@ def emitted_facts(extracted: Iterable[Mapping[str, Any]]) -> list[Emitted]:
     return out
 
 
+def _same_edge(item: Emitted, relation: str, subject: str, target: str) -> bool:
+    if item.name == relation:
+        return item.subject == subject and item.object_slug == target
+    return {item.subject, item.object_slug} == {subject, target}
+
+
 def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
     subject = _slug(fact["subject"])
+    relation = str(fact["relation"])
     if str(fact["object"]).startswith(VALUE_PREFIX):
         value = normalise_text(str(fact["object_name"]))
         if item.kind == "attr":
             return item.subject == subject and item.value is not None and value in item.value
-        return {item.subject, item.object_slug} == {subject, slugify(str(fact["object_name"]))}
+        return _same_edge(item, relation, subject, slugify(str(fact["object_name"])))
     target = _slug(fact["object"])
     if item.kind == "edge":
-        return {item.subject, item.object_slug} == {subject, target}
+        return _same_edge(item, relation, subject, target)
     return item.subject == subject and item.value is not None and normalise_text(str(fact["object_name"])) in item.value
 
 
@@ -83,21 +90,22 @@ def score_extraction(
         known[relation] += 1
         split_known[split] += 1
         hits = {i for i in by_key.get(_slug(fact["subject"]), ()) if _matches(fact, items[i])}
-        if not hits:
+        correct |= hits
+        for index in hits:
+            maps_to[items[index].name][relation] += 1
+        if not any(items[index].doc == fact["doc"] for index in hits):
             missed.append(str(fact["id"]))
             continue
         found[relation] += 1
         split_found[split] += 1
-        correct |= hits
-        for index in hits:
-            maps_to[items[index].name][relation] += 1
     emitted: Counter[str] = Counter(item.name for item in items)
     right: Counter[str] = Counter(items[index].name for index in correct)
     return {
         "note": (
-            "Graded against facts.jsonl: a fact counts as found when its subject and object appear together as an "
-            "edge or an attribute, whatever name the ontology gave it. Anything else counts against precision, so a "
-            "true statement facts.jsonl does not list lowers it."
+            "Graded against facts.jsonl: a fact counts as found when the document facts.jsonl names for it yields its "
+            "subject and object together as an edge or an attribute, whatever name the ontology gave it. An edge that "
+            "uses the fact's own relation name must also point the same way. Anything matching no fact counts against "
+            "precision, so a true statement facts.jsonl does not list lowers it."
         ),
         "recall": _rate(sum(found.values()), sum(known.values())),
         "precision": _rate(len(correct), len(items)),

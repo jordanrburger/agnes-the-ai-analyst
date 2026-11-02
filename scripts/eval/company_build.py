@@ -33,6 +33,7 @@ PROVIDERS = ("anthropic", "vertex", PROVIDER_SCRIPTED)
 COLLECTION_PREFIX = "Outfitters documents"
 SKILL_FILE = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "ontology-building" / "SKILL.md"
 UPLOAD_BATCH = 50
+IDENTITY_SEARCH_LIMIT = 100
 INDEX_TIMEOUT_S = 300.0
 ONTOLOGY_MAX_TOKENS = 6000
 CHARS_PER_TOKEN = 3.5
@@ -537,9 +538,9 @@ def asker_audiences(email: str) -> set[str]:
     return {EVERYONE, *(user.get("groups") or [])}
 
 
-def expected_counts(
+def expected_ids(
     extracted: Iterable[Mapping[str, Any]], audience_of: Mapping[str, str], audiences: set[str] | None
-) -> dict[str, int]:
+) -> dict[str, set[str]]:
     seen: dict[str, set[str]] = {}
     for row in extracted:
         if audiences is not None and audience_of.get(str(row["doc_id"])) not in audiences:
@@ -552,7 +553,26 @@ def expected_counts(
                 continue
             for key in ("src", "dst"):
                 seen.setdefault(_type_of(edge[key]), set()).add(str(edge[key]))
-    return {name: len(ids) for name, ids in seen.items()}
+    return seen
+
+
+def expected_counts(
+    extracted: Iterable[Mapping[str, Any]], audience_of: Mapping[str, str], audiences: set[str] | None
+) -> dict[str, int]:
+    return {name: len(ids) for name, ids in expected_ids(extracted, audience_of, audiences).items()}
+
+
+def expected_edge_counts(extracted: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    edges = {
+        (str(edge["src"]), str(edge["type"]), str(edge["dst"]))
+        for row in extracted
+        for edge in row.get("edges") or []
+        if edge.get("evidence")
+    }
+    counts: dict[str, int] = {}
+    for _, edge_type, _ in edges:
+        counts[edge_type] = counts.get(edge_type, 0) + 1
+    return counts
 
 
 def read_build(path: Path) -> SavedBuild:
@@ -607,9 +627,31 @@ def graph_problems(
         wanted = expected_counts(build.extracted, audience_of, asker_audiences(email))
         if not wanted:
             problems.append(f"{email} can read no document that has facts in the saved build")
-        for name in sorted(wanted):
-            if seen.get(name, 0) != wanted[name]:
-                problems.append(f"{email} sees {seen.get(name, 0)} of type {name}, the saved build says {wanted[name]}")
+        for name in sorted(set(wanted) | set(seen)):
+            if seen.get(name, 0) != wanted.get(name, 0):
+                problems.append(
+                    f"{email} sees {seen.get(name, 0)} of type {name}, the saved build says {wanted.get(name, 0)}"
+                )
+    return problems
+
+
+def identity_problems(build: SavedBuild, fixture: Fixture, driver: Any) -> list[str]:
+    audience_of = {d.id: d.audience for d in fixture.documents}
+    problems: list[str] = []
+    type_map = driver.call("GET", "/api/graph/type-map")
+    seen_edges = {str(t["type"]): int(t["count"]) for t in type_map.get("edge_types") or []}
+    wanted_edges = expected_edge_counts(build.extracted)
+    if seen_edges != wanted_edges:
+        problems.append(f"the stack's edge types are {seen_edges}, the saved build says {wanted_edges}")
+    for name, wanted in sorted(expected_ids(build.extracted, audience_of, None).items()):
+        body = driver.call("POST", "/api/graph/search", json={"type": name, "limit": IDENTITY_SEARCH_LIMIT})
+        rows = [set(map(str, subject.get("aliases") or [])) for subject in body.get("subjects") or []]
+        foreign = sorted(str(sorted(aliases)) for aliases in rows if not aliases & wanted)
+        if foreign:
+            problems.append(f"the stack holds {name} facts not in the saved build: {', '.join(foreign[:5])}")
+        absent = sorted(wanted - set().union(*rows)) if not body.get("limit_applied") else []
+        if absent:
+            problems.append(f"the stack lacks {name} facts of the saved build: {', '.join(absent[:5])}")
     return problems
 
 
@@ -651,6 +693,9 @@ def require_built_graph(
             f"the eval agent {lock.raw['eval_agent']!r} is not scoped to {', '.join(unscoped)}, so it would read "
             "nothing from the graph; run load-build, and delete the graph arm agents if they predate it"
         )
+    problems = identity_problems(build, fixture, driver)
+    if problems:
+        raise BuildRefused("the stack's graph is not the saved build: " + "; ".join(problems))
     return build
 
 
@@ -701,21 +746,21 @@ def ingest_and_verify(
         )
 
     askers = [u["email"] for u in load_company()["users"]]
-    problems = graph_problems(build, fixture, read_type_map, askers)
+    problems = graph_problems(build, fixture, read_type_map, askers) or identity_problems(build, fixture, driver)
     if problems:
         raise BuildFailed("the loaded graph does not match the saved build: " + "; ".join(problems))
     log(f"build: loaded {written} claims from {len(build.extracted)} documents; all {len(askers)} askers match")
     return {"claims_written": written, "documents": len(build.extracted), "askers_checked": len(askers)}
 
 
-def _checkpoint(cache_dir: Path, system_prompt: str, model: str, document: Document) -> Path:
-    key = hashlib.sha256(f"{system_prompt}\n{model}".encode()).hexdigest()[:16]
+def _checkpoint(cache_dir: Path, system_prompt: str, model: str, provider: str, document: Document) -> Path:
+    key = hashlib.sha256(f"{system_prompt}\n{model}\n{provider}".encode()).hexdigest()[:16]
     return cache_dir / "build" / key / f"{document.id}-{document.sha256[:12]}.json"
 
 
 def _ontology_cost_file(cache_dir: Path, ontology_text: str) -> Path:
     key = hashlib.sha256(ontology_text.encode()).hexdigest()[:16]
-    return cache_dir / "build" / f"ontology-{key}.cost"
+    return cache_dir / "build" / f"ontology-{key}.json"
 
 
 def author_ontology(
@@ -725,6 +770,7 @@ def author_ontology(
     model: str,
     budget: Budget,
     cache_dir: Path,
+    provider: str,
     *,
     log: Callable[[str], None],
 ) -> str:
@@ -733,7 +779,12 @@ def author_ontology(
         log(f"build: reusing the ontology already at {path}")
         text = path.read_text(encoding="utf-8")
         cost_file = _ontology_cost_file(cache_dir, text)
-        budget.settle("ontology", 0.0, float(cost_file.read_text()) if cost_file.exists() else 0.0)
+        authored = json.loads(cost_file.read_text()) if cost_file.exists() else {}
+        if authored.get("provider") != provider:
+            raise BuildRefused(
+                f"{path} was not authored by provider {provider} under {cache_dir}; delete it to author it again"
+            )
+        budget.settle("ontology", 0.0, float(authored.get("cost_usd") or 0.0))
         return text
     system, user = ontology_prompt(training_documents(fixture))
     estimate = budget.reserve("ontology")
@@ -761,7 +812,7 @@ def author_ontology(
     path.write_text(text, encoding="utf-8")
     cost_file = _ontology_cost_file(cache_dir, text)
     cost_file.parent.mkdir(parents=True, exist_ok=True)
-    cost_file.write_text(str(cost))
+    cost_file.write_text(json.dumps({"provider": provider, "cost_usd": cost}))
     return text
 
 
@@ -772,6 +823,7 @@ def extract_all(
     model: str,
     budget: Budget,
     cache_dir: Path,
+    provider: str,
     *,
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -794,7 +846,7 @@ def extract_all(
     extracted: list[dict[str, Any]] = []
     totals = {"quotes_dropped": 0, "quotes_repaired": 0, "documents_retried": 0, "off_ontology_dropped": 0}
     for index, document in enumerate(fixture.documents, 1):
-        checkpoint = _checkpoint(cache_dir, system, model, document)
+        checkpoint = _checkpoint(cache_dir, system, model, provider, document)
         if checkpoint.exists():
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
@@ -910,7 +962,7 @@ def build_company(
     await_indexed(driver, fixture, collections)
 
     ontology_text = author_ontology(
-        out, fixture, ontology_client, ontology_call_model, budget, request.cache_dir, log=log
+        out, fixture, ontology_client, ontology_call_model, budget, request.cache_dir, request.provider, log=log
     )
     leaks = heldout_leaks(ontology_text, fixture)
     if leaks:
@@ -918,7 +970,9 @@ def build_company(
             f"the ontology names held-out facts: {', '.join(leaks)}; delete {out / ONTOLOGY_FILE} and build again"
         )
     models = import_ontology(driver, ontology_text)
-    extracted, summary = extract_all(fixture, models, extraction_client, call_model, budget, request.cache_dir, log=log)
+    extracted, summary = extract_all(
+        fixture, models, extraction_client, call_model, budget, request.cache_dir, request.provider, log=log
+    )
 
     documents = {d.id: d for d in fixture.documents}
     pruned = 0
