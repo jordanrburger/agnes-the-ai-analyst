@@ -2901,12 +2901,19 @@ refused with `409 facts_exclude_paths_disabled` and a stored list is ignored.
 removes up to `sweep_limit` edges and nodes left with no evidence, with the
 end-of-pass orphan sweep's rule and 15-minute grace period. Repeat until
 `done` is true. `dry_run` returns `files_excluded`, `files_with_claims` and
-`claims` and writes nothing. Collections another SharePoint connection also
-routes into are left alone and counted as `shared_collections_skipped`. `404`
-while the switch is off; `409 facts_exclude_paths_empty` when the connection
-has no exclude paths; `409 facts_extraction_running` while a facts pass runs
-for it and `409 facts_batch_in_flight` while any of its documents sit in a
-submitted batch. CLI:
+`claims` and writes nothing, and counts exactly what a real call deletes. In a
+collection other SharePoint connections also route into, a file is pruned only
+when every one of them excludes it; a collection where another connection has
+no exclude paths can match nothing and is counted as
+`shared_collections_skipped`. An excluded file holding claims is left in place
+when a byte-identical copy in its collection is not excluded, because that
+copy's evidence sits on it and nothing would re-extract the copy; a dry run and
+the `done` call count these as `files_kept_for_copy` and
+`claims_kept_for_copy`. `404` while the switch is off;
+`409 facts_exclude_paths_empty` when the connection has no exclude paths;
+`409 facts_extraction_running` while a facts pass runs for it or another
+connection feeding a pruned collection, and `409 facts_batch_in_flight` while
+any of their documents sit in a submitted batch. CLI:
 `agnes admin sharepoint facts-config <id> --exclude-path '<glob>'` and
 `agnes admin sharepoint facts-prune-excluded <id> [--dry-run]`, which repeats
 the call until done.

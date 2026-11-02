@@ -49228,7 +49228,7 @@
         "type": "object"
       },
       "FactsPruneExcludedResult": {
-        "description": "What one ``POST \u2026/facts/prune-excluded`` call found and did. A dry\nrun reports ``files_excluded``, ``files_with_claims`` and ``claims``; a\nreal call reports what it deleted and swept and whether it is ``done``.\n``shared_collections_skipped`` counts collections another connection\nalso routes into, which a prune leaves alone.",
+        "description": "What one ``POST \u2026/facts/prune-excluded`` call found and did. A dry\nrun reports ``files_excluded``, ``files_with_claims`` and ``claims``; a\nreal call reports what it deleted and swept and whether it is ``done``.\n``shared_collections_skipped`` counts collections another connection\nroutes into with no exclude paths, where nothing can match.\n``files_kept_for_copy`` and ``claims_kept_for_copy``, in a dry run and on\nthe ``done`` call, count excluded files left in place because a kept\nbyte-identical copy relies on their claims.",
         "properties": {
           "claims": {
             "anyOf": [
@@ -49251,6 +49251,17 @@
               }
             ],
             "title": "Claims Deleted"
+          },
+          "claims_kept_for_copy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims Kept For Copy"
           },
           "connection_id": {
             "anyOf": [
@@ -49299,6 +49310,17 @@
               }
             ],
             "title": "Files Excluded"
+          },
+          "files_kept_for_copy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files Kept For Copy"
           },
           "files_pruned": {
             "anyOf": [
@@ -153978,7 +154000,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts/prune-excluded": {
       "post": {
-        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. A collection another SharePoint connection also routes into is\nleft alone, because its claims may come from that connection's passes.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it and ``409 facts_batch_in_flight`` while\nany of its documents sit in a submitted batch, so no extraction result\ncan land after the prune.",
+        "description": "Remove the fact-graph evidence of documents this connection's\n``exclude_paths`` now keeps out of fact extraction, in bounded chunks.\n\nEach call deletes the claims of up to ``max_files`` excluded files that\nstill carry claims. Once none are left, each call instead removes up to\n``sweep_limit`` edges and nodes left with no evidence, using the same\nrule and 15-minute grace period as the end-of-pass orphan sweep. Call it\nrepeatedly until ``done`` is true; ``agnes admin sharepoint\nfacts-prune-excluded`` does that loop. ``dry_run`` returns the counts\n(``files_excluded``, ``files_with_claims``, ``claims``) and writes\nnothing. In a collection other SharePoint connections also route into, a\nfile is pruned only when every one of them excludes it, because any other\nconnection would extract it again. An excluded file holding claims is\nalso left in place when a byte-identical copy in its collection is not\nexcluded, because that copy's evidence sits on it and nothing would\nre-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``\ncount these, in a dry run and on the ``done`` call.\n\n``404`` when the ``facts_exclude_paths`` switch is off or the connection\nis unknown; ``409 facts_exclude_paths_empty`` when the connection has no\n``exclude_paths``; ``409 facts_extraction_running`` while a\nfacts-extraction pass runs for it or another connection feeding a pruned\ncollection and ``409 facts_batch_in_flight`` while any of their documents\nsit in a submitted batch, so no extraction result can land after the\nprune.",
         "operationId": "prune_excluded_facts_api_admin_sharepoint_connections__connection_id__facts_prune_excluded_post",
         "parameters": [
           {
