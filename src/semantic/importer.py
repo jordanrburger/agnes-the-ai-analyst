@@ -247,14 +247,33 @@ def _keep_reserved_replacement_slugs(
             claimed.add(stored[0]["slug"])
 
 
+def _is_another_model(
+    held_by: Optional[str],
+    incoming: Optional[str],
+    stored_upstreams: frozenset[str],
+    incoming_upstreams: frozenset[str],
+) -> bool:
+    if held_by == incoming:
+        return False
+    if held_by is None:
+        return incoming in stored_upstreams
+    if incoming is None:
+        return held_by in incoming_upstreams
+    return True
+
+
 def release_repurposed_access(
-    existing: Optional[Dict[str, Any]], parsed: Optional[Dict[str, Any]], model_id: str
+    existing: Optional[Dict[str, Any]],
+    parsed: Optional[Dict[str, Any]],
+    model_id: str,
+    stored_upstreams: frozenset[str],
+    incoming_upstreams: frozenset[str],
 ) -> None:
     if existing is None:
         return
     held_by = _upstream_id(existing.get("document_json"))
     incoming = _upstream_id(parsed)
-    if held_by is None or incoming is None or held_by == incoming:
+    if not _is_another_model(held_by, incoming, stored_upstreams, incoming_upstreams):
         return
     repo = semantic_model_repo()
     resource_grants_repo().delete_by_resource("semantic_model", model_id)
@@ -362,6 +381,12 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
         for index, (_text, result, _hash) in enumerate(validated)
         if result.ok and (name := _model_name(result.parsed)) is not None
     ]
+    stored_upstreams = frozenset(
+        upstream for row in existing_rows if (upstream := _upstream_id(row.get("document_json"))) is not None
+    )
+    incoming_upstreams = frozenset(
+        upstream for index, _name in named if (upstream := _upstream_id(validated[index][1].parsed)) is not None
+    )
     allocated = dict(
         zip(
             (index for index, _name in named),
@@ -425,7 +450,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
             continue
 
         model_id = "/".join([src_name, src_ref or "_", slug_key])
-        release_repurposed_access(existing, document_json, model_id)
+        release_repurposed_access(existing, document_json, model_id, stored_upstreams, incoming_upstreams)
         repo.upsert(
             id=model_id,
             slug=slug_key,
