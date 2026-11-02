@@ -1239,7 +1239,7 @@ export function LiveEditor({
   const tabs = [commentsTab, pagesTab, collectionTab, assistantTab].filter(
     (tab): tab is PanelTab => tab !== null,
   )
-  const panelNoun = tabs.length === 1 && tabs[0]?.value === 'comments' ? 'comments' : 'side panel'
+  const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -1267,21 +1267,24 @@ export function LiveEditor({
         busy={busy || switchBusy || !ready || frozen}
         locked={frozen}
         panel={
-          tabs.length > 0
+          commentsTab
             ? {
-                label: panelNoun,
-                open: panelOpen,
-                onToggle: () => setPanel(!panelOpen, activeTab),
+                label: 'comments',
+                open: panelOpen && shownTab === 'comments',
+                onToggle: () =>
+                  panelOpen && shownTab === 'comments'
+                    ? setPanel(false, 'comments')
+                    : setPanel(true, 'comments'),
               }
             : null
         }
         pages={
           pagesTab
             ? {
-                open: panelOpen && activeTab === 'pages',
+                open: panelOpen && shownTab === 'pages',
                 count: rows.length,
                 onToggle: () =>
-                  panelOpen && activeTab === 'pages'
+                  panelOpen && shownTab === 'pages'
                     ? setPanel(false, 'pages')
                     : setPanel(true, 'pages'),
               }
@@ -1466,9 +1469,9 @@ export function LiveEditor({
         {panelOpen && tabs.length > 0 && (
           <EditorSidePanel
             tabs={tabs}
-            active={activeTab}
+            active={shownTab}
             onActive={(tab) => setPanel(true, tab)}
-            onClose={() => setPanel(false, activeTab)}
+            onClose={() => setPanel(false, shownTab)}
           />
         )}
       </div>
