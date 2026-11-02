@@ -45,6 +45,7 @@ export type TranscriptAction =
       clientMsgId: string
       text: string
       at: string
+      reuse?: boolean
       artifacts?: readonly string[]
       quote?: string
       about?: ChatAbout
@@ -242,6 +243,14 @@ const mapMessages = (
     const next = change(item.message)
     return next ? [messageItem(next)] : []
   })
+
+const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
+  items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.clientMsgId === clientMsgId,
+  )
 
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
@@ -946,6 +955,12 @@ export const transcriptReducer = (
       }
     }
     case 'send':
+      if (action.reuse && hasMessage(state.items, action.clientMsgId))
+        return {
+          ...state,
+          turnInFlight: true,
+          items: setDelivery(state.items, action.clientMsgId, 'sending'),
+        }
       return {
         ...state,
         turnInFlight: true,
