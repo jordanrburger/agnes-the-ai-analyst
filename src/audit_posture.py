@@ -1870,7 +1870,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/cache-warmup/stream": "exempt:noise",
     # -- app.api.catalog --
     "GET /api/catalog/metrics/{metric_path:path}": "exempt:ui_support",
-    "GET /api/catalog/profile/{table_name}": "exempt:ui_support",
+    "GET /api/catalog/profile/{table_name:path}": "exempt:ui_support",
     "GET /api/catalog/tables": "exempt:ui_support",
     "GET /api/catalog/tables/{table_id}": "exempt:ui_support",
     # -- app.api.chat_citation --

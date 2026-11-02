@@ -8,6 +8,13 @@ export interface SharedLine {
   href: string
 }
 
+export const unavailableToolsText = (count: number): string | null =>
+  count <= 0
+    ? null
+    : count === 1
+      ? "1 tool isn't available to you"
+      : `${count} tools aren't available to you`
+
 const groupName = (group: string | { name: string }) =>
   typeof group === 'string' ? group : group.name
 

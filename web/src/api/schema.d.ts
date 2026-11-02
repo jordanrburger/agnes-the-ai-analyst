@@ -44668,6 +44668,8 @@ export interface components {
             media_upload: components["schemas"]["MediaUpload"];
             /** Pin To Home */
             pin_to_home: boolean;
+            /** Stream Block Sealing */
+            stream_block_sealing: boolean;
             user_memory: components["schemas"]["ComposerMemory"];
             voice: components["schemas"]["VoiceState"];
             /** Web Journey Metrics */

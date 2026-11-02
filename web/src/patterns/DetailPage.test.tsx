@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { DetailPage, type DetailSection } from './DetailPage'
 import type { QueryLike } from './IndexPage'
 
@@ -90,5 +90,46 @@ describe('DetailPage — expand and collapse all', () => {
     expect(screen.getByText('Beta body')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Collapse all' }))
     expect(screen.getByText('Beta body')).not.toBeVisible()
+  })
+})
+
+describe('DetailPage — remembered sections', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  const props = {
+    ...baseProps({ isPending: false, isError: false, data: ENTITY }),
+    rememberSections: true,
+    sections: (): DetailSection[] => [
+      { id: 'notes', title: 'Notes', collapsible: 'open', body: <p>Note body</p> },
+    ],
+  }
+
+  it("keeps a reader's open or closed choice for the next visit", async () => {
+    const first = render(<DetailPage {...props} />)
+    expect(screen.getByText('Note body')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: /Notes/ }))
+    expect(window.localStorage.getItem('agnes.section.notes')).toBe('closed')
+    first.unmount()
+    render(<DetailPage {...props} />)
+    expect(screen.queryByText('Note body')).not.toBeVisible()
+  })
+})
+
+describe('DetailPage — choices the Jinja page remembered', () => {
+  beforeEach(() => window.localStorage.clear())
+
+  it('reads a closed section under its old collapse key', () => {
+    window.localStorage.setItem('agnes.section.artifact-tags', 'closed')
+    render(
+      <DetailPage
+        {...baseProps({ isPending: false, isError: false, data: ENTITY })}
+        rememberSections
+        sectionMemoryKey={(id) => (id === 'pd-tags' ? 'artifact-tags' : id)}
+        sections={() => [
+          { id: 'pd-tags', title: 'My labels', collapsible: 'open', body: <p>Labels body</p> },
+        ]}
+      />,
+    )
+    expect(screen.queryByText('Labels body')).not.toBeVisible()
   })
 })

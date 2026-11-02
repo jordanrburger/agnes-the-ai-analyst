@@ -26616,6 +26616,10 @@
             "title": "Pin To Home",
             "type": "boolean"
           },
+          "stream_block_sealing": {
+            "title": "Stream Block Sealing",
+            "type": "boolean"
+          },
           "user_memory": {
             "$ref": "#/components/schemas/ComposerMemory"
           },
@@ -26634,7 +26638,8 @@
           "user_memory",
           "media_upload",
           "pin_to_home",
-          "voice"
+          "voice",
+          "stream_block_sealing"
         ],
         "title": "ChatPageData",
         "type": "object"

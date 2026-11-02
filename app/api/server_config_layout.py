@@ -2366,6 +2366,16 @@ FIELDS: dict[str, _Field] = {
         "admins' Needs you or the Admin count. Clearing its tracker link brings it back. Off by default.",
         "control": "toggle",
     },
+    "features.native_table_definition_push": {
+        "label": "Use the native Keboola table definition",
+        "area": "integrations",
+        "group": "Keboola",
+        "tier": "advanced",
+        "help": "The metadata push writes the saved column descriptions into the Keboola table definition, and "
+        "the connector reads the column types of a typed table from it instead of the column metadata. "
+        "Off by default.",
+        "control": "toggle",
+    },
     "features.issue_triage": {
         "label": "Triage issue reports before the support tracker",
         "area": "integrations",

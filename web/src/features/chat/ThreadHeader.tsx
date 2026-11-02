@@ -18,6 +18,7 @@ export const ThreadHeader = ({
   agent,
   artifactBound,
   shared,
+  unavailableTools,
   memoryOff,
   presence,
   menu,
@@ -31,6 +32,7 @@ export const ThreadHeader = ({
   agent: ThreadAgent
   artifactBound: boolean
   shared: SharedLine | null
+  unavailableTools?: string | null
   memoryOff: boolean
   presence?: ReactNode
   menu: OverflowMenuItem[]
@@ -73,6 +75,12 @@ export const ThreadHeader = ({
         <>
           {`${shared.text} · `}
           <AppLink href={shared.href}>About</AppLink>
+          {unavailableTools && (
+            <>
+              {' · '}
+              <AppLink href={shared.href}>{unavailableTools}</AppLink>
+            </>
+          )}
         </>
       ) : (
         (status ?? undefined)

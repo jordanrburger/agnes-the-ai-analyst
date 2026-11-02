@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TRANSCRIPT_EVENTS, TRANSCRIPT_TURN_COSTS } from './fixtures/transcript'
-import { buildTurns, toolRuns } from './transcript'
+import { buildTurns, errorEventKeys, locateEvent, toolRuns } from './transcript'
 import { TranscriptView } from './TranscriptView'
 
 describe('buildTurns', () => {
@@ -81,5 +81,39 @@ describe('TranscriptView', () => {
   it('shows the empty state for a transcript with no events', () => {
     render(<TranscriptView events={[]} emptyText="nothing here" />)
     expect(screen.getByText('nothing here')).toBeInTheDocument()
+  })
+})
+
+describe('TranscriptView tools for debugging a session', () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined
+  })
+  afterEach(() => window.history.replaceState(null, '', window.location.pathname))
+
+  it('jumps to the next failed call and focuses it', async () => {
+    const failing = errorEventKeys(buildTurns(TRANSCRIPT_EVENTS))
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    fireEvent.click(screen.getByRole('button', { name: `Next error (${failing.length})` }))
+    await waitFor(() => expect(document.activeElement?.id).toBe(`ev-${failing[0]}`))
+  })
+
+  it('opens the turn a #ev-N link points at', async () => {
+    window.history.replaceState(null, '', '#ev-0')
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    await waitFor(() => expect(document.activeElement?.id).toBe('ev-0'))
+  })
+})
+
+describe('locateEvent', () => {
+  it('lands a delayed result on its call, even with a card in between', () => {
+    const turns = buildTurns([
+      { kind: 'text', role: 'user', text: 'Go' },
+      { kind: 'tool_use', tool_name: 'Bash', tool_use_id: 'a', input: {} },
+      { kind: 'tool_use', tool_name: 'Bash', tool_use_id: 'b', input: {} },
+      { kind: 'tool_result', tool_name: 'Bash', tool_use_id: 'b', is_error: false, text: 'b done' },
+      { kind: 'tool_result', tool_name: 'Bash', tool_use_id: 'a', is_error: false, text: 'a done' },
+    ])
+    expect(locateEvent(turns, 4)?.cardKey).toBe(1)
+    expect(locateEvent(turns, 3)?.cardKey).toBe(2)
   })
 })
