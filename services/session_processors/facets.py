@@ -17,6 +17,7 @@ turn, and the expensive call is worth skipping in that case.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -63,6 +64,11 @@ _LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
 _MESSAGE_TYPES = CONVERSATION_TURN_TYPES | {_LEGACY_TOOL_RESULT_TYPE}
+
+_ATTACHMENT_TYPE = "attachment"
+_QUEUED_ATTACHMENT = "queued_command"
+_PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message)\b[^>]*>")
+PEER_ROLE = "other_session"
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -150,6 +156,30 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+def _queued_message(attachment: Any) -> Message | None:
+    if not isinstance(attachment, dict) or attachment.get("type") != _QUEUED_ATTACHMENT:
+        return None
+    if attachment.get("commandMode") != "prompt":
+        return None
+    text = _content_text(attachment.get("prompt")).strip()
+    origin = attachment.get("origin")
+    if (isinstance(origin, dict) and origin.get("kind") == "peer") or text.startswith("<cross-session-message"):
+        body = _PEER_WRAPPER.sub("", text).strip()
+        return Message(role=PEER_ROLE, content=body) if body else None
+    if attachment.get("isMeta") or not text or text.startswith("<"):
+        return None
+    return Message(role="user", content=text)
+
+
+def _typed_user_texts(turns: list[dict]) -> Counter[str]:
+    texts: Counter[str] = Counter()
+    for turn in turns:
+        message = turn.get("message")
+        if turn.get("type") == "user" and isinstance(message, dict):
+            texts[_content_text(message.get("content")).strip()] += 1
+    return texts
+
+
 def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
@@ -162,6 +192,7 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
     user_turns = 0
     timestamps: list[datetime] = []
     model: str | None = None
+    unmatched_typed = _typed_user_texts(turns)
 
     for turn in turns:
         # Claude Code session files interleave non-conversational events
@@ -181,6 +212,17 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
                 pass
 
         turn_type = turn.get("type")
+        if turn_type == _ATTACHMENT_TYPE:
+            queued = _queued_message(turn.get("attachment"))
+            if queued is None:
+                continue
+            if queued.role == "user" and unmatched_typed[queued.content] > 0:
+                unmatched_typed[queued.content] -= 1
+                continue
+            messages.append(queued)
+            if queued.role == "user":
+                user_turns += 1
+            continue
         if turn_type is not None and str(turn_type) not in _MESSAGE_TYPES:
             continue
 

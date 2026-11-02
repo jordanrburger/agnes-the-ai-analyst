@@ -101,6 +101,44 @@ def test_record_from_turns_filters_non_conversational_events():
     assert rec.messages[-1].content == "hello."
 
 
+def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
+    def queued(prompt, **fields):
+        return {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, **fields},
+        }
+
+    turns = [
+        {"type": "user", "message": {"role": "user", "content": "fix the build"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "working on it"}},
+        queued("It didn't work", origin={"kind": "human"}),
+        queued("try again", origin={"kind": "human"}),
+        queued(
+            '<cross-session-message from="x" from-name="Coordinator">OK to query</cross-session-message>',
+            origin={"kind": "peer"},
+            isMeta=True,
+        ),
+        queued("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
+        queued("<system-reminder>note</system-reminder>", origin={"kind": "human"}),
+        {
+            "type": "attachment",
+            "attachment": {"type": "queued_command", "commandMode": "task-notification", "prompt": "x"},
+        },
+        {"type": "user", "message": {"role": "user", "content": "try again"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": "fixed."}},
+    ]
+    rec = record_from_turns(turns, thread_id="s1")
+    assert [(m.role, m.content) for m in rec.messages] == [
+        ("user", "fix the build"),
+        ("assistant", "working on it"),
+        ("user", "It didn't work"),
+        ("other_session", "OK to query"),
+        ("user", "try again"),
+        ("assistant", "fixed."),
+    ]
+    assert rec.turn_count == 3
+
+
 def test_record_from_turns_tags_trailing_tool_result_as_tool_role():
     """Finding 2: a tool_result block rides inside a user-role message. The
     final Message here must be role="tool" so deterministic.py's
