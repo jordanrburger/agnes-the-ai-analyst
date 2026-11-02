@@ -11,7 +11,13 @@ import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
 import { ChatLanding } from './ChatLanding'
-import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
+import {
+  isAgentPaused,
+  isArtifactBound,
+  pausedLine,
+  sharedAgentLine,
+  unavailableToolsText,
+} from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
@@ -384,6 +390,15 @@ export const ChatPage = ({
     (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
   )
   const paused = isAgentPaused(pickerAgent)
+  const sharedLine = sharedAgentLine(pickerAgent)
+  const sharedTools = useQuery({
+    queryKey: ['chat', 'agent-unavailable-tools', pickerAgent?.id ?? ''],
+    queryFn: () => client.unavailableToolCount(pickerAgent?.id ?? ''),
+    enabled: sharedLine !== null && Boolean(pickerAgent?.id),
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
   const isDefault =
     row?.agent_is_default ??
     railRow?.is_default ??
@@ -1102,7 +1117,8 @@ export const ChatPage = ({
                 showChip={chatId !== null && !embeddedAgent && workflow === undefined}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
-                shared={sharedAgentLine(pickerAgent)}
+                shared={sharedLine}
+                unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
