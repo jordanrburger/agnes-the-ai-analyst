@@ -1001,7 +1001,7 @@ class GraphMergePgRepository:
         with self._engine.connect() as conn:
             transaction = conn.begin()
             try:
-                result, snapshot = self._separate_in(
+                result = self._separate_in(
                     conn,
                     node_id=node_id,
                     separated_by=separated_by,
@@ -1025,7 +1025,7 @@ class GraphMergePgRepository:
             resource=f"fact/{node_id}",
             params={k: v for k, v in result.items() if k != "edge_claim_ids_left"},
         )
-        return {**result, "dry_run": False, "corpus_ids": snapshot["corpus_ids"]}
+        return {**result, "dry_run": False}
 
     def _separate_in(
         self,
@@ -1036,7 +1036,7 @@ class GraphMergePgRepository:
         aliases: Sequence[str],
         claim_ids: Sequence[str] | None,
         file_glob: str | None,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> dict[str, Any]:
         node_type = conn.execute(sa.text("SELECT type FROM nodes WHERE id = :id FOR UPDATE"), {"id": node_id}).scalar()
         if node_type is None:
             raise SubjectNotFound(node_id)
@@ -1140,7 +1140,7 @@ class GraphMergePgRepository:
             "new_node_id": new_id,
             **counts,
             "edge_claim_ids_left": edge_claims_left,
-        }, snapshot
+        }
 
     def _undo_separation(self, conn: Connection, entry: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
         node_id = entry["canonical_id"]

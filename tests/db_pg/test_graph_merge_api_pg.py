@@ -1,0 +1,117 @@
+"""The admin routes over Knowledge Graph merges: gated, refused while extraction runs, undoable."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
+
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
+
+APPLY = "/api/admin/graph/merges/apply"
+LIST = "/api/admin/graph/merges"
+
+
+def _admin(app):
+    return {"Authorization": f"Bearer {app['admin_token']}"}
+
+
+def _switch(on: bool):
+    return patch("app.switches.switch_value", side_effect=lambda name: on if name == "graph_merge_tools" else False)
+
+
+def _seed_pair(app) -> tuple[str, str]:
+    if app["backend"] != "pg":
+        pytest.skip("the Knowledge Graph is Postgres-only")
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import graph_repo
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_x', 'col_x', 'col_x', 'analyst1') "
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "VALUES ('cf_x', 'col_x', 'x.md', 'sha1', 'indexed')"
+            )
+        )
+    graph = graph_repo()
+    ids = []
+    for slug in ("northwind-trading", "northwind-trading-co"):
+        node_id = graph.create_node(type="client")
+        graph.add_alias(fact_id=node_id, type="client", natural_key=f"client:{slug}")
+        graph.add_claim(
+            fact_id=node_id, corpus_file_id="cf_x", corpus_id="col_x", file_sha256="sha1", quote=f"About {slug}."
+        )
+        ids.append(node_id)
+    return ids[0], ids[1]
+
+
+def test_merge_routes_need_an_admin_before_saying_the_switch_is_off(seeded_app_both):
+    client = seeded_app_both["client"]
+    analyst = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    with _switch(False):
+        assert client.get(LIST, headers=analyst).status_code == 403
+        assert client.get(LIST, headers=_admin(seeded_app_both)).status_code == 404
+        assert client.post(APPLY, json={"merges": []}, headers=_admin(seeded_app_both)).status_code == 404
+
+
+def test_apply_list_and_undo_through_the_routes(seeded_app_both):
+    canonical, merged = _seed_pair(seeded_app_both)
+    client = seeded_app_both["client"]
+    headers = _admin(seeded_app_both)
+    entry = {"canonical_id": canonical, "merged_id": merged}
+    with _switch(True):
+        dry = client.post(APPLY, json={"merges": [entry], "dry_run": True}, headers=headers)
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["results"][0]["counts"]["claims_moved"] == 1
+        assert client.get(LIST, headers=headers).json()["data"] == []
+
+        applied = client.post(APPLY, json={"merges": [entry]}, headers=headers).json()
+        assert applied["totals"]["merged"] == 1
+
+        listed = client.get(LIST, headers=headers).json()
+        assert listed["has_more"] is False
+        assert listed["data"][0]["aliases"] == ["client:northwind-trading-co"]
+        merge_id = listed["data"][0]["id"]
+
+        undone = client.post(f"{LIST}/{merge_id}/undo", headers=headers)
+        assert undone.status_code == 200, undone.text
+        assert undone.json()["claims_gone"] == 0
+
+        again = client.post(f"{LIST}/{merge_id}/undo", headers=headers)
+        assert again.status_code == 409
+        assert again.json()["detail"]["reason"] == "already_undone"
+
+
+def test_a_real_apply_is_refused_while_a_batch_is_in_flight(seeded_app_both):
+    canonical, merged = _seed_pair(seeded_app_both)
+    from connectors.sharepoint.state_store import put
+    from src.repositories import source_connections_repo
+
+    source_connections_repo().create(id="conn-x", name="conn-x", source_type="sharepoint", config={})
+    put("facts", "conn-x", {"version": 1, "docs": {"cf_x": {"status": "batch-submitted"}}})
+    client = seeded_app_both["client"]
+    headers = _admin(seeded_app_both)
+    entry = {"canonical_id": canonical, "merged_id": merged}
+    with _switch(True):
+        refused = client.post(APPLY, json={"merges": [entry]}, headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["detail"]["reason"] == "facts_batch_in_flight"
+
+        dry = client.post(APPLY, json={"merges": [entry], "dry_run": True}, headers=headers)
+        assert dry.status_code == 200
+        assert dry.json()["extraction_in_flight"]["reason"] == "facts_batch_in_flight"
+        assert dry.json()["totals"]["merged"] == 1

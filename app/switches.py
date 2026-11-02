@@ -3753,7 +3753,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="graph_merge_tools",
         purpose="rollout",
-        issue=6282,
+        issue=6288,
         introduced="2026-11-02",
         config_keys=("features", "graph_merge_tools"),
         env_var="",

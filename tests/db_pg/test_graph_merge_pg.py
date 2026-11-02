@@ -10,7 +10,8 @@ import pytest
 import sqlalchemy as sa
 
 from scripts.facts_merge_plan import main as plan_main
-from src.facts.merge_plan import build_plan, flatten_plan, parse_anchors, plan_to_csv
+from cli.commands.admin_graph import _flatten_plan
+from src.facts.merge_plan import build_plan, parse_anchors, plan_to_csv
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 from tests.db_pg.test_node_acl_membership_pg import EXPECTED as ACL_EXPECTED
 from tests.db_pg.test_node_acl_membership_pg import MAINTAINED as ACL_MAINTAINED
@@ -475,7 +476,7 @@ def test_the_plan_uses_exact_core_only_and_keeps_clusters_with_one_anchor(pg_env
     assert tail not in [m["id"] for m in by_canonical[strong]["merged"]]
     assert by_canonical[strong]["merged"][0]["disjoint_evidence"] is False
     assert by_canonical[other_a]["merged"][0]["disjoint_evidence"] is True
-    assert flatten_plan(plan)[0]["allow_disjoint"] is False
+    assert _flatten_plan(plan)[0]["allow_disjoint"] is False
     rows = list(csv.DictReader(io.StringIO(plan_to_csv(plan))))
     assert {r["merged_id"] for r in rows} == {spelled, other_b}
 

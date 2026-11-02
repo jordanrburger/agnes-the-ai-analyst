@@ -51112,6 +51112,13 @@ export interface components {
                 [key: string]: string | null;
             };
         };
+        /** ExtractionInFlight */
+        ExtractionInFlight: {
+            /** Message */
+            message: string;
+            /** Reason */
+            reason: string;
+        };
         /** ExtractionRunDetailOut */
         ExtractionRunDetailOut: {
             /** Activity */
@@ -60014,6 +60021,50 @@ export interface components {
             /** Merges */
             merges: components["schemas"]["MergeEntry"][];
         };
+        /** MergeApplyResult */
+        MergeApplyResult: {
+            /** Dry Run */
+            dry_run: boolean;
+            extraction_in_flight?: components["schemas"]["ExtractionInFlight"] | null;
+            /** Results */
+            results: components["schemas"]["MergeResultRow"][];
+            totals: components["schemas"]["MergeTotals"];
+        };
+        /** MergeCounts */
+        MergeCounts: {
+            /**
+             * Aliases Moved
+             * @default 0
+             */
+            aliases_moved: number;
+            /** Claims Already On Canonical */
+            claims_already_on_canonical?: number | null;
+            /**
+             * Claims Moved
+             * @default 0
+             */
+            claims_moved: number;
+            /** Disjoint Evidence */
+            disjoint_evidence?: boolean | null;
+            /** Edge Claims Already On Canonical */
+            edge_claims_already_on_canonical?: number | null;
+            /** Edge Claims Left */
+            edge_claims_left?: number | null;
+            /** Edge Claims Moved */
+            edge_claims_moved?: number | null;
+            /** Edges Collapsed */
+            edges_collapsed?: number | null;
+            /** Edges Moved */
+            edges_moved?: number | null;
+            /** Evidence Unknown */
+            evidence_unknown?: boolean | null;
+            /** Internal Edge Claims Dropped */
+            internal_edge_claims_dropped?: number | null;
+            /** Internal Edges Dropped */
+            internal_edges_dropped?: number | null;
+            /** Proposals Dropped */
+            proposals_dropped?: number | null;
+        };
         /** MergeEntry */
         MergeEntry: {
             /**
@@ -60031,10 +60082,105 @@ export interface components {
             /** Merged Id */
             merged_id: string;
         };
+        /** MergeLogEntry */
+        MergeLogEntry: {
+            /** Aliases */
+            aliases: string[];
+            /** Applied At */
+            applied_at?: string | null;
+            /** Applied By */
+            applied_by: string;
+            /** Canonical Id */
+            canonical_id: string;
+            counts: components["schemas"]["MergeCounts"];
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Merged Id */
+            merged_id: string;
+            /** Restored Node Id */
+            restored_node_id?: string | null;
+            /** Type */
+            type: string;
+            /** Undone At */
+            undone_at?: string | null;
+            /** Undone By */
+            undone_by?: string | null;
+        };
+        /** MergeLogPage */
+        MergeLogPage: {
+            /** Data */
+            data: components["schemas"]["MergeLogEntry"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
         /** MergeRequest */
         MergeRequest: {
             /** Into Id */
             into_id: string;
+        };
+        /** MergeResultRow */
+        MergeResultRow: {
+            /** Canonical Id */
+            canonical_id: string;
+            /** Canonical Verdict */
+            canonical_verdict?: string | null;
+            counts?: components["schemas"]["MergeCounts"] | null;
+            /** Edge Id */
+            edge_id?: string | null;
+            /** Edge Types */
+            edge_types?: string[] | null;
+            /** Merge Id */
+            merge_id?: string | null;
+            /** Merged Id */
+            merged_id: string;
+            /** Merged Verdict */
+            merged_verdict?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status: string;
+            /** Survivor Id */
+            survivor_id?: string | null;
+        };
+        /** MergeTotals */
+        MergeTotals: {
+            /** Merged */
+            merged: number;
+            /** Refused */
+            refused: number;
+            /** Skipped */
+            skipped: number;
+        };
+        /** MergeUndoResult */
+        MergeUndoResult: {
+            /** Aliases Restored */
+            aliases_restored: number;
+            /** Claims Gone */
+            claims_gone: number;
+            /** Claims Restored */
+            claims_restored: number;
+            /** Edge Claims Gone */
+            edge_claims_gone?: number | null;
+            /** Edge Claims Restored */
+            edge_claims_restored?: number | null;
+            /** Edges Gone */
+            edges_gone?: number | null;
+            /** Edges Restored */
+            edges_restored?: number | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** New Node Removed */
+            new_node_removed?: boolean | null;
+            /** Restored Node Id */
+            restored_node_id?: string | null;
         };
         /** MessageEdit */
         MessageEdit: {
@@ -68328,6 +68474,26 @@ export interface components {
             dry_run: boolean;
             /** File Glob */
             file_glob?: string | null;
+        };
+        /** SeparateResult */
+        SeparateResult: {
+            /** Aliases Moved */
+            aliases_moved: number;
+            /** Claims Moved */
+            claims_moved: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Edge Claim Ids Left */
+            edge_claim_ids_left: string[];
+            /** Edge Claims Left */
+            edge_claims_left: number;
+            extraction_in_flight?: components["schemas"]["ExtractionInFlight"] | null;
+            /** Id */
+            id?: string | null;
+            /** New Node Id */
+            new_node_id?: string | null;
+            /** Node Id */
+            node_id: string;
         };
         /** ServerConfigHistoryResponse */
         ServerConfigHistoryResponse: {
@@ -83521,9 +83687,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MergeLogPage"];
                 };
             };
             /** @description Not authenticated */
@@ -83572,9 +83736,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MergeApplyResult"];
                 };
             };
             /** @description Not authenticated */
@@ -83621,9 +83783,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MergeUndoResult"];
                 };
             };
             /** @description Not authenticated */
@@ -83674,9 +83834,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SeparateResult"];
                 };
             };
             /** @description Not authenticated */

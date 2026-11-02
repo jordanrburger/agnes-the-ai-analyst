@@ -110,6 +110,8 @@ def read_only_engine(dsn: str) -> sa.Engine:
     against new counts and new evidence. Every read here runs in the single
     transaction SQLAlchemy opens on first use, so one snapshot covers it.
     """
+    if dsn.startswith("postgresql://"):
+        dsn = "postgresql+psycopg://" + dsn.removeprefix("postgresql://")
     return sa.create_engine(
         dsn,
         isolation_level="REPEATABLE READ",

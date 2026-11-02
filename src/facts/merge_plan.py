@@ -83,7 +83,7 @@ def _matching_anchors(aliases: Sequence[str], type_: str, anchors: Sequence[Name
     names = [n for n in (normalize(a, type=type_) for a in aliases) if n is not None]
     matched: set[str] = set()
     for anchor in anchors:
-        if anchor.type not in ("*", type_):
+        if anchor.type not in ("*", type_) or not anchor.core:
             continue
         for name in names:
             verdict = classify(name, anchor)
@@ -255,16 +255,3 @@ def plan_to_csv(plan: dict[str, Any]) -> str:
                 }
             )
     return buffer.getvalue()
-
-
-def flatten_plan(plan: dict[str, Any]) -> list[dict[str, Any]]:
-    return [
-        {
-            "canonical_id": entry["canonical_id"],
-            "merged_id": merged["id"],
-            "allow_disjoint": bool(merged.get("allow_disjoint")),
-            "drop_internal_edges": bool(merged.get("drop_internal_edges")),
-        }
-        for entry in plan.get("merges", [])
-        for merged in entry.get("merged", [])
-    ]

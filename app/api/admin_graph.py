@@ -173,8 +173,104 @@ class SeparateRequest(BaseModel):
     dry_run: bool = False
 
 
+class ExtractionInFlight(BaseModel):
+    reason: str
+    message: str
+
+
+class MergeCounts(BaseModel):
+    aliases_moved: int = 0
+    claims_moved: int = 0
+    claims_already_on_canonical: Optional[int] = None
+    edges_moved: Optional[int] = None
+    edges_collapsed: Optional[int] = None
+    edge_claims_moved: Optional[int] = None
+    edge_claims_already_on_canonical: Optional[int] = None
+    proposals_dropped: Optional[int] = None
+    internal_edges_dropped: Optional[int] = None
+    internal_edge_claims_dropped: Optional[int] = None
+    disjoint_evidence: Optional[bool] = None
+    evidence_unknown: Optional[bool] = None
+    edge_claims_left: Optional[int] = None
+
+
+class MergeResultRow(BaseModel):
+    canonical_id: str
+    merged_id: str
+    status: str
+    merge_id: Optional[str] = None
+    counts: Optional[MergeCounts] = None
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    edge_types: Optional[List[str]] = None
+    canonical_verdict: Optional[str] = None
+    merged_verdict: Optional[str] = None
+    edge_id: Optional[str] = None
+    survivor_id: Optional[str] = None
+
+
+class MergeTotals(BaseModel):
+    merged: int
+    skipped: int
+    refused: int
+
+
+class MergeApplyResult(BaseModel):
+    dry_run: bool
+    results: List[MergeResultRow]
+    totals: MergeTotals
+    extraction_in_flight: Optional[ExtractionInFlight] = None
+
+
+class MergeLogEntry(BaseModel):
+    id: str
+    kind: str
+    canonical_id: str
+    merged_id: str
+    type: str
+    aliases: List[str]
+    counts: MergeCounts
+    applied_by: str
+    applied_at: Optional[str] = None
+    undone_at: Optional[str] = None
+    undone_by: Optional[str] = None
+    restored_node_id: Optional[str] = None
+
+
+class MergeLogPage(BaseModel):
+    data: List[MergeLogEntry]
+    has_more: bool
+    next_cursor: Optional[str] = None
+
+
+class MergeUndoResult(BaseModel):
+    id: str
+    kind: str
+    restored_node_id: Optional[str] = None
+    aliases_restored: int
+    claims_restored: int
+    claims_gone: int
+    edges_restored: Optional[int] = None
+    edges_gone: Optional[int] = None
+    edge_claims_restored: Optional[int] = None
+    edge_claims_gone: Optional[int] = None
+    new_node_removed: Optional[bool] = None
+
+
+class SeparateResult(BaseModel):
+    id: Optional[str] = None
+    node_id: str
+    new_node_id: Optional[str] = None
+    aliases_moved: int
+    claims_moved: int
+    edge_claims_left: int
+    edge_claim_ids_left: List[str]
+    dry_run: bool
+    extraction_in_flight: Optional[ExtractionInFlight] = None
+
+
 @router.post("/merges/apply", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
-def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin)) -> dict:
+def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_admin)) -> MergeApplyResult:
     """Apply a reviewed list of Node merges, each in its own transaction.
 
     Safe to stop and re-run: a merge already applied is skipped. A merge is
@@ -197,7 +293,7 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
         action="graph.merge.apply",
         params={"dry_run": body.dry_run, **result["totals"]},
     )
-    return {**result, "extraction_in_flight": in_flight}
+    return MergeApplyResult(**result, extraction_in_flight=in_flight)
 
 
 @router.get("/merges", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
@@ -205,13 +301,13 @@ def graph_merges_list(
     limit: int = Query(default=50, ge=1, le=200),
     cursor: Optional[int] = Query(default=None, ge=1),
     _user: dict = Depends(require_admin),
-) -> dict:
+) -> MergeLogPage:
     """List past merges and separations, newest first, with what each moved."""
-    return graph_merge_repo().list_entries(limit=limit, before_seq=cursor)
+    return MergeLogPage(**graph_merge_repo().list_entries(limit=limit, before_seq=cursor))
 
 
 @router.post("/merges/{merge_id}/undo", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
-def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> dict:
+def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> MergeUndoResult:
     """Undo one merge or separation.
 
     A merged Node comes back under a new id, because Node ids are never reused.
@@ -224,7 +320,7 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> dic
         raise HTTPException(status_code=409, detail=in_flight)
     user_id, _email = identity_for_audit(user)
     try:
-        return graph_merge_repo().undo(merge_id, undone_by=user_id)
+        return MergeUndoResult(**graph_merge_repo().undo(merge_id, undone_by=user_id))
     except MergeLogEntryNotFound as exc:
         raise HTTPException(status_code=404, detail="Merge not found") from exc
     except MergeRefused as exc:
@@ -237,7 +333,7 @@ def graph_merges_undo(merge_id: str, user: dict = Depends(require_admin)) -> dic
 
 
 @router.post("/nodes/{node_id}/separate", dependencies=[Depends(require_admin), Depends(require_graph_merge_tools)])
-def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin)) -> dict:
+def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depends(require_admin)) -> SeparateResult:
     """Move chosen claims and aliases off a Node onto a new one.
 
     Choose claims by `claim_ids` or by `file_glob`, matched against each
@@ -269,4 +365,4 @@ def graph_node_separate(node_id: str, body: SeparateRequest, user: dict = Depend
             resource=f"fact/{node_id}",
             params={"dry_run": True, "claims_moved": result["claims_moved"]},
         )
-    return {**result, "extraction_in_flight": in_flight}
+    return SeparateResult(**result, extraction_in_flight=in_flight)
