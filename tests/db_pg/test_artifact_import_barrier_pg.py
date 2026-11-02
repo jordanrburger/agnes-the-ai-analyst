@@ -727,3 +727,21 @@ def test_workflow_routes_answer_alike_for_unknown_and_inaccessible_artifacts(wor
         for target in (secret, with_workflow):
             existing = getattr(c, method)(f"/api/workflows/{target['id']}{suffix}", headers=tok)
             assert (existing.status_code, existing.json()) == (unknown.status_code, unknown.json()), suffix
+
+
+def test_a_person_without_artifact_access_still_reaches_the_consent_routes(world, seeded_app_both, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    c, tok = world
+    admin = _auth(seeded_app_both["admin_token"])
+    private = _publish(c, admin, title="Private workflow")
+    _plant_workflow(private["id"], owner="admin1")
+    assert c.get(f"/api/artifacts/{private['id']}", headers=tok).status_code == 404
+    unknown = c.post("/api/workflows/no-such-artifact/consents", json={"connection": "x"}, headers=tok)
+    granted = c.post(f"/api/workflows/{private['id']}/consents", json={"connection": "x"}, headers=tok)
+    assert unknown.json()["detail"]["error"] == "not_a_workflow"
+    assert granted.json()["detail"]["error"] != "not_a_workflow"
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
+    withdrawn = c.delete(f"/api/workflows/{private['id']}/consents/c-1", headers=tok)
+    gone = c.delete("/api/workflows/no-such-artifact/consents/c-1", headers=tok)
+    assert gone.json()["detail"]["error"] == "not_a_workflow"
+    assert withdrawn.json()["detail"]["error"] != "not_a_workflow"
