@@ -1191,7 +1191,7 @@ def test_catch_all_labels_a_page_load_by_its_page_route(
         ("/admin/later", {}, None, 302, "/login?next=%2Fadmin%2Flater"),
     ],
 )
-def test_catch_all_serves_a_listed_page_through_serve_page(
+def test_catch_all_serves_a_listed_page_through_page_answer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     path: str,

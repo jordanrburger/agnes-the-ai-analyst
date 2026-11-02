@@ -2375,30 +2375,28 @@ async def _checks_answer(
     return None
 
 
-async def serve_page(
+async def page_answer(
     request: Request,
     user: dict[str, Any] | None,
     route: SpaRoute,
     routes: list[SpaRoute],
     *,
     checked: bool,
-) -> Response:
+) -> Response | None:
     if route.session_only:
         if user is None:
             if bearer_token(request.headers.get("authorization", "")):
                 raise HTTPException(status_code=401, detail="Not authenticated")
             return _login_redirect(request)
-        user = await run_in_threadpool(require_session_token, request, user)
+        await run_in_threadpool(require_session_token, request, user)
     if route.redirect is not None:
         target = await run_in_threadpool(REDIRECTS[route.redirect], request, user)
         if target:
             status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
             return RedirectResponse(target, status_code=status)
     if checked:
-        answer = await _checks_answer(request, user, route, routes)
-        if answer is not None:
-            return answer
-    return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
+        return await _checks_answer(request, user, route, routes)
+    return None
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
@@ -2413,7 +2411,10 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(
         request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
     ) -> Response:
-        return await serve_page(request, user, route, routes, checked=True)
+        answer = await page_answer(request, user, route, routes, checked=True)
+        if answer is not None:
+            return answer
+        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
     # left in place for a parameterized path — a name FastAPI accepts on a route
@@ -2516,7 +2517,10 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
             refusal = await run_in_threadpool(_requires_refusal, route, user)
             if refusal is not None:
                 raise refusal
-        return await serve_page(request, user, route, SPA_ROUTES, checked=False)
+        answer = await page_answer(request, user, route, SPA_ROUTES, checked=False)
+        if answer is not None:
+            return answer
+        return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES))
     if user is None:
         return _login_redirect(request)
     route = SpaRoute(path=path, spa=False, title="Error 404", chrome="app", sheet=True)
