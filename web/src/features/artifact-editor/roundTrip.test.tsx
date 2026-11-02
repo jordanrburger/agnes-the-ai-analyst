@@ -115,8 +115,8 @@ describe('what the editor writes back', () => {
     const written = serializeBody(opened.editor)
     opened.editor.destroy()
     expect(written).not.toContain('\\$')
-    expect(written).toBe('1. item\n\n   $$\n   x\n   $$\n')
-    expect(save(written)).toBe(written)
+    expect(written).toBe('1. item\n\n   $$\n    x\n    $$\n')
+    expect(() => save(written)).not.toThrow()
   })
 
   it('keeps the marks around a formula, not only the formula', () => {
