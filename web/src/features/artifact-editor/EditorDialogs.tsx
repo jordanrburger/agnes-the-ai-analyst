@@ -1,16 +1,19 @@
 import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
+import { GroupHeading, ListRow, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { IMAGE_TYPES, prepareImage } from './images'
 import { formulaProblem, normalizeFormula } from './math'
 import { renderMath, texProblem } from './mathView'
+import { describeLink, pageHref, pageLinkId, type LinkTarget } from './pageLinks'
 
 const SAFE_LINK = /^(?:https?:|mailto:|tel:|\/|#)/i
 
 export function normalizeLink(raw: string): string | null {
   const value = raw.trim()
   if (!value) return null
+  if (/^agnes-page:/i.test(value)) return pageLinkId(value) ? value : null
   const withScheme =
     /^[a-z][a-z0-9+.-]*:/i.test(value) || /^[/#]/.test(value) ? value : `https://${value}`
   return SAFE_LINK.test(withScheme) ? withScheme : null
@@ -18,12 +21,14 @@ export function normalizeLink(raw: string): string | null {
 
 export function LinkDialog({
   initial,
+  targets,
   onApply,
   onRemove,
   onClose,
 }: {
   initial: string
-  onApply: (href: string) => void
+  targets: readonly LinkTarget[]
+  onApply: (href: string, label?: string) => void
   onRemove: () => void
   onClose: () => void
 }) {
@@ -37,6 +42,7 @@ export function LinkDialog({
     }
     onApply(href)
   }
+  const current = describeLink(initial, targets)
   return (
     <DialogShell
       open
@@ -79,6 +85,18 @@ export function LinkDialog({
           }}
         />
       </FormGroup>
+      {current && <Note tone="neutral">{current}</Note>}
+      <GroupHeading>Link to a page</GroupHeading>
+      <div>
+        {targets.map((target) => (
+          <ListRow
+            key={target.id}
+            title={target.title}
+            selected={initial === pageHref(target.id)}
+            onClick={() => onApply(pageHref(target.id), target.title)}
+          />
+        ))}
+      </div>
     </DialogShell>
   )
 }

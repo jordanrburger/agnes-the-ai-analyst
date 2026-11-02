@@ -230,6 +230,31 @@ export const KEPT: Kept[] = [
     output: '\\\\\\$x\\$\n',
   },
   {
+    name: 'a link to the homepage is kept as written',
+    input: 'See [the start](agnes-page:home) now.\n',
+    output: 'See [the start](agnes-page:home) now.\n',
+  },
+  {
+    name: 'a link to a page is kept as written',
+    input: 'See [Methods](agnes-page:ap_0123456789abcdef0123456789abcdef) now.\n',
+    output: 'See [Methods](agnes-page:ap_0123456789abcdef0123456789abcdef) now.\n',
+  },
+  {
+    name: 'page links next to a formula, emphasis and a web link are kept as written',
+    input: '**[a](agnes-page:home)** and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
+    output: '**[a](agnes-page:home)** and $x$ and [b](agnes-page:ap_0123456789abcdef0123456789abcdef) and [c](https://example.com)\n',
+  },
+  {
+    name: 'a page link in a list item is kept as written',
+    input: '- [a](agnes-page:home)\n- [b](agnes-page:ap_0123456789abcdef0123456789abcdef)\n',
+    output: '- [a](agnes-page:home)\n- [b](agnes-page:ap_0123456789abcdef0123456789abcdef)\n',
+  },
+  {
+    name: 'a page link in a code span is kept as text',
+    input: 'Write `[a](agnes-page:home)` here.\n',
+    output: 'Write `[a](agnes-page:home)` here.\n',
+  },
+  {
     name: 'an empty document stays empty',
     input: '',
     output: '',

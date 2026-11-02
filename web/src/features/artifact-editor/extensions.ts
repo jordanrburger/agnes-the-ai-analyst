@@ -11,6 +11,7 @@ import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
+import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
@@ -29,11 +30,13 @@ const BlockSafeParagraph = Paragraph.extend({
 export interface ExtensionOptions {
   getMode?: () => EditorMode
   onEditFormula?: (target: FormulaTarget) => void
+  getLinkTargets?: () => readonly LinkTarget[]
 }
 
 export function editorExtensions({
   getMode,
   onEditFormula,
+  getLinkTargets,
 }: ExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -41,7 +44,13 @@ export function editorExtensions({
       gapcursor: false,
       paragraph: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
-      link: { openOnClick: false, autolink: false, linkOnPaste: true },
+      link: {
+        openOnClick: false,
+        autolink: false,
+        linkOnPaste: true,
+        isAllowedUri: (url, context) =>
+          isPageHref(url) ? pageLinkId(url) !== null : context.defaultValidate(url),
+      },
     }),
     Markdown,
     BlockSafeParagraph,
@@ -59,6 +68,7 @@ export function editorExtensions({
     MathBlock.configure({ onEdit: onEditFormula }),
     QuoteHighlight,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
+    pageLinkTitles(getLinkTargets ?? (() => [])),
     ...assistantExtensions(),
     ...pageExtensions(),
   ]
