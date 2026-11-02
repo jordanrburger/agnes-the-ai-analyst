@@ -9,7 +9,6 @@ import {
   markDocument,
   openPage,
   sameDocument,
-  setClientNavigation,
   viewAs,
 } from './lib/navigation'
 
@@ -19,9 +18,6 @@ const DEV_USER = 'dev@localhost'
 const REFUSED = /don’t have access|Not shared with you/
 const NOT_FOUND = /^This page doesn’t exist$/
 const NOT_FOUND_TITLE = /^Error 404 — /
-
-const OFF_401 =
-  'With the switch off every section crossing is a document load the server authenticates, and the gate server (LOCAL_DEV_MODE) signs every request in; the server redirect is covered by tests/test_spa_shell.py.'
 
 type Skippable = string | { skip: string }
 
@@ -114,7 +110,7 @@ const ARCHETYPES: Archetype[] = [
     path: '/library?section=data_package',
     lands: '/data-packages',
     serverResolved:
-      'The client hands a query the Library redirect acts on to the server (clientRedirect in web/src/routeGate.ts), so entering it is a document load in both modes.',
+      'The client hands a query the Library redirect acts on to the server (clientRedirect in web/src/routeGate.ts), so entering it is a document load.',
     shows: 'Gates detail package',
     from: '/artifacts',
     reach: (page) => clientNavigate(page, '/library?section=data_package'),
@@ -168,200 +164,177 @@ test.beforeAll(async ({ browser }) => {
   await page.close()
 })
 
-test.afterAll(async ({ browser }) => {
-  const page = await browser.newPage()
-  await setClientNavigation(page, null)
-  await page.close()
-})
-
-for (const on of [true, false]) {
-  test.describe(`client navigation ${on ? 'on' : 'off'}`, () => {
-    test.beforeAll(async ({ browser }) => {
-      const page = await browser.newPage()
-      await setClientNavigation(page, on)
-      await page.close()
+for (const archetype of ARCHETYPES) {
+  test.describe(archetype.name, () => {
+    test('deep link renders the page with its data', async ({ page }) => {
+      await page.goto(archetype.path)
+      await expect(page).toHaveURL(pathOf(landing(archetype)))
+      await expect(visible(page, archetype.shows)).toBeVisible()
     })
 
-    for (const archetype of ARCHETYPES) {
-      test.describe(archetype.name, () => {
-        test('deep link renders the page with its data', async ({ page }) => {
-          await page.goto(archetype.path)
-          await expect(page).toHaveURL(pathOf(landing(archetype)))
-          await expect(visible(page, archetype.shows)).toBeVisible()
-        })
+    test('section crossing and back/forward', async ({ page }) => {
+      await openPage(page, archetype.from)
+      await archetype.reach(page)
+      await expect(page).toHaveURL(pathOf(landing(archetype)))
+      await expect(visible(page, archetype.shows)).toBeVisible()
+      expect(
+        await sameDocument(page),
+        archetype.serverResolved ?? 'crossing into the page reloaded the document',
+      ).toBe(!archetype.serverResolved)
 
-        test('section crossing and back/forward', async ({ page }) => {
-          await openPage(page, archetype.from)
-          await archetype.reach(page)
-          await expect(page).toHaveURL(pathOf(landing(archetype)))
-          await expect(visible(page, archetype.shows)).toBeVisible()
-          expect(
-            await sameDocument(page),
-            archetype.serverResolved ?? 'crossing into the page reloaded the document',
-          ).toBe(on && !archetype.serverResolved)
+      await markDocument(page)
+      await click(archetype.away.href)(page)
+      await expect(page).toHaveURL(pathOf(archetype.away.path))
+      await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
+      expect(await sameDocument(page), 'crossing out of the page reloaded the document').toBe(true)
 
-          await markDocument(page)
-          await click(archetype.away.href)(page)
-          await expect(page).toHaveURL(pathOf(archetype.away.path))
-          await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
-          expect(await sameDocument(page), 'crossing out of the page reloaded the document').toBe(
-            on,
-          )
+      await page.goBack()
+      await expect(page).toHaveURL(pathOf(landing(archetype)))
+      await expect(visible(page, archetype.shows)).toBeVisible()
+      expect(await sameDocument(page), 'back reloaded the document').toBe(true)
 
-          await page.goBack()
-          await expect(page).toHaveURL(pathOf(landing(archetype)))
-          await expect(visible(page, archetype.shows)).toBeVisible()
-          if (on) expect(await sameDocument(page), 'back reloaded the document').toBe(true)
-
-          await page.goForward()
-          await expect(page).toHaveURL(pathOf(archetype.away.path))
-          await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
-          if (on) expect(await sameDocument(page), 'forward reloaded the document').toBe(true)
-        })
-
-        test('401 goes to login and returns to the page', async ({ page }) => {
-          test.skip(!on, OFF_401)
-          await openPage(page, archetype.from)
-          let expired = true
-          let next: string | null = null
-          page.on('request', (request) => {
-            const url = new URL(request.url())
-            if (request.isNavigationRequest() && url.pathname === '/login') {
-              next = url.searchParams.get('next')
-              expired = false
-            }
-          })
-          await page.route('**/api/**', (route) => {
-            const frame = route.request().frame()
-            const url = new URL(frame.url())
-            const atTarget = [archetype.path, landing(archetype)].includes(
-              `${url.pathname}${url.search}`,
-            )
-            return expired && frame === page.mainFrame() && atTarget
-              ? route.fulfill({
-                  status: 401,
-                  contentType: 'application/json',
-                  body: JSON.stringify({ detail: 'Not authenticated' }),
-                })
-              : route.fallback()
-          })
-          await clientNavigate(page, archetype.path)
-          await expect
-            .poll(() => next !== null && [archetype.path, landing(archetype)].includes(next), {
-              message: 'login did not preserve the requested page or its canonical target',
-            })
-            .toBe(true)
-          await expect(page).toHaveURL(pathOf(landing(archetype)))
-          await expect(visible(page, archetype.shows)).toBeVisible()
-        })
-
-        test('403 shows the refusal a document load shows', async ({ page }) => {
-          const target = archetype.forbidden
-          test.skip(typeof target !== 'string', skipReason(target))
-          await viewAs(page, member)
-          await expectServedRefusal(page, target as string, on)
-        })
-
-        test('404 for an unknown id', async ({ page }) => {
-          const target = archetype.unknownId
-          test.skip(typeof target !== 'string', skipReason(target))
-          await openPage(page, (on && archetype.idFrom) || '/home')
-          const title = await page.title()
-          await clientNavigate(page, target as string)
-          await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
-          await expect(page).toHaveTitle(NOT_FOUND_TITLE)
-          expect(await sameDocument(page), 'the not-found state reloaded the document').toBe(on)
-          await page.goBack()
-          await expect(page).toHaveTitle(title)
-        })
-
-        test('404 for an unknown path', async ({ page }) => {
-          await openPage(page, '/home')
-          await clientNavigate(page, archetype.unknownPath)
-          await expect(page).toHaveURL(pathOf(archetype.unknownPath))
-          await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
-          await expect(page).toHaveTitle(NOT_FOUND_TITLE)
-        })
-      })
-    }
-
-    test.describe('explained refusal', () => {
-      test('the data-package bridge from an admin URL', async ({ page }) => {
-        const { id } = await ensurePackage(page)
-        await viewAs(page, member)
-        await expectServedRefusal(page, `/admin/data-packages/${id}`, on)
-        await expect(
-          statePage(page).getByRole('link', { name: /Open Gates detail package/ }),
-        ).toBeVisible()
-      })
-
-      test('admin mode paused', async ({ page }) => {
-        await openPage(page, '/home')
-        const paused = await page.request.post('/api/me/elevation', { data: { paused: true } })
-        expect(paused.ok(), `pause admin mode: ${paused.status()}`).toBe(true)
-        await expectServedRefusal(page, '/admin/users', on)
-        await expect(statePage(page)).toContainText('You paused admin mode')
-      })
+      await page.goForward()
+      await expect(page).toHaveURL(pathOf(archetype.away.path))
+      await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
+      expect(await sameDocument(page), 'forward reloaded the document').toBe(true)
     })
 
-    test.describe('plain in-app links in shared patterns', () => {
-      const LINKS = [
-        {
-          from: '/catalog/p/gates-detail-package',
-          link: 'a.page-header__back',
-          lands: '/data-packages',
-        },
-        {
-          from: '/admin/users',
-          link: 'a.tab-strip__item[href="/admin/tokens"]',
-          lands: '/admin/tokens',
-        },
-        {
-          from: '/metric-catalog',
-          link: 'a[href="/metric-catalog/requests"]',
-          lands: '/metric-catalog/requests',
-        },
-      ]
-      for (const { from, link, lands } of LINKS) {
-        test(`${link} on ${from}`, async ({ page }) => {
-          await openPage(page, from)
-          await page.locator(`#agnes-spa ${link}:visible`).first().click()
-          await expect(page).toHaveURL(pathOf(lands))
-          await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
-          expect(await sameDocument(page), 'the link reloaded the document').toBe(on)
-        })
-      }
-    })
-
-    test('401 from a request outside the API client goes to login', async ({ page }) => {
-      test.skip(
-        !on,
-        'With the switch off a 401 is not sent to login from any request; each shows its own error, as before.',
-      )
-      const { path } = await ensureTable(page)
-      await openPage(page, path)
+    test('401 goes to login and returns to the page', async ({ page }) => {
+      await openPage(page, archetype.from)
+      let expired = true
       let next: string | null = null
       page.on('request', (request) => {
         const url = new URL(request.url())
-        if (request.isNavigationRequest() && url.pathname === '/login')
+        if (request.isNavigationRequest() && url.pathname === '/login') {
           next = url.searchParams.get('next')
+          expired = false
+        }
       })
-      await page.route('**/api/v2/sample/**', (route) =>
-        route.fulfill({
-          status: 401,
-          contentType: 'application/json',
-          body: JSON.stringify({ detail: 'Not authenticated' }),
-        }),
-      )
-      await page.getByRole('button', { name: 'Preview data' }).click()
-      await expect.poll(() => next, { message: 'the 401 did not go to login' }).toBe(path)
+      await page.route('**/api/**', (route) => {
+        const frame = route.request().frame()
+        const url = new URL(frame.url())
+        const atTarget = [archetype.path, landing(archetype)].includes(
+          `${url.pathname}${url.search}`,
+        )
+        return expired && frame === page.mainFrame() && atTarget
+          ? route.fulfill({
+              status: 401,
+              contentType: 'application/json',
+              body: JSON.stringify({ detail: 'Not authenticated' }),
+            })
+          : route.fallback()
+      })
+      await clientNavigate(page, archetype.path)
+      await expect
+        .poll(() => next !== null && [archetype.path, landing(archetype)].includes(next), {
+          message: 'login did not preserve the requested page or its canonical target',
+        })
+        .toBe(true)
+      await expect(page).toHaveURL(pathOf(landing(archetype)))
+      await expect(visible(page, archetype.shows)).toBeVisible()
+    })
+
+    test('403 shows the refusal a document load shows', async ({ page }) => {
+      const target = archetype.forbidden
+      test.skip(typeof target !== 'string', skipReason(target))
+      await viewAs(page, member)
+      await expectServedRefusal(page, target as string)
+    })
+
+    test('404 for an unknown id', async ({ page }) => {
+      const target = archetype.unknownId
+      test.skip(typeof target !== 'string', skipReason(target))
+      await openPage(page, archetype.idFrom ?? '/home')
+      const title = await page.title()
+      await clientNavigate(page, target as string)
+      await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
+      await expect(page).toHaveTitle(NOT_FOUND_TITLE)
+      expect(await sameDocument(page), 'the not-found state reloaded the document').toBe(true)
+      await page.goBack()
+      await expect(page).toHaveTitle(title)
+    })
+
+    test('404 for an unknown path', async ({ page }) => {
+      await openPage(page, '/home')
+      await clientNavigate(page, archetype.unknownPath)
+      await expect(page).toHaveURL(pathOf(archetype.unknownPath))
+      await expect(page.getByRole('heading', { name: NOT_FOUND }).first()).toBeVisible()
+      await expect(page).toHaveTitle(NOT_FOUND_TITLE)
     })
   })
 }
 
+test.describe('explained refusal', () => {
+  test('the data-package bridge from an admin URL', async ({ page }) => {
+    const { id } = await ensurePackage(page)
+    await viewAs(page, member)
+    await expectServedRefusal(page, `/admin/data-packages/${id}`)
+    await expect(
+      statePage(page).getByRole('link', { name: /Open Gates detail package/ }),
+    ).toBeVisible()
+  })
+
+  test('admin mode paused', async ({ page }) => {
+    await openPage(page, '/home')
+    const paused = await page.request.post('/api/me/elevation', { data: { paused: true } })
+    expect(paused.ok(), `pause admin mode: ${paused.status()}`).toBe(true)
+    await expectServedRefusal(page, '/admin/users')
+    await expect(statePage(page)).toContainText('You paused admin mode')
+  })
+})
+
+test.describe('plain in-app links in shared patterns', () => {
+  const LINKS = [
+    {
+      from: '/catalog/p/gates-detail-package',
+      link: 'a.page-header__back',
+      lands: '/data-packages',
+    },
+    {
+      from: '/admin/users',
+      link: 'a.tab-strip__item[href="/admin/tokens"]',
+      lands: '/admin/tokens',
+    },
+    {
+      from: '/metric-catalog',
+      link: 'a[href="/metric-catalog/requests"]',
+      lands: '/metric-catalog/requests',
+    },
+  ]
+  for (const { from, link, lands } of LINKS) {
+    test(`${link} on ${from}`, async ({ page }) => {
+      await openPage(page, from)
+      await page.locator(`#agnes-spa ${link}:visible`).first().click()
+      await expect(page).toHaveURL(pathOf(lands))
+      await expect(page.locator('#agnes-spa h1').first()).toBeVisible()
+      expect(await sameDocument(page), 'the link reloaded the document').toBe(true)
+    })
+  }
+})
+
+test('401 from a request outside the API client goes to login', async ({ page }) => {
+  const { path } = await ensureTable(page)
+  await openPage(page, path)
+  let next: string | null = null
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (request.isNavigationRequest() && url.pathname === '/login')
+      next = url.searchParams.get('next')
+  })
+  await page.route('**/api/v2/sample/**', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ detail: 'Not authenticated' }),
+    }),
+  )
+  await page.getByRole('button', { name: 'Preview data' }).click()
+  await expect.poll(() => next, { message: 'the 401 did not go to login' }).toBe(path)
+})
+
 const statePage = (page: Page) => page.locator('#agnes-spa .state-page').first()
 
-async function expectServedRefusal(page: Page, target: string, on: boolean): Promise<void> {
+async function expectServedRefusal(page: Page, target: string): Promise<void> {
   await page.goto(target)
   await expect(page.getByRole('heading', { name: REFUSED }).first()).toBeVisible()
   const served = (await statePage(page).textContent()) ?? ''
@@ -370,7 +343,7 @@ async function expectServedRefusal(page: Page, target: string, on: boolean): Pro
   await clientNavigate(page, target)
   await expect(statePage(page)).toHaveText(served)
   await expect(page).toHaveTitle(servedTitle)
-  expect(await sameDocument(page), 'the refusal reloaded the document').toBe(on)
+  expect(await sameDocument(page), 'the refusal reloaded the document').toBe(true)
 }
 
 function pathOf(target: string): RegExp {
