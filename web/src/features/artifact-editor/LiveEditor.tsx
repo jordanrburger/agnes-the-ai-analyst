@@ -30,6 +30,16 @@ import {
   writesBackSame,
   type Prepared,
 } from './document'
+import { DraftPagesPanel, DraftPageRows, draftRows } from './DraftPagesPanel'
+import {
+  carryPanel,
+  documentKey,
+  effectivePanel,
+  pagesNoun,
+  receiptForOpenCopy,
+  usePanelPreference,
+  writePanel,
+} from './documentPages'
 import { downloadMarkdown } from './download'
 import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
@@ -44,6 +54,7 @@ import {
   finishCreation,
   initialLock,
   isPageRefusal,
+  liveSubpages,
   PAGES_OFF,
   pageLock,
   refusalReason,
@@ -85,11 +96,13 @@ export function LiveEditor({
   copy,
   prepared,
   userId,
+  onReload,
 }: {
   api: EditorApi
   copy: WorkingCopy
   prepared: Prepared
   userId: string
+  onReload: () => void
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -107,12 +120,14 @@ export function LiveEditor({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [recovery, setRecovery] = useState<LocalRecord | null>(null)
-  const [panelOpen, setPanelOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState('comments')
   const [generation, setGeneration] = useState(0)
   const [frontMatter, setFrontMatterState] = useState(prepared.frontMatter)
   const [localBackup, setLocalBackup] = useState(true)
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
+  const panelKey = documentKey(copy, artifactId)
+  const preference = usePanelPreference(panelKey)
+  const reloadAfterRef = useRef(false)
+  const draftList = copy.draft_pages ?? []
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
@@ -492,6 +507,12 @@ export function LiveEditor({
     enabled: artifactId !== null && pagesQuery.isSuccess,
     retry: false,
   })
+  const pagesPresent =
+    draftList.length > 0 || (pagesQuery.data ? liveSubpages(pagesQuery.data.rows).length > 0 : false)
+  const panelState = effectivePanel(preference, pagesPresent)
+  const panelOpen = panelState.open
+  const activeTab = panelState.tab
+  const setPanel = (open: boolean, tab: string) => writePanel(panelKey, { open, tab })
   const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess, readerOn)
   const listLock = pageLock({
     pageId,
@@ -595,6 +616,20 @@ export function LiveEditor({
           })
         },
       })
+    } finally {
+      switchingRef.current = false
+      setSwitchBusy(false)
+    }
+  }
+
+  const openCopy = async (id: string) => {
+    if (switchingRef.current) return
+    switchingRef.current = true
+    setSwitchBusy(true)
+    try {
+      if (!(await settle())) return
+      void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      await navigate({ to: '/artifacts/edit/$working_copy_id', params: { working_copy_id: id } })
     } finally {
       switchingRef.current = false
       setSwitchBusy(false)
@@ -752,6 +787,16 @@ export function LiveEditor({
     }
   }
 
+  const discardBody = copy.parent_working_copy_id
+    ? 'This draft page is deleted. The rest of the document is not affected.'
+    : draftList.length > 0
+      ? `Your unpublished text is deleted, and so ${
+          draftList.length === 1
+            ? 'is its 1 draft page'
+            : `are its ${draftList.length} draft ${pagesNoun(draftList.length)}`
+        }. Published versions are not affected.`
+      : 'Your unpublished text is deleted. Published versions are not affected.'
+
   const discard = useMutation({
     mutationFn: async () => {
       await api.remove(copy.id)
@@ -760,6 +805,13 @@ export function LiveEditor({
       leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      if (copy.parent_working_copy_id) {
+        await navigate({
+          to: '/artifacts/edit/$working_copy_id',
+          params: { working_copy_id: copy.parent_working_copy_id },
+        })
+        return
+      }
       await navigate({ to: '/artifacts' })
     },
     meta: { errorShownInline: true },
@@ -828,10 +880,7 @@ export function LiveEditor({
           listenersRef.current.delete(listener)
         }
       },
-      openPanel: (tab) => {
-        setActiveTab(tab)
-        setPanelOpen(true)
-      },
+      openPanel: (tab) => writePanel(panelKey, { open: true, tab }),
       frontMatter,
       getFrontMatter: () => frontMatterRef.current,
       setFrontMatter: (next) => setFrontMatterRef.current(next),
@@ -855,7 +904,7 @@ export function LiveEditor({
         applyEdit(editor, operations, expected, () => editorExtensions()),
       editHolds: (candidate: PmNode) => candidateHolds(candidate, () => editorExtensions()),
     }
-  }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
+  }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter, panelKey])
 
   const commentsTab: PanelTab | null =
     artifactId && editor && pageId === null
@@ -870,15 +919,37 @@ export function LiveEditor({
               editor={editor}
               baseVersion={baseVersion}
               context={slotContext}
-              onShown={() => narrow && setPanelOpen(false)}
+              onShown={() => narrow && setPanel(false, activeTab)}
             />
           ),
         }
       : null
   const assistantTab = useAssistantTab(slotContext)
   const pagesOff = errorCode(pagesQuery.error) === PAGES_OFF
+  const documentRootId = copy.parent_working_copy_id ?? copy.id
+  const rows = draftRows(draftList, { id: copy.id, title })
+  const titles = Object.fromEntries(rows.map((row) => [row.id, row.title]))
+  const documentPagesTab: PanelTab | null =
+    artifactId === null && pageId === null
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: (
+            <DraftPagesPanel
+              api={api}
+              rootId={documentRootId}
+              currentId={copy.id}
+              rows={rows}
+              busy={switchBusy}
+              onOpen={(id) => void openCopy(id)}
+            />
+          ),
+        }
+      : null
   const pagesTab: PanelTab | null =
-    artifactId && !pagesOff
+    documentPagesTab ??
+    (artifactId && !pagesOff
       ? {
           value: 'pages',
           label: 'Pages',
@@ -895,6 +966,17 @@ export function LiveEditor({
               refreshPages={refreshPages}
               onOpen={(next) => openDraft(artifactId, next)}
               onCreated={completeCreation}
+              extra={
+                rows.length > 0 ? (
+                  <DraftPageRows
+                    rows={rows}
+                    currentId={copy.id}
+                    busy={switchBusy}
+                    heading="Not published yet"
+                    onOpen={(id) => void openCopy(id)}
+                  />
+                ) : undefined
+              }
             />
           ) : pagesQuery.isError ? (
             <StateView
@@ -910,7 +992,7 @@ export function LiveEditor({
             <StateView state="loading" message="Loading pages" />
           ),
         }
-      : null
+      : null)
   const collectionTab: PanelTab | null =
     artifactId && pagesQuery.isSuccess && (hasCollectionContext(collection) || collection.failed)
       ? {
@@ -969,7 +1051,23 @@ export function LiveEditor({
         locked={frozen}
         panel={
           tabs.length > 0
-            ? { label: panelNoun, open: panelOpen, onToggle: () => setPanelOpen((open) => !open) }
+            ? {
+                label: panelNoun,
+                open: panelOpen,
+                onToggle: () => setPanel(!panelOpen, activeTab),
+              }
+            : null
+        }
+        pages={
+          pagesTab
+            ? {
+                open: panelOpen && activeTab === 'pages',
+                count: rows.length > 0 ? rows.length + 1 : 0,
+                onToggle: () =>
+                  panelOpen && activeTab === 'pages'
+                    ? setPanel(false, 'pages')
+                    : setPanel(true, 'pages'),
+              }
             : null
         }
         actions={slotContext ? <PageButton context={slotContext} /> : null}
@@ -999,6 +1097,14 @@ export function LiveEditor({
             onLink={() => setDialog('link')}
             onImage={() => setDialog('image')}
           />
+        </div>
+      )}
+      {copy.parent_working_copy_id && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="neutral">
+            Draft page of “{copy.parent_title || 'Untitled document'}”. It is published together
+            with the document.
+          </Note>
         </div>
       )}
       {lockReason && (
@@ -1098,8 +1204,8 @@ export function LiveEditor({
           <EditorSidePanel
             tabs={tabs}
             active={activeTab}
-            onActive={setActiveTab}
-            onClose={() => setPanelOpen(false)}
+            onActive={(tab) => setPanel(true, tab)}
+            onClose={() => setPanel(false, activeTab)}
           />
         )}
       </div>
@@ -1153,7 +1259,10 @@ export function LiveEditor({
             baseVersion,
             revision: saverRef.current?.revision ?? revision,
             publishedRevision,
+            parentId: copy.parent_working_copy_id ?? null,
+            pendingPages: draftList.length,
           }}
+          pageTitles={titles}
           onPublished={(result) => {
             publishMemo.current = {
               summary: '',
@@ -1161,14 +1270,27 @@ export function LiveEditor({
               summaryTouched: false,
               keywordsTouched: false,
             }
-            setPublishedRevision(saverRef.current?.revision ?? revision)
-            setArtifactId(result.artifact_id)
-            setBaseVersion(result.version)
+            const action = receiptForOpenCopy(copy, result)
+            if (action.kind === 'apply') {
+              setPublishedRevision(saverRef.current?.revision ?? revision)
+              carryPanel(panelKey, action.artifactId)
+              setArtifactId(action.artifactId)
+              setBaseVersion(action.version)
+              if ((result.pages?.length ?? 0) > 0) reloadAfterRef.current = true
+            } else {
+              reloadAfterRef.current = true
+            }
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
             void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
             if (assistantTab) refreshAssistantChat(slotContext)
           }}
-          onKeepEditing={() => setDialog(null)}
+          onKeepEditing={() => {
+            setDialog(null)
+            if (reloadAfterRef.current) {
+              reloadAfterRef.current = false
+              onReload()
+            }
+          }}
           onBehind={(deleted) => void openRebase('publish', deleted)}
           onClose={() => setDialog(null)}
           captureCover={() => captureForPublish(saverRef.current?.revision ?? revision)}
@@ -1196,7 +1318,7 @@ export function LiveEditor({
       <ConfirmAction
         open={dialog === 'discard'}
         title="Discard this working copy?"
-        body="Your unpublished text is deleted. Published versions are not affected."
+        body={discardBody}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={discard.isPending}

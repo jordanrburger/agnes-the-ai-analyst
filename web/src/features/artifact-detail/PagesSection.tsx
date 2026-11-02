@@ -446,6 +446,13 @@ export function PagesSection({
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
+  const editPage = useMutation({
+    mutationFn: (pageId: string) => client.openEditor(artifactId, pageId),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    onError: () => toast.error('Could not open the editor. Try again, or edit the page as text.'),
+  })
   const pages = useQuery({
     queryKey: ['artifact-detail', artifactId, 'pages', canEdit],
     queryFn: async () =>
@@ -555,6 +562,22 @@ export function PagesSection({
             else onSelectPage(row.id)
           },
           rowActions: {
+            quick: (row) =>
+              canEdit && !row.trashed_at ? (
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  disabled={editPage.isPending}
+                  aria-label={`Edit ${row.title}`}
+                  onClick={() => {
+                    if (webEditor && row.source_type === 'markdown') editPage.mutate(row.id)
+                    else onSelectPage(row.id)
+                  }}
+                >
+                  {webEditor && row.source_type === 'markdown' ? 'Edit' : 'Edit as text'}
+                </Button>
+              ) : null,
             menu: (row) =>
               canEdit
                 ? [

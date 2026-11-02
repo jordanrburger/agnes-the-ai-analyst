@@ -1,0 +1,94 @@
+import { act, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Published } from './api'
+import {
+  carryPanel,
+  documentKey,
+  effectivePanel,
+  isAlreadyPublished,
+  receiptForOpenCopy,
+  resetPanels,
+  usePanelPreference,
+  writePanel,
+} from './documentPages'
+
+function Probe({ id }: { id: string }) {
+  const preference = usePanelPreference(id)
+  const panel = effectivePanel(preference, true)
+  return <p>{`${panel.open ? 'open' : 'closed'}:${panel.tab}`}</p>
+}
+
+beforeEach(() => resetPanels())
+
+describe('the editor side panel across pages of one document', () => {
+  it('stays closed on the chosen tab after the editor is rebuilt for another page', () => {
+    const first = render(<Probe id="root1" />)
+    expect(screen.getByText('open:pages')).toBeTruthy()
+    act(() => writePanel('root1', { open: false, tab: 'comments' }))
+    first.unmount()
+    render(<Probe id="root1" />)
+    expect(screen.getByText('closed:comments')).toBeTruthy()
+  })
+
+  it('keeps the choice when the document id becomes the artifact id after first publish', () => {
+    act(() => writePanel('root1', { open: true, tab: 'assistant' }))
+    act(() => carryPanel('root1', 'art1'))
+    render(<Probe id="art1" />)
+    expect(screen.getByText('open:assistant')).toBeTruthy()
+    render(<Probe id="root1" />)
+    expect(screen.getAllByText('open:assistant')).toHaveLength(2)
+  })
+
+  it('opens on Pages by default only when pages exist and nothing was chosen', () => {
+    expect(effectivePanel(undefined, true)).toEqual({ open: true, tab: 'pages' })
+    expect(effectivePanel(undefined, false)).toEqual({ open: false, tab: 'comments' })
+    expect(effectivePanel({ open: false, tab: 'pages' }, true)).toEqual({
+      open: false,
+      tab: 'pages',
+    })
+  })
+
+  it('is keyed by the root for a draft page and by the artifact once published', () => {
+    expect(documentKey({ id: 'c1', parent_working_copy_id: 'root1' }, null)).toBe('root1')
+    expect(documentKey({ id: 'root1', parent_working_copy_id: null }, null)).toBe('root1')
+    expect(documentKey({ id: 'c1', parent_working_copy_id: 'root1' }, 'art1')).toBe('art1')
+  })
+})
+
+describe('applying a publish result to the open copy', () => {
+  const result = {
+    artifact_id: 'art1',
+    version: 1,
+    pinned: false,
+    status: 'complete',
+    home: { artifact_id: 'art1', version: 1, pinned: false },
+    pages: [
+      {
+        working_copy_id: 'c1',
+        outcome: 'published',
+        unpublished_changes: false,
+        receipt: { artifact_id: 'art1', page_id: 'ap_1', version: 1, pinned: false },
+      },
+    ],
+  } as Published
+
+  it('never uses the home receipt as the base of a draft page', () => {
+    expect(receiptForOpenCopy({ id: 'c1', parent_working_copy_id: 'root1' }, result)).toEqual({
+      kind: 'reload',
+    })
+  })
+
+  it('applies the home receipt to the document itself', () => {
+    expect(receiptForOpenCopy({ id: 'root1', parent_working_copy_id: null }, result)).toEqual({
+      kind: 'apply',
+      artifactId: 'art1',
+      version: 1,
+    })
+  })
+
+  it('keeps publishing available when the home is published but pages are pending', () => {
+    const target = { revision: 3, publishedRevision: 3 }
+    expect(isAlreadyPublished({ ...target, pendingPages: 0 })).toBe(true)
+    expect(isAlreadyPublished({ ...target, pendingPages: 2 })).toBe(false)
+  })
+})

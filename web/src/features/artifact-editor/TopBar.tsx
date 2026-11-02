@@ -37,6 +37,7 @@ export function TopBar({
   busy,
   locked = false,
   panel,
+  pages = null,
   actions,
   onBack,
   onPreview,
@@ -53,6 +54,7 @@ export function TopBar({
   busy: boolean
   locked?: boolean
   panel: { label: string; open: boolean; onToggle: () => void } | null
+  pages?: { open: boolean; count: number; onToggle: () => void } | null
   actions?: ReactNode
   onBack: () => void
   onPreview: () => void
@@ -116,6 +118,16 @@ export function TopBar({
         <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
       </ToggleGroup>
       {actions}
+      {pages && (
+        <Button
+          type="button"
+          variant={pages.open ? 'secondary' : 'invisible'}
+          aria-pressed={pages.open}
+          onClick={pages.onToggle}
+        >
+          Pages{pages.count > 0 ? ` (${pages.count})` : ''}
+        </Button>
+      )}
       {panel && (
         <IconButton
           label={`${panel.open ? 'Hide' : 'Show'} ${panel.label}`}

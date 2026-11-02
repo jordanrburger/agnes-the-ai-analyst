@@ -3,10 +3,15 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { EditorApi } from './api'
-import { PublishDialog, type PublishMemo } from './PublishDialog'
+import { PublishDialog, type PublishMemo, type PublishTarget } from './PublishDialog'
 
-function mount(pageId: string | null, url: string | null = 'https://reader.test/p1') {
+function mount(
+  pageId: string | null,
+  url: string | null = 'https://reader.test/p1',
+  extra: Partial<PublishTarget> = {},
+) {
   const api = {
+    get: vi.fn().mockResolvedValue({ revision: 9 }),
     baseVersion: vi.fn().mockResolvedValue({ summary: 'Earlier', keywords: ['one'] }),
     openComments: vi.fn().mockResolvedValue({ data: [{ id: 't1' }] }),
     publish: vi.fn().mockResolvedValue({
@@ -33,6 +38,7 @@ function mount(pageId: string | null, url: string | null = 'https://reader.test/
           baseVersion: 3,
           revision: 5,
           publishedRevision: null,
+          ...extra,
         }}
         onPublished={vi.fn()}
         onKeepEditing={vi.fn()}
@@ -73,5 +79,37 @@ describe('the publish dialog', () => {
     expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
     await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3))
+  })
+})
+
+describe('the publish dialog of a document with draft pages', () => {
+  it('from a draft page sends the root revision and names the initiating page', async () => {
+    const { api } = mount(null, null, {
+      id: 'c1',
+      artifactId: null,
+      baseVersion: null,
+      revision: 4,
+      parentId: 'root1',
+      pendingPages: 2,
+    })
+    await screen.findByText('Publishes the document and its 2 pages.')
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await waitFor(() =>
+      expect(api.publish).toHaveBeenCalledWith('root1', {
+        revision: 9,
+        initiating_page: { working_copy_id: 'c1', revision: 4 },
+      }),
+    )
+    expect(api.get).toHaveBeenCalledWith('root1')
+  })
+
+  it('stays enabled when the home is published but pages are pending', () => {
+    mount(null, null, { revision: 5, publishedRevision: 5, pendingPages: 1 })
+    expect(screen.queryByText(/Already published/)).toBeNull()
+  })
+
+  it('says so when the home is published and nothing is pending', () => {
+    mount(null, null, { revision: 5, publishedRevision: 5, pendingPages: 0 })
+    expect(screen.getByText(/Already published/)).toBeTruthy()
   })
 })

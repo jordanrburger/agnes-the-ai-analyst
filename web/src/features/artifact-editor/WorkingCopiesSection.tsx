@@ -48,8 +48,21 @@ export function copyStatus(copy: WorkingCopySummary): string {
     : 'Unpublished changes'
 }
 
+export function copyDetail(copy: WorkingCopySummary): string {
+  const pending = copy.pending_pages
+  const newest = [copy.updated_at, copy.pending_pages_updated_at ?? copy.updated_at].sort().at(-1)
+  return [
+    copyStatus(copy),
+    pending > 0 ? `${pending} draft ${pending === 1 ? 'page' : 'pages'}` : null,
+    `Last saved ${relativeAgo(newest ?? copy.updated_at)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
   if (copy.access_lost) return false
+  if (copy.pending_pages > 0) return true
   return copy.published_revision == null || copy.revision > copy.published_revision
 }
 
@@ -128,8 +141,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
                 ? 'Working copy of an artifact you can no longer open'
                 : row.title || 'Untitled document'
             }
-            sub={row.access_lost ? 'Only deleting is possible' : copyStatus(row)}
-            meta={`Last saved ${relativeAgo(row.updated_at)}`}
+            sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
             action={
               <span style={{ display: 'flex', gap: 8 }}>
                 {!row.access_lost && (
@@ -183,7 +195,11 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       <ConfirmAction
         open={asking !== null}
         title="Discard this working copy?"
-        body="Your unpublished text is deleted. Published versions are not affected."
+        body={
+          asking && asking.pending_pages > 0
+            ? `Your unpublished text is deleted, and so ${asking.pending_pages === 1 ? 'is its 1 draft page' : `are its ${asking.pending_pages} draft pages`}. Published versions are not affected.`
+            : 'Your unpublished text is deleted. Published versions are not affected.'
+        }
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={remove.isPending}

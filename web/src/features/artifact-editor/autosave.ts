@@ -175,6 +175,12 @@ export class Autosaver {
       })
       return 'conflict'
     }
+    if (errorCode(error) === 'document_publishing') {
+      this.lastResult = 'offline'
+      this.options.onStatus({ state: 'unsaved' })
+      this.retry = setTimeout(() => void this.run(), this.options.retryMs ?? 5000)
+      return 'offline'
+    }
     if (isNetworkError(error)) {
       this.lastResult = 'offline'
       this.options.onStatus({ state: 'offline' })

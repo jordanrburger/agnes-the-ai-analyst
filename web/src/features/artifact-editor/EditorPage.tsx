@@ -78,5 +78,14 @@ function Opened({
       .catch(() => undefined)
   }, [api, copy.id, discardUnsaved, queryClient])
   if (prepared.refusal) return <RefusedView copy={copy} reason={prepared.refusal} />
-  return <LiveEditor key={copy.id} api={api} copy={copy} prepared={prepared} userId={userId} />
+  return (
+    <LiveEditor
+      key={`${copy.id}:${copy.artifact_id ?? ''}:${copy.page_id ?? ''}:${copy.parent_working_copy_id ?? ''}:${copy.revision}`}
+      api={api}
+      copy={copy}
+      prepared={prepared}
+      userId={userId}
+      onReload={() => void queryClient.invalidateQueries({ queryKey: KEYS.copy(copy.id) })}
+    />
+  )
 }
