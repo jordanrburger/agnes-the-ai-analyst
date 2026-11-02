@@ -328,8 +328,10 @@ React pieces through an island.
   ⋯ `menu` item. `media` with `shape: 'logo'` puts a service's logo on a
   square tile (initials when it has none; a single-colour mark too dark or
   too pale for the theme gets the opposite logo plate, D48); `mcpHeaderMedia`
-  builds it for a connection.
+  builds it for a connection. `tags` is a row of `TagChip`s under the
+  subtitle for a record's topics (an artifact's head keywords).
 - `SideNavPage` / `SideNav`: rendered by the settings archetypes, and by `DetailPage` and `IndexPage` when they get a `nav`.
+- `DetailPage` `rememberSections`: each collapsible section's open or closed choice is kept per viewer in `localStorage` (`agnes.section.<key>` = `open`/`closed`, not per record; `sectionMemoryKey` maps a section id to its key, e.g. the Jinja page's collapse key) and beats the section's default; a `#hash` still opens its section.
 - `DialogHost`: a pass-through kept for callers that still wrap a dialog; `DialogShell` stacks over a drawer or another dialog on its own.
 - `FacetToggle`, `FilterTabs`: exported but not used by any page and not
   styled for one yet. Use a facet in the `FacetFilter` menu or an
