@@ -256,14 +256,6 @@ def _refuse_while_extracting(connection_ids: Iterable[str]) -> None:
 
 
 def _prune_plan(connection: dict[str, Any]) -> tuple[ExcludedSelection, set[str], int]:
-    """What a prune of this connection may touch.
-
-    Extraction applies exclusions per connection and every pass walks whole
-    collections, so a file can only stop being extracted once every connection
-    routing into its collection excludes it. A collection another connection
-    routes into with no exclude paths can match nothing and is counted as
-    skipped; the connections returned are the ones feeding what is selected.
-    """
     from src.repositories import source_connections_repo
 
     connection_id = str(connection.get("id"))
@@ -286,8 +278,6 @@ def _prune_plan(connection: dict[str, Any]) -> tuple[ExcludedSelection, set[str]
 def prune_excluded_chunk(
     engine: Any, graph: Any, selection: ExcludedSelection, *, max_files: int, sweep_limit: int
 ) -> dict[str, Any]:
-    """One bounded step: the claims of up to ``max_files`` selected files, or,
-    once none carry claims, up to ``sweep_limit`` orphaned edges and nodes."""
     with engine.connect() as conn:
         batch = _next_files_with_claims(conn, selection, max_files + 1)
     more_files = len(batch) > max_files

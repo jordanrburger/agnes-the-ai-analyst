@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Rehearse `agnes admin sharepoint facts-prune-excluded` on a restored copy of the graph tables."""
-
 from __future__ import annotations
 
 import argparse
@@ -103,7 +101,7 @@ def _print_report(report: dict[str, Any]) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Rehearse a facts prune on a restored copy of the graph tables.")
     parser.add_argument("--dsn", required=True, help="Scratch database to run against; never named 'agnes'.")
     parser.add_argument("--corpus-id", required=True, help="Collection to prune.")
     parser.add_argument("--exclude-path", action="append", required=True, help="Glob; repeat for each pattern.")
