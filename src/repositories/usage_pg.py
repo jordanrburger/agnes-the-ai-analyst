@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -48,6 +48,8 @@ from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
+
+_EXPORT_FETCH_ROWS = 5000
 
 _EVENT_COLS = [
     "id",
@@ -928,32 +930,36 @@ class UsagePgRepository:
             params["source"] = filters["source"]
         return " AND ".join(where), params
 
-    def count_events_export(self, filters: dict) -> int:
-        """Row count for the admin export's audit-log entry."""
-        where_sql, params = self._export_where(filters)
-        with self._engine.connect() as conn:
-            n = conn.execute(
-                sa.text(f"SELECT COUNT(*) FROM usage_events WHERE {where_sql}"),
-                params,
-            ).scalar()
-        return int(n or 0)
-
-    def export_events(self, filters: dict) -> tuple[list[str], list[tuple]]:
+    def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Iterator[tuple]]:
         """Full-width usage_events read for the admin export.
 
-        Returns ``(columns, rows)`` ordered by occurred_at. Fully
-        materialised — the export is an occasional admin action and the
-        events table is bounded by retention pruning.
+        Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is a lazy
+        iterator over a server-side cursor that holds one pooled connection
+        until it is exhausted or closed. The scan and sort run before this
+        returns, so a query over ``timeout_ms`` raises ``TimeoutError`` here;
+        the bound then applies to each later fetch.
         """
+        stream = self._stream_export_events(filters, timeout_ms)
+        return next(stream), stream
+
+    def _stream_export_events(self, filters: dict, timeout_ms: int) -> Iterator[Any]:
         where_sql, params = self._export_where(filters)
-        with self._engine.connect() as conn:
-            res = conn.execute(
-                sa.text(f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at"),
-                params,
-            )
-            cols = list(res.keys())
-            rows = [tuple(r) for r in res.fetchall()]
-        return cols, rows
+        statement = sa.text(f"SELECT * FROM usage_events WHERE {where_sql} ORDER BY occurred_at")
+        try:
+            with self._engine.connect() as conn:
+                with bounded_statements(timeout_ms):
+                    conn.begin()
+                result = conn.execute(statement, params, execution_options={"stream_results": True})
+                batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+                yield list(result.keys())
+                while batch:
+                    for row in batch:
+                        yield tuple(row)
+                    batch = result.fetchmany(_EXPORT_FETCH_ROWS)
+        except Exception as exc:
+            if exceeded_statement_bound(exc):
+                raise TimeoutError(f"export exceeded {timeout_ms} ms") from exc
+            raise
 
     def execute_readonly_select(self, sql: str, *, max_rows: int, timeout_ms: int) -> tuple[list[str], list[tuple]]:
         """Execute a caller-validated SELECT (usage.ask) on this backend.

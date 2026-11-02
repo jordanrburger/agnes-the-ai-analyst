@@ -37,13 +37,16 @@ def test_export_csv_default(seeded_app, admin_user):
     conn.close()
     close_system_db()
 
-    resp = seeded_app["client"].get("/api/admin/telemetry/export?format=csv", headers=admin_user)
+    resp = seeded_app["client"].get(
+        "/api/admin/telemetry/export?format=csv", headers={**admin_user, "Accept-Encoding": "identity"}
+    )
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/csv")
     text = resp.text
     rows = list(csv.reader(io.StringIO(text)))
     assert rows[0][0] == "id"
     assert len(rows) == 4  # header + 3 rows
+    assert resp.headers["content-length"] == str(len(resp.content))
 
 
 def test_export_json_ndjson(seeded_app, admin_user):
@@ -148,6 +151,7 @@ def test_export_writes_audit_log(seeded_app, admin_user):
     from src.db import get_system_db, close_system_db
 
     conn = get_system_db()
+    _seed_events(conn, n=2)
     before = conn.execute(
         "SELECT COUNT(*) FROM audit_log WHERE action='usage.export'"
     ).fetchone()[0]
@@ -169,7 +173,36 @@ def test_export_writes_audit_log(seeded_app, admin_user):
     assert after == before + 1
     params = json.loads(row[0])
     assert params["format"] == "csv"
-    assert "row_count" in params
+    assert params["row_count"] == 2
+
+
+def test_export_read_failing_midway_answers_an_error_not_a_short_body(seeded_app, admin_user, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from src.db import get_system_db, close_system_db
+
+    class FailingRepo:
+        def export_events(self, filters, *, timeout_ms):
+            def rows():
+                yield ("first",)
+                raise RuntimeError("connection lost")
+
+            return ["id"], rows()
+
+    monkeypatch.setattr("app.api.admin_usage.usage_repo", FailingRepo)
+    client = TestClient(seeded_app["client"].app, raise_server_exceptions=False)
+
+    resp = client.get("/api/admin/telemetry/export?format=csv", headers=admin_user)
+
+    assert resp.status_code == 500
+    assert "first" not in resp.text
+    conn = get_system_db()
+    row = conn.execute(
+        "SELECT result FROM audit_log WHERE action='usage.export' ORDER BY timestamp DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+    close_system_db()
+    assert row[0] == "error"
 
 
 def test_export_rejects_invalid_format(seeded_app, admin_user):

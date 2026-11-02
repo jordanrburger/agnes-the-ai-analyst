@@ -566,6 +566,9 @@ auth:
 # scheduler job is a no-op for that trail — nothing is deleted unless you
 # set a window explicitly. See docs/observability.md for the full trail
 # inventory and for what deleting a chat or purging an account removes.
+# telemetry:
+#   export_statement_timeout_s: 300   # Bound on each statement of GET /api/admin/telemetry/export:
+#                                      # the scan and sort, then each later fetch. 0 = no bound.
 # retention:
 #   sync_history_days: 0              # sync_history rows, by synced_at. Never
 #                                      # touches sync_state (current per-table
