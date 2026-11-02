@@ -440,11 +440,12 @@ class KeboolaClient:
 
     def numeric_columns(self, table_id: str) -> List[str]:
         column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})
-        return [
-            col_name
-            for col_name, col_meta_list in column_metadata.items()
-            if self._resolve_keboola_column(col_meta_list)[0] in DECIMAL_KBC_TYPES
-        ]
+        columns = []
+        for col_name, col_meta_list in column_metadata.items():
+            kbc_type = self._resolve_keboola_column(col_meta_list)[0]
+            if kbc_type in DECIMAL_KBC_TYPES and pa.types.is_floating(KEBOOLA_TO_PYARROW_TYPES.get(kbc_type, pa.string())):
+                columns.append(col_name)
+        return columns
 
     def exact_decimal_columns(self, table_id: str) -> List[str]:
         column_metadata = self.get_table_metadata(table_id).get("column_metadata", {})

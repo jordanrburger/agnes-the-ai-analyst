@@ -41,3 +41,18 @@ def test_registry_returns_the_recorded_columns(notice_dir):
 )
 def test_registry_ignores_rows_the_limitation_does_not_cover(notice_dir, override):
     assert keboola_precision_notice(_row(**override)) is None
+
+
+def test_numeric_columns_lists_only_columns_stored_as_floating_point(monkeypatch):
+    from connectors.keboola.client import KeboolaClient
+
+    metadata = {
+        "column_metadata": {
+            "price": [{"provider": "user", "key": "KBC.datatype.basetype", "value": "NUMERIC"}],
+            "legacy": [{"provider": "user", "key": "KBC.datatype.basetype", "value": "NUMBER"}],
+            "name": [{"provider": "user", "key": "KBC.datatype.basetype", "value": "STRING"}],
+        }
+    }
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "get_table_metadata", lambda self, tid: metadata)
+    assert KeboolaClient().numeric_columns("in.c-a.t") == ["price"]
