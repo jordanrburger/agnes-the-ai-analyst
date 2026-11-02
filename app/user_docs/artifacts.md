@@ -173,6 +173,9 @@ An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.
 
+- **Links to pages.** In the link dialog, **Link to a page** lists the homepage and the
+  pages of this artifact, including draft pages. Pick one to link the selected text to it;
+  hovering the link shows which page it goes to, or that the page was not found.
 - **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
   checklists, tables, images, quotes, code and dividers. Select text to get the
   short formatting menu. **Insert** (+) adds a table, image, divider, code block,

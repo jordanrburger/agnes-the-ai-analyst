@@ -62,6 +62,7 @@ import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PageNavigator } from './PageNavigator'
+import { PAGE_LINK_REFRESH, applyLink, linkTargets, type LinkTarget } from './pageLinks'
 import {
   draftPages,
   finishCreation,
@@ -213,11 +214,13 @@ export function LiveEditor({
     setDialog('formula')
   }
 
+  const linkTargetsRef = useRef<LinkTarget[]>([])
   const extensions = useMemo(
     () =>
       editorExtensions({
         getMode: () => modeRef.current,
         onEditFormula: (target) => formulaRef.current(target),
+        getLinkTargets: () => linkTargetsRef.current,
       }),
     [],
   )
@@ -1102,6 +1105,18 @@ export function LiveEditor({
   const documentRootId = copy.parent_working_copy_id ?? copy.id
   const rows = draftRows(draftList, { id: copy.id, title })
   const titles = Object.fromEntries(rows.map((row) => [row.id, row.title]))
+  const targets = linkTargets({
+    pages: pagesQuery.data?.rows,
+    drafts: draftList,
+    current: { id: copy.id, title },
+  })
+  const targetsKey = JSON.stringify(targets)
+  linkTargetsRef.current = targets
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) {
+      editor.view.dispatch(editor.state.tr.setMeta(PAGE_LINK_REFRESH, targetsKey))
+    }
+  }, [editor, targetsKey])
   const documentPagesTab: PanelTab | null =
     artifactId === null && pageId === null
       ? {
@@ -1468,9 +1483,10 @@ export function LiveEditor({
       {dialog === 'link' && editor && (
         <LinkDialog
           initial={linkInitial}
+          targets={targets}
           onClose={() => setDialog(null)}
-          onApply={(href) => {
-            editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+          onApply={(href, label) => {
+            applyLink(editor, href, label)
             setDialog(null)
           }}
           onRemove={() => {
