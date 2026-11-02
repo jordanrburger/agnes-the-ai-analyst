@@ -4,7 +4,7 @@ umask 077
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SANDBOX_HELPER="${HERE}/../ops/agnes-chat-sandbox-image.sh"
-DOCKER_SOCKET="${AGNES_RC_DOCKER_SOCKET:-/var/run/docker.sock}"
+DOCKER_SOCKET="/var/run/docker.sock"
 COMPOSE_FILE="${HERE}/../../tests/remote/stack/docker-compose.yml"
 PORT="${AGNES_RC_PORT:-8000}"
 READY_TIMEOUT_S="${RC_STACK_READY_TIMEOUT_S:-300}"
