@@ -74,7 +74,6 @@ def upgrade() -> None:
         postgresql_where=sa.text("member_session_user_id IS NOT NULL"),
     )
     op.add_column("chat_channel_messages", sa.Column("imported_from_conversation_id", sa.String(), nullable=True))
-    op.add_column("chat_channel_messages", sa.Column("agent_id", sa.String(), nullable=True))
     op.add_column("chat_channel_messages", sa.Column("from_thread_id", sa.String(), nullable=True))
     op.add_column("chat_channel_messages", sa.Column("on_behalf_of_user_id", sa.String(), nullable=True))
     op.add_column("chat_channel_messages", sa.Column("reply_to_message_id", sa.String(), nullable=True))
@@ -336,7 +335,6 @@ def downgrade() -> None:
     op.drop_column("chat_channel_messages", "reply_to_message_id")
     op.drop_column("chat_channel_messages", "on_behalf_of_user_id")
     op.drop_column("chat_channel_messages", "from_thread_id")
-    op.drop_column("chat_channel_messages", "agent_id")
     op.drop_column("chat_channel_messages", "imported_from_conversation_id")
     op.drop_index("uq_chat_channel_threads_member_session", table_name="chat_channel_threads")
     op.drop_column("chat_channel_threads", "member_session_user_id")
