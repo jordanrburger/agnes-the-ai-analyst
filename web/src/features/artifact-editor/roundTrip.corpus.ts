@@ -194,8 +194,8 @@ export const KEPT: Kept[] = [
   },
   {
     name: 'a display formula inside a bullet item keeps its own indentation',
-    input: '- item\n\n  $$\n  x\n  $$\n\n- $$\n    y\n  $$\n',
-    output: '- item\n\n  $$\n  x\n  $$\n\n- $$\n    y\n  $$\n',
+    input: '- item\n\n  $$\n  x\n  $$\n- $$\n    y\n  $$\n',
+    output: '- item\n\n  $$\n  x\n  $$\n- $$\n    y\n  $$\n',
   },
   {
     name: 'text that looks like the editor placeholders stays text next to a formula',
@@ -204,8 +204,10 @@ export const KEPT: Kept[] = [
   },
   {
     name: 'text without formulas that looks like placeholders, code and prices is untouched',
-    input: '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
-    output: '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+    input:
+      '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+    output:
+      '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
   },
   {
     name: 'a reference link whose label holds a formula stays a link',

@@ -264,7 +264,10 @@ export function mathSpans(
   let range = 0
   let i = 0
   while (i < unit.length) {
-    while (range < ranges.length && ((ranges[range]?.[1] ?? 0) <= i || (ranges[range]?.[0] ?? 0) < i))
+    while (
+      range < ranges.length &&
+      ((ranges[range]?.[1] ?? 0) <= i || (ranges[range]?.[0] ?? 0) < i)
+    )
       range += 1
     const current = ranges[range]
     if (current && current[0] === i) {

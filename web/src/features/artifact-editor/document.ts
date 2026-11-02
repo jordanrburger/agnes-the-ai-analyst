@@ -93,14 +93,25 @@ function withPlainImages(node: JSONContent): JSONContent {
 
 function dedentContinuation(raw: string): string {
   const lines = raw.split('\n')
-  const indents = lines.slice(1).filter((line) => line.trim() !== '').map((line) => line.length - line.trimStart().length)
+  const indents = lines
+    .slice(1)
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.length - line.trimStart().length)
   const common = indents.length ? Math.min(...indents) : 0
-  return [lines[0] ?? '', ...lines.slice(1).map((line) => line.slice(Math.min(common, line.length - line.trimStart().length)))].join('\n')
+  return [
+    lines[0] ?? '',
+    ...lines
+      .slice(1)
+      .map((line) => line.slice(Math.min(common, line.length - line.trimStart().length))),
+  ].join('\n')
 }
 
 function withCanonicalMath(node: JSONContent): JSONContent {
   if (node.type === 'mathInline' || node.type === 'mathBlock') {
-    return { ...node, attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) } }
+    return {
+      ...node,
+      attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) },
+    }
   }
   if (!node.content) return node
   return { ...node, content: node.content.map(withCanonicalMath) }
