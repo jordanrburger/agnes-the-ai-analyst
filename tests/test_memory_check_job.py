@@ -14,7 +14,7 @@ def job(monkeypatch):
     import app.worker.kinds_memory_checks as mod
 
     monkeypatch.setattr(mod, "get_memory_config", lambda: MEMORY_ON)
-    monkeypatch.setattr("src.repositories.memory_checks_repo", lambda: object())
+    monkeypatch.setattr(mod, "_require_postgres", lambda: None)
     return mod
 
 
