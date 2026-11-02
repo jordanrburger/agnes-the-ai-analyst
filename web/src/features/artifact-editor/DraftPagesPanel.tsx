@@ -1,8 +1,8 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { GroupHeading, ListRow, Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { readableError, type DraftPage, type EditorApi } from './api'
+import { errorCode, isNetworkError, readableError, type DraftPage, type EditorApi } from './api'
 
 export interface DraftRow {
   id: string
@@ -75,6 +75,29 @@ export function DraftPagesPanel({
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [unopened, setUnopened] = useState<{ id: string; title: string } | null>(null)
+  const [pagesOff, setPagesOff] = useState(false)
+  const uncertain = useRef<Set<string> | null>(null)
+
+  const finish = async (made: { id: string; title: string }) => {
+    uncertain.current = null
+    setCreating(false)
+    setTitle('')
+    const opened = await onCreated({ id: made.id, title: made.title })
+    setUnopened(opened ? null : { id: made.id, title: made.title })
+  }
+
+  const lookFor = async (name: string, known: Set<string>) => {
+    try {
+      const fresh = await api.get(currentId)
+      return (
+        (fresh.draft_pages ?? []).find(
+          (page) => !known.has(page.id) && page.title.trim() === name,
+        ) ?? null
+      )
+    } catch {
+      return 'unknown' as const
+    }
+  }
 
   const create = async () => {
     const name = title.trim()
@@ -86,11 +109,40 @@ export function DraftPagesPanel({
         setProblem('Your latest changes are not saved yet. Try again in a moment.')
         return
       }
-      const made = await api.create({ parent_working_copy_id: rootId, title: name })
-      setCreating(false)
-      setTitle('')
-      const opened = await onCreated({ id: made.id, title: made.title })
-      setUnopened(opened ? null : { id: made.id, title: made.title })
+      if (uncertain.current) {
+        const found = await lookFor(name, uncertain.current)
+        if (found === 'unknown') {
+          setProblem('The pages could not be checked, so nothing was created. Try again.')
+          return
+        }
+        if (found) {
+          await finish(found)
+          return
+        }
+      }
+      const known = new Set([currentId, ...rows.map((row) => row.id)])
+      try {
+        const made = await api.create({ parent_working_copy_id: rootId, title: name })
+        await finish({ id: made.id, title: made.title })
+      } catch (error) {
+        if (errorCode(error) === 'artifact_knowledge_spaces_disabled') {
+          setPagesOff(true)
+          setProblem(readableError(error, 'Pages are turned off'))
+          return
+        }
+        if (!isNetworkError(error)) throw error
+        uncertain.current = uncertain.current ?? known
+        const found = await lookFor(name, uncertain.current)
+        if (found && found !== 'unknown') {
+          await finish(found)
+          return
+        }
+        setProblem(
+          found === 'unknown'
+            ? 'The connection dropped and the pages could not be checked. Reload before trying again.'
+            : 'The connection dropped before the page was created. Try again.',
+        )
+      }
     } catch (error) {
       setProblem(readableError(error, 'Could not create the page'))
     } finally {
@@ -133,6 +185,7 @@ export function DraftPagesPanel({
           variant="secondary"
           size="small"
           disabled={busy}
+          disabledReason={pagesOff ? 'Pages are turned off on this instance.' : undefined}
           onClick={() => {
             setProblem(null)
             setCreating(true)

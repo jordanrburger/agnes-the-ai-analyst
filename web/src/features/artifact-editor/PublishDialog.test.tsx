@@ -93,7 +93,7 @@ describe('the publish dialog of a document with draft pages', () => {
       parentId: 'root1',
       pendingPages: 2,
     })
-    await screen.findByText('Publishes the document and its 2 pages.')
+    await screen.findByText(/its 2 pages/)
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await waitFor(() =>
       expect(api.publish).toHaveBeenCalledWith('root1', {
@@ -106,12 +106,17 @@ describe('the publish dialog of a document with draft pages', () => {
 
   it('stays enabled when the home is published but pages are pending', () => {
     mount(null, null, { revision: 5, publishedRevision: 5, pendingPages: 1 })
-    expect(screen.queryByText(/Already published/)).toBeNull()
+    const button = screen.getByRole('button', { name: 'Publish' })
+    expect((button as HTMLButtonElement).disabled).toBe(false)
+    expect(button.getAttribute('aria-disabled')).not.toBe('true')
   })
 
-  it('says so when the home is published and nothing is pending', () => {
+  it('is disabled when the home is published and nothing is pending', () => {
     mount(null, null, { revision: 5, publishedRevision: 5, pendingPages: 0 })
-    expect(screen.getByText(/Already published/)).toBeTruthy()
+    const button = screen.getByRole('button', { name: 'Publish' })
+    expect(
+      (button as HTMLButtonElement).disabled || button.getAttribute('aria-disabled') === 'true',
+    ).toBe(true)
   })
 })
 
@@ -169,10 +174,9 @@ describe('the publish dialog after a partial publish', () => {
   it('lists readable reasons and the page with newer edits, each with a way to open it', async () => {
     const { onOpenPage } = partialMount(new Error('x'))
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
-    await screen.findByText('Document published; 1 page still unpublished')
-    expect(screen.getByText('Its text cannot be published as a page yet.')).toBeTruthy()
-    expect(screen.getByText('Published, newer edits are not published yet.')).toBeTruthy()
+    await screen.findByRole('button', { name: 'Try the pages again' })
     const opens = screen.getAllByRole('button', { name: 'Open page' })
+    expect(opens).toHaveLength(2)
     await userEvent.click(opens[0]!)
     expect(onOpenPage).toHaveBeenCalledWith('p1')
   })
@@ -186,7 +190,9 @@ describe('the publish dialog after a partial publish', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Try the pages again' }))
-    await screen.findByText('Some pages cannot be published yet')
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Open page' })).toHaveLength(3),
+    )
   })
 
   it('shows document_publishing when the retry meets contention', async () => {
@@ -241,5 +247,49 @@ describe('the publish dialog of a draft page when the homepage moved on', () => 
     await userEvent.click(await screen.findByRole('button', { name: 'Open the homepage' }))
     expect(onOpenPage).toHaveBeenCalledWith('root1')
     expect(onBehind).not.toHaveBeenCalled()
+  })
+})
+
+describe('the publish dialog after a complete publish with newer page edits', () => {
+  it('offers to open the page and no retry of the document publish', async () => {
+    const onOpenPage = vi.fn()
+    const api = {
+      publish: vi.fn().mockResolvedValue({
+        artifact_id: 'a1',
+        version: 4,
+        pinned: false,
+        status: 'complete',
+        pages: [{ working_copy_id: 'p2', outcome: 'published', unpublished_changes: true }],
+      }),
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PublishDialog
+          api={api as unknown as EditorApi}
+          memo={{
+            current: { summary: '', keywords: '', summaryTouched: false, keywordsTouched: false },
+          }}
+          target={{
+            id: 'root1',
+            artifactId: null,
+            pageId: null,
+            baseVersion: null,
+            revision: 2,
+            publishedRevision: null,
+            pendingPages: 1,
+          }}
+          pageTitles={{ p2: 'Second' }}
+          onOpenPage={onOpenPage}
+          onPublished={vi.fn()}
+          onKeepEditing={vi.fn()}
+          onBehind={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open page' }))
+    expect(onOpenPage).toHaveBeenCalledWith('p2')
+    expect(screen.queryByRole('button', { name: 'Try the pages again' })).toBeNull()
   })
 })

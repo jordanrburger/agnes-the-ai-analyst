@@ -201,6 +201,8 @@ export function PublishDialog({
     const left = unpublishedPages(done, pageTitles ?? {})
     const pageCount = done.pages?.length ?? 0
     const partial = done.status === 'partial'
+    const failedPages = left.filter((page) => page.kind === 'failed')
+    const newerPages = left.filter((page) => page.kind === 'newer')
     return (
       <DialogShell
         open
@@ -236,10 +238,10 @@ export function PublishDialog({
         }
       >
         {problems}
-        {left.length > 0 && (
+        {failedPages.length > 0 && (
           <Note
             heading="Pages that need attention"
-            items={left.map((page) => ({
+            items={failedPages.map((page) => ({
               id: page.id,
               tone: 'warn' as const,
               title: page.title,
@@ -248,6 +250,20 @@ export function PublishDialog({
             }))}
           >
             The pages are saved as drafts. Fix what is listed, then choose Try the pages again.
+          </Note>
+        )}
+        {newerPages.length > 0 && (
+          <Note
+            heading="Pages with newer edits"
+            items={newerPages.map((page) => ({
+              id: page.id,
+              tone: 'neutral' as const,
+              title: page.title,
+              detail: page.reason,
+              action: openAction(page.id),
+            }))}
+          >
+            Open the page and publish it on its own to put the newer edits live.
           </Note>
         )}
       </DialogShell>

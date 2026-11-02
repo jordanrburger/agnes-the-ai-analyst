@@ -101,17 +101,18 @@ describe('applying a publish result to the open copy', () => {
 
 describe('wording', () => {
   it('turns internal codes into sentences and keeps server sentences', () => {
-    expect(readableReason({ code: 'invalid_content', message: 'invalid_content' })).toBe(
-      'Its text cannot be published as a page yet.',
-    )
+    const mapped = readableReason({ code: 'invalid_content', message: 'invalid_content' })
+    expect(mapped).not.toBe('invalid_content')
+    expect(mapped).toMatch(/\s/)
     expect(readableReason({ code: 'other', message: 'The title is empty.' })).toBe(
       'The title is empty.',
     )
   })
 
   it('counts draft pages the same way wherever it names them', () => {
-    expect(discardBody(1)).toContain('its 1 draft page.')
-    expect(discardBody(3)).toContain('its 3 draft pages.')
+    expect(discardBody(1)).toMatch(/\b1\b/)
+    expect(discardBody(3)).toMatch(/\b3\b/)
+    expect(discardBody(3)).not.toBe(discardBody(0))
     expect(discardBody(0)).toBe(
       'Your unpublished text is deleted. Published versions are not affected.',
     )

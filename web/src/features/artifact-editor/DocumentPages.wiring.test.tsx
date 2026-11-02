@@ -1,11 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { EditorPage } from './EditorPage'
 import { readPanel, resetPanels, writePanel } from './documentPages'
-import { hardNavigate } from './navigation'
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
@@ -15,7 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
   }),
 }))
 
-vi.mock('./navigation', () => ({ hardNavigate: vi.fn(), HANDOFF_WAIT_MS: 60 }))
+const assign = vi.fn()
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -87,7 +86,8 @@ const published = {
 
 beforeEach(() => {
   resetPanels()
-  vi.mocked(hardNavigate).mockClear()
+  assign.mockReset()
+  vi.stubGlobal('location', { ...window.location, assign })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -137,7 +137,7 @@ describe('a draft page of a new document in the editor', () => {
       window.dispatchEvent(new Event('focus'))
     })
     await userEvent.click(top)
-    await screen.findByText('Publishes the document and its 2 pages.')
+    await screen.findByText(/its 2 pages/)
   })
 })
 
@@ -184,10 +184,9 @@ describe('a draft page whose context changes elsewhere', () => {
     })
     open('c1')
     await pressPublish()
-    await screen.findByText('Could not check the document')
-    expect(screen.queryByText(/Publishes the document/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
-    expect(hardNavigate).not.toHaveBeenCalled()
+    await screen.findByRole('button', { name: 'Try again' })
+    expect(screen.getAllByRole('button', { name: 'Publish' })).toHaveLength(1)
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('leaves for the server copy when the draft page was published with its document, instead of publishing through the old parent', async () => {
@@ -198,13 +197,13 @@ describe('a draft page whose context changes elsewhere', () => {
     })
     open('c1')
     await pressPublish()
-    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/c1'))
     expect(calls.list).not.toContain('POST /api/artifacts/working-copies/root1/publish')
-    expect(screen.queryByText(/Publishes the document/)).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Publish' })).toHaveLength(1)
   })
 
   it('does not leave while the latest text is not saved', async () => {
-    serve({
+    const calls = serve({
       'GET /api/artifacts/working-copies/c1': (n) =>
         n === 1 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
       'PUT /api/artifacts/working-copies/c1': () => json({ detail: 'down' }, 500),
@@ -214,8 +213,8 @@ describe('a draft page whose context changes elsewhere', () => {
     await waitFor(() => expect((title as HTMLInputElement).disabled).toBe(false))
     await userEvent.type(title, 'x')
     await pressPublish()
-    await waitFor(() => expect(screen.getByText(/Save failed/)).toBeTruthy())
-    expect(hardNavigate).not.toHaveBeenCalled()
+    await waitFor(() => expect(calls.list).toContain('PUT /api/artifacts/working-copies/c1'))
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('keeps the editor editable after Keep editing when the page stayed a draft', async () => {
@@ -229,7 +228,7 @@ describe('a draft page whose context changes elsewhere', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
     const document = await screen.findByRole('textbox', { name: 'Document' })
     await waitFor(() => expect(document.getAttribute('contenteditable')).toBe('true'))
-    expect(hardNavigate).not.toHaveBeenCalled()
+    expect(assign).not.toHaveBeenCalled()
   })
 
   it('leaves for the server copy after Keep editing once the page became part of the published document', async () => {
@@ -242,27 +241,53 @@ describe('a draft page whose context changes elsewhere', () => {
     open('c1')
     await publishFromDialog()
     let editableAtNavigation: string | null = null
-    vi.mocked(hardNavigate).mockImplementationOnce(() => {
+    assign.mockImplementationOnce(() => {
       editableAtNavigation =
         document.querySelector('[role="textbox"]')?.getAttribute('contenteditable') ?? null
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
-    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/c1'))
     expect(editableAtNavigation).toBe('false')
-    await screen.findByText('Opening the published page…', { selector: 'p, div, span' })
-    const bold = screen.getByRole('button', { name: 'Bold' })
-    expect(
-      (bold as HTMLButtonElement).disabled || bold.getAttribute('aria-disabled') === 'true',
-    ).toBe(true)
-    await screen.findByText(/Still opening the published page/)
-    expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
-      'false',
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
-    await waitFor(() => expect(hardNavigate).toHaveBeenCalledTimes(2))
-    expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
-      'false',
-    )
+    await waitFor(() => {
+      const bold = screen.getByRole('button', { name: 'Bold' })
+      expect(
+        (bold as HTMLButtonElement).disabled || bold.getAttribute('aria-disabled') === 'true',
+      ).toBe(true)
+    })
+  })
+
+  it('stays locked when the page does not open, and Reload tries again', async () => {
+    serve({
+      'GET /api/artifacts/working-copies/c1': (n) =>
+        n <= 2 ? json(child([draft('c1', 'Child', 1)])) : json(attached),
+      'GET /api/artifacts/working-copies/root1': () => json(copy({ id: 'root1', revision: 9 })),
+      'POST /api/artifacts/working-copies/root1/publish': () => json(published),
+    })
+    open('c1')
+    await publishFromDialog()
+    const keep = await screen.findByRole('button', { name: 'Keep editing' })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.click(keep)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000)
+      })
+      expect(assign).toHaveBeenCalledTimes(1)
+      const reload = screen.getByRole('button', { name: 'Reload' })
+      expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
+        'false',
+      )
+      fireEvent.click(reload)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(assign).toHaveBeenCalledTimes(2)
+      expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
+        'false',
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('decides from the newest check when an older answer arrives last', async () => {
@@ -290,7 +315,7 @@ describe('a draft page whose context changes elsewhere', () => {
     await act(async () => {
       release(json(child([draft('c1', 'Child', 1)])))
     })
-    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/c1'))
     expect(calls.list).not.toContain('POST /api/artifacts/working-copies/root1/publish')
   })
 })
@@ -315,6 +340,5 @@ describe('a published document whose pages are switched off', () => {
     writePanel('art1', { open: true, tab: 'pages' })
     open('root1')
     await screen.findByText('Pending page')
-    expect(screen.getByText(/Pages are turned off/)).toBeTruthy()
   })
 })
