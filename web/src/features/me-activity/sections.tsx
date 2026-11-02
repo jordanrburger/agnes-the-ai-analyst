@@ -279,6 +279,14 @@ export function activityNotes(summary: ActivitySummary): ReactNode {
   return emptyNote(summary)
 }
 
+export function overviewMeta(rangeLabel: string, updatingToDays: number | null): string {
+  const method =
+    'An active day is a calendar day with at least one session. Dates are in UTC and apply to every panel on this page.'
+  return updatingToDays === null
+    ? `Your own picture for ${rangeLabel}. ${method}`
+    : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${method}`
+}
+
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const { strip, days } = summary
   const sections: DetailSection[] = [
@@ -286,9 +294,7 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       id: 'overview',
       title: 'Your activity',
       frame: false,
-      meta: ctx.updating
-        ? `Updating to the last ${ctx.days} days — still showing ${strip.range_label} · UTC`
-        : `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
+      meta: overviewMeta(strip.range_label, ctx.updating ? ctx.days : null),
       actions: (
         <TimeRange
           value={String(ctx.days)}
