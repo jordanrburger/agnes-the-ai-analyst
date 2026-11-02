@@ -1932,16 +1932,14 @@ def literal_siblings_map(app: Any, routes: Iterable[SpaRoute]) -> dict[str, list
     return cached[1]
 
 
-def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]], layout: bool = False) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
-    if layout:
-        entry["chrome"] = route.chrome
-        if route.title:
-            entry["title"] = route.title
-        if route.sheet:
-            entry["sheet"] = True
-        if route.full_width:
-            entry["full_width"] = True
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa, "chrome": route.chrome}
+    if route.title:
+        entry["title"] = route.title
+    if route.sheet:
+        entry["sheet"] = True
+    if route.full_width:
+        entry["full_width"] = True
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:
@@ -2101,7 +2099,7 @@ def build_bootstrap(
             **_instance_logo(),
         },
         "route": route.path,
-        "routes": [_route_entry(r, siblings or {}, layout=nav is not None) for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in routes],
         "flags": client_flags(request, raw_user),
     }
     from app.chat.config import foundation_mcp_enabled
