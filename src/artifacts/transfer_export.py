@@ -38,10 +38,12 @@ from src.artifacts.transfer import (
     ExportIncomplete,
     ExportTooLarge,
     FileRef,
+    ImportedFrom,
     Manifest,
     PageEntry,
     PageVersionEntry,
     PageVersionFiles,
+    Provenance,
     RelatedLink,
     ReplyEntry,
     SourceInfo,
@@ -64,7 +66,7 @@ _EXT = re.compile(r"^[a-z0-9]{1,5}$")
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
-    "cover_key, cover_sha256, created_at FROM artifacts WHERE id = :id"
+    "cover_key, cover_sha256, created_at, imported_from FROM artifacts WHERE id = :id"
 )
 
 
@@ -83,6 +85,24 @@ def clean_name(name: Any) -> str | None:
     text = _EMPTY_BRACKETS.sub("", text)
     text = re.sub(r"\s+", " ", text).strip(" \t,;:-")
     return text[:200] or None
+
+
+def _claimed(row: dict[str, Any], column: str) -> str | None:
+    return clean_name(row.get(column))
+
+
+def _provenance(row: dict[str, Any]) -> Provenance | None:
+    if row.get("imported_original_id") is None and row.get("imported_author_name") is None:
+        return None
+    return Provenance(
+        author_name=_claimed(row, "imported_author_name"),
+        created_at=_iso(row.get("imported_created_at")),
+        original_id=row.get("imported_original_id"),
+    )
+
+
+def _claimed_time(row: dict[str, Any], column: str) -> datetime | None:
+    return _iso(row.get("imported_created_at")) or _iso(row.get(column))
 
 
 class _Budget:
@@ -323,7 +343,8 @@ def _build_manifest(
         base = f"versions/v{row['number']}"
         html = builder.put(f"{base}/index.html", row["html_key"], expect_sha=row.get("html_sha256"))
         source_ref = builder.put(f"{base}/source.md", row["source_key"]) if row.get("source_key") else None
-        queries_ref = builder.put(f"{base}/queries.json", row["queries_key"]) if row.get("queries_key") else None
+        queries_source = row.get("queries_key") or row.get("imported_queries_key")
+        queries_ref = builder.put(f"{base}/queries.json", queries_source) if queries_source else None
         cover_ref = (
             builder.put(
                 f"{base}/cover.{_extension(row['cover_key'])}",
@@ -351,9 +372,11 @@ def _build_manifest(
                 content_system_digest=row.get("content_system_digest"),
                 writing_style_ref=row.get("writing_style_ref"),
                 writing_style_digest=row.get("writing_style_digest"),
-                author_name=res.author(row.get("author_user_id"), row.get("author_agent_id")),
-                reserved_at=_iso(row.get("reserved_at")),
-                finalized_at=_iso(row.get("finalized_at")),
+                author_name=_claimed(row, "imported_author_name")
+                or res.author(row.get("author_user_id"), row.get("author_agent_id")),
+                reserved_at=_claimed_time(row, "reserved_at"),
+                finalized_at=_claimed_time(row, "finalized_at"),
+                provenance=_provenance(row),
                 files=VersionFiles(html=html, source=source_ref, queries=queries_ref, cover=cover_ref),
             )
         )
@@ -377,9 +400,11 @@ def _build_manifest(
                         "page_base_version", f"{page['id']}:v{pv['number']}", pv.get("base_version"), page_live
                     ),
                     source_type=pv["source_type"],
-                    author_name=res.author(pv.get("author_user_id"), pv.get("author_agent_id")),
-                    reserved_at=_iso(pv.get("reserved_at")),
-                    finalized_at=_iso(pv.get("finalized_at")),
+                    author_name=_claimed(pv, "imported_author_name")
+                    or res.author(pv.get("author_user_id"), pv.get("author_agent_id")),
+                    reserved_at=_claimed_time(pv, "reserved_at"),
+                    finalized_at=_claimed_time(pv, "finalized_at"),
+                    provenance=_provenance(pv),
                     files=PageVersionFiles(
                         html=builder.put(f"{base}/index.html", pv["html_key"], expect_sha=pv.get("html_sha256")),
                         source=builder.put(f"{base}/source.md", pv["source_key"]),
@@ -406,8 +431,9 @@ def _build_manifest(
             ReplyEntry(
                 id=reply["id"],
                 body=reply["body"],
-                author_name=res.user(reply.get("author_user_id")),
-                created_at=_iso(reply.get("created_at")),
+                author_name=_claimed(reply, "imported_author_name") or res.user(reply.get("author_user_id")),
+                created_at=_claimed_time(reply, "created_at"),
+                provenance=_provenance(reply),
             )
         )
     comments = [
@@ -421,10 +447,11 @@ def _build_manifest(
             status=t["status"],
             addressed_in_version=res.known("comment_addressed_in", t["id"], t.get("addressed_in_version"), live),
             status_note=t.get("status_note"),
-            status_by_name=res.user(t.get("status_by")),
+            status_by_name=_claimed(t, "imported_status_by_name") or res.user(t.get("status_by")),
             status_at=_iso(t.get("status_at")),
-            author_name=res.user(t.get("author_user_id")),
-            created_at=_iso(t.get("created_at")),
+            author_name=_claimed(t, "imported_author_name") or res.user(t.get("author_user_id")),
+            created_at=_claimed_time(t, "created_at"),
+            provenance=_provenance(t),
             replies=replies.get(t["id"], []),
         )
         for t in snap["threads"]
@@ -451,8 +478,9 @@ def _build_manifest(
                 version_number=res.known("decision_version", d["id"], d.get("version_number"), live),
                 source_thread_ids=[x for x in sources if x in thread_ids],
                 supersedes=supersedes,
-                recorded_by_name=res.user(d.get("recorded_by")),
-                created_at=_iso(d.get("created_at")),
+                recorded_by_name=_claimed(d, "imported_recorder_name") or res.user(d.get("recorded_by")),
+                created_at=_claimed_time(d, "created_at"),
+                provenance=_provenance(d),
             )
         )
 
@@ -499,6 +527,7 @@ def _build_manifest(
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
             collection=collection,
+            imported_from=ImportedFrom.model_validate(art["imported_from"]) if art.get("imported_from") else None,
             created_at=_iso(art.get("created_at")),
             cover=cover,
             cover_sha256=art.get("cover_sha256") if cover else None,
