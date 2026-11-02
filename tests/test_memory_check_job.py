@@ -35,7 +35,7 @@ def test_skipped_on_duckdb(job, monkeypatch):
     def refuse():
         raise RequiresPostgresBackend("memory checks")
 
-    monkeypatch.setattr("src.repositories.memory_checks_repo", refuse)
+    monkeypatch.setattr(job, "_require_postgres", refuse)
     assert job.run_corporate_memory_checks({}) == {
         "status": "skipped",
         "reason": "requires the Postgres app-state backend",
