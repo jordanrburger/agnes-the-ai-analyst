@@ -309,6 +309,16 @@ def test_a_model_renamed_onto_a_removed_upstream_less_models_name_does_not_inher
     assert semantic_model_repo().list_packages_for_model("git/repo-a/orders") == []
 
 
+def test_an_upstream_id_equal_to_the_new_name_still_tells_the_renamed_model_apart(system_db):
+    sales = _doc_with_upstream_id("orders", "cost").replace("name: retail", "name: sales")
+    import_documents(SOURCE, [_doc("orders"), sales])
+    _grant_to_new_group("git/repo-a/orders", "Team X")
+
+    import_documents(SOURCE, [sales.replace("name: sales", "name: orders")])
+
+    assert _granted_ids() == set()
+
+
 def test_a_keboola_sync_renaming_onto_a_removed_upstream_less_models_name_does_not_inherit_its_access(system_db):
     from connectors.keboola.semantic_layer import _store_ossie_documents
 

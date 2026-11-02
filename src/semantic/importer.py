@@ -60,7 +60,7 @@ from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
 from src.semantic.document_validation import validate_document
-from src.semantic.projection import ProjectionReport, _model_key, project_document
+from src.semantic.projection import ProjectionReport, _agnes_payload, project_document
 from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
@@ -137,9 +137,8 @@ def _upstream_id(parsed: dict[str, Any] | None) -> str | None:
     models = (parsed or {}).get("semantic_model") or []
     if not models:
         return None
-    model = models[0]
-    key = _model_key(model)
-    return key if key and key != (model.get("name") or "") else None
+    raw = _agnes_payload(models[0]).get("metastore_id")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
 
 
 def _stable_suffix(parsed: dict[str, Any] | None, content_hash: str) -> str:
