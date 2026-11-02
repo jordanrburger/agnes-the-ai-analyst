@@ -225,6 +225,10 @@ point", and the answer continues below it. Files the answer wrote are kept;
 software it installed may have to be installed again. If the sandbox stops a
 third time, the answer ends there and you can ask again.
 
+### If {{ brand }} restarts while an answer is being written
+
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so and offers **Retry** for the interrupted answer. The conversation keeps what had been written, marked "The server restarted at this point". If the page cannot reconnect in that time, reload it.
+
 ### Stopping an answer
 
 Press **Stop** while an answer is being written. When your administrator has

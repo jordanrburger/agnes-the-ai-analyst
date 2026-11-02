@@ -7924,6 +7924,18 @@ class ChatManager:
                 )
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
+            if self._shutting_down:
+                logger.info(
+                    "session %s: runner exited during server shutdown (rc=%s, sandbox=%s); not counted as a crash",
+                    live.chat_id,
+                    rc,
+                    getattr(live.handle, "sandbox_id", None),
+                )
+                await self._save_crashed_lifetime(live, reason=crash_recovery.RESTART_REASON)
+                self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
+                if live.turn_in_flight:
+                    await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
+                return
             # Crash path
             logger.warning(
                 "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
@@ -10936,7 +10948,7 @@ class ChatManager:
             marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
         )
 
-    async def _save_crashed_lifetime(self, live: LiveSession) -> None:
+    async def _save_crashed_lifetime(self, live: LiveSession, *, reason: str = crash_recovery.CRASH_REASON) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
             return
         pump = live.current_pump
@@ -10955,7 +10967,7 @@ class ChatManager:
             if not live.turn_buffer:
                 return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-        if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
+        if await self._persist_interrupted_message(live, reason=reason, content=partial):
             live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:

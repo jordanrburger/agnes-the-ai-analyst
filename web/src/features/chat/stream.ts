@@ -34,6 +34,8 @@ export interface SendContext {
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
+export const RESTART_RECONNECT_DEADLINE_MS = 120_000
+const RESTART_RECONNECT_MAX_DELAY_MS = 10_000
 export const HEARTBEAT_INTERVAL_MS = 20_000
 export const HEARTBEAT_STALL_MS = 45_000
 export const HEARTBEAT_UNCONFIRMED_STALL_MS = 90_000
@@ -140,6 +142,11 @@ export const closeAction = (code: number, reason: string, readOnly: boolean): Cl
 
 export const reconnectDelay = (attempt: number) => 2 ** attempt * 1000
 
+export const restartReconnectDelay = (startedAt: number, now: number, attempt: number): number | null =>
+  now - startedAt >= RESTART_RECONNECT_DEADLINE_MS
+    ? null
+    : Math.min(RESTART_RECONNECT_MAX_DELAY_MS, 2 ** attempt * 1000)
+
 export const quiesceDelay = (startedAt: number, now: number, attempt: number): number | null =>
   now - startedAt >= QUIESCE_DEADLINE_MS
     ? null
@@ -166,6 +173,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let stopTimer: ReturnType<typeof setTimeout> | null = null
   let quiesce: { startedAt: number; attempt: number } | null = null
+  let restart: { startedAt: number; attempt: number } | null = null
   let readOnly = false
   let revoked = false
   let stopLine = createStopLine()
@@ -232,7 +240,25 @@ export const createChatStream = (deps: StreamDeps) => {
     handleClose(current.chatId, ABNORMAL_CLOSE, '')
   }
 
+  const scheduleRestartReconnect = (id: string) => {
+    const now = Date.now()
+    restart = restart ?? { startedAt: now, attempt: 0 }
+    const delay = restartReconnectDelay(restart.startedAt, now, restart.attempt)
+    if (delay === null) {
+      restart = null
+      giveUp()
+      return
+    }
+    restart.attempt += 1
+    status('reconnecting')
+    reopenAfter(id, delay, () => scheduleRestartReconnect(id))
+  }
+
   const scheduleReconnect = (id: string) => {
+    if (restart) {
+      scheduleRestartReconnect(id)
+      return
+    }
     if (attempts >= RECONNECT_MAX_ATTEMPTS) {
       giveUp()
       return
@@ -284,7 +310,12 @@ export const createChatStream = (deps: StreamDeps) => {
       deps.onTurn(false)
       return
     }
-    switch (closeAction(code, reason, readOnly)) {
+    const action = closeAction(code, reason, readOnly)
+    if (restart && (action === 'reconnect' || action === 'shutting_down')) {
+      scheduleRestartReconnect(id)
+      return
+    }
+    switch (action) {
       case 'read_only':
         markReadOnly(SESSION_READ_ONLY_COPY)
         return
@@ -330,6 +361,7 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'ready':
       case 'runner_ready':
         quiesce = null
+        if (frame.type === 'ready' && frame.heartbeat !== true) restart = null
         status('open')
         current.resolveReady(true)
         break
@@ -348,6 +380,7 @@ export const createChatStream = (deps: StreamDeps) => {
         settleSubmit(frame.client_msg_id)
         if (frame.kind === 'session_plugins_changed') readOnly = true
         if (frame.kind === 'agent_access') revoked = true
+        if (frame.kind === 'server_restarting') restart = restart ?? { startedAt: Date.now(), attempt: 0 }
         break
       case 'assistant_message':
         attempts = 0
@@ -448,6 +481,7 @@ export const createChatStream = (deps: StreamDeps) => {
       clearStopPoll()
       pending.clear()
       quiesce = null
+      restart = null
     }
     attempts = 0
     chatId = id
