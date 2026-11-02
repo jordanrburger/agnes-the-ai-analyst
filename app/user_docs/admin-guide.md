@@ -185,9 +185,12 @@ enter their email and optionally send an invitation link, choose
 are more than a handful of groups, a search box above the list narrows it by
 group name or description.
 
-The invitation depends on how that person signs in. If your identity provider
-accepts their email domain, the invitation takes them straight to sign-in and
-they never set a password. Otherwise, it asks them to set one.
+The invitation depends on how that person signs in. It links straight to
+sign-in, with no password to set, when SSO applies to their address, when Google
+or Microsoft sign-in is on and their domain is on the instance's allowed list,
+or when password sign-in is off. Otherwise, it asks them to set a password. If
+your identity provider refuses someone who got a sign-in link, send them a
+reset link with **Send reset link** on [People](/admin/users).
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.

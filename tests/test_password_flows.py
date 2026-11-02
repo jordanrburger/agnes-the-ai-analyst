@@ -689,41 +689,6 @@ class TestInviteEmailDelivery:
         assert to == "invited@test.com"
         assert data["invite_url"] in body
 
-    @pytest.mark.parametrize(
-        ("providers", "email", "expected_path"),
-        [
-            ("google,password", "invited@corp.example", "/auth/google/login"),
-            ("google", "outside@elsewhere.example", "/login"),
-        ],
-    )
-    def test_invite_for_an_external_door_mints_no_setup_token(
-        self, app_client, fresh_db, monkeypatch, providers, email, expected_path
-    ):
-        import app.auth.provider_registry as registry
-        import app.auth.providers.password as pw_mod
-
-        sent: list[str] = []
-        monkeypatch.setattr(pw_mod, "_send_mail", lambda to, subject, body, body_html=None: sent.append(body) or True)
-        monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
-        monkeypatch.setenv("AGNES_AUTH_PROVIDERS", providers)
-        monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
-        monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
-        monkeypatch.setattr(registry, "get_allowed_domains", lambda: ["corp.example"])
-
-        resp = app_client.post(
-            "/api/users",
-            headers={"Authorization": f"Bearer {_seed_admin()}"},
-            json={"email": email, "name": "Invited", "send_invite": True},
-        )
-
-        assert resp.status_code == 201
-        data = resp.json()
-        assert data["invite_email_sent"] is True
-        assert data["invite_url"].endswith(expected_path)
-        assert data["invite_url"] in sent[0]
-        assert "password" not in sent[0].lower()
-        assert not _get_user(email).get("setup_token")
-
     def test_send_invite_returns_false_when_no_smtp(self, app_client, fresh_db):
         """Without SMTP or SendGrid configured, invite_email_sent must be False
         and the link is still returned so the admin can share it manually."""
@@ -1013,3 +978,38 @@ class TestADeactivatedIdentityShadowsEveryVariant:
         )
         assert r.status_code == 400, r.text
         assert "Invalid or expired reset link" in r.text, r.text[:400]
+
+
+@pytest.mark.parametrize(
+    ("providers", "email", "expected_path"),
+    [
+        ("google,password", "invited@corp.example", "/auth/google/login"),
+        ("google", "outside@elsewhere.example", "/login"),
+    ],
+)
+def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email, expected_path):
+    import app.auth.provider_registry as registry
+    import app.auth.providers.password as pw_mod
+    from src.repositories import users_repo
+
+    sent: list[str] = []
+    monkeypatch.setattr(pw_mod, "_send_mail", lambda to, subject, body, body_html=None: sent.append(body) or True)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
+    monkeypatch.setenv("AGNES_AUTH_PROVIDERS", providers)
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_ID", "client-id")
+    monkeypatch.setattr("app.auth.providers.google.GOOGLE_CLIENT_SECRET", "client-secret")
+    monkeypatch.setattr(registry, "get_allowed_domains", lambda: ["corp.example"])
+
+    resp = seeded_app["client"].post(
+        "/api/users",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+        json={"email": email, "name": "Invited", "send_invite": True},
+    )
+
+    assert resp.status_code == 201
+    data = resp.json()
+    assert data["invite_email_sent"] is True
+    assert data["invite_url"].endswith(expected_path)
+    assert data["invite_url"] in sent[0]
+    assert "password" not in sent[0].lower()
+    assert not users_repo().get_by_email_ci(email).get("setup_token")
