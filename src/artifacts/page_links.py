@@ -109,6 +109,10 @@ def rewrite_stream(iterator: Iterator[bytes], resolve: Resolve) -> Iterator[byte
                 cut = data.find(b"<", max(0, len(data) - _HOLD_BACK))
                 if cut == -1:
                     cut = len(data)
+                for straddling in _MARKER.finditer(data, max(0, cut - _HOLD_BACK)):
+                    if straddling.start() < cut < straddling.end():
+                        cut = straddling.start()
+                        break
                 carry = data[cut:]
                 if cut:
                     yield _MARKER.sub(swap, data[:cut])

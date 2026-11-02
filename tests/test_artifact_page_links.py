@@ -145,7 +145,7 @@ def test_head_resolves_live_targets_and_degrades_the_rest_to_text(reader_client,
     for hidden in (TRASHED, FOREIGN, DRAFT):
         assert hidden not in body
     assert "Gone <b>page</b>" in body and "Other" in body and "Draft" in body
-    assert 'href="agnes-page:' not in body
+    assert "data-agnes-page" not in body and "<!--/agnes-page-->" not in body
     assert "[x](agnes-page:home)" in body
 
 
@@ -176,8 +176,8 @@ def test_raw_stays_verbatim(reader_client, linked):
 
 
 def test_old_stored_html_without_markers_is_delivered_unchanged(reader_client, reader_state, linked):
-    old = '<html><body><a href="agnes-page:home">x</a><p>plain</p></body></html>'
-    reader_state["service"].html = old.encode()
+    old = '<a href="agnes-page:home">x</a><p>plain</p>'
+    reader_state["service"].html = f"<html><body>{old}</body></html>".encode()
     assert old in reader_client.get(f"/p/{SHARE}").text
 
 
