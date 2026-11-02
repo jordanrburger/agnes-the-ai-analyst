@@ -258,8 +258,11 @@ instance it cannot reach runs on the 5-minute dispatch alone.
 drive. Each run reads the change feed of the whole drive, because Graph has no
 per-folder feed for SharePoint libraries, and acts only on files inside the
 connection's own folders. A file that moved out of those folders is removed
-from the collection, unless another connection that writes to the same
-collection still tracks it; then that connection decides. A file that the
+from the collection only if this connection indexed it, and only if no other
+connection that writes to the same collection still tracks it; then that
+connection decides. A file this connection never indexed is left alone, even
+when another connection's run has indexed it a moment ago and not yet saved
+that. A file that the
 sync skips as unchanged is checked against the collection first, and is
 indexed again when the collection no longer has it.
 
