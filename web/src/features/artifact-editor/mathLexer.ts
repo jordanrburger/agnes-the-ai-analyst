@@ -103,6 +103,7 @@ function unmask(text: string, scope: Scope): string {
 }
 
 export function declinesDisplayInList(raw: string): boolean {
+  console.log('DECLINE?', orderedDepth, !!listLexer, JSON.stringify(raw))
   if (orderedDepth === 0 || !raw.includes('\n') || !listLexer) return false
   scopeOf(listLexer).plain.add(plainKey(raw))
   return true
@@ -153,6 +154,7 @@ export function installMathLexing(): void {
   const list = tokenizer.list
   tokenizer.list = function (this: TokenizerLike, src: string) {
     const ordered = ORDERED_ITEM.test(src)
+    console.log('LIST', ordered, JSON.stringify(src))
     const previous = listLexer
     if (ordered) {
       orderedDepth += 1
