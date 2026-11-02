@@ -11,6 +11,7 @@ import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { MathBlock, MathInline, type FormulaTarget } from './mathNodes'
 import { OpaqueBlock } from './opaqueBlock'
+import { MarkdownOrderedList } from './orderedList'
 import { isPageHref, pageLinkId, pageLinkTitles, type LinkTarget } from './pageLinks'
 import { pageExtensions } from './pageSlot'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
@@ -43,6 +44,7 @@ export function editorExtensions({
       underline: false,
       gapcursor: false,
       paragraph: false,
+      orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       link: {
         openOnClick: false,
@@ -54,6 +56,7 @@ export function editorExtensions({
     }),
     Markdown,
     BlockSafeParagraph,
+    MarkdownOrderedList,
     Table.configure({
       HTMLAttributes: { style: 'border-collapse:collapse' },
     }),
