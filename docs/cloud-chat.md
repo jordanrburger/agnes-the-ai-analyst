@@ -330,16 +330,15 @@ the interrupted answer is saved with reason `server_restarting` (the next turn
 still gets the continuation note) and `crash_count` is not incremented. When
 the sandbox runner sidecar becomes unreachable while the gateway stays up
 (`DockerSandboxHandle.wait()` returns `RUNNER_UNREACHABLE_RC`), the session
-goes through the ordinary crash respawn, including durable-turn recovery, but
-broadcasts `server_restarting`, does not count a crash, and first retries
-`provider.resume` against the original sandbox with backoff for up to two
-minutes; it keeps the sandbox reference while the sidecar is merely down, falls
-back to a fresh spawn only when the original sandbox is gone, and gives up as a
-dead session if the sidecar stays down. The browser socket stays open and
-receives `ready` when the runner is back. The web client shows an info notice
-and, after a socket drop, keeps reconnecting for up to two minutes. `app`
-depends on `apps-runner` (`required: false`, since the service is
-profile-gated) so a compose recreate stops the app first.
+takes the ordinary crash respawn, including durable-turn recovery, with two
+differences: the persisted reason and the broadcast kind are
+`server_restarting`, and the exit counts toward a separate `restart_count`
+capped at three, like `crash_count`. The third such exit gives up exactly as a
+third crash does and broadcasts `subprocess_crashed`, which replaces the
+"restarting" notice in the browser. The web client shows an info notice and,
+after a socket drop, keeps reconnecting for up to two minutes. `app` depends on
+`apps-runner` (`required: false`, since the service is profile-gated) so a
+compose recreate stops the app first.
 
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown

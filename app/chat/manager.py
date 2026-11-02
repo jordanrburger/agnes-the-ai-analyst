@@ -96,7 +96,6 @@ from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, Sandb
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
-from app.chat.sandbox_runner_client import SandboxRunnerUnavailable
 from app.chat.session_identity import content_principal
 from app.chat.session_status import (
     build_status,
@@ -112,8 +111,8 @@ from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.chat.workflow_designer import check_session as check_designer_session
-from app.chat.workflow_designer import is_designer_session
 from app.chat.workflow_designer import resolve_session as resolve_designer_session
+from app.chat.workflow_designer import is_designer_session
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
@@ -951,6 +950,7 @@ class LiveSession:
     # chat activity per surface without a chat_sessions join.
     surface: str = Surface.WEB.value
     crash_count: int = 0
+    restart_count: int = 0
     turn_sandbox_restarts: dict[str, int] = field(default_factory=dict)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: list[asyncio.Task] = field(default_factory=list)
@@ -1456,8 +1456,6 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
 STOP_RECONNECT_CLOSE_CODE = 1012
-_RUNNER_OUTAGE_WINDOW_SEC = 120.0
-_RUNNER_OUTAGE_MAX_DELAY_SEC = 10.0
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
@@ -4350,6 +4348,7 @@ class ChatManager:
 
     def _action_claude_md(self, session: ChatSession) -> str:
         from src.voice.instructions import resolve_agent_instructions
+
         from src.workflows.agent_claims import claim_from_session
 
         step_claim = claim_from_session(session)
@@ -6431,6 +6430,7 @@ class ChatManager:
         agent_id = getattr(session, "agent_id", None)
         if agent_id:
             from app import agent_execution_policy as _exec_policy
+
             from src.workflows.agent_claims import claim_from_session
 
             step_claim = claim_from_session(session)
@@ -7859,27 +7859,6 @@ class ChatManager:
         except Exception:
             pass
 
-    async def _reattach_original_sandbox(self, session: ChatSession):
-        if session.sandbox_id is None or session.runner_pid is None:
-            return None
-        deadline = time.monotonic() + _RUNNER_OUTAGE_WINDOW_SEC
-        delay = 1.0
-        while True:
-            try:
-                return await self._provider.resume(
-                    sandbox_id=session.sandbox_id,
-                    runner_pid=session.runner_pid,
-                    env=self._provider_resume_env(session),
-                )
-            except SandboxRunnerUnavailable:
-                if time.monotonic() + delay >= deadline:
-                    raise
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, _RUNNER_OUTAGE_MAX_DELAY_SEC)
-            except Exception:
-                logger.info("session %s: original sandbox not reattachable", session.id, exc_info=True)
-                return None
-
     async def _wait_for_exit_and_respawn(self, live: LiveSession, session_dir: Path) -> None:
         """Watch ``live``'s runner subprocess and auto-respawn on crash.
 
@@ -7973,18 +7952,22 @@ class ChatManager:
                 live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
             )
             self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
-            if not runner_outage:
+            if runner_outage:
+                live.restart_count += 1
+            else:
                 live.crash_count += 1
             holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
             await self._broadcast(
                 live,
                 {
                     "type": "error",
-                    "kind": crash_recovery.RESTART_REASON if runner_outage else "subprocess_crashed",
-                    "auto_respawn": live.crash_count < 3 and not holds_repository_lease,
+                    "kind": crash_recovery.RESTART_REASON
+                    if runner_outage and live.restart_count < 3
+                    else "subprocess_crashed",
+                    "auto_respawn": max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease,
                 },
             )
-            if live.crash_count >= 3 or holds_repository_lease:
+            if max(live.crash_count, live.restart_count) >= 3 or holds_repository_lease:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
@@ -8033,17 +8016,7 @@ class ChatManager:
                 return
             try:
                 tool_fingerprint = _current_tool_fingerprint()
-                new_handle = None
-                if runner_outage:
-                    new_handle = await self._reattach_original_sandbox(session)
-                if new_handle is None:
-                    new_handle = await self._spawn_runner(session, session_dir)
-            except SandboxRunnerUnavailable:
-                logger.warning("session %s: sandbox runner still unreachable after the wait window", live.chat_id)
-                live.state = SessionState.DEAD
-                self._close_turn(live, {"type": "done"}, reason="runner_gone")
-                self._publish_status(live, outcome="error", state="idle")
-                return
+                new_handle = await self._spawn_runner(session, session_dir)
             except Exception:
                 # Same gap, other cause: the respawn raised, so nothing
                 # downstream will ever reach this turn's run again. Closed

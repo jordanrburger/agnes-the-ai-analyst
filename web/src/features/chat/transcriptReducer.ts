@@ -602,9 +602,9 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     retryAfterSeconds: frame.retry_after_seconds,
   })
   const restarting = kind === 'server_restarting'
-  const base = restarting
-    ? delivered.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))
-    : delivered
+  const base = delivered.filter(
+    (it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID),
+  )
   const items = notice(
     { ...state, items: base },
     {
@@ -642,15 +642,17 @@ const onFrame = (
       return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
         ? { ...state, items: restartedItems(state.items, brand, true) }
         : state
-    case 'ready':
-      if (state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)) {
-        const items = restartedItems(state.items, brand, frame.turn_in_flight !== true)
-        return frame.turn_in_flight === true ? { ...state, items, turnInFlight: true } : { ...state, items }
-      }
-      if (frame.turn_in_flight === true) return { ...state, turnInFlight: true }
-      if (frame.turn_in_flight === false && !hasSending(state))
-        return endTurn(state, [...state.items])
-      return state
+    case 'ready': {
+      const current = state.items.some(
+        (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
+      )
+        ? { ...state, items: restartedItems(state.items, brand, frame.turn_in_flight !== true) }
+        : state
+      if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
+      if (frame.turn_in_flight === false && !hasSending(current))
+        return endTurn(current, [...current.items])
+      return current
+    }
     case 'token':
       return {
         ...state,
