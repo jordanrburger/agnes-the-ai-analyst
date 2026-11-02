@@ -865,11 +865,13 @@ def ceiling_cost(claims: Sequence[SampledClaim], definitions: dict[str, str], mo
 def round_robin(claims: Sequence[SampledClaim]) -> list[SampledClaim]:
     queues: dict[str, list[SampledClaim]] = {}
     for claim in claims:
-        queues.setdefault(claim.type, []).append(claim)
+        if claim.quote.strip():
+            queues.setdefault(claim.type, []).append(claim)
     ordered = [queues[type_] for type_ in sorted(queues)]
-    return [
+    rotation = [
         queue[depth] for depth in range(max(map(len, ordered), default=0)) for queue in ordered if depth < len(queue)
     ]
+    return [claim for claim in claims if not claim.quote.strip()] + rotation
 
 
 def _call_usage(extractor: Any) -> dict[str, int] | None:

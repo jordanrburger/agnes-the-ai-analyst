@@ -250,6 +250,22 @@ def test_a_cap_reached_partway_leaves_every_type_evenly_covered():
     assert max(judged) - min(judged) <= 1
 
 
+def test_blank_quotes_do_not_use_up_a_types_turns():
+    blanks = [SampledClaim(f"blank{i}", "alpha", "alpha:invented", " ") for i in range(3)]
+    claims = blanks + _claims(3, "alpha") + _claims(3, "beta")
+    usage = {"input_tokens": 100_000, "output_tokens": 0}
+
+    from src.llm_pricing import call_cost_usd
+
+    one_call = call_cost_usd(model=MODEL, input_tokens=100_000)
+    stub = StubExtractor([{"supports": "yes", "is_type": "yes"}] * 2, usage=usage)
+    section = _run(stub, claims, max_usd=one_call * 2.5)
+
+    assert section["by_type"]["alpha"]["judged"] == 1
+    assert section["by_type"]["beta"]["judged"] == 1
+    assert section["not_judged"]["no_quote"] == 3
+
+
 def test_the_estimate_covers_what_a_real_run_cost_per_call():
     observed_per_call = 0.99 / 172
     claims = _claims(10)
