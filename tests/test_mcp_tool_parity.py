@@ -544,6 +544,12 @@ _TITLE_VERBS = {
     "buy",
     "approve",
     "decline",
+    "find",
+    "propose",
+    "answer",
+    "wait",
+    "send",
+    "withdraw",
 }
 
 

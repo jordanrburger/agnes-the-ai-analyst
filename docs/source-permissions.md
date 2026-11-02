@@ -819,7 +819,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 
 | Origin | Passthrough reads |
 |---|---|
-| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
+| web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`), a run preparing an answer for another person's agent (`agent_exchange`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
 | a Slack channel thread answered by a channel-bound agent (`slack_routed`): everyone in the channel reads it | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
@@ -941,9 +941,17 @@ repository's boundary from moving when the passthrough rules move:
   `schedule` read private notes; a session whose origin cannot be read reads
   normal notes only.
 - Condition 7: an agent-to-agent origin (`AGENT_TO_AGENT_ORIGINS`, today
-  `cos_thread` and `cos_helper`, and any later origin whose output another
-  person reads) never reads the repository, and neither does a session
-  delegated from one, even when it has one starter and no other participant.
+  `cos_thread`, `cos_helper` and `agent_exchange`, and any later origin whose
+  output another person reads) never reads the repository, and neither does a
+  session delegated from one, even when it has one starter and no other
+  participant. `agent_exchange` is the origin of a run that prepares an answer
+  for another person's agent (an agent task whose subject is an Agent Channel
+  thread); a session it consults inherits it. It reads passthrough sources like
+  `schedule`, and such a read makes the session private: `channel_reply_send`
+  then answers `409 approval_required`, so the answer reaches the other person
+  only after the owner approves it. A conversation that already read the
+  repository cannot ask another person's agent
+  (`409 exchange_from_repository_session`).
 
 The same claim sets `chat_sessions.knowledge_repository_touched_at` on the
 session (and on the private parent it was delegated from). The audit row is

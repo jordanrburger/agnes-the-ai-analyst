@@ -3554,6 +3554,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
+    "agent_exchanges",
+    "agent_handoffs",
     "standing_instructions",
 )
 
@@ -3828,6 +3830,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
+    "agent_exchanges": "live",
+    "agent_handoffs": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -5023,7 +5027,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "task_wait_max_days": {
             "kind": "int",
             "default": 30,
-            "hint": "Most days ahead an agent may pause its own task with task_wait. Read on every call.",
+            "hint": (
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
+                "reply from another person's agent or for work it handed off. Read on every call."
+            ),
+        },
+    },
+    "agent_exchanges": {
+        "max_turns_per_thread": {
+            "kind": "int",
+            "default": 6,
+            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
+        },
+        "max_consults_per_run": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
+        },
+        "wait_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
+        },
+        "checkin_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
+        },
+    },
+    "agent_handoffs": {
+        "max_open": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
+        },
+        "wait_hours": {
+            "kind": "int",
+            "default": 12,
+            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
     },
     "chat_channels": {
@@ -7549,6 +7600,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "member may read. Needs agent conversations. OFF answers 404 chat_channels_disabled on every "
                 "channel route and cancels running channel turns; nothing is deleted. Turn on only once every "
                 "gateway, API process and worker runs a release that carries it."
+            ),
+        },
+        "agent_exchanges_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_exchanges_enabled", False),
+            "hint": (
+                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
+                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
+                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
+                "request."
+            ),
+        },
+        "agent_handoffs_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoffs_enabled", False),
+            "hint": (
+                "An agent hands work to another agent of the same owner and gets the result back where it handed "
+                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
+                "Read on every request."
             ),
         },
         "agent_topics_enabled": {

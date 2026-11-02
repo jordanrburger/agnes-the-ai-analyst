@@ -19,6 +19,7 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("GET", re.compile(r"^/api/collections/[^/]+$")),
     ("GET", re.compile(r"^/api/collections/[^/]+/files$")),
     ("GET", re.compile(r"^/api/collections/[^/]+/files/[^/]+/preview$")),
+    ("POST", re.compile(r"^/api/v1/agent-handoffs$")),
 )
 
 CHANNEL_TICKET_SCOPES = frozenset({"main", "llm", "kai_mcp", "kai_otlp"})
