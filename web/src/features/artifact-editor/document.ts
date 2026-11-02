@@ -1,6 +1,14 @@
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
+import {
+  LIST_TYPES,
+  canCollapse,
+  collapseDisplay,
+  containsOrdered,
+  formulaPrefixes,
+  prepareMath,
+} from './mathSerialize'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
@@ -90,21 +98,55 @@ function withPlainImages(node: JSONContent): JSONContent {
   }
 }
 
-function meaningKey(editor: Editor): string {
-  return JSON.stringify(
-    withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true))),
-  )
+function dedentContinuation(raw: string): string {
+  const lines = raw.split('\n')
+  const indents = lines
+    .slice(1)
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.length - line.trimStart().length)
+  const common = indents.length ? Math.min(...indents) : 0
+  return [
+    lines[0] ?? '',
+    ...lines
+      .slice(1)
+      .map((line) => line.slice(Math.min(common, line.length - line.trimStart().length))),
+  ].join('\n')
+}
+
+function withCanonicalMath(node: JSONContent, ordered = false): JSONContent {
+  if (node.type === 'mathInline') {
+    return {
+      ...node,
+      attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) },
+    }
+  }
+  if (node.type === 'mathBlock') {
+    const raw = String(node.attrs?.raw ?? '')
+    return {
+      ...node,
+      attrs: { ...node.attrs, raw: ordered && canCollapse(raw) ? collapseDisplay(raw) : raw },
+    }
+  }
+  if (!node.content) return node
+  const inOrdered = ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
+  return { ...node, content: node.content.map((child) => withCanonicalMath(child, inOrdered)) }
+}
+
+function meaningKey(editor: Editor, tolerant: boolean): string {
+  const base = withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true)))
+  return JSON.stringify(tolerant ? withCanonicalMath(base) : base)
 }
 
 export function contentKey(editor: Editor): string {
-  return meaningKey(editor)
+  return meaningKey(editor, false)
 }
 
-export function serializeContent(editor: Editor, content: JSONContent): string {
+export function serializeContent(editor: Editor, content: JSONContent, escapeStray = true): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
-  const markdown = restoreSizeLookalikes(
-    manager.serialize(protectSizeLookalikes(withoutEmptyParagraphs(content))),
+  const prepared = prepareMath(withoutEmptyParagraphs(content), escapeStray)
+  const markdown = prepared.restore(
+    restoreSizeLookalikes(manager.serialize(protectSizeLookalikes(prepared.content))),
   )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
@@ -124,6 +166,13 @@ function opaqueRaws(node: JSONContent, found: string[] = []): string[] {
   return found
 }
 
+function mathRaws(node: JSONContent, found: string[] = []): string[] {
+  if (node.type === 'mathInline' || node.type === 'mathBlock')
+    found.push(String(node.attrs?.raw ?? ''))
+  for (const child of node.content ?? []) mathRaws(child, found)
+  return found
+}
+
 export function writesBackSame(
   editor: Editor,
   markdownBody: string,
@@ -135,7 +184,7 @@ export function writesBackSame(
     contentType: 'markdown',
   })
   try {
-    return meaningKey(editor) === meaningKey(scratch)
+    return meaningKey(editor, true) === meaningKey(scratch, true)
   } finally {
     scratch.destroy()
   }
@@ -146,6 +195,15 @@ export function verifyRoundTrip(
   body: string,
   extensions: () => AnyExtension[],
 ): string | null {
-  if (opaqueRaws(editor.getJSON()).some((raw) => !body.includes(raw))) return REFUSAL_ROUND_TRIP
-  return writesBackSame(editor, serializeBody(editor), extensions) ? null : REFUSAL_ROUND_TRIP
+  const json = editor.getJSON()
+  if (opaqueRaws(json).some((raw) => !body.includes(raw))) return REFUSAL_ROUND_TRIP
+  const formulas = mathRaws(json)
+  const written = serializeBody(editor)
+  for (const raw of formulas) {
+    const before = formulaPrefixes(body, raw)
+    const after = formulaPrefixes(written, raw)
+    if (before.size === 0 || after.size === 0) return REFUSAL_ROUND_TRIP
+    if ([...after].some((prefix) => !before.has(prefix))) return REFUSAL_ROUND_TRIP
+  }
+  return writesBackSame(editor, written, extensions) ? null : REFUSAL_ROUND_TRIP
 }

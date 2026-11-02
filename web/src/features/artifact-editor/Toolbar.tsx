@@ -27,6 +27,7 @@ import {
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '../../patterns'
+import { blocksNumbering } from './mathNodes'
 import type { EditorMode } from './frontMatter'
 
 interface ToolbarProps {
@@ -35,6 +36,7 @@ interface ToolbarProps {
   lockedReason?: string
   onLink: () => void
   onImage: () => void
+  onFormula: (kind: 'inline' | 'block') => void
 }
 
 function useActive(editor: Editor) {
@@ -60,11 +62,19 @@ function useActive(editor: Editor) {
         current.isActive('taskItem') ||
         current.isActive('blockquote') ||
         current.isActive('table'),
+      numberingBlocked: blocksNumbering(
+        current.state.doc,
+        current.state.selection.from,
+        current.state.selection.to,
+      ),
       canUndo: current.can().undo(),
       canRedo: current.can().redo(),
     }),
   })
 }
+
+const NUMBERING_BLOCKED =
+  'Not available here: a formula with a % comment over several lines cannot go in a numbered list.'
 
 const NESTED = 'Not available inside a list, quote or table.'
 
@@ -96,7 +106,7 @@ function Tool({
   )
 }
 
-export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: ToolbarProps) {
+export function Toolbar({ editor, mode, lockedReason, onLink, onImage, onFormula }: ToolbarProps) {
   const on = useActive(editor)
   const run = () => editor.chain().focus()
   const breakLabel = mode === 'slides' ? 'Page break' : 'Divider'
@@ -199,7 +209,7 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
       <Tool
         label="Numbered list"
         active={on.ordered}
-        disabledReason={lockedReason}
+        disabledReason={lockedReason ?? (on.numberingBlocked ? NUMBERING_BLOCKED : undefined)}
         onClick={() => run().toggleOrderedList().run()}
       >
         <ListOrderedIcon aria-hidden size={16} />
@@ -298,6 +308,16 @@ export function Toolbar({ editor, mode, lockedReason, onLink, onImage }: Toolbar
           </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={onImage}>
             <ImageIcon aria-hidden size={14} /> Image
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => onFormula('inline')}>
+            Formula (in text)
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            disabled={on.table}
+            title={on.table ? 'Not available inside a table.' : undefined}
+            onSelect={() => onFormula('block')}
+          >
+            Formula (own line)
           </DropdownMenu.Item>
           <DropdownMenu.Item
             disabled={on.nested}

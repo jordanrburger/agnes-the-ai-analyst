@@ -108,6 +108,128 @@ export const KEPT: Kept[] = [
     output: '1. a\n2. b\n   - c\n3. d\n',
   },
   {
+    name: 'inline formulas are kept as written, delimiters included',
+    input: 'Energy $E=mc^2$ and \\(x^2\\) here\n',
+    output: 'Energy $E=mc^2$ and \\(x^2\\) here\n',
+    verbatim: ['$E=mc^2$', '\\(x^2\\)'],
+  },
+  {
+    name: 'a display formula over several lines is kept as written',
+    input: 'before\n\n$$\na+b\n$$\n\nafter\n',
+    output: 'before\n\n$$\na+b\n$$\n\nafter\n',
+    verbatim: ['$$\na+b\n$$'],
+  },
+  {
+    name: 'a bracket display formula is kept as written',
+    input: '\\[x^2 + y^2\\]\n',
+    output: '\\[x^2 + y^2\\]\n',
+    verbatim: ['\\[x^2 + y^2\\]'],
+  },
+  {
+    name: 'prose tidying never changes the TeX inside a formula',
+    input: 'Use $a\\_b$ and $x &amp; y$ and snake\\_case\n',
+    output: 'Use $a\\_b$ and $x &amp; y$ and snake_case\n',
+    verbatim: ['$a\\_b$', '$x &amp; y$'],
+  },
+  {
+    name: 'angle brackets inside a formula are accepted',
+    input: 'Sizes $a<b$ and $a<b>c$ hold\n',
+    output: 'Sizes $a<b$ and $a<b>c$ hold\n',
+    verbatim: ['$a<b>c$'],
+  },
+  {
+    name: 'currency stays text',
+    input: 'It costs $5 and $10 today\n',
+    output: 'It costs $5 and $10 today\n',
+  },
+  {
+    name: 'a formula in a heading and a quote',
+    input: '# Energy $E=mc^2$\n\n> quote $x^2$\n',
+    output: '# Energy $E=mc^2$\n\n> quote $x^2$\n',
+  },
+  {
+    name: 'an escaped dollar pair stays text',
+    input: 'Price \\$x\\$ ok\n',
+    output: 'Price \\$x\\$ ok\n',
+  },
+  {
+    name: 'a fenced block keeps a formula and a shell variable as written',
+    input:
+      '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
+    output:
+      '```\n$a$\n```\n\n```latex\n$E=mc^2$\n```\n\n```sh\necho $HOME/${USER}\n```\n\n```\n$$\nx\n$$\n```\n',
+  },
+  {
+    name: 'a formula inside bold, italic, strikethrough and a link keeps its marks',
+    input:
+      '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
+    output:
+      '**a $x$ b**\n\n*a $x$*\n\n~~a $x$ b~~\n\n[a $x$](http://u.test)\n\na $x$ **b $y$ c** d\n\n**$x$**\n\n[$x$](http://e.test)\n',
+  },
+  {
+    name: 'a formula before a digit inside emphasis and a link is still a formula',
+    input: '**$x$ 1**\n\n*$x$ 2*\n\n[$x$ 3](http://u.test)\n',
+    output: '**$x$ 1**\n\n*$x$ 2*\n\n[$x$ 3](http://u.test)\n',
+  },
+  {
+    name: 'a formula wins over emphasis marks inside it',
+    input: 'x *$a*b$* y\n',
+    output: 'x *$a*b$* y\n',
+  },
+  {
+    name: 'a display formula keeps its inner and delimiter indentation',
+    input: '$$\n  a\\_b\n  $$\n\n  $$\n  x\n  $$\n',
+    output: '$$\n  a\\_b\n  $$\n\n  $$\n  x\n  $$\n',
+    verbatim: ['$$\n  a\\_b\n  $$'],
+  },
+  {
+    name: 'a display formula directly followed by a line of text',
+    input: '$$\na<b>c\n$$\n2\n\n$$\na\\_b\n$$\n3\n',
+    output: '$$\na<b>c\n$$\n\n2\n\n$$\na\\_b\n$$\n\n3\n',
+  },
+  {
+    name: 'a bracket display formula alone in a paragraph or a quote',
+    input: '\\[x\\]\n\n> \\[y\\]\n\n\\[\n- z\n\\]\n',
+    output: '\\[x\\]\n\n> \\[y\\]\n\n\\[\n- z\n\\]\n',
+  },
+  {
+    name: 'a display formula inside a bullet item keeps its own indentation',
+    input: '- item\n\n  $$\n  x\n  $$\n- $$\n    y\n  $$\n',
+    output: '- item\n\n  $$\n  x\n  $$\n- $$\n    y\n  $$\n',
+  },
+  {
+    name: 'text that looks like the editor placeholders stays text next to a formula',
+    input: '$x$\n\n⁂0⁂\n\n⁂ ⁑ ⁎ ⁕ $x$\n\n⁂ ⁑ ⁎ ⁕ $a<b>c$\n\nLiteral 0 end\n\n$x$  0 \n',
+    output: '$x$\n\n⁂0⁂\n\n⁂ ⁑ ⁎ ⁕ $x$\n\n⁂ ⁑ ⁎ ⁕ $a<b>c$\n\nLiteral 0 end\n\n$x$  0 \n',
+  },
+  {
+    name: 'text without formulas that looks like placeholders, code and prices is untouched',
+    input:
+      '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+    output:
+      '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+  },
+  {
+    name: 'a link whose address ends in dollars that are not a formula is written as before',
+    input: 'http://e.test/$x$\n',
+    output: '[http://e.test/$x$](http://e.test/$x$)\n',
+  },
+  {
+    name: 'a reference link whose label holds an uppercase formula stays a link',
+    input: '[$X$]: https://example.com\n\n[$X$]\n',
+    output: '[$X$](https://example.com)\n',
+  },
+  {
+    name: 'a reference link whose label holds a formula stays a link',
+    input: '[$x$]: https://example.com\n\n[$x$]\n',
+    output: '[$x$](https://example.com)\n',
+  },
+  {
+    name: 'an escaped backslash before an escaped dollar stays text',
+    input: '\\\\\\$x$\n',
+    output: '\\\\\\$x\\$\n',
+  },
+  {
     name: 'an empty document stays empty',
     input: '',
     output: '',
@@ -186,5 +308,99 @@ export const MODES: Mode[] = [
     input: '---\nagnes: &a\n  mode: slides\n---\n\n',
     to: 'document',
     output: null,
+  },
+]
+
+export interface MathCase {
+  name: string
+  source: string
+  inline: string[]
+  display: string[]
+}
+
+export const MATH_CORPUS: MathCase[] = [
+  { name: 'currency_pair', source: 'It costs $5 and $10 today', inline: [], display: [] },
+  {
+    name: 'emphasis_marks_inside_math',
+    source: 'Value $a*b*c$ here',
+    inline: ['a*b*c'],
+    display: [],
+  },
+  { name: 'code_span', source: 'Use `$x$` literally', inline: [], display: [] },
+  { name: 'escaped_dollar', source: 'Price \\$x$ ok', inline: [], display: [] },
+  { name: 'digit_after_closing', source: 'Tag $x$2 stays', inline: [], display: [] },
+  { name: 'paren_delimiters', source: 'Square \\(x^2\\) now', inline: ['x^2'], display: [] },
+  { name: 'bracket_delimiters', source: '\\[x^2 + y^2\\]', inline: [], display: ['x^2 + y^2'] },
+  { name: 'multiline_display', source: '$$\na+b\n$$', inline: [], display: ['a+b'] },
+  { name: 'heading', source: '# Energy $E=mc^2$', inline: ['E=mc^2'], display: [] },
+  { name: 'list_item', source: '- item $a_1$ and $a_2$', inline: ['a_1', 'a_2'], display: [] },
+  { name: 'blockquote', source: '> quote $x^2$', inline: ['x^2'], display: [] },
+  { name: 'link_label', source: '[$x$](https://example.com)', inline: ['x'], display: [] },
+  { name: 'unclosed_delimiter', source: 'open $x and no close', inline: [], display: [] },
+  { name: 'angle_bracket_inside', source: 'Sizes $a<b$ hold', inline: ['a<b'], display: [] },
+  {
+    name: 'table_cell_with_mid',
+    source: '| m |\n| --- |\n| $a\\mid b$ |',
+    inline: ['a\\mid b'],
+    display: [],
+  },
+  {
+    name: 'angle_brackets_both_sides',
+    source: 'Sizes $a<b>c$ hold',
+    inline: ['a<b>c'],
+    display: [],
+  },
+  {
+    name: 'display_dollars_inside_paragraph',
+    source: 'Intro $$x^2$$ outro',
+    inline: [],
+    display: ['x^2'],
+  },
+  {
+    name: 'display_brackets_inside_paragraph',
+    source: 'Intro \\[x^2\\] outro',
+    inline: [],
+    display: ['x^2'],
+  },
+  {
+    name: 'multiline_bracket_display_with_list_like_lines',
+    source: '\\[\n- x\n\\]',
+    inline: [],
+    display: ['- x'],
+  },
+  {
+    name: 'image_alt_keeps_formula_source',
+    source: '![formula $x$](a.png)',
+    inline: [],
+    display: [],
+  },
+  { name: 'heading_formula_slug', source: '# $x$\n\n[Jump](#x)', inline: ['x'], display: [] },
+  {
+    name: 'bracket_block_does_not_swallow_sibling_list_item',
+    source: '- \\[\n  x\n- y\n  \\]',
+    inline: [],
+    display: [],
+  },
+  {
+    name: 'bracket_block_does_not_swallow_outdented_heading',
+    source: '- \\[\n  x\n# Outside\n\\]',
+    inline: [],
+    display: [],
+  },
+  {
+    name: 'formula_first_paragraph_ending_in_digit',
+    source: '$x$ costs 5',
+    inline: ['x'],
+    display: [],
+  },
+  { name: 'digit_before_opening_dollar', source: 'costs 5$x$', inline: [], display: [] },
+  { name: 'whitespace_only_parens', source: '\\( \\) and \\[ \\]', inline: [], display: [] },
+  { name: 'unicode_digit_before_dollar', source: '\u2474$x$', inline: [], display: [] },
+  { name: 'astral_digit_after_closing', source: '$x$\u{1D7D9}', inline: [], display: [] },
+  {
+    name: 'blank_lines_inside_display',
+    source: '$$\na\n\n\nb\n$$',
+    inline: [],
+    display: [],
   },
 ]

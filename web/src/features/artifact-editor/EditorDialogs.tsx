@@ -1,8 +1,10 @@
-import { Button, FileUpload, FormGroup, Label } from '@keboola/design'
+import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import { IMAGE_TYPES, prepareImage } from './images'
+import { formulaProblem, normalizeFormula } from './math'
+import { renderMath, texProblem } from './mathView'
 
 const SAFE_LINK = /^(?:https?:|mailto:|tel:|\/|#)/i
 
@@ -157,6 +159,89 @@ export function ImageDialog({
           onValueChange={setAlt}
         />
       </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function FormulaDialog({
+  initial,
+  kind,
+  insideTable,
+  insideOrdered,
+  onApply,
+  onRemove,
+  onClose,
+}: {
+  initial: string
+  kind: 'inline' | 'block'
+  insideTable: boolean
+  insideOrdered: boolean
+  onApply: (raw: string) => void
+  onRemove: (() => void) | null
+  onClose: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  const [error, setError] = useState<string | undefined>()
+  const preview = useRef<HTMLDivElement | null>(null)
+  const block = kind === 'block'
+  const normalized = normalizeFormula(value, block)
+  const typesetting = normalized ? texProblem(normalized) : null
+  useEffect(() => {
+    if (preview.current) renderMath(preview.current, normalized || '$\\,$')
+  }, [normalized])
+  const apply = () => {
+    if (initial && value === initial) {
+      onClose()
+      return
+    }
+    const problem = formulaProblem(normalized, insideTable, block, insideOrdered)
+    if (problem) {
+      setError(problem)
+      return
+    }
+    onApply(normalized)
+  }
+  return (
+    <DialogShell
+      open
+      title={block ? 'Formula on its own line' : 'Formula in text'}
+      body="Write the formula in TeX, for example x^2 + y^2. Dollar signs are added for you."
+      onDismiss={onClose}
+      initialFocusId="editor-formula-source"
+      error={error}
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          {onRemove && (
+            <Button type="button" variant="secondary" onClick={onRemove}>
+              Remove formula
+            </Button>
+          )}
+          <Button type="button" variant="primary" disabled={!normalized} onClick={apply}>
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor="editor-formula-source">Formula</Label>
+        <Textarea
+          id="editor-formula-source"
+          value={value}
+          minRows={2}
+          maxRows={8}
+          onValueChange={(next) => {
+            setValue(next)
+            setError(undefined)
+          }}
+        />
+      </FormGroup>
+      <div ref={preview} aria-label="Preview" aria-live="polite" />
+      {typesetting && (
+        <FormGroup.Help role="status">Cannot be typeset yet: {typesetting}</FormGroup.Help>
+      )}
     </DialogShell>
   )
 }

@@ -1,3 +1,4 @@
+import { leafTextOf } from '../mathNodes'
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { serializeContent } from '../document'
@@ -77,7 +78,7 @@ export function readRange(editor: Editor, start: number, end: number): Selection
     }
   }
   if (kind === 'inline') {
-    const raw = doc.textBetween(from, to, '\n', ' ')
+    const raw = doc.textBetween(from, to, '\n', leafTextOf)
     from += raw.length - raw.trimStart().length
     to -= raw.length - raw.trimEnd().length
     if (from >= to) return { ok: false, reason: 'Select some text in the document first.' }
@@ -93,14 +94,19 @@ export function readRange(editor: Editor, start: number, end: number): Selection
   if (markdown.length > MAX_SELECTION_CHARS) {
     return { ok: false, reason: TOO_LONG }
   }
-  const before = doc.textBetween(Math.max(0, from - CONTEXT_SIDE_CHARS), from, '\n', ' ')
-  const after = doc.textBetween(to, Math.min(doc.content.size, to + CONTEXT_SIDE_CHARS), '\n', ' ')
+  const before = doc.textBetween(Math.max(0, from - CONTEXT_SIDE_CHARS), from, '\n', leafTextOf)
+  const after = doc.textBetween(
+    to,
+    Math.min(doc.content.size, to + CONTEXT_SIDE_CHARS),
+    '\n',
+    leafTextOf,
+  )
   return {
     ok: true,
     kind,
     from,
     to,
-    text: doc.textBetween(from, to, '\n', ' '),
+    text: doc.textBetween(from, to, '\n', leafTextOf),
     markdown,
     context: `${before}\n[selection]\n${after}`,
   }

@@ -12,6 +12,7 @@ import {
   summaryPreview,
   summaryShown,
 } from './summary'
+import { nearbyText } from './diagram'
 import { storeFor } from './store'
 import { chatMocks } from './chatMocks'
 
@@ -358,6 +359,8 @@ describe('what is sent', () => {
     expect(hasSummarizableText(open('```\ncode\n```\n').state.doc)).toBe(false)
     expect(hasSummarizableText(open('<div>x</div>\n').state.doc)).toBe(false)
     expect(hasSummarizableText(open('Some words.\n').state.doc)).toBe(true)
+    expect(hasSummarizableText(open('$$x^2$$\n').state.doc)).toBe(true)
+    expect(hasSummarizableText(open('$x$\n').state.doc)).toBe(true)
 
     const editor = open('```\ncode only\n```\n')
     const { ctx, store, assistSummary } = harness(editor)
@@ -524,5 +527,26 @@ describe('when the document changes', () => {
     expect(store.get().applyNote).toContain('Nothing was changed')
     expect(serializeBody(editor)).toBe(before)
     expect(assistOutcome).not.toHaveBeenCalled()
+  })
+})
+
+describe('formulas in the summary text', () => {
+  it('sends a formula as its source, with dollars unescaped', () => {
+    const editor = open('Energy is $E=mc^2$ here.\n\n$$\na+b\n$$\n')
+    const result = documentText(editor)
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.text).toContain('$E=mc^2$')
+      expect(result.text).toContain('$$\na+b\n$$')
+    }
+  })
+})
+
+describe('formulas in diagram context', () => {
+  it('hands the source of a formula to the diagram request', () => {
+    const editor = open('Plot $y=x^2$\n\n$$E=mc^2$$\n\nNext\n')
+    const text = nearbyText(editor.state.doc, editor.state.doc.content.size)
+    expect(text).toContain('Plot $y=x^2$')
+    expect(text).toContain('$$E=mc^2$$')
   })
 })
