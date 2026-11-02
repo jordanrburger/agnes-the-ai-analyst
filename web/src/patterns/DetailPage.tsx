@@ -39,6 +39,7 @@ export interface DetailPageProps<T> {
   wide?: boolean
   stickyAside?: boolean
   sectionsBar?: boolean
+  rememberSections?: boolean
   variant?: 'default' | 'showcase'
   nav?: ReactNode
   children?: ReactNode
@@ -69,6 +70,33 @@ function readAnchor(): string {
     return decodeURIComponent(window.location.hash.slice(1))
   } catch {
     return ''
+  }
+}
+
+const PREFIX = 'agnes.section.'
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function rememberedOpen(id: string): boolean | undefined {
+  try {
+    const value = storage()?.getItem(PREFIX + id)
+    return value === '1' ? true : value === '0' ? false : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function rememberOpen(id: string, open: boolean): void {
+  try {
+    storage()?.setItem(PREFIX + id, open ? '1' : '0')
+  } catch {
+    return
   }
 }
 
@@ -156,6 +184,7 @@ export function DetailPage<T>({
   wide = false,
   stickyAside = false,
   sectionsBar = false,
+  rememberSections = false,
   variant = 'default',
   nav,
   children,
@@ -183,10 +212,14 @@ export function DetailPage<T>({
   const asideSections = aside?.(entity) ?? []
   const single = mainSections.length === 0
   const foldable = mainSections.filter((s) => s.collapsible && s.frame !== false)
+  const remembered = (id: string) => (rememberSections ? rememberedOpen(id) : undefined)
   const isOpen = (s: DetailSection) =>
-    openIds[s.id] ?? (s.id === anchor || s.collapsible === 'open')
-  const setAll = (open: boolean) =>
-    setOpenIds(Object.fromEntries(foldable.map((s) => [s.id, open])))
+    openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
+  const choose = (choices: [string, boolean][]) => {
+    if (rememberSections) for (const [id, open] of choices) rememberOpen(id, open)
+    setOpenIds((prev) => ({ ...prev, ...Object.fromEntries(choices) }))
+  }
+  const setAll = (open: boolean) => choose(foldable.map((s) => [s.id, open]))
   return withSideNav(
     nav,
     <>
@@ -226,7 +259,7 @@ export function DetailPage<T>({
                 section={s}
                 titleAs={sectionTitleAs}
                 open={s.collapsible && s.frame !== false ? isOpen(s) : undefined}
-                onOpenChange={(next) => setOpenIds((prev) => ({ ...prev, [s.id]: next }))}
+                onOpenChange={(next) => choose([[s.id, next]])}
               />
             ))}
           </div>
