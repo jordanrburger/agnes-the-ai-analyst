@@ -279,12 +279,13 @@ export function activityNotes(summary: ActivitySummary): ReactNode {
   return emptyNote(summary)
 }
 
+export const ACTIVE_DAY_METHOD =
+  'An active day is a calendar day with at least one session. Day counts and charts use UTC dates; times in the record below are in your time zone.'
+
 export function overviewMeta(rangeLabel: string, updatingToDays: number | null): string {
-  const method =
-    'An active day is a calendar day with at least one session. Dates are in UTC and apply to every panel on this page.'
   return updatingToDays === null
-    ? `Your own picture for ${rangeLabel}. ${method}`
-    : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${method}`
+    ? `Your own picture for ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
+    : `Updating to the last ${updatingToDays} days — still showing ${rangeLabel}. ${ACTIVE_DAY_METHOD}`
 }
 
 function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
