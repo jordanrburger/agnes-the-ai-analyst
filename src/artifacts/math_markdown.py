@@ -82,7 +82,7 @@ def _bracket_block_rule(state: Any, start_line: int, end_line: int, silent: bool
         parts.append(first)
         line = start_line + 1
         while line < end_line:
-            if state.isEmpty(line):
+            if state.isEmpty(line) or state.sCount[line] < state.blkIndent:
                 return False
             text = state.src[state.bMarks[line] + state.tShift[line] : state.eMarks[line]]
             close = text.find("\\]")

@@ -20,6 +20,8 @@
     {"name": "display_brackets_inside_paragraph", "source": "Intro \\[x^2\\] outro", "inline": [], "display": ["x^2"], "plain": ["Intro ", " outro"]},
     {"name": "multiline_bracket_display_with_list_like_lines", "source": "\\[\n- x\n\\]", "inline": [], "display": ["- x"], "plain": []},
     {"name": "image_alt_keeps_formula_source", "source": "![formula $x$](a.png)", "inline": [], "display": [], "plain": ["alt=\"formula $x$\""]},
-    {"name": "heading_formula_slug", "source": "# $x$\n\n[Jump](#x)", "inline": ["x"], "display": [], "plain": ["id=\"x\""]}
+    {"name": "heading_formula_slug", "source": "# $x$\n\n[Jump](#x)", "inline": ["x"], "display": [], "plain": ["id=\"x\""]},
+    {"name": "bracket_block_does_not_swallow_sibling_list_item", "source": "- \\[\n  x\n- y\n  \\]", "inline": [], "display": [], "plain": ["<li>y"]},
+    {"name": "bracket_block_does_not_swallow_outdented_heading", "source": "- \\[\n  x\n# Outside\n\\]", "inline": [], "display": [], "plain": ["<h1 id=\"outside\">Outside</h1>"]}
   ]
 }
