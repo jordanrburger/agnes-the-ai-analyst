@@ -929,6 +929,42 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
+def _chief_of_staff_owner_section(agent_row: dict) -> str:
+    from src.chief_of_staff.provisioning import owner_section
+
+    return owner_section(agent_row)
+
+
+def _chief_of_staff_setup_section(agent_row: dict) -> str:
+    from src.chief_of_staff.setup import guide_section
+
+    return guide_section(agent_row)
+
+
+def _self_setup_section(agent_row: dict) -> str:
+    agent_id = agent_row.get("id")
+    if not agent_id:
+        return ""
+    try:
+        from app.api.agent_self_settings import own_settings_summary
+
+        summary = own_settings_summary(str(agent_id))
+    except Exception:
+        logger.warning("self setup summary unavailable for agent %s", agent_id, exc_info=True)
+        return ""
+    if not summary:
+        return ""
+    try:
+        from src.repositories import agent_settings_versions_repo
+
+        priorities = agent_settings_versions_repo().get_priorities(str(agent_id)).strip()
+    except Exception:
+        logger.warning("self setup priorities unavailable for agent %s", agent_id, exc_info=True)
+        priorities = ""
+    block = f"\nPriorities, in this order:\n{priorities}\n" if priorities else ""
+    return f"\n{summary}\n{block}"
+
+
 def build_profile(
     agent_row: dict,
     *,
@@ -993,8 +1029,10 @@ def build_profile(
     # keeps the full workspace prompt, which a tone line cannot replace.
     if not system_prompt:
         return None
+    system_prompt = _chief_of_staff_owner_section(agent_row) + system_prompt
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
+    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + _self_setup_section(agent_row)
+    claude_md += DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
     if graph_enabled_for(agent_row):
@@ -1006,6 +1044,7 @@ def build_profile(
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset)
+    claude_md += _chief_of_staff_setup_section(agent_row)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,
@@ -1197,5 +1236,3 @@ def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, share
     agent_id = str(agent_row["id"])
     reader = MemoryReader.agent_shared(agent_id) if shared_only else MemoryReader.agent_run(agent_id, reader_ids)
     return readable_agent_memories(reader_scopes(reader_ids), memory_notes_repo().list_active(reader=reader))
-
-

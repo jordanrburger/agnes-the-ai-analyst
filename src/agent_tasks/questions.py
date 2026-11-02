@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.agent_tasks import settings
 from src.agent_tasks.commands import (
+    WAIT_KIND,
     TaskRefusal,
     _conversations,
     _notify_enabled,
@@ -253,7 +254,7 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
     if link["yielded_at"] is not None:
         if link["yield_kind"] == ASK_KIND and link["yield_receipt"]:
             return _ask_response(link["yield_receipt"], replayed=True)
-        raise TaskRefusal(409, "task_already_delivered")
+        raise TaskRefusal(409, "task_paused" if link["yield_kind"] == WAIT_KIND else "task_already_delivered")
     if not autonomous_enabled():
         raise TaskRefusal(409, "autonomous_agent_disabled")
     _owner_email(str(run["owner_user_id"]))
@@ -281,7 +282,7 @@ def ask_contact(*, run_id: str, caller_user_id: str, contact_email: str, questio
             if link["yielded_at"] is not None:
                 if link["yield_kind"] == ASK_KIND and link["yield_receipt"]:
                     return _ask_response(link["yield_receipt"], replayed=True)
-                raise TaskRefusal(409, "task_already_delivered")
+                raise TaskRefusal(409, "task_paused" if link["yield_kind"] == WAIT_KIND else "task_already_delivered")
             if is_paused_on(conn, agent_id):
                 raise TaskRefusal(403, "agent_paused")
             current = store.run_row_on(conn, run_id)

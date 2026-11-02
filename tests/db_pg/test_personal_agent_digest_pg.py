@@ -432,3 +432,100 @@ def test_unset_schedule_follows_the_instance_default_live(world, pg_engine, monk
     payload = {"user_id": PERSON, "local_date": "2027-01-06", "timezone": "Europe/Prague"}
     assert digest.run_digest_job(payload, ClaimContext("job_1", "lease_1"), now=at_ten_prague) == {"skipped": "not_due"}
     assert rows(pg_engine, "SELECT * FROM personal_agent_digests") == []
+
+
+def _conversation_digest(world, pg_engine, monkeypatch):
+    from app import notifications
+    from src.personal_agent import conversation
+    from tests.db_pg.test_personal_agent_batches_pg import _grant_chat
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    monkeypatch.setattr(conversation, "enabled", lambda: True)
+    _grant_chat()
+    parked, digest_id = _claimed_digest(world, pg_engine, monkeypatch)
+    outbox = rows(pg_engine, "SELECT id FROM personal_agent_outbox WHERE digest_id = :d", d=digest_id)[0]
+    return parked, digest_id, outbox["id"]
+
+
+def _posted(pg_engine):
+    return [
+        row["content"]
+        for row in rows(
+            pg_engine,
+            "SELECT content FROM chat_messages WHERE starts_with(client_msg_id, 'personal_agent:')",
+        )
+    ]
+
+
+def test_digest_is_posted_in_the_conversation_as_readable_links(world, pg_engine, monkeypatch):
+    from src.personal_agent import delivery
+
+    _, _, outbox_id = _conversation_digest(world, pg_engine, monkeypatch)
+
+    assert delivery.deliver(outbox_id) == {"delivered": outbox_id}
+
+    [content] = _posted(pg_engine)
+    assert "[Parked](https://hub.agnes.example.com/p/" in content
+    assert "Pricing table moved" in content
+    assert "[Skipped](https://hub.agnes.example.com/p/" in content
+    assert "[Open]" not in content
+    assert "/me/personal-agent" not in content
+
+
+def test_digest_posted_after_a_revocation_never_names_the_artifact(world, pg_engine, monkeypatch):
+    from src.personal_agent import delivery
+    from tests.db_pg._personal_agent_wake_util import narrow
+
+    parked, _, outbox_id = _conversation_digest(world, pg_engine, monkeypatch)
+    narrow(pg_engine, parked["id"])
+
+    assert delivery.deliver(outbox_id) == {"delivered": outbox_id}
+
+    [content] = _posted(pg_engine)
+    assert "Parked" not in content
+    assert "Pricing table moved" not in content
+    assert "[Skipped](" in content
+
+
+def test_digest_posted_after_losing_a_reply_never_names_its_artifact(world, pg_engine, monkeypatch):
+    from src.personal_agent import delivery
+
+    _, digest_id, outbox_id = _conversation_digest(world, pg_engine, monkeypatch)
+    pub, _, reply_row, event_id = _comment_event(world, pg_engine)
+    _dispose(pg_engine, event_id, digest_id)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_comment_replies WHERE id = :id"), {"id": reply_row["id"]})
+
+    assert delivery.deliver(outbox_id) == {"delivered": outbox_id}
+
+    [content] = _posted(pg_engine)
+    assert pub["title"] not in content
+    assert "[Parked](" in content
+
+
+def test_digest_retry_after_access_changed_posts_what_the_successful_attempt_saw(world, pg_engine, monkeypatch):
+    from src.personal_agent import conversation, delivery
+    from tests.db_pg._personal_agent_wake_util import narrow
+
+    parked, _, outbox_id = _conversation_digest(world, pg_engine, monkeypatch)
+    real_post = conversation.post
+    attempts = []
+
+    def crash_after_post(conn, session_id, key, content):
+        result = real_post(conn, session_id, key, content)
+        if not attempts:
+            attempts.append(key)
+            raise RuntimeError("crash between the post and the destination")
+        return result
+
+    monkeypatch.setattr(conversation, "post", crash_after_post)
+    assert delivery.deliver(outbox_id) == {"deferred": "conversation_unavailable"}
+    assert _posted(pg_engine) == []
+
+    narrow(pg_engine, parked["id"])
+    assert delivery.deliver(outbox_id) == {"delivered": outbox_id}
+    assert delivery.deliver(outbox_id) == {"skipped": "not_pending"}
+
+    [content] = _posted(pg_engine)
+    assert "Parked" not in content
+    assert "[Skipped](" in content

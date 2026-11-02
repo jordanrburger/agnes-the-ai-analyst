@@ -454,6 +454,11 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-schedule-proposals": "agent_schedule_proposals.create",
     "POST /api/v1/schedule-proposals/{proposal_id}/confirm": "agent_schedules.create",
     "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
+    "PUT /api/v1/own-schedules/{name}": "agent_schedules.self_set",
+    "DELETE /api/v1/own-schedules/{name}": "agent_schedules.self_delete",
+    "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
+    "PATCH /api/v1/own-settings": "agent.self_setup.update",
+    "POST /api/v1/own-settings/undo": "agent.self_setup.undo",
     # -- app.api.agent_triggers ------------------------------------------------
     # The handlers write their own log_safe rows (with the agent id the
     # middleware cannot derive); the declared action is what those rows use.
@@ -478,6 +483,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-tasks/{task_id}/cancel": "agent.task.cancel",
     "POST /api/v1/agent-tasks/{task_id}/retry": "agent.task.retry",
     "POST /api/v1/agent-tasks/ask": "agent.question.ask",
+    "POST /api/v1/agent-tasks/wait": "agent.task.wait",
     "POST /api/v1/agent-questions/{question_id}/answer": "agent.question.answer",
     "PUT /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.add",
     "DELETE /api/v1/agents/{agent_id}/contacts/{email}": "agent.contact.remove",
@@ -520,6 +526,9 @@ POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --------------------------------------------------
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
+    "POST /api/v1/me/chief-of-staff/memories": "agent.memory.create",
+    "POST /api/v1/me/chief-of-staff/rules": "standing_instruction.add",
+    "PUT /api/v1/me/chief-of-staff/about": "chief_of_staff.about.update",
     "POST /api/notifications/read-all": "notification.read_all",
     "POST /api/notifications/seen": "notification.seen",
     "POST /api/notifications/{notification_id}/read": "notification.read",
@@ -1393,6 +1402,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/super-admins": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
+    "GET /api/v1/me/chief-of-staff": "exempt:self",
+    "GET /api/v1/me/chief-of-staff/memories": "exempt:self",
+    "GET /api/v1/me/chief-of-staff/rules": "exempt:self",
     "GET /api/me/super-admins": "exempt:ui_support",
     "GET /api/me/home/day/{kind}": "exempt:self",
     "GET /api/me/home/day/tasks/{key}": "exempt:self",
@@ -1771,6 +1783,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     "GET /api/v1/schedule-proposals/{proposal_id}": "exempt:self",
+    "GET /api/v1/own-schedules": "exempt:self",
+    "GET /api/v1/own-settings": "exempt:self",
     # -- app.api.agent_triggers --
     # The owner's own trigger config (never the secret) and its delivery
     # history (ids + statuses, never payloads).
@@ -3235,6 +3249,14 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "task_continue": "agent.task.continue",
     "agent_task_list": "exempt:self",
     "ask_contact": "agent.question.ask",
+    "task_wait": "agent.task.wait",
+    "my_schedules_list": "exempt:self",
+    "my_schedule_set": "agent_schedules.self_set",
+    "my_schedule_delete": "agent_schedules.self_delete",
+    "my_task_start": "agent_schedules.self_run",
+    "my_settings_get": "exempt:self",
+    "my_settings_update": "agent.self_setup.update",
+    "my_settings_undo": "agent.self_setup.undo",
     "remember_standing_instruction": "standing_instruction.capture",
     "apify_search_actors": "wallet.access.call",
     "apify_fetch_actor_details": "wallet.access.call",
