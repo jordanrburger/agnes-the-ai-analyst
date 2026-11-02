@@ -3565,8 +3565,13 @@ published.
   that page), a reserved version is `publish_in_progress`, a page id in use by anything else is
   `planned_page_conflict`. Pages that cannot be built are listed in `422 pages_invalid` before
   anything new is written; with pages switched off they are `blocked`. One advisory lock per
-  document is held for the whole publish; saving, rebasing, deleting or adding a page meanwhile
-  answers `409 document_publishing`. Discarding the document discards its unpublished pages; pages
+  document is held for the whole publish (a never-published document is always covered, even
+  without pages); saving, rebasing, deleting, adding a page or publishing again meanwhile answers
+  `409 document_publishing`. Every attach of a page re-checks, in its own transaction under the
+  artifact and page locks, both switches, Editor access, that the page is not in the bin and that
+  every version on it carries that page's token. Opening a live page whose draft is still pending
+  attaches that draft instead of creating a second copy. Discarding a pending page needs no
+  Editor access, like discarding any working copy. Discarding the document discards its unpublished pages; pages
   already attached are independent page working copies.
 - **Behind the newest version**: `POST .../rebase {to_version, expected_revision,
   markdown?, title?}` moves `base_version` onto the artifact's newest live

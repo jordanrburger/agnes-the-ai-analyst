@@ -329,7 +329,7 @@ class WorkingCopies:
     def _lock_target(self, meta: dict) -> str | None:
         if meta.get("parent_working_copy_id") is not None:
             return str(meta["parent_working_copy_id"])
-        if meta.get("page_id") is None and self.repo.count_children(meta["id"]) > 0:
+        if meta.get("page_id") is None and (meta["artifact_id"] is None or self.repo.count_children(meta["id"]) > 0):
             return str(meta["id"])
         return None
 
@@ -530,6 +530,8 @@ class WorkingCopies:
         with self.repo.document_lock(parent_id) as held:
             if not held:
                 raise self._busy()
+            self.require_enabled()
+            self.require_pages_enabled()
             root = self.owned(user_id, parent_id)
             if (
                 root.get("parent_working_copy_id") is not None
@@ -553,14 +555,17 @@ class WorkingCopies:
             self._check_room(user_id)
             markdown = page_seed(clean)
             self._check_size(markdown)
-            row = self.repo.create_child(
-                working_copy_id=ids.new_id(),
-                owner_user_id=user_id,
-                parent_working_copy_id=parent_id,
-                planned_page_id="ap_" + uuid4().hex,
-                title=clean,
-                markdown=markdown,
-            )
+            try:
+                row = self.repo.create_child(
+                    working_copy_id=ids.new_id(),
+                    owner_user_id=user_id,
+                    parent_working_copy_id=parent_id,
+                    planned_page_id="ap_" + uuid4().hex,
+                    title=clean,
+                    markdown=markdown,
+                )
+            except IntegrityError:
+                raise WorkingCopyNotFound("no such working copy") from None
             if row is None:
                 raise WorkingCopyNotFound("no such working copy")
             return row, True, False
@@ -572,6 +577,9 @@ class WorkingCopies:
         existing = self.repo.get_for_artifact(artifact_id, user_id, page_id)
         if existing is not None:
             return existing, False, False
+        pending = self.repo.pending_child_for_page(user_id, page_id)
+        if pending is not None:
+            return self._attach_pending_for_open(user, user_id, pending, artifact_id, page_id), False, False
         self._check_room(user_id)
         version = self.pages_repo.version(page_id, int(page["head_version"]))
         if version is None:
@@ -610,6 +618,26 @@ class WorkingCopies:
                 raise WorkingCopyNotFound("no such working copy")
             return existing, False, False
         return row, True, False
+
+    def _attach_pending_for_open(self, user: Any, user_id: str, pending: dict, artifact_id: str, page_id: str) -> dict:
+        root_id = str(pending["parent_working_copy_id"])
+        with self.repo.document_lock(root_id) as held:
+            if not held:
+                raise self._busy()
+            current = self.repo.get(pending["id"])
+            if current is not None and current.get("parent_working_copy_id") == root_id:
+                outcome = self._reconcile_child(user, user_id, root_id, current, artifact_id)
+                if outcome is None or outcome["receipt"] is None:
+                    raise ArtifactError(
+                        "planned_page_conflict",
+                        409,
+                        "this page belongs to a draft page that is not published yet",
+                        hint="publish the document, then open the page",
+                    )
+            existing = self.repo.get_for_artifact(artifact_id, user_id, page_id)
+            if existing is None:
+                raise WorkingCopyNotFound("no such working copy")
+            return existing
 
     def _create_locked(
         self,
@@ -842,7 +870,7 @@ class WorkingCopies:
                 }
         with self.repo.document_lock(working_copy_id) as held:
             if not held:
-                raise PublishInProgress("this document is being published", hint="retry in a few seconds")
+                raise self._busy()
             return self._publish_document(
                 user, user_id, working_copy_id, row, revision, summary, keywords, snapshot_cover, initiating_page
             )
@@ -930,23 +958,31 @@ class WorkingCopies:
         if initiating_page is not None:
             self._check_initiating(user_id, row, initiating_page)
         if not self.repo.count_children(working_copy_id):
-            home = self._publish_locked(
+            plain = self._publish_locked(
                 user, user_id, working_copy_id, row, revision, summary, keywords, snapshot_cover
             )
-            return {**home, "status": "complete", "pages": []}
+            return {**plain, "status": "complete", "pages": []}
         token = publish_token(working_copy_id, revision)
         prior = self._prior_receipt(row, token)
-        if prior is None:
+        home: dict | None = None
+        if prior is not None:
+            if prior.get("artifact_id") is not None:
+                self._editable_artifact(user, prior["artifact_id"])
+            home = self._receipt(user_id, row, revision, prior)
+            row = self.operable(user, self.readable(user, user_id, working_copy_id, body=True))
+        else:
             self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
             row = self.operable(user, self.readable(user, user_id, working_copy_id, body=True))
             self._check_publishable(row, revision)
             snapshot = self._snapshot(working_copy_id, revision, snapshot_cover)
         pending = self.repo.pending_children(working_copy_id, user_id, body=True)
-        artifact_id = prior["artifact_id"] if prior is not None else row["artifact_id"]
+        artifact_id = home["version"]["artifact_id"] if home is not None else row["artifact_id"]
+        if artifact_id is not None:
+            self._editable_artifact(user, artifact_id)
         outcomes: dict[str, dict] = {}
         remaining: list[dict] = []
         for child in pending:
-            found = self._reconcile_child(user_id, working_copy_id, child, artifact_id)
+            found = self._reconcile_child(user, user_id, working_copy_id, child, artifact_id)
             if found is None:
                 remaining.append(child)
             else:
@@ -960,9 +996,7 @@ class WorkingCopies:
                 hint="fill in or discard the listed pages, then publish again",
                 extra={"pages": problems},
             )
-        if prior is not None:
-            home = self._receipt(user_id, row, revision, prior)
-        else:
+        if home is None:
             try:
                 version = self._publish_row(user, user_id, row, token, summary, keywords, snapshot)
             except ArtifactError:
@@ -1015,13 +1049,16 @@ class WorkingCopies:
             return "live", max(live, key=lambda v: int(v["number"]))
         return "empty", None
 
-    def _reconcile_child(self, user_id: str, root_id: str, child: dict, artifact_id: str | None) -> dict | None:
+    def _reconcile_child(
+        self, user: Any, user_id: str, root_id: str, child: dict, artifact_id: str | None
+    ) -> dict | None:
         if artifact_id is None or not pages_switch_on():
             return None
         state, version = self._planned_state(artifact_id, child)
         if state != "live" or version is None:
             return None
         return self._attach(
+            user,
             user_id,
             root_id,
             child,
@@ -1031,8 +1068,44 @@ class WorkingCopies:
             outcome="reconciled",
         )
 
+    def _attach_guard(
+        self, user: Any, child: dict, artifact_id: str, revision: int, number: int
+    ) -> Callable[[Connection], None]:
+        planned = child["planned_page_id"]
+        prefix = f"wc:{child['id']}:"
+
+        def check(conn: Connection) -> None:
+            self.require_enabled()
+            self.require_pages_enabled()
+            self._check_editable(user, self.artifact_repo.get_in(conn, artifact_id, for_update=True))
+            page = self.pages_repo.get(artifact_id, planned, conn=conn, lock=True)
+            conflict = ArtifactError("planned_page_conflict", 409, "the page id reserved for this page is in use")
+            if page is None or page["trashed_at"] is not None:
+                raise conflict
+            versions = self.pages_repo.version_tokens(planned, conn=conn)
+            if any(not str(v["publish_token"] or "").startswith(prefix) for v in versions):
+                raise conflict
+            if not any(
+                int(v["number"]) == number
+                and v["state"] == "live"
+                and revision_of_token(v["publish_token"]) == revision
+                for v in versions
+            ):
+                raise conflict
+
+        return check
+
     def _attach(
-        self, user_id: str, root_id: str, child: dict, artifact_id: str, *, revision: int, number: int, outcome: str
+        self,
+        user: Any,
+        user_id: str,
+        root_id: str,
+        child: dict,
+        artifact_id: str,
+        *,
+        revision: int,
+        number: int,
+        outcome: str,
     ) -> dict:
         try:
             attached = self.repo.attach_child(
@@ -1042,7 +1115,11 @@ class WorkingCopies:
                 artifact_id=artifact_id,
                 revision=revision,
                 version=number,
+                guard=self._attach_guard(user, child, artifact_id, revision, number),
             )
+        except ArtifactError as exc:
+            blocked = exc.code != "planned_page_conflict"
+            return self._failed(child, exc.code, exc.message, "blocked" if blocked else "failed")
         except IntegrityError:
             return self._failed(child, "attach_conflict", "this page already has a working copy of its own")
         if attached is None:
@@ -1096,6 +1173,7 @@ class WorkingCopies:
             return self._failed(child, "publish_in_progress", "an earlier publish of this page has not finished")
         if state == "live" and version is not None:
             return self._attach(
+                user,
                 user_id,
                 root_id,
                 child,
@@ -1116,11 +1194,19 @@ class WorkingCopies:
                 title=subpage_title(child["markdown"], child["title"], DEFAULT_PAGE_TITLE),
                 markdown=child["markdown"],
                 publish_token=publish_token(child["id"], revision),
+                editor_gate=True,
             )
         except ArtifactError as exc:
             return self._failed(child, exc.code, exc.message)
         return self._attach(
-            user_id, root_id, child, artifact_id, revision=revision, number=int(written["number"]), outcome="published"
+            user,
+            user_id,
+            root_id,
+            child,
+            artifact_id,
+            revision=revision,
+            number=int(written["number"]),
+            outcome="published",
         )
 
     def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
@@ -1258,6 +1344,7 @@ class WorkingCopies:
                 base_version=int(base_number),
                 title=subpage_title(row["markdown"], row["title"], page["title"]),
                 publish_token=token,
+                editor_gate=True,
             )
         except BaseNotHead:
             if self.pages_repo.has_reserved(page_id):

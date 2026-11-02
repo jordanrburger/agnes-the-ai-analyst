@@ -87,15 +87,17 @@ class ArtifactPagesPgRepository:
             {"position": position, "page": page_id},
         )
 
-    def version_tokens(self, page_id: str) -> builtins.list[dict[str, Any]]:
-        with self.engine.connect() as conn:
-            return [
-                dict(row)
-                for row in conn.execute(
-                    sa.text("SELECT number, state, publish_token FROM artifact_page_versions WHERE page_id = :id"),
-                    {"id": page_id},
-                ).mappings()
-            ]
+    def version_tokens(self, page_id: str, *, conn: Connection | None = None) -> builtins.list[dict[str, Any]]:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.version_tokens(page_id, conn=opened)
+        return [
+            dict(row)
+            for row in conn.execute(
+                sa.text("SELECT number, state, publish_token FROM artifact_page_versions WHERE page_id = :id"),
+                {"id": page_id},
+            ).mappings()
+        ]
 
     def create(
         self,

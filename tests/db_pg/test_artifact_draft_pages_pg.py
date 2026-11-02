@@ -91,7 +91,7 @@ def _interrupt(monkeypatch, name, mode="raise"):
             return real(self, *args, **kwargs)
         if mode == "raise":
             raise RuntimeError("crash")
-        return self._failed(args[2], "attach_conflict", "simulated")
+        return self._failed(args[3], "attach_conflict", "simulated")
 
     monkeypatch.setattr(WorkingCopies, name, wrapper)
     try:
@@ -412,7 +412,7 @@ def test_edits_saves_and_deletes_during_a_publish_get_document_publishing(env, p
         ]
         errors = [r.json()["detail"]["error"] for r in refusals]
         assert [r.status_code for r in refusals] == [409] * 7
-        assert errors == ["document_publishing"] * 6 + ["publish_in_progress"]
+        assert errors == ["document_publishing"] * 7
     finally:
         release.set()
         worker.join(30)
@@ -664,3 +664,224 @@ def test_access_lost_between_pages_blocks_the_rest(env, pages_switch, monkeypatc
     assert _outcomes(first) == ["published", "blocked", "blocked"]
     assert first.json()["status"] == "partial"
     assert [_page_versions(_row(k["id"])["planned_page_id"]) for k in kids[1:]] == [[], []]
+
+
+def test_a_reader_cannot_attach_a_live_page_through_a_retried_publish(env, pages_switch, monkeypatch):
+    from src.repositories import artifacts_repo
+
+    root, kids = _family(env, titles=("Alpha",))
+    with _interrupt(monkeypatch, "_attach"):
+        _publish_or_crash(env, root)
+    artifact_id = _row(root["id"])["artifact_id"]
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(sa.text("UPDATE artifacts SET owner_user_id = 'other1' WHERE id = :a"), {"a": artifact_id})
+        repo.replace_user_grants(conn, artifact_id, {"analyst1": "read"}, actor_id="other1")
+    refused = _publish(env, root)
+    assert refused.status_code in (403, 404), refused.text
+    assert _row(kids[0]["id"])["parent_working_copy_id"] == root["id"]
+
+
+def test_a_page_trashed_between_the_check_and_the_attach_is_not_attached(env, pages_switch, monkeypatch):
+    from src.repositories import artifact_pages_repo
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+
+    root, kids = _family(env, titles=("Alpha", "Beta"))
+    real = ArtifactWorkingCopiesPgRepository.attach_child
+    state = {"first": True}
+
+    def trash_first(self, working_copy_id, owner_user_id, **kwargs):
+        if state["first"]:
+            state["first"] = False
+            row = self.get(working_copy_id)
+            artifact_pages_repo().trash(kwargs["artifact_id"], row["planned_page_id"], trashed=True)
+        return real(self, working_copy_id, owner_user_id, **kwargs)
+
+    monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "attach_child", trash_first)
+    first = _publish(env, root)
+    assert first.status_code == 200, first.text
+    assert _outcomes(first) == ["failed", "published"]
+    assert first.json()["pages"][0]["error"]["code"] == "planned_page_conflict"
+    assert _row(kids[0]["id"])["parent_working_copy_id"] == root["id"]
+
+
+def test_opening_a_live_page_whose_draft_is_pending_attaches_that_draft_instead_of_a_second_copy(
+    env, pages_switch, monkeypatch
+):
+    root, kids = _family(env, titles=("Alpha",))
+    with _interrupt(monkeypatch, "_attach"):
+        _publish_or_crash(env, root)
+    pending = _row(kids[0]["id"])
+    artifact_id = _row(root["id"])["artifact_id"]
+    edited = _save(env, kids[0], markdown="# Alpha\n\nedited after the crash")
+    assert edited.status_code == 200
+    opened = env["c"].post(
+        BASE, json={"artifact_id": artifact_id, "page_id": pending["planned_page_id"]}, headers=env["owner"]
+    )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["id"] == kids[0]["id"]
+    attached = _row(kids[0]["id"])
+    assert attached["parent_working_copy_id"] is None and attached["page_id"] == pending["planned_page_id"]
+    assert attached["markdown"].endswith("edited after the crash")
+    with _row_engine().connect() as conn:
+        copies = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_working_copies WHERE page_id = :p"),
+            {"p": pending["planned_page_id"]},
+        ).scalar()
+    assert copies == 1
+    again = _publish(env, root)
+    assert again.status_code == 200 and again.json()["status"] == "complete"
+
+
+def _row_engine():
+    from src.repositories import artifact_working_copies_repo
+
+    return artifact_working_copies_repo().engine
+
+
+def test_a_never_published_document_without_pages_is_also_locked_against_a_publish(env, pages_switch):
+    from src.repositories import artifact_working_copies_repo
+
+    root = base._new(env)
+    repo = artifact_working_copies_repo()
+    with repo.document_lock(root["id"]) as held:
+        assert held
+        saved = _save(env, root, markdown="# Memo\n\nlate")
+        gone = env["c"].delete(f"{BASE}/{root['id']}", headers=env["owner"])
+    assert saved.status_code == 409 and saved.json()["detail"]["error"] == "document_publishing"
+    assert gone.status_code == 409 and gone.json()["detail"]["error"] == "document_publishing"
+    assert _row(root["id"]) is not None
+
+
+def test_a_document_discarded_while_a_page_is_added_answers_not_found_not_a_server_error(
+    env, pages_switch, monkeypatch
+):
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+
+    root = base._new(env)
+
+    def vanished(self, **kwargs):
+        raise sa.exc.IntegrityError("insert", {}, Exception("foreign key"))
+
+    monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "create_child", vanished)
+    assert _add(env, root).status_code == 404
+
+
+def test_a_page_too_large_once_built_is_caught_before_the_home_goes_live(env, pages_switch, monkeypatch):
+    from src.artifacts.errors import TooLarge
+    from src.artifacts.service import ArtifactsService
+
+    real = ArtifactsService.check_built_sizes
+
+    def check(self, document, source_bytes):
+        if source_bytes and b"BIGPAGE" in source_bytes:
+            raise TooLarge("built page too large")
+        return real(self, document, source_bytes)
+
+    monkeypatch.setattr(ArtifactsService, "check_built_sizes", check)
+    root, kids = _family(env, titles=("Alpha",))
+    assert _save(env, kids[0], markdown="# Alpha\n\nBIGPAGE").status_code == 200
+    refused = _publish(env, root)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "pages_invalid"
+    assert refused.json()["detail"]["pages"][0]["code"] == "too_large"
+    assert _row(root["id"])["artifact_id"] is None
+
+
+def test_adding_a_page_rechecks_both_switches_after_waiting_for_the_owner_lock(env, pages_switch, switch, monkeypatch):
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+
+    real = ArtifactWorkingCopiesPgRepository.owner_lock
+
+    @contextmanager
+    def flipped(self, owner):
+        with real(self, owner):
+            pages_switch["knowledge"] = False
+            yield
+
+    root = base._new(env)
+    monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "owner_lock", flipped)
+    off = _add(env, root)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+
+    @contextmanager
+    def closed(self, owner):
+        with real(self, owner):
+            pages_switch["knowledge"] = True
+            switch["on"] = False
+            yield
+
+    monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "owner_lock", closed)
+    shut = _add(env, root)
+    assert shut.status_code == 404 and shut.json()["detail"]["error"] == "artifact_web_editor_disabled"
+
+
+def test_the_editor_switch_turned_off_while_a_page_is_written_leaves_no_half_page(
+    env, pages_switch, switch, store, monkeypatch
+):
+    root, kids = _family(env)
+    real_put = store.put_bytes
+
+    def flip(key, data, md5):
+        if "/pages/" in key:
+            switch["on"] = False
+        return real_put(key, data, md5)
+
+    monkeypatch.setattr(store, "put_bytes", flip)
+    first = _publish(env, root)
+    assert first.status_code == 200, first.text
+    assert _outcomes(first) == ["failed", "blocked", "blocked"]
+    assert first.json()["pages"][0]["error"]["code"] == "artifact_web_editor_disabled"
+    planned = [_row(k["id"])["planned_page_id"] for k in kids]
+    assert [_page_versions(p) for p in planned] == [[], [], []]
+
+
+def test_a_home_receipt_is_recorded_before_the_pages_are_checked(env, pages_switch, monkeypatch):
+    root, kids = _family(env, titles=("Alpha", "Beta"))
+    with _interrupt(monkeypatch, "_receipt"):
+        _publish_or_crash(env, root)
+    assert _row(root["id"])["artifact_id"] is None
+    assert _save(env, kids[1], markdown="").status_code == 200
+    refused = _publish(env, root)
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "pages_invalid"
+    assert _row(root["id"])["artifact_id"] is not None
+
+
+def test_a_lock_that_cannot_be_released_cleanly_drops_its_connection(env):
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+
+    real_engine = _row_engine()
+
+    class Proxy:
+        def __init__(self, conn):
+            self.conn = conn
+            self.invalidated = False
+
+        def execute(self, statement, *args, **kwargs):
+            if "pg_advisory_unlock" in str(statement):
+                raise sa.exc.OperationalError("unlock", {}, Exception("lost"))
+            return self.conn.execute(statement, *args, **kwargs)
+
+        def commit(self):
+            self.conn.commit()
+
+        def invalidate(self):
+            self.invalidated = True
+            self.conn.invalidate()
+
+        def close(self):
+            self.conn.close()
+
+    proxies: list[Proxy] = []
+
+    class Engine:
+        def connect(self):
+            proxy = Proxy(real_engine.connect())
+            proxies.append(proxy)
+            return proxy
+
+    repo = ArtifactWorkingCopiesPgRepository(Engine())
+    with repo.document_lock("doc-under-test") as held:
+        assert held
+    assert proxies[0].invalidated is True
+    with ArtifactWorkingCopiesPgRepository(real_engine).document_lock("doc-under-test") as again:
+        assert again

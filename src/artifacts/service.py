@@ -865,6 +865,7 @@ class ArtifactsService:
         in_version_txn: Callable[[Connection, str, int], None] | None = None,
         page_id: str | None = None,
         create_page: bool = False,
+        editor_gate: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -898,6 +899,7 @@ class ArtifactsService:
                 base_version=base_version,
                 publish_token=publish_token,
                 create_page=create_page,
+                editor_gate=editor_gate,
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)

@@ -248,6 +248,7 @@ class ArtifactPagesService:
         title: str | None = None,
         note: str | None = None,
         publish_token: str | None = None,
+        editor_gate: bool = False,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -277,6 +278,7 @@ class ArtifactPagesService:
             require_head=True,
             publish_token=publish_token,
             page_id=page_id,
+            editor_gate=editor_gate,
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -284,7 +286,10 @@ class ArtifactPagesService:
             raise InvalidContent("A page title must contain 1 to 500 characters")
         if not markdown.strip():
             raise InvalidContent("A page must not be empty")
-        return self._validated(title, None, self._content(markdown, None, None))
+        built = self._validated(title, None, self._content(markdown, None, None))
+        document, source_bytes, _ = built
+        self.artifacts.check_built_sizes(document, source_bytes)
+        return built
 
     def publish_planned(
         self,
@@ -296,6 +301,7 @@ class ArtifactPagesService:
         title: str,
         markdown: str,
         publish_token: str,
+        editor_gate: bool = False,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         built = self.validate_page(title, markdown)
@@ -310,6 +316,7 @@ class ArtifactPagesService:
                 publish_token=publish_token,
                 create_page=True,
                 position=position,
+                editor_gate=editor_gate,
             )
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
@@ -361,6 +368,7 @@ class ArtifactPagesService:
         publish_token: str | None,
         create_page: bool = False,
         position: int = 0,
+        editor_gate: bool = False,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -456,6 +464,10 @@ class ArtifactPagesService:
                     raise ArtifactError(
                         "artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled"
                     )
+                if editor_gate:
+                    from src.artifacts.working_copies import WorkingCopies
+
+                    WorkingCopies.require_enabled()
                 if parent is None or parent["status"] == "trashed" or page is None or page["trashed_at"] is not None:
                     raise NotFound("Page was removed during publication")
                 self._require_edit(actor, parent)

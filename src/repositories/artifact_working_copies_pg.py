@@ -50,15 +50,28 @@ class ArtifactWorkingCopiesPgRepository:
     @contextmanager
     def _try_lock(self, name: str) -> Iterator[bool]:
         key = {"k": name}
-        with self._engine.connect() as conn:
+        conn = self._engine.connect()
+        held = False
+        uncertain = False
+        try:
+            uncertain = True
             held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
             conn.commit()
+            uncertain = False
+            yield held
+        finally:
             try:
-                yield held
-            finally:
                 if held:
-                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    uncertain = True
+                    freed = conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key).scalar()
                     conn.commit()
+                    uncertain = not freed
+            except (sa.exc.SQLAlchemyError, OSError):
+                uncertain = True
+            finally:
+                if uncertain:
+                    conn.invalidate()
+                conn.close()
 
     @contextmanager
     def owner_lock(self, owner_user_id: str) -> Iterator[None]:
@@ -185,6 +198,22 @@ class ArtifactWorkingCopiesPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def pending_child_for_page(self, owner_user_id: str, planned_page_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies "
+                        "WHERE owner_user_id = :owner AND planned_page_id = :planned "
+                        "AND parent_working_copy_id IS NOT NULL"
+                    ),
+                    {"owner": owner_user_id, "planned": planned_page_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
     def count_children(self, root_working_copy_id: str) -> int:
         with self._engine.connect() as conn:
             return int(
@@ -204,8 +233,11 @@ class ArtifactWorkingCopiesPgRepository:
         artifact_id: str,
         revision: int,
         version: int,
+        guard: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
+            if guard is not None:
+                guard(conn)
             row = (
                 conn.execute(
                     sa.text(
