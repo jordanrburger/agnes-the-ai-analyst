@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { Nav } from '../bootstrap'
+import { useRailBell } from '../features/notifications/railBadge'
 import { AppLink } from '../patterns/AppLink'
 import { AgnesIcon, type AgnesIconName } from '../patterns/icons/AgnesIcon'
 import { AdminRailNav } from './AdminRailNav'
@@ -135,7 +136,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const [navOpen, setNavOpen] = useState(false)
   const can = nav.can
   const named = can.named_browse_destinations === true
-  const bell = nav.bell
+  const bell = useRailBell(nav.bell)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true

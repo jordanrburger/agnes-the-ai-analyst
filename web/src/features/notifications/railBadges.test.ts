@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { syncAgentsBadge } from '../agents-list/pendingAcks'
-import { syncRailBadge } from './railBadge'
+import { syncRailBadge, useRailBell } from './railBadge'
 
 const STATIC_JS = join(__dirname, '..', '..', '..', '..', 'app', 'web', 'static', 'js')
 const RAIL_MENU = readFileSync(join(STATIC_JS, 'rail_menu.js'), 'utf8')
@@ -103,5 +104,25 @@ describe('rail badges', () => {
     syncRailBadge(counts(4, 1, 0))
     expect(menu()?.classList.contains('has-unread')).toBe(true)
     expect(menu()?.getAttribute('aria-label')).toBe('Menu — new notifications')
+  })
+
+  it('the React rail follows every sync without a reload', () => {
+    const first = { needs_you: 4, needs_you_new: true, updates_unread: false, label: 'Inbox' }
+    const { result } = renderHook(() => useRailBell(first))
+    act(() => syncRailBadge({ ...counts(3, 0, 1), agents_need_you: 2 }))
+    expect(result.current).toEqual({
+      needs_you: 3,
+      needs_you_new: false,
+      updates_unread: true,
+      label: 'Inbox — 3 need you, 1 unread update',
+    })
+    document.documentElement.setAttribute('data-agents-inbox-next', '')
+    act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 1 }))
+    expect(result.current).toEqual({
+      needs_you: 6,
+      needs_you_new: true,
+      updates_unread: false,
+      label: 'Inbox — 6 need you, 1 new',
+    })
   })
 })
