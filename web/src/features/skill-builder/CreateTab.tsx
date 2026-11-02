@@ -4,6 +4,7 @@ import { ProseBlock } from '../../patterns/ProseView'
 import { CHAT_FILE_ACCEPT, attachMeta } from './conversation'
 import { AboutNote } from './AboutNote'
 import { pickFile } from './pickFile'
+import { takeChatFiles } from './takeChatFiles'
 import { TurnCard } from './TurnCard'
 import { TYPES } from './types'
 import { resumedMessage, type Conversation } from './useConversation'
@@ -33,15 +34,6 @@ export function CreateTab({
     : noModel
       ? []
       : [{ role: 'assistant' as const, text: blank ? config.convOpening : resumedMessage(type) }]
-  const files = (list: File[]) => {
-    const [first, ...rest] = list
-    if (first)
-      conversation.takeChatFile(
-        first,
-        list.length,
-        rest.map((file) => file.name),
-      )
-  }
   return (
     <>
       <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:gap-3 tw:overflow-y-auto">
@@ -105,7 +97,7 @@ export function CreateTab({
         busy={busy}
         onStop={conversation.stop}
         sendDisabled={noModel}
-        onFiles={files}
+        onFiles={(list) => takeChatFiles(conversation, list)}
         addLabel="Attach a file to the conversation"
         addMenu={[
           {
