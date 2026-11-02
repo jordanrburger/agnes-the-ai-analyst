@@ -1,7 +1,8 @@
 import { Button, FileUpload, FormGroup, Label, Textarea } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
-import { GroupHeading, ListRow, Note } from '../../patterns'
+import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
 import { IMAGE_TYPES, prepareImage } from './images'
 import { formulaProblem, normalizeFormula } from './math'
@@ -42,7 +43,9 @@ export function LinkDialog({
     }
     onApply(href)
   }
+  const [term, setTerm] = useState('')
   const current = describeLink(initial, targets)
+  const shown = targets.filter((target) => matchesAllTerms(target.title, term))
   return (
     <DialogShell
       open
@@ -88,7 +91,16 @@ export function LinkDialog({
       {current && <Note tone="neutral">{current}</Note>}
       <GroupHeading label="Link to a page" />
       <div>
-        {targets.map((target) => (
+        {targets.length > QUICK_FILTER_THRESHOLD && (
+          <ListSearch
+            count={targets.length}
+            noun={{ one: 'page', other: 'pages' }}
+            value={term}
+            onChange={setTerm}
+          />
+        )}
+        {shown.length === 0 && <Note tone="neutral">No page matches.</Note>}
+        {shown.map((target) => (
           <ListRow
             key={target.id}
             title={target.title}

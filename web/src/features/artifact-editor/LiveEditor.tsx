@@ -62,7 +62,7 @@ import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PageNavigator } from './PageNavigator'
-import { PAGE_LINK_REFRESH, linkTargets, type LinkTarget } from './pageLinks'
+import { PAGE_LINK_REFRESH, applyLink, linkTargets, type LinkTarget } from './pageLinks'
 import {
   draftPages,
   finishCreation,
@@ -1486,18 +1486,7 @@ export function LiveEditor({
           targets={targets}
           onClose={() => setDialog(null)}
           onApply={(href, label) => {
-            const chain = editor.chain().focus()
-            if (label && editor.state.selection.empty && !editor.isActive('link')) {
-              chain
-                .insertContent({
-                  type: 'text',
-                  text: label,
-                  marks: [{ type: 'link', attrs: { href } }],
-                })
-                .run()
-            } else {
-              chain.extendMarkRange('link').setLink({ href }).run()
-            }
+            applyLink(editor, href, label)
             setDialog(null)
           }}
           onRemove={() => {
