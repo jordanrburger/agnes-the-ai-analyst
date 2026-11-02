@@ -21,6 +21,7 @@ function AdminChatRoute() {
   const queryClient = useQueryClient()
   const [killing, setKilling] = useState<ChatSession | null>(null)
   const [tailing, setTailing] = useState<ChatSession | null>(null)
+  const [term, setTerm] = useState('')
 
   const sessions = useQuery({
     queryKey: QUERY_KEY,
@@ -57,6 +58,13 @@ function AdminChatRoute() {
         isPending: sessions.isPending,
         isError: sessions.isError,
         error: sessions.error,
+      }}
+      search={{
+        label: 'Search chat sessions',
+        placeholder: 'Search by user, session or state…',
+        value: term,
+        onChange: setTerm,
+        searchText: (s: ChatSession) => [s.user_email, s.id, s.state],
       }}
       body={{
         columns: CHAT_SESSION_COLUMNS,
