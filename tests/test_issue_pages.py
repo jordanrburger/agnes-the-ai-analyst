@@ -6,6 +6,7 @@ button (tests/test_issue_dialog_template.py).
 """
 
 from __future__ import annotations
+
 from tests._page_refusal import closed_guard
 
 

@@ -27,7 +27,7 @@ from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
 from src.repositories.store_entities import StoreEntitiesRepository
 from src.repositories.users import UserRepository
-
+from tests._page_refusal import refused_with
 
 # Strong default description that clears the content guardrail's
 # per-component bar (30 chars + 4 distinct words, no placeholder
@@ -521,12 +521,12 @@ class TestEditPage:
         owner_id, owner_cookies = _create_user(web_client, "owneredit@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="snoopedit")
         _, snoop_cookies = _create_user(web_client, "snoopedit@x.com")
-        assert web_client.get(f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
+        assert refused_with(web_client, f"/marketplace/flea/{eid}/edit", cookies=snoop_cookies) == 404
         assert web_client.get(f"/api/marketplace/flea/{eid}/edit", cookies=snoop_cookies).status_code == 404
 
     def test_edit_page_404_for_missing_entity(self, web_client):
         _, cookies = _create_user(web_client, "missingedit@x.com")
-        assert web_client.get("/marketplace/flea/does-not-exist/edit", cookies=cookies).status_code == 404
+        assert refused_with(web_client, "/marketplace/flea/does-not-exist/edit", cookies=cookies) == 404
 
     def test_versions_card_renders_for_owner(self, web_client):
         owner_id, owner_cookies = _create_user(web_client, "vowner@x.com")
@@ -687,9 +687,9 @@ class TestInstallerAlwaysGetsLatestApproved:
         assert r.status_code == 200, r.text
 
         # Find the just-created submission + run runner against it.
+        from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         conn = get_system_db()
         sub_id = StoreSubmissionsRepository(conn).latest_for_entity(eid)["id"]
@@ -1126,10 +1126,10 @@ class TestPRReviewFixes:
         the visibility-flip return value to gate the audit; under
         deferred promotion v2+ never flips visibility (already
         'approved'), so the wrong audit was emitted."""
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "auditv2@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="auditv2")
@@ -1198,11 +1198,11 @@ class TestPRReviewFixes:
     ):
         """Negative: when admin DOES archive mid-review, the runner
         correctly logs bg_verdict_skipped (not approved)."""
-        from src.repositories.audit import AuditRepository
-        from src.repositories.store_submissions import StoreSubmissionsRepository
-        from src.repositories.store_entities import StoreEntitiesRepository
-        from src.store_guardrails.runner import run_llm_review
         from app.utils import get_store_dir
+        from src.repositories.audit import AuditRepository
+        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.store_guardrails.runner import run_llm_review
 
         owner_id, owner_cookies = _create_user(web_client, "archmid@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="archmid")
@@ -1691,6 +1691,7 @@ class TestConcurrentPutSerialization:
 
     def test_per_entity_lock_serializes(self):
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
@@ -1728,6 +1729,7 @@ class TestConcurrentPutSerialization:
         """Different entity_ids get independent locks so unrelated
         writes don't block each other."""
         import asyncio
+
         from app.api.store import _hold_entity_write_lock
 
         seq: list = []
@@ -1852,10 +1854,10 @@ class TestBgTaskIdempotency:
              return value and ran the downstream cascade including
              the misleading audit write.
         """
+        from app.utils import get_store_dir
         from src.repositories.audit import AuditRepository
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
-        from app.utils import get_store_dir
 
         owner_id, owner_cookies = _create_user(web_client, "lateverdict@x.com")
         eid = _upload_clean(web_client, owner_cookies, name="lateverdict")
@@ -2037,6 +2039,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2135,6 +2138,7 @@ class TestPromoteLookupByByteIdenticalBundles:
         most-recent approved). With current=2 and target=3 the
         forward-only guard fires correctly only if target_n=3."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2242,6 +2246,7 @@ class TestRescanPromotesNonCurrent:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2340,6 +2345,7 @@ class TestRestoreReusesApprovedVerdict:
         monkeypatch,
     ):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2464,6 +2470,7 @@ class TestRestoreReusesApprovedVerdict:
         NOT eligible for reuse. Restoring v1 must schedule a real
         LLM review under guardrails-on."""
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.repositories.store_submissions import StoreSubmissionsRepository
         from src.store_guardrails.runner import run_llm_review
@@ -2612,6 +2619,7 @@ class TestFullLifecycleFromInstaller:
     @staticmethod
     def _drive_llm(monkeypatch, eid, sub_id, version_no, mock):
         from pathlib import Path
+
         from app.utils import get_store_dir
         from src.store_guardrails.runner import run_llm_review
 

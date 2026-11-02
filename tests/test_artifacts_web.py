@@ -17,15 +17,14 @@ for its `Depends(...)`-bound routes.
 
 from __future__ import annotations
 
-
 import pytest
 
 from app.api import artifacts
 from app.artifacts.access import human_id
 from app.web import spa
+from tests._page_refusal import closed_guard, refused_with
 from tests.artifacts.fakes import FakeObjectStore
 from tests.test_artifacts_api import FakeArtifactsRepo, FakeCommentsRepo, _fake_require_level
-from tests._page_refusal import closed_guard, refused_with
 
 
 class FakeDesignSystemsRepo:

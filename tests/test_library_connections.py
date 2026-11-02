@@ -213,7 +213,14 @@ def test_show_lists_the_tools_without_their_schemas(seeded_app):
     assert detail["scope"] == "shared"
     assert detail["state"] is None
     assert detail["tools"] == [
-        {"name": "tracker_create_task", "description": "Create a task.", "mutating": True, "allowed": False, "agents_allowed": False, "agents_refusal": None},
+        {
+            "name": "tracker_create_task",
+            "description": "Create a task.",
+            "mutating": True,
+            "allowed": False,
+            "agents_allowed": False,
+            "agents_refusal": None,
+        },
         {
             "name": "tracker_list_tasks",
             "description": "List the tasks in a project.",
@@ -238,7 +245,14 @@ def test_a_source_whose_only_tools_need_a_write_grant_is_listed_once_writes_are_
     assert row["description"] == "1 tool · Shared connection"
     shown = seeded_app["client"].get(f"/api/library/mcp_source/{WRITE_ONLY}", headers=headers)
     assert shown.json()["detail"]["tools"] == [
-        {"name": "ledger_post_entry", "description": "Post a ledger entry.", "mutating": True, "allowed": True, "agents_allowed": True, "agents_refusal": None}
+        {
+            "name": "ledger_post_entry",
+            "description": "Post a ledger entry.",
+            "mutating": True,
+            "allowed": True,
+            "agents_allowed": True,
+            "agents_refusal": None,
+        }
     ]
 
 
@@ -296,9 +310,7 @@ def test_a_failed_read_is_reported_and_the_rest_still_loads(seeded_app, monkeypa
 
 
 def _source_api(seeded_app, source_id: str, token_key: str):
-    return seeded_app["client"].get(
-        f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key])
-    )
+    return seeded_app["client"].get(f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key]))
 
 
 def test_connection_detail_lists_the_tools(seeded_app):
@@ -329,7 +341,9 @@ def test_connection_detail_reports_sign_in_state_for_a_personal_source(seeded_ap
 
 def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     _seed()
-    assert refused_with(seeded_app["client"], f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"])) == 404
+    assert (
+        refused_with(seeded_app["client"], f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"])) == 404
+    )
 
 
 @pytest.mark.parametrize("engine", ["kai", "docker"])
@@ -356,7 +370,11 @@ def test_an_admin_is_told_their_agents_get_no_tool_granted_to_none_of_their_grou
         memory_mode="all",
     )
     toolset = resolve_agent_toolset(
-        agents_repo().get_by_id(agent_id), evaluated_user_id="admin1", surface="interactive", viewer="owner", engine=engine
+        agents_repo().get_by_id(agent_id),
+        evaluated_user_id="admin1",
+        surface="interactive",
+        viewer="owner",
+        engine=engine,
     )
     assert toolset.check == "ok", toolset
     session = {t.name: (t.status, t.code) for t in toolset.tools if t.source_id == SHARED}

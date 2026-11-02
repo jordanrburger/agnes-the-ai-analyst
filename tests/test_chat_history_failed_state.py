@@ -37,9 +37,8 @@ def web_client(tmp_path, monkeypatch, shared_app):
     close_system_db()
 
     app = shared_app
-    from src.db import get_system_db
-
     from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     app.state.chat_repo = ChatRepository(get_system_db())
 

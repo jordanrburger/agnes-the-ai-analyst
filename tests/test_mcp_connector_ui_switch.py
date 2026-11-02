@@ -18,6 +18,7 @@ other stays broken.
 """
 
 from __future__ import annotations
+
 from tests._page_refusal import closed_guard
 
 import pytest
@@ -79,7 +80,6 @@ class TestMcpConnectPage:
             follow_redirects=False,
         )
         assert resp.status_code == 200
-
 
 
 class TestNavEntriesHiddenOnBothContextBuilders:

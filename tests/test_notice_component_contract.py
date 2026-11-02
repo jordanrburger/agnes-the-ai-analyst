@@ -21,8 +21,8 @@ tests/test_chat_upstream_rate_limit_copy.py, which runs the real module.
 from __future__ import annotations
 
 from pathlib import Path
-from tests._page_refusal import closed_guard
 
+from tests._page_refusal import closed_guard
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
 CHAT_JS = STATIC / "js" / "chat.js"
@@ -49,17 +49,9 @@ def test_the_glyph_markup_is_author_controlled_never_caller_text():
     assert ".innerHTML = text" not in builder and ".innerHTML = msg" not in builder
 
 
-
-
 # ---------------------------------------------------------------------------
 # one tone decision
 # ---------------------------------------------------------------------------
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------------------

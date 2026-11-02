@@ -6,6 +6,7 @@ tests/test_auth_provider_defaults.py; this file keeps the allowlist mechanics
 
 import pytest
 from fastapi.testclient import TestClient
+
 from tests._page_refusal import closed_guard
 
 

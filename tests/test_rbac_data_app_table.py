@@ -15,6 +15,7 @@ existing data-package path. These tests pin that behaviour in
 from __future__ import annotations
 
 import pytest
+
 from tests._page_refusal import refused_with
 
 
@@ -226,4 +227,6 @@ def test_catalog_route_allows_owner(app_table_web):
 
 def test_catalog_route_denies_stranger(app_table_web):
     c = app_table_web["client"]
-    assert refused_with(c, f"/catalog/t/{app_table_web['table_id']}", headers=_auth(app_table_web["viewer_token"])) == 403
+    assert (
+        refused_with(c, f"/catalog/t/{app_table_web['table_id']}", headers=_auth(app_table_web["viewer_token"])) == 403
+    )
