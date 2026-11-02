@@ -41,7 +41,16 @@ ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 
 PAGES_DIR = "web/pages"
-RAIL_TEMPLATES = ("app/web/templates/_app_rail.html", "app/web/templates/_app_rail_overlays.html")
+RAIL_TEMPLATES = (
+    "web/src/chrome/AppRail.tsx",
+    "web/src/chrome/RailAccount.tsx",
+    "web/src/chrome/RailCards.tsx",
+    "web/src/chrome/RailFooter.tsx",
+    "web/src/chrome/AdminRailNav.tsx",
+    "web/src/chrome/history/RailAgents.tsx",
+    "web/src/chrome/history/RailHistory.tsx",
+    "app/web/templates/_app_rail_overlays.html",
+)
 CLI_MAIN = "cli/main.py"
 CLI_COMMANDS = "cli/commands"
 CLI_ROOT_VAR = "app"
