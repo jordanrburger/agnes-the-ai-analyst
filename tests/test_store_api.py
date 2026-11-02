@@ -388,6 +388,28 @@ class TestStorePreviewFieldIssues:
 
 
 class TestStoreDocsUpload:
+    def test_failure_after_row_is_persisted_keeps_entity_dir(self, web_client, tmp_path, monkeypatch):
+        import app.api.store as store_api
+
+        _, cookies = _create_user(web_client, "kept@x.com")
+        real_repo = store_api.store_entities_repo()
+        real_create = type(real_repo).create
+
+        def create_then_fail(self, **kwargs):
+            real_create(self, **kwargs)
+            raise RuntimeError("lookup failed after commit")
+
+        monkeypatch.setattr(type(real_repo), "create", create_then_fail)
+        with pytest.raises(RuntimeError):
+            web_client.post(
+                "/api/store/entities",
+                files=[("file", ("s.zip", _make_skill_zip("kept-dir"), "application/zip"))],
+                data={"type": "skill", "description": _OK_DESC},
+                cookies=cookies,
+            )
+        dirs = list((tmp_path / "store").iterdir())
+        assert len(dirs) == 1 and (dirs[0] / "plugin").is_dir()
+
     def test_rejected_doc_leaves_no_entity_dir(self, web_client, tmp_path):
         _, cookies = _create_user(web_client, "baddoc@x.com")
         r = web_client.post(

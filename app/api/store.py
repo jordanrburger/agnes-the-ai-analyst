@@ -3895,7 +3895,12 @@ async def create_entity(
         # resolves flea entities via `store_entities.name` at event time.
     except BaseException:
         if uncommitted_entity_dir is not None:
-            shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+            try:
+                row_persisted = repo.get(entity_id) is not None
+            except Exception:
+                row_persisted = True
+            if not row_persisted:
+                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
         raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
