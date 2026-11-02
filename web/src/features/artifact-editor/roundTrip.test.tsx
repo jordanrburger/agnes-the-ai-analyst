@@ -138,7 +138,8 @@ describe('what the editor writes back', () => {
   it('treats a display formula under any list nesting with a numbered ancestor as plain text', () => {
     for (const source of [
       '1. item\n\n   - nested\n\n     $$\n     x\n     $$\n',
-      '- item\n\n  1. nested\n\n     \\[\n     x\n     \\]\n',
+      '- item\n\n  1. nested\n\n     $$\n     x\n     $$\n',
+      '1. item\n\n   \\[\n   x\n   \\]\n',
       '1. item\n\n   > $$\n   > x\n   > $$\n',
     ]) {
       const opened = open(source)
