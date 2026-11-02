@@ -190,7 +190,12 @@ describe('the publish dialog after a partial publish', () => {
   })
 
   it('shows document_publishing when the retry meets contention', async () => {
-    partialMount(new ApiError('busy', 409, [], { error: 'document_publishing', message: 'The document is being published.' }))
+    partialMount(
+      new ApiError('busy', 409, [], {
+        error: 'document_publishing',
+        message: 'The document is being published.',
+      }),
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Try the pages again' }))
     await screen.findByText('The document is being published.')

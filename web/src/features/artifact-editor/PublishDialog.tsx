@@ -185,8 +185,8 @@ export function PublishDialog({
             action: openAction(page.working_copy_id),
           }))}
         >
-          Nothing new was published. The pages are saved as drafts. Fix what is listed, then
-          choose Publish again.
+          Nothing new was published. The pages are saved as drafts. Fix what is listed, then choose
+          Publish again.
         </Note>
       )}
     </>

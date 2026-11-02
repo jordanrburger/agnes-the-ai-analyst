@@ -108,6 +108,8 @@ describe('wording', () => {
   it('counts draft pages the same way wherever it names them', () => {
     expect(discardBody(1)).toContain('its 1 draft page.')
     expect(discardBody(3)).toContain('its 3 draft pages.')
-    expect(discardBody(0)).toBe('Your unpublished text is deleted. Published versions are not affected.')
+    expect(discardBody(0)).toBe(
+      'Your unpublished text is deleted. Published versions are not affected.',
+    )
   })
 })

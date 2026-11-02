@@ -116,7 +116,9 @@ const REASONS: Record<string, string> = {
   conflict: 'Its page id is already used by something else.',
 }
 
-export function readableReason(error: { code?: string; message?: string } | null | undefined): string {
+export function readableReason(
+  error: { code?: string; message?: string } | null | undefined,
+): string {
   if (!error) return 'It was not published.'
   const known = error.code ? REASONS[error.code] : undefined
   if (known) return known
@@ -140,7 +142,12 @@ export function unpublishedPages(
   for (const page of result.pages ?? []) {
     const title = titles[page.working_copy_id] ?? 'Untitled page'
     if (page.outcome === 'failed' || page.outcome === 'blocked')
-      out.push({ id: page.working_copy_id, title, reason: readableReason(page.error), kind: 'failed' })
+      out.push({
+        id: page.working_copy_id,
+        title,
+        reason: readableReason(page.error),
+        kind: 'failed',
+      })
     else if (page.unpublished_changes)
       out.push({
         id: page.working_copy_id,

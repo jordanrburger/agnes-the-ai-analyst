@@ -180,7 +180,10 @@ export class Autosaver {
     if (errorCode(error) === 'document_publishing') {
       this.lastResult = 'offline'
       this.options.onStatus({ state: 'unsaved', message: 'Waiting for the publish to finish' })
-      const delay = Math.min((this.options.retryMs ?? 5000) * 2 ** this.contention, (this.options.retryMs ?? 5000) * 6)
+      const delay = Math.min(
+        (this.options.retryMs ?? 5000) * 2 ** this.contention,
+        (this.options.retryMs ?? 5000) * 6,
+      )
       this.contention += 1
       this.retry = setTimeout(() => void this.run(), delay)
       return 'offline'

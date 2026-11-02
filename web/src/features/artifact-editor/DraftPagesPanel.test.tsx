@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { EditorApi } from './api'
 import { DraftPagesPanel } from './DraftPagesPanel'
 
-function mount(over: { beforeCreate?: () => Promise<boolean>; onCreated?: () => Promise<boolean> }) {
+function mount(over: {
+  beforeCreate?: () => Promise<boolean>
+  onCreated?: () => Promise<boolean>
+}) {
   const api = { create: vi.fn().mockResolvedValue({ id: 'c9', title: 'Fresh' }) }
   const onOpen = vi.fn()
   render(
