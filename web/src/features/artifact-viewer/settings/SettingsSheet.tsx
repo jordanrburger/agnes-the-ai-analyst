@@ -118,7 +118,9 @@ export function SettingsSheet({
   onShare,
   details,
   versions,
+  canManage,
 }: {
+  canManage?: boolean
   details?: DetailsContext
   versions?: { ctx: VersionsContext; count: number; head: number | null }
   api: ApiClient
@@ -141,7 +143,7 @@ export function SettingsSheet({
   })
   const viewer = artifact.data?.viewer
   const level = viewer?.level ?? 'read'
-  const manage = ['manage', 'owner', 'admin'].includes(level)
+  const manage = canManage ?? ['manage', 'owner', 'admin'].includes(level)
   const owner = ['owner', 'admin'].includes(level)
   const isAdmin = viewer?.is_admin === true
   const trashed = artifact.data?.status === 'trashed'
@@ -166,7 +168,7 @@ export function SettingsSheet({
     enabled: !!artifact.data && !owner,
   })
   const ctx = artifact.data?.settings ?? null
-  const ready = !!artifact.data && (!editable || (!!ctx && dataSettings.isSuccess))
+  const ready = !!artifact.data && (!editable || !!ctx)
   const [section, setSection] = useState<SectionId>(() => sectionFor(target))
   useEffect(() => {
     setSection(sectionFor(target))
@@ -235,7 +237,7 @@ export function SettingsSheet({
         hint:
           versions.head === null
             ? 'None published'
-            : `${versions.count} ${versions.count === 1 ? 'version' : 'versions'}, current v${versions.head}`,
+            : `${versions.count} ${versions.count === 1 ? 'version' : 'versions'}`,
         body: (
           <div id="sheet-pd-versions">
             <VersionsBody ctx={versions.ctx} />
@@ -274,13 +276,19 @@ export function SettingsSheet({
         hint: (a.data_mode ?? 'none') === 'none' ? 'Off' : 'On',
         body: (
           <div id="sheet-pd-data">
-            <DataSection
-              api={api}
-              id={id}
-              settings={dataSettings.data}
-              ctx={ctx}
-              isAdmin={isAdmin}
-            />
+            {dataSettings.isError ? (
+              <StateView state="failed" message="Live data settings couldn’t be loaded." />
+            ) : dataSettings.isPending ? (
+              <StateView state="loading" message="Loading live data…" />
+            ) : (
+              <DataSection
+                api={api}
+                id={id}
+                settings={dataSettings.data}
+                ctx={ctx}
+                isAdmin={isAdmin}
+              />
+            )}
           </div>
         ),
       })
@@ -335,9 +343,12 @@ export function SettingsSheet({
         onOpenChange={(open) => !open && onClose()}
       >
         {artifact.isError ? (
-          <StateView state="failed" message="Settings couldn’t be loaded." />
+          <StateView
+            state="failed"
+            message={`${manage ? 'Settings' : 'Details'} couldn’t be loaded.`}
+          />
         ) : !ready || !a ? (
-          <StateView state="loading" message="Loading settings…" />
+          <StateView state="loading" message={manage ? 'Loading settings…' : 'Loading…'} />
         ) : (
           <div className="settings-sheet">
             <div className="settings-sheet__nav">

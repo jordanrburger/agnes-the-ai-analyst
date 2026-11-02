@@ -162,6 +162,11 @@ export function useArtifactViewer(
   const [watching, setWatching] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const closeCompare = useCallback(() => setComparing(null), [])
+  const closeSheet = () => {
+    setSettings(null)
+    if (sheetTarget(window.location.hash))
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
   useEffect(() => {
     const onHash = () => {
@@ -471,7 +476,6 @@ export function useArtifactViewer(
       ),
     },
   ]
-  const panels = allPanels
 
   const page: ArtifactViewerState['page'] = {
     query: artifact,
@@ -566,7 +570,7 @@ export function useArtifactViewer(
                 onSelect: a.viewer.edit.state === 'final' ? reopenToEdit : startEdit,
               }
           : undefined,
-        settings: () => setSettings('pd-sheet'),
+        settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
         copy,
         watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),
@@ -643,7 +647,7 @@ export function useArtifactViewer(
           }
         />
       ),
-    panels: () => panels,
+    panels: () => allPanels,
   }
 
   const overlays = data ? (
@@ -724,15 +728,8 @@ export function useArtifactViewer(
           id={id}
           me={bootstrap.user.id}
           target={settings}
-          onClose={() => {
-            setSettings(null)
-            if (sheetTarget(window.location.hash))
-              window.history.replaceState(
-                null,
-                '',
-                window.location.pathname + window.location.search,
-              )
-          }}
+          onClose={closeSheet}
+          canManage={manage}
           onShare={() => setSharing(true)}
           details={data ? { api, artifact: data, viewer, manage, head } : undefined}
           versions={{
@@ -740,11 +737,11 @@ export function useArtifactViewer(
               ...versionsCtx,
               onView: (n: number) => {
                 versionsCtx.onView(n)
-                setSettings(null)
+                closeSheet()
               },
               onCompare: (from: number, to: number) => {
                 versionsCtx.onCompare(from, to)
-                setSettings(null)
+                closeSheet()
               },
             },
             count: versionsCtx.versions.length,

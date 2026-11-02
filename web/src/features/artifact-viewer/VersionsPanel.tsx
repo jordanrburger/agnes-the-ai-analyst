@@ -63,7 +63,9 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
     meta: { errorShownInline: true },
     onSuccess: (p) => {
       toast.success(
-        p.kind === 'pin' ? `v${p.number} is now the current version` : `Deleted v${p.number}`,
+        p.kind === 'pin'
+          ? `Version ${p.number} is now the current version`
+          : `Deleted version ${p.number}`,
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ctx.id] })
@@ -119,11 +121,11 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
                 .join(' · ')}
               selected={v.number === ctx.showing}
               onClick={() => ctx.onView(v.number)}
-              aria-label={`Show v${v.number}`}
+              aria-label={`Show version ${v.number}`}
               action={
                 menu.length > 0 ? (
                   <OverflowMenu
-                    label={`Actions for v${v.number}`}
+                    label={`Actions for version ${v.number}`}
                     items={menu}
                     variant="invisible"
                   />

@@ -516,7 +516,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Source:** TEAG-1033 (product owner call, 2026-10-29), keboola/agnes-the-ai-analyst#3132
 ### D65: What sits on top of a record shown on the whole screen?
 
-**Answer:** `RecordBar`, compact: 48px tall, Back as a chevron, the record's mark at 20px, its title at body size, its marks (status, a version picker), then at most one quiet secondary action (`AskAgnesButton`), icon tools such as Present (`icon-sm`, 16px icons), the one primary action at `small`, a quiet ⋯ and ONE panel toggle. The side panel's own tabs pick what it shows; a bar never carries one icon per tab. `ViewerPage` draws it today. The inbox pane (`notifications/InboxPane.tsx`) and the agent conversation header (`agent-conversation/ConversationHeader.tsx`) still have their own bars and move onto `RecordBar` in their own PRs; a new full-screen record page uses `RecordBar` from the start.
+**Answer:** `RecordBar`, compact: 48px tall, Back as a chevron, the record's mark at 20px, its title at body size, its marks (status, a version picker), then at most one quiet secondary action (`AskAgnesButton`), quiet tools (`icon-sm`, 16px icons, or a labelled Edit), ONE panel toggle, the one primary action at `small`, and a quiet ⋯ last, the order Notion, Google Docs and Figma use. The side panel's own tabs pick what it shows; a bar never carries one icon per tab. `ViewerPage` draws it today. The inbox pane (`notifications/InboxPane.tsx`) and the agent conversation header (`agent-conversation/ConversationHeader.tsx`) still have their own bars and move onto `RecordBar` in their own PRs; a new full-screen record page uses `RecordBar` from the start.
 **Why:** The artifact viewer's first bar used 40px buttons, a filled ⋯ and four panel icons that repeated the panel's tabs, so next to the redesigned pages it read as a toolbar; the inbox and the agent conversation had each built their own slim bar at a different height.
 **Source:** `web/src/patterns/RecordBar.tsx`, `Patterns/RecordBar` story; artifact viewer UI audit, product owner (2026-10-23)
 
@@ -528,9 +528,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D67: How is a list inside a side panel narrowed?
 
-**Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs.
+**Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs. One exception: a list whose only narrowing is a single view with a default (comments: Open, Resolved, Dismissed, All) shows that view as one quiet `Open ▾` menu at the top of the list, with no chips.
 **Why:** The artifact viewer stacked two pill controls (the panel tabs and the comment status), which the new look draws as two goo tracks one above the other; the agent Runs list already narrowed its list this way.
-**Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`
+**Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`; the comments view menu: artifact viewer side panel review, product owner (2026-11-02)
 
 ### D68: How is a comment shown in a panel?
 

@@ -160,7 +160,12 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
         <div className="tw:flex tw:justify-end">
           <DropdownMenu>
             <DropdownMenu.Trigger asChild>
-              <Button type="button" variant="invisible" size="small" aria-label="Show comments">
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label={filter === 'all' ? 'All comments' : `${FILTER_WORDS[filter]} comments`}
+              >
                 {FILTER_WORDS[filter]}
                 <ChevronDown aria-hidden size={14} />
               </Button>
