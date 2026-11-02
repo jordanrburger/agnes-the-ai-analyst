@@ -77,6 +77,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCAN_ROOTS = (
     REPO_ROOT / "app" / "api",
     REPO_ROOT / "app" / "web" / "router.py",
+    REPO_ROOT / "app" / "web" / "server_routes.py",
     # `app/web/` is NOT scanned wholesale, but a module that holds a policy
     # enforcement point has to be — otherwise extracting a filter out of
     # `router.py` into a helper silently moves it outside this ratchet's
