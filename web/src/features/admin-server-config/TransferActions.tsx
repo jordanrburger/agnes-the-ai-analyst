@@ -106,7 +106,9 @@ export function TransferActions({
       <Button
         variant="secondary"
         size="small"
-        disabled={!canImport}
+        disabledReason={
+          canImport ? undefined : 'Only an admin who can edit settings can import them.'
+        }
         onClick={() => setImporting(true)}
       >
         Import
@@ -160,7 +162,10 @@ export function TransferActions({
             </Button>
             {done ? null : plan && toApply > 0 ? (
               <Button
-                disabled={saving || (risky.length > 0 && !ack)}
+                disabled={saving}
+                disabledReason={
+                  risky.length > 0 && !ack ? 'Confirm the risky changes first.' : undefined
+                }
                 onClick={() => {
                   const given = asked ? [...confirmations, asked.confirmation] : confirmations
                   setSaving(true)
@@ -187,7 +192,12 @@ export function TransferActions({
                     : `Save ${toApply} change${toApply === 1 ? '' : 's'}`}
               </Button>
             ) : (
-              <Button onClick={() => check(source)} disabled={!source.trim()}>
+              <Button
+                onClick={() => check(source)}
+                disabledReason={
+                  source.trim() ? undefined : 'Paste or choose a settings file first.'
+                }
+              >
                 Check file
               </Button>
             )}

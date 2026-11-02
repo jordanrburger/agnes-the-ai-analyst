@@ -121,7 +121,8 @@ function AddNumber({
         <Button
           variant="secondary"
           className="tw:self-start"
-          disabled={verify.isPending || !code.trim()}
+          disabled={verify.isPending}
+          disabledReason={code.trim() ? undefined : 'Enter the code.'}
           onClick={() => verify.mutate(challenge)}
         >
           {verify.isPending ? 'Confirming…' : 'Confirm'}
@@ -130,7 +131,8 @@ function AddNumber({
         <Button
           variant="secondary"
           className="tw:self-start"
-          disabled={start.isPending || !number.trim()}
+          disabled={start.isPending}
+          disabledReason={number.trim() ? undefined : 'Enter your phone number.'}
           onClick={() => start.mutate()}
         >
           {start.isPending ? 'Calling…' : 'Verify by call'}

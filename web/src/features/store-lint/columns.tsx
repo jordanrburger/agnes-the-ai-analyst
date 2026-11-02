@@ -49,7 +49,7 @@ export const LINT_ACTIONS_COLUMN = { headClassName: 'num lint-th' }
 export function lintFindingRowActions(
   f: LintFinding,
   onDismiss: (f: LintFinding) => void,
-  disabled: boolean,
+  pending: boolean,
   dismissed = false,
 ) {
   return (
@@ -58,7 +58,8 @@ export function lintFindingRowActions(
       type="button"
       data-entity={f.entity_id}
       data-rule={f.rule_id}
-      disabled={disabled || dismissed}
+      disabled={pending || dismissed}
+      title={dismissed ? 'Already dismissed' : undefined}
       onClick={() => onDismiss(f)}
     >
       {dismissed ? 'Dismissed' : 'Dismiss'}

@@ -300,7 +300,11 @@ function ShareWithGroups({
           <Button variant="invisible" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button disabled={picked === 0 || busy} onClick={() => void submit()}>
+          <Button
+            disabled={busy}
+            disabledReason={picked === 0 ? 'Pick at least one group.' : undefined}
+            onClick={() => void submit()}
+          >
             {busy ? 'Sharing…' : picked > 1 ? `Share with ${picked} groups` : 'Share'}
           </Button>
         </>

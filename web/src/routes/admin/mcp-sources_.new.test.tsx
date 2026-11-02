@@ -73,7 +73,7 @@ describe('McpSourceBuilderRoute', () => {
         }),
     })
     await screen.findByRole('textbox', { name: /Endpoint URL/ })
-    expect(register()).toBeDisabled()
+    expect(register()).toHaveAttribute('aria-disabled', 'true')
     fireEvent.change(screen.getByRole('textbox', { name: /Endpoint URL/ }), {
       target: { value: 'https://mcp.example.com' },
     })
@@ -97,7 +97,7 @@ describe('McpSourceBuilderRoute', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /^Name/ }), {
       target: { value: '1 bad name' },
     })
-    expect(register()).toBeDisabled()
+    expect(register()).toHaveAttribute('aria-disabled', 'true')
     fireEvent.change(screen.getByRole('textbox', { name: /^Name/ }), {
       target: { value: 'acme_crm' },
     })

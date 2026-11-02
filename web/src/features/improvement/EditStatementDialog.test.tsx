@@ -58,7 +58,10 @@ describe('EditStatementDialog', () => {
   it('starts from the proposal and cannot save it unchanged', () => {
     const { dialog } = subject()
     expect(dialog.getByLabelText('Statement')).toHaveValue(proposal().statement)
-    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('saves the new statement with the one it started from', async () => {
@@ -92,7 +95,10 @@ describe('EditStatementDialog', () => {
       proposal: { ...proposal(), original_statement: 'First.' },
     })
     const user = userEvent.setup()
-    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     await user.click(dialog.getByRole('checkbox'))
     await user.click(dialog.getByRole('button', { name: 'Save and re-check' }))
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({ discard_original: true })
@@ -109,7 +115,10 @@ describe('EditStatementDialog', () => {
     const user = userEvent.setup()
     await user.clear(dialog.getByLabelText('Statement'))
     await user.type(dialog.getByLabelText('Statement'), '  \n ')
-    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Save and re-check' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
   })
 
   it('keeps the draft and the original when the proposal refreshes underneath', async () => {
@@ -123,7 +132,7 @@ describe('EditStatementDialog', () => {
   it('locks the fields and shows progress while saving', () => {
     const { dialog } = subject({ busy: true })
     expect(dialog.getByLabelText('Statement')).toBeDisabled()
-    expect(dialog.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    expect(dialog.getByRole('button', { name: 'Saving…' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('cancels', async () => {

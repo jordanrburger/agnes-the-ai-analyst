@@ -137,7 +137,7 @@ export const ArtifactPickerDialog = ({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={attached}
+                disabledReason={attached ? 'Already attached to this message.' : undefined}
                 onClick={() => stage(itemFromRef(row.id, [row]))}
               >
                 {attached ? 'Attached' : 'Attach'}

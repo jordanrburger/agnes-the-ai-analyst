@@ -545,7 +545,17 @@ export function IssueDetailSheetBody({
               </FileUpload>
             </div>
             <div>
-              <Button type="submit" disabled={!canSend}>
+              <Button
+                type="submit"
+                disabled={composer.posting}
+                disabledReason={
+                  canSend || composer.posting
+                    ? undefined
+                    : composer.draft.length > COMMENT_MAX_LENGTH
+                      ? `Keep it under ${COMMENT_MAX_LENGTH} characters.`
+                      : 'Write a comment first.'
+                }
+              >
                 {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
               </Button>
             </div>

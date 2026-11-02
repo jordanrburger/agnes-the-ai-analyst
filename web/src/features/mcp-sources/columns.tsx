@@ -139,7 +139,7 @@ export function mcpSourceRowActions(
   s: MCPSource,
   onToggle: (s: MCPSource) => void,
   onDelete: (s: MCPSource) => void,
-  disabled: boolean,
+  pending: boolean,
 ) {
   return (
     <div className="row-actions">
@@ -147,7 +147,7 @@ export function mcpSourceRowActions(
         className="icon-btn"
         data-act="toggle"
         data-id={s.id}
-        disabled={disabled}
+        disabled={pending}
         onClick={() => onToggle(s)}
       >
         {s.enabled ? 'Disable' : 'Enable'}

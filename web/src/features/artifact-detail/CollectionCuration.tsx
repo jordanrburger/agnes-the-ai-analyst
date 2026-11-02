@@ -404,14 +404,26 @@ function CurationDraft({
       <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           variant="primary"
-          disabled={!dirty || invalid > 0 || partial || stale || busy}
+          disabled={busy}
+          disabledReason={
+            !dirty
+              ? 'Nothing to save yet.'
+              : invalid > 0
+                ? 'Fix the highlighted fields first.'
+                : stale
+                  ? 'The collection changed since you opened it. Reload to see the latest.'
+                  : partial
+                    ? 'Waiting for every document in the collection to load.'
+                    : undefined
+          }
           onClick={() => save.mutate()}
         >
           {save.isPending ? 'Saving…' : 'Save collection'}
         </Button>
         <Button
           variant="invisible"
-          disabled={!dirty || busy}
+          disabled={busy}
+          disabledReason={dirty ? undefined : 'Nothing to discard.'}
           onClick={() => {
             reset(baseline)
             save.reset()

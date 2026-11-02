@@ -66,7 +66,14 @@ export function PromoteNoteDialog({
           <Button
             type="button"
             variant="primary"
-            disabled={!ready || busy || text === '' || tooLong}
+            disabled={busy || draft.isPending}
+            disabledReason={
+              text === ''
+                ? 'Write the statement first.'
+                : tooLong
+                  ? `Keep it under ${MAX_STATEMENT} characters.`
+                  : undefined
+            }
             onClick={() => onSubmit(text)}
           >
             {busy ? 'Sending…' : 'Send for review'}

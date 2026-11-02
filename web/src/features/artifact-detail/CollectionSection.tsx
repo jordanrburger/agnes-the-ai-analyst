@@ -141,8 +141,13 @@ export function CollectionSection({
       {enabled && canEdit && (
         <Button
           variant="secondary"
-          disabled={
-            change.isPending || membershipDirty || members.isPending || Boolean(members.error)
+          disabled={change.isPending || members.isPending}
+          disabledReason={
+            membershipDirty
+              ? 'Save or discard your changes to the collection first.'
+              : members.error
+                ? 'The documents in this collection could not be loaded.'
+                : undefined
           }
           onClick={() => setPickerOpen(true)}
         >

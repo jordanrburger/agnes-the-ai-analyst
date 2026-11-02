@@ -138,7 +138,13 @@ describe('WatchChannelDialog', () => {
       'POST /api/artifacts/a1/watches': () =>
         json({ detail: { error: 'watch_exists', message: 'Already watched' } }, 409),
     })
-    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() => expect(sent('POST', '/api/artifacts/a1/watches')).toHaveLength(1))
     expect(onWatched).not.toHaveBeenCalled()
     expect(sent('PATCH', '/api/me/artifact-watch-channels/ch-1')).toHaveLength(0)
@@ -150,7 +156,13 @@ describe('WatchChannelDialog', () => {
       'GET /api/me/artifact-watch-channels': () => channelsResponse([EXISTING]),
       'PATCH /api/me/artifact-watch-channels/ch-1': () => json({ detail: 'boom' }, 500),
     })
-    await user.click(await screen.findByRole('button', { name: 'Watch this artifact' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Watch this artifact' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
+    )
+    await user.click(screen.getByRole('button', { name: 'Watch this artifact' }))
     await waitFor(() =>
       expect(onWatched).toHaveBeenCalledWith('ch-1', false, ['version', 'comment']),
     )
