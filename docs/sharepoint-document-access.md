@@ -231,6 +231,14 @@ change.
 | content edited, added, deleted | webhook → `sp-content-delta` | `extraction.webhook_min_interval_s` (300 s) + about 15 s | 5-minute dispatch |
 | anything missed | ACL Set refresh (`refresh_interval_hours`), reconcile (`reconcile_interval_hours`), daily re-walk | — | — |
 
+**What admins see.** When every drive of a connection is managed by the
+content delta, its card in Admin → Data sources shows **Last sync**: the
+oldest drive's last completed content round (`sp_drives.content_synced_at`),
+"Not synced yet" while any drive has none. The crawl's Last run and Next run
+are hidden there, because in the document model the crawl no longer runs on
+a schedule (`extraction-run-due` skips such a connection) and its date stops
+meaning anything. Run now still starts a crawl by hand.
+
 **Permission changes** arrive through the drive's change-notification
 subscriptions, created with security notifications included
 (`includesecuritywebhooks`), and through delta reads. The webhook handler

@@ -340,23 +340,32 @@ export function SharePointOps({ source, client, api }: Props) {
       value: notIndexedTotal(data).toLocaleString(),
       tone: notIndexedTotal(data) > 0 ? 'warn' : undefined,
     },
-    {
-      label: 'Last run',
-      value: (
-        <>
-          <StatusMark {...runTone(shownLast)} />
-          {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
-            ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
-            : ''}
-          {shownLast && (
+    data.content_sync
+      ? {
+          label: 'Last sync',
+          value: data.content_sync.synced_at ? (
+            <Timestamp value={data.content_sync.synced_at} />
+          ) : (
+            'Not synced yet'
+          ),
+        }
+      : {
+          label: 'Last run',
+          value: (
             <>
-              {' · '}
-              <Timestamp value={String(shownLast.started_at ?? '')} />
+              <StatusMark {...runTone(shownLast)} />
+              {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
+                ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
+                : ''}
+              {shownLast && (
+                <>
+                  {' · '}
+                  <Timestamp value={String(shownLast.started_at ?? '')} />
+                </>
+              )}
             </>
-          )}
-        </>
-      ),
-    },
+          ),
+        },
     ...(spent !== null
       ? [
           {
@@ -371,10 +380,14 @@ export function SharePointOps({ source, client, api }: Props) {
           },
         ]
       : []),
-    {
-      label: 'Next run',
-      value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
-    },
+    ...(data.content_sync
+      ? []
+      : [
+          {
+            label: 'Next run',
+            value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
+          },
+        ]),
   ]
   const rows = notIndexedRows(data)
   const factsBusy = claimExtractionBusy(data)

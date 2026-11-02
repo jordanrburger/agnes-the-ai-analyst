@@ -21163,11 +21163,17 @@ class SourceLastRun(BaseModel):
     source_urls_rejected: list[RejectionRow] = []
 
 
+class SourceContentSync(BaseModel):
+    synced_at: str | None = None
+    drives: int = 0
+
+
 class SourceFileCell(BaseModel):
     """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
 
     certificate_status: str | None
     crawl_status: str | None
+    content_sync: SourceContentSync | None = None
     collections_no_group: int
     collections_total: int = 0
     groups_matched: int = 0
@@ -21282,6 +21288,7 @@ def _file_source_cell(cell: dict) -> SourceFileCell:
     return SourceFileCell(
         certificate_status=(cell.get("certificate") or {}).get("status"),
         crawl_status=(cell.get("last_crawl") or {}).get("status"),
+        content_sync=SourceContentSync(**cell["content_sync"]) if cell.get("content_sync") else None,
         collections_no_group=identity.get("collections_no_group") or 0,
         collections_total=identity.get("collections_total") or 0,
         groups_matched=identity.get("groups_matched") or 0,

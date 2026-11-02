@@ -41,6 +41,10 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
     if (f.crawl_status === 'running') return { tone: 'running', reason: 'Running' }
     if (f.collections_no_group > 0 || f.certificate_status === 'expiring_soon')
       return { tone: 'needs-you', reason: 'Needs attention' }
+    if (f.content_sync) {
+      if (!f.content_sync.synced_at) return { tone: 'scheduled', reason: 'Not synced yet' }
+      return { tone: 'ready', reason: 'Up to date' }
+    }
     if (!f.crawl_status) return { tone: 'scheduled', reason: 'Never run' }
     if (f.crawl_status !== 'done') return { tone: 'needs-you', reason: 'Last run did not finish' }
     return { tone: 'ready', reason: 'Up to date' }
@@ -108,7 +112,16 @@ function feedsFact(s: DataSource): StripFact {
 function fileSourceFacts(s: DataSource): StripFact[] {
   const f = s.file_source
   if (!f) return []
-  const facts: StripFact[] = [{ label: 'Last run', value: f.crawl_status ?? 'Never run' }]
+  const facts: StripFact[] = [
+    f.content_sync
+      ? {
+          label: 'Last sync',
+          value: f.content_sync.synced_at
+            ? relativeAgo(f.content_sync.synced_at)
+            : 'Not synced yet',
+        }
+      : { label: 'Last run', value: f.crawl_status ?? 'Never run' },
+  ]
   if (f.certificate_status) facts.push({ label: 'Certificate', value: f.certificate_status })
   if (f.collections_no_group)
     facts.push({ label: 'Collections', value: `${f.collections_no_group} shared with nobody` })

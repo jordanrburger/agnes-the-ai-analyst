@@ -99909,6 +99909,28 @@
         "title": "SourceConnectionTestResult",
         "type": "object"
       },
+      "SourceContentSync": {
+        "properties": {
+          "drives": {
+            "default": 0,
+            "title": "Drives",
+            "type": "integer"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          }
+        },
+        "title": "SourceContentSync",
+        "type": "object"
+      },
       "SourceCostCell": {
         "description": "BigQuery / Snowflake / Databricks query caps, as the operator wrote them.",
         "properties": {
@@ -100130,6 +100152,16 @@
             "default": 0,
             "title": "Collections Total",
             "type": "integer"
+          },
+          "content_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceContentSync"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "crawl_status": {
             "anyOf": [
