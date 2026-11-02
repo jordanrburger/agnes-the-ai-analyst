@@ -4,7 +4,8 @@ import { DialogShell } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { uploadsApi, type StoreKind } from './uploadsApi'
 import type { ApiClient } from '../../api/client'
-import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeSavedCopy } from './uploadCopy'
+import { usePluginsDestination } from '../library-classic/switch'
+import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeHome, storeSavedCopy } from './uploadCopy'
 import { UploadDropZone } from './UploadDropZone'
 
 const KINDS: readonly { kind: StoreKind; label: string; hint: string }[] = [
@@ -22,6 +23,8 @@ export const StoreUploadDialog = ({
   brand: string
   onClose: () => void
 }) => {
+  const pluginsOn = usePluginsDestination()
+  const home = storeHome(pluginsOn)
   const [kind, setKind] = useState<StoreKind>('skill')
   const [file, setFile] = useState<File | null>(null)
   const [stack, setStack] = useState(true)
@@ -35,7 +38,7 @@ export const StoreUploadDialog = ({
     setBusy(true)
     try {
       const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
-      toast.success(storeSavedCopy(saved), { timeout: 6000 })
+      toast.success(storeSavedCopy(saved, pluginsOn), { timeout: 6000 })
       onClose()
       setTimeout(
         () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
@@ -56,7 +59,7 @@ export const StoreUploadDialog = ({
       error={error}
       body={
         <p>
-          Drop a ZIP (or .skill file) and it lands in your Library, private to you. It goes through
+          Drop a ZIP (or .skill file) and it lands in your {home.name}, private to you. It goes through
           the same automated validation as <Link href="/store/new">the full upload page</Link>.
         </p>
       }
@@ -130,7 +133,7 @@ export const StoreUploadDialog = ({
       </Checkbox>
       <p>
         Name, description, and other metadata are read from the bundle's frontmatter. You can edit
-        them from the item's page in your Library afterwards.
+        them from the item's page in {home.yours} afterwards.
       </p>
     </DialogShell>
   )
