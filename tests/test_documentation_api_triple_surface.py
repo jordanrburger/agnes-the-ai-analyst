@@ -1863,6 +1863,11 @@ _EXEMPT: dict[str, str] = {
         "type-ahead behind the review page's @ mention autocomplete, web UI only — CLI/MCP "
         "callers pass the person's email in `mentions` and the server resolves it"
     ),
+    "/api/artifacts/{artifact_id}/archive": (
+        "whole-artifact ZIP download, reached by `agnes artifact export`; no MCP tool by design: the response "
+        "is a binary archive, not a JSON-shaped tool result (same binary byte-stream exemption as the other "
+        "download routes)"
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
