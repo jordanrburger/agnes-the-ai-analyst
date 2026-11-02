@@ -455,7 +455,7 @@ class UpdateToolRequest(BaseModel):
     @classmethod
     def _check_mode(cls, v: str | None) -> str | None:
         if v is None:
-            return None
+            raise ValueError("must not be null when provided")
         return _validate_mode(v)
 
 
@@ -2882,8 +2882,9 @@ async def create_mcp_tool(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="tool_id_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool create rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     from app.services.mcp_member_access import grant_new_tool
 
     grant_new_tool(payload.source_id, tool_id)
@@ -2969,8 +2970,9 @@ async def update_mcp_tool(
         repo.upsert(**merged)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="mcp_tool_conflict")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool update rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_conflict") from exc
     fresh = repo.get(tool_id)
     newly_live = (
         fresh is not None
@@ -3280,8 +3282,9 @@ async def add_mcp_tool_grant(
         raise HTTPException(status_code=404, detail="user_group_not_found")
     try:
         repo.add_grant(tool_id, group_id, allow_mutating=payload.allow_mutating)
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="mcp_tool_grant_conflict")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        logger.warning("mcp tool grant rejected by a database constraint: %s", exc)
+        raise HTTPException(status_code=409, detail="mcp_tool_grant_conflict") from exc
     # Report the STORED flag, not the request's: with allow_mutating omitted
     # (None) an existing grant keeps whatever it had.
     stored = next(
