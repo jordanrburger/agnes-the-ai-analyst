@@ -169,7 +169,8 @@ def test_a_marker_like_string_inside_an_attribute_does_not_break_pairing():
 
 
 def test_the_link_title_survives_escaped():
-    data = f"{HEAD}{_m('home', 'H', 'a \"q\" <b>')}{_m(PAGE, 'P', 'tip')}".encode()
+    title = 'a "q" <b>'
+    data = f"{HEAD}{_m('home', 'H', title)}{_m(PAGE, 'P', 'tip')}".encode()
     out = _run(data, {"home": "https://r"}.get).decode()
     assert '<a href="https://r" title="a &quot;q&quot; &lt;b&gt;">H</a>' in out
     assert '<span title="tip">P</span>' in out
