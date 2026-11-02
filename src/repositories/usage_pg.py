@@ -931,14 +931,6 @@ class UsagePgRepository:
         return " AND ".join(where), params
 
     def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
-        """Full-width usage_events read for the admin export.
-
-        Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is a lazy
-        generator over a server-side cursor that holds one pooled connection
-        until it is exhausted or closed. The scan and sort run before this
-        returns, so a query over ``timeout_ms`` raises ``TimeoutError`` here;
-        the bound then applies to each later fetch.
-        """
         stream = self._stream_export_events(filters, timeout_ms)
         return next(stream), stream
 

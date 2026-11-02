@@ -3196,12 +3196,6 @@ def get_usage_events_retention_days() -> int:
 
 
 def get_usage_export_statement_timeout_ms() -> int:
-    """Bound on each statement of ``GET /api/admin/telemetry/export``.
-
-    Reads ``telemetry.export_statement_timeout_s`` from ``instance.yaml``,
-    default 300. It covers the scan and sort and then each later fetch, not the
-    whole download. 0 turns the bound off.
-    """
     raw = get_value("telemetry", "export_statement_timeout_s", default=300)
     try:
         return max(0, int(raw)) * 1000

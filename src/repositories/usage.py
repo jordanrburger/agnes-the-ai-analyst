@@ -753,13 +753,6 @@ class UsageRepository:
         return " AND ".join(where), params
 
     def export_events(self, filters: dict, *, timeout_ms: int) -> tuple[list[str], Generator[tuple]]:
-        """Full-width usage_events read for the admin export.
-
-        Returns ``(columns, rows)`` ordered by occurred_at. ``rows`` is a
-        generator, as on Postgres, over a fully materialised result: this
-        backend's connection is shared, so no cursor stays open between calls.
-        A query over ``timeout_ms`` raises ``TimeoutError``.
-        """
         where_sql, params = self._export_where(filters)
         deadline = arm_query_deadline(self.conn, timeout_ms / 1000)
         try:
