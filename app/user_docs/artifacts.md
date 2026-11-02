@@ -893,13 +893,26 @@ visible anywhere, not even to its owner.
 
 ## Exporting an artifact
 
-An Editor (or an admin) can download a whole artifact as one ZIP file: every
-version still kept, its Pages (including trashed ones), all comments, replies
-and form responses, decisions, related links, the cover image and the
-artifact's settings. Run `agnes artifact export <id>`; the file is named
-`<id>.zip` unless you pass `-o`, and the command prints its size and how many
-versions, Pages, comments and decisions it holds. This is available when your
-instance has knowledge spaces turned on.
+An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
+and open the folder as a vault in Obsidian, or read it in any Markdown editor:
+`Home.md` and one file per Page show what each Page displayed when you exported,
+and a `README.md` explains the rest. The same file carries every version still
+kept, the trashed Pages, all comments, replies and form responses, decisions,
+related links, the cover image and the artifact's settings, so another
+{{ brand }} instance can import it. Run `agnes artifact export <id>`; the file
+is named `<id>.zip` unless you pass `-o`, and the command prints its size and
+how many versions, Pages, comments and decisions it holds. `--scope current`
+exports only what each Page displays now, without the older versions and the
+trash; the default `--scope history` keeps everything. This is available when
+your instance has knowledge spaces turned on.
+
+The reading files are copies: the import restores from the hidden `.agnes`
+folder, never from them. If you edit, delete, rename or add a file next to
+`Home.md` and import the ZIP again, the import is refused and names the files,
+because your edits would be lost; export again or put the files back. Links
+inside the pages are not rewritten. Archives made before this format existed
+(schema 1) are not imported: export the artifact again from the instance that
+holds it.
 
 Only names appear for people: the file holds no accounts, emails, groups,
 sharing, reader link, password, webhooks or live-data settings, so it is safe
