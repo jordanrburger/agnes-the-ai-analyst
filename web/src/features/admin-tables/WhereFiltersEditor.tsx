@@ -118,8 +118,10 @@ export function WhereFiltersEditor({
             removable
             onChange={(entries) => update({ ...draft, rows: entries.map((e) => rowOf(e.values)) })}
           />
+          <Label htmlFor={`${id}-range`}>Date range (optional)</Label>
           <div className="tw:flex tw:items-center tw:gap-2">
             <TextInput
+              id={`${id}-range`}
               aria-label="Date range column"
               placeholder="date column"
               value={draft.range.column}
