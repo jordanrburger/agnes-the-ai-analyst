@@ -44,6 +44,9 @@ against its own SharePoint permissions. A person reads a document only when
    younger than `sharepoint.access.max_age_hours`, and the account is enabled
    in Entra.
 3. **ACL Binding.** The document has a `verified` binding to an ACL Set.
+   When two connections cover one drive, the binding stays with the
+   connection whose ACL Set it uses, also after the other connection syncs an
+   edit of the file, so that connection's permission updates keep reaching it.
 4. **ACL Set.** The set was read successfully (status `ok`) within
    `max_age_hours`, and the library it belongs to had a completed walk or
    delta read within the same limit.
