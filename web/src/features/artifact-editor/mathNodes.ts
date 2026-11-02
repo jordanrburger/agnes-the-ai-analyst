@@ -59,7 +59,7 @@ function view(tag: 'span' | 'div', kind: FormulaKind, options: MathOptions) {
       options.onEdit({ pos, raw: String(current.attrs.raw ?? ''), kind })
     }
     dom.addEventListener('click', open)
-    dom.addEventListener('keydown', (event) => {
+    dom.addEventListener('keydown', (event: KeyboardEvent) => {
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       open()

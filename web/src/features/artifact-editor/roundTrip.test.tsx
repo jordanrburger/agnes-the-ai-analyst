@@ -52,23 +52,26 @@ describe('what the editor writes back', () => {
     expect(save(written)).toBe(written)
   })
 
-  it.each(MATH_CORPUS)('reads formulas in $name as the server does', ({ source, inline, display }) => {
-    const editor = new Editor({
-      extensions: editorExtensions(),
-      content: source,
-      contentType: 'markdown',
-    })
-    const found: { inline: string[]; display: string[] } = { inline: [], display: [] }
-    editor.state.doc.descendants((node) => {
-      if (node.type.name !== 'mathInline' && node.type.name !== 'mathBlock') return true
-      const { tex, display: isDisplay } = texOf(String(node.attrs.raw))
-      found[isDisplay ? 'display' : 'inline'].push(tex)
-      return true
-    })
-    editor.destroy()
-    expect(found.inline).toEqual(inline)
-    expect(found.display).toEqual(display)
-  })
+  it.each(MATH_CORPUS)(
+    'reads formulas in $name as the server does',
+    ({ source, inline, display }) => {
+      const editor = new Editor({
+        extensions: editorExtensions(),
+        content: source,
+        contentType: 'markdown',
+      })
+      const found: { inline: string[]; display: string[] } = { inline: [], display: [] }
+      editor.state.doc.descendants((node) => {
+        if (node.type.name !== 'mathInline' && node.type.name !== 'mathBlock') return true
+        const { tex, display: isDisplay } = texOf(String(node.attrs.raw))
+        found[isDisplay ? 'display' : 'inline'].push(tex)
+        return true
+      })
+      editor.destroy()
+      expect(found.inline).toEqual(inline)
+      expect(found.display).toEqual(display)
+    },
+  )
 
   it('keeps an unchanged formula byte for byte when a neighbouring paragraph is edited', () => {
     const written = save('Intro\n\nUse $a\\_b$ and \\(x\\_1\\) here\n', (editor) => {

@@ -31,7 +31,10 @@ export interface ExtensionOptions {
   onEditFormula?: (target: FormulaTarget) => void
 }
 
-export function editorExtensions({ getMode, onEditFormula }: ExtensionOptions = {}): AnyExtension[] {
+export function editorExtensions({
+  getMode,
+  onEditFormula,
+}: ExtensionOptions = {}): AnyExtension[] {
   return [
     StarterKit.configure({
       underline: false,

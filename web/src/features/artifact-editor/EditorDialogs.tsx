@@ -182,7 +182,8 @@ export function FormulaDialog({
   const [error, setError] = useState<string | undefined>()
   const preview = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
-    if (preview.current) renderMath(preview.current, normalizeFormula(value, kind === 'block') || '$\\,$')
+    if (preview.current)
+      renderMath(preview.current, normalizeFormula(value, kind === 'block') || '$\\,$')
   }, [value, kind])
   const apply = () => {
     const raw = normalizeFormula(value, kind === 'block')

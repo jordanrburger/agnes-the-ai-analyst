@@ -95,7 +95,12 @@ export function readRange(editor: Editor, start: number, end: number): Selection
     return { ok: false, reason: TOO_LONG }
   }
   const before = doc.textBetween(Math.max(0, from - CONTEXT_SIDE_CHARS), from, '\n', leafTextOf)
-  const after = doc.textBetween(to, Math.min(doc.content.size, to + CONTEXT_SIDE_CHARS), '\n', leafTextOf)
+  const after = doc.textBetween(
+    to,
+    Math.min(doc.content.size, to + CONTEXT_SIDE_CHARS),
+    '\n',
+    leafTextOf,
+  )
   return {
     ok: true,
     kind,

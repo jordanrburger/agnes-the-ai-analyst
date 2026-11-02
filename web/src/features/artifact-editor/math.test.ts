@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { collapseBlankRuns, findRefusal, tidyProse } from './guard'
-import { formulaProblem, matchBlockMath, matchInlineMath, mathSpans, normalizeFormula } from './math'
+import {
+  formulaProblem,
+  matchBlockMath,
+  matchInlineMath,
+  mathSpans,
+  normalizeFormula,
+} from './math'
 
 function texts(unit: string): string[] {
   return mathSpans(unit).map((span) => unit.slice(span.from, span.to))

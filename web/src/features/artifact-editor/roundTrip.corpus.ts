@@ -243,7 +243,12 @@ export interface MathCase {
 
 export const MATH_CORPUS: MathCase[] = [
   { name: 'currency_pair', source: 'It costs $5 and $10 today', inline: [], display: [] },
-  { name: 'emphasis_marks_inside_math', source: 'Value $a*b*c$ here', inline: ['a*b*c'], display: [] },
+  {
+    name: 'emphasis_marks_inside_math',
+    source: 'Value $a*b*c$ here',
+    inline: ['a*b*c'],
+    display: [],
+  },
   { name: 'code_span', source: 'Use `$x$` literally', inline: [], display: [] },
   { name: 'escaped_dollar', source: 'Price \\$x$ ok', inline: [], display: [] },
   { name: 'digit_after_closing', source: 'Tag $x$2 stays', inline: [], display: [] },
@@ -262,7 +267,12 @@ export const MATH_CORPUS: MathCase[] = [
     inline: ['a\\mid b'],
     display: [],
   },
-  { name: 'angle_brackets_both_sides', source: 'Sizes $a<b>c$ hold', inline: ['a<b>c'], display: [] },
+  {
+    name: 'angle_brackets_both_sides',
+    source: 'Sizes $a<b>c$ hold',
+    inline: ['a<b>c'],
+    display: [],
+  },
   {
     name: 'blank_lines_inside_display',
     source: '$$\na\n\n\nb\n$$',

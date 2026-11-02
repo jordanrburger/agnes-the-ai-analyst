@@ -145,17 +145,15 @@ function escapeStrayDollars(node: JSONContent): JSONContent {
   }
 }
 
-export function serializeContent(
-  editor: Editor,
-  content: JSONContent,
-  escapeStray = true,
-): string {
+export function serializeContent(editor: Editor, content: JSONContent, escapeStray = true): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
   const prepared = withoutEmptyParagraphs(content)
   const markdown = restoreSizeLookalikes(
     manager.serialize(protectSizeLookalikes(escapeStray ? escapeStrayDollars(prepared) : prepared)),
-  ).split(STRAY_DOLLAR).join('\\$')
+  )
+    .split(STRAY_DOLLAR)
+    .join('\\$')
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
 }
