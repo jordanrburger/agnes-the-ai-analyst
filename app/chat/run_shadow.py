@@ -23,6 +23,7 @@ from pydantic_ai.toolsets.abstract import ToolsetTool
 from app.chat.run_review import (
     INSTRUCTIONS_MAX_CHARS,
     MAX_REVIEWS,
+    REASONS_MAX_CHARS,
     WORKLOAD,
     Meter,
     ReviewLoop,
@@ -47,7 +48,6 @@ DEFAULT_ARMS = ("claude-haiku-5-5+review", "claude-sonnet-5-5")
 DEFAULT_JUDGE_MODEL = "claude-opus-5-5"
 THREADS = 2
 ANSWER_MAX_CHARS = 20_000
-REASONS_MAX_CHARS = 4_000
 JUDGE_DIGEST_MAX_CHARS = 150_000
 JUDGE_MAX_TOKENS = 1_500
 JUDGE_TIMEOUT_S = 300.0

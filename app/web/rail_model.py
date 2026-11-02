@@ -17,15 +17,15 @@ from app.instance_config import (
 from app.library_page import data_apps_nav_enabled
 from app.switches import switch_value
 from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
+from app.web.chrome_state import (
+    admin_nav_attention,
+    admin_nav_attention_hints,
+    admin_nav_holder_entries,
+    admin_setup_rail,
+    journey_rail,
+)
 from app.web.look import look_next
 from app.web.nav_availability import onboarding_enabled
-from app.web.router import (
-    _admin_nav_attention,
-    _admin_nav_attention_hints,
-    _admin_nav_holder_entries,
-    _admin_setup_rail,
-    _journey_rail,
-)
 from app.web.static_assets import static_url
 
 CAPABILITIES: tuple[str, ...] = (
@@ -83,8 +83,8 @@ def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
         "sections": [_section(s) for s in visible_sections(lambda flag: bool(ctx.get(flag)))],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
-        "attention": _admin_nav_attention(ctx) if attention else {},
-        "hints": _admin_nav_attention_hints(ctx) if attention else {},
+        "attention": admin_nav_attention(ctx) if attention else {},
+        "hints": admin_nav_attention_hints(ctx) if attention else {},
     }
 
 
@@ -104,7 +104,7 @@ def _holders(ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
             "icon": entry["icon"],
             "match": _entry_matches(entry["href"]),
         }
-        for entry in _admin_nav_holder_entries(ctx)
+        for entry in admin_nav_holder_entries(ctx)
     ]
 
 
@@ -114,7 +114,7 @@ def _memory_review(ctx: Mapping[str, Any]) -> dict[str, int] | None:
 
 
 def _setup(admin: bool) -> dict[str, Any] | None:
-    chain = _admin_setup_rail() if admin else None
+    chain = admin_setup_rail() if admin else None
     if not isinstance(chain, Mapping) or not chain.get("remaining"):
         return None
     return {
@@ -137,7 +137,7 @@ def _journey(ctx: Mapping[str, Any], user: Mapping[str, Any]) -> dict[str, Any] 
         return None
     from app.services.journey import JOURNEY_STEP_KEYS
 
-    journey = _journey_rail(user.get("id"))
+    journey = journey_rail(user.get("id"))
     done = int(journey["done"]) if isinstance(journey, Mapping) else None
     return {"steps": list(JOURNEY_STEP_KEYS), "done": done}
 

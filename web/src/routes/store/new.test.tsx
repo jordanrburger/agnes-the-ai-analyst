@@ -112,7 +112,7 @@ describe('StoreNewRoute', () => {
   it('reads the dropped package into the details and the preview', async () => {
     mount({}, false, `${PAGE}?type=skill`)
     expect(await screen.findByRole('radio', { name: /Skill/ })).toBeChecked()
-    expect(upload()).toBeDisabled()
+    expect(upload()).toHaveAttribute('aria-disabled', 'true')
     await readPackage()
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('my-api-tool')
     expect(screen.queryByRole('radiogroup', { name: 'Publish as' })).not.toBeInTheDocument()

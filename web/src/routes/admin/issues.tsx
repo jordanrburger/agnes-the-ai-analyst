@@ -18,12 +18,14 @@ import {
 } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
+import { ResponderHistory } from '../../features/issues/IssueResponderPanel'
 import {
   IssueDetailSheetBody,
   issueDetailSubtitle,
   issueDetailTitle,
 } from '../../features/issues/IssueDetailSheet'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
@@ -111,6 +113,10 @@ function AdminIssuesRoute() {
     [queryClient],
   )
 
+  const participantsPanel = useIssueParticipantsPanel(client, detail.data, refresh, () =>
+    openReport(null),
+  )
+
   const resolve = useMutation({
     mutationFn: (note: string) => client.resolve(openId!, note),
     onSuccess: (done) => {
@@ -157,6 +163,10 @@ function AdminIssuesRoute() {
         eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
         title: 'Issue reports',
         subtitle: SUBJECT,
+        menu:
+          bootstrap.issue_triage === true
+            ? [{ label: 'Issue triage', href: '/admin/issues/triage' }]
+            : undefined,
       }}
       notice={<MirrorGapNote gap={issues.data?.mirrorGap ?? []} />}
       filter={
@@ -199,15 +209,20 @@ function AdminIssuesRoute() {
           error={detail.isError ? detail.error.message : null}
           composer={composer}
           viewer="admin"
+          participantsPanel={participantsPanel}
+          onOpenReport={openReport}
           adminPanel={
             detail.data ? (
-              <IssueAdminPanel
-                detail={detail.data}
-                onResolve={(note) => resolve.mutate(note)}
-                resolving={resolve.isPending}
-                onUnlink={(reason) => unlink.mutate(reason)}
-                unlinking={unlink.isPending}
-              />
+              <>
+                {detail.data.triage ? <ResponderHistory triage={detail.data.triage} /> : null}
+                <IssueAdminPanel
+                  detail={detail.data}
+                  onResolve={(note) => resolve.mutate(note)}
+                  resolving={resolve.isPending}
+                  onUnlink={(reason) => unlink.mutate(reason)}
+                  unlinking={unlink.isPending}
+                />
+              </>
             ) : null
           }
         />

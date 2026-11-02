@@ -276,11 +276,11 @@ class TestEndpointsNeverEgressAnOffAllowlistSecret:
     def test_the_derived_keboola_card_is_not_credentialed_by_an_off_allowlist_name(
         self, keboola_configured, no_ambient_keboola_token
     ):
-        from app.web.router import _keboola_credentialed
+        from app.web.source_state import keboola_credentialed
 
         keboola_configured(SERVER_SECRET_ENV)
 
-        assert _keboola_credentialed() is False
+        assert keboola_credentialed() is False
 
 
 # --------------------------------------------------------------------------

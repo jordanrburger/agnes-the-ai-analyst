@@ -23,6 +23,7 @@ from pydantic_ai.messages import (
 from connectors.llm.runtime import ModelSpec, ledger_usage, opened_model
 
 WORKLOAD = "agent_review"
+REVIEW_PURPOSE = "run_review"
 DEFAULT_REVIEWER_MODEL = "claude-opus-5-5"
 MAX_REVIEWS = 2
 DIGEST_MAX_CHARS = 400_000
@@ -30,6 +31,8 @@ INSTRUCTIONS_MAX_CHARS = 60_000
 KEEP_LAST_RESULTS = 3
 REVIEW_MAX_TOKENS = 2_000
 REVIEW_TIMEOUT_S = 300.0
+REVIEW_MIN_SECONDS = 60.0
+REASONS_MAX_CHARS = 4_000
 
 OMITTED_MIDDLE = "[{chars} characters in the middle were left out to keep the review within its size.]"
 OMITTED_RESULT = (
@@ -50,8 +53,10 @@ style, for more detail, or because a result was left out. Keep the reasons under
 fix."""
 
 REVISE_NOTE = (
-    "A reviewer checked your proposed answer before it was delivered and asks you to revise it. Fix the problem, "
-    "check it with your tools where needed, then give your complete answer again. The reviewer's reasons: "
+    "A reviewer checked your proposed answer before it was delivered and asks you to revise it. Nobody has seen the "
+    "proposed answer, so give your complete answer as if for the first time, for a reader who sees only this answer: "
+    "do not mention an earlier answer or attempt, the review, or what changed since. Fix the problem and check it "
+    "with your tools where needed. The reviewer's reasons: "
 )
 
 
@@ -97,11 +102,11 @@ class ReviewResult:
 
 def reviewer_model() -> str:
     from app.instance_config import get_value
+    from connectors.llm.routing import route_model
 
     value = get_value("agent_review", "reviewer_model", default=None)
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    return DEFAULT_REVIEWER_MODEL
+    configured = value.strip() if isinstance(value, str) and value.strip() else DEFAULT_REVIEWER_MODEL
+    return route_model(WORKLOAD, REVIEW_PURPOSE, legacy_model=configured)
 
 
 def _text(value: Any) -> str:
@@ -175,12 +180,14 @@ class Meter(AbstractCapability[Any]):
         purpose: str,
         labels: dict[str, str | None],
         before: Callable[[Meter], None] | None = None,
+        after: Callable[[str, dict[str, int]], None] | None = None,
     ) -> None:
         super().__init__()
         self.spec = spec
         self.purpose = purpose
         self.labels = labels
         self.before = before
+        self.after = after
         self.calls: list[dict[str, Any]] = []
 
     @property
@@ -233,6 +240,8 @@ class Meter(AbstractCapability[Any]):
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
         )
+        if self.after is not None:
+            await asyncio.to_thread(self.after, model, usage)
         return response
 
 
@@ -247,12 +256,17 @@ def review_prompt(found: Digest, instructions: str, proposed: str) -> str:
 
 
 async def review_answer(
-    messages: Sequence[ModelMessage], *, instructions: str, proposed: str, meter: Meter
+    messages: Sequence[ModelMessage],
+    *,
+    instructions: str,
+    proposed: str,
+    meter: Meter,
+    timeout: float = REVIEW_TIMEOUT_S,
 ) -> ReviewResult:
     found = digest(messages)
     started = time.monotonic()
     first = len(meter.calls)
-    async with opened_model(meter.spec, timeout=REVIEW_TIMEOUT_S) as llm:
+    async with opened_model(meter.spec, timeout=timeout) as llm:
         reviewer: Agent[None, Review] = Agent(
             llm,
             instructions=REVIEW_PROMPT,
@@ -279,19 +293,28 @@ class ReviewLoop:
         review: Callable[[Sequence[ModelMessage], str], Awaitable[ReviewResult]],
         *,
         max_reviews: int = MAX_REVIEWS,
+        fail_open: bool = False,
     ) -> None:
         self.review = review
         self.max_reviews = max_reviews
+        self.fail_open = fail_open
         self.results: list[ReviewResult] = []
+        self.failure: Exception | None = None
 
     @property
     def revised(self) -> bool:
         return bool(self.results) and self.results[0].verdict == "revise"
 
     async def validate(self, ctx: RunContext[None], output: str) -> str:
-        if len(self.results) >= self.max_reviews or not output.strip():
+        if len(self.results) >= self.max_reviews or not output.strip() or self.failure is not None:
             return output
-        result = await self.review(list(ctx.messages), output)
+        try:
+            result = await self.review(list(ctx.messages), output)
+        except Exception as exc:
+            if not self.fail_open:
+                raise
+            self.failure = exc
+            return output
         self.results.append(result)
         if result.verdict == "revise" and len(self.results) < self.max_reviews:
             raise ModelRetry(REVISE_NOTE + result.reasons)
@@ -301,6 +324,10 @@ class ReviewLoop:
 __all__ = [
     "DEFAULT_REVIEWER_MODEL",
     "MAX_REVIEWS",
+    "REASONS_MAX_CHARS",
+    "REVIEW_MIN_SECONDS",
+    "REVIEW_PURPOSE",
+    "REVIEW_TIMEOUT_S",
     "WORKLOAD",
     "Digest",
     "Meter",

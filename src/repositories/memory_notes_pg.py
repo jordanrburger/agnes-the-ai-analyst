@@ -451,12 +451,29 @@ class MemoryNotesPgRepository:
             retract_undecided([id], conn)
         return True
 
+    def restamp_source(self, id: str, source_ref: dict[str, Any], *, reader: MemoryReader) -> bool:
+        with self._engine.begin() as conn:
+            item = self._target(conn, id, reader, for_update=True)
+            if item is None or item.source_kind is None:
+                return False
+            conn.execute(
+                sa.update(_items)
+                .where(_items.c.id == id)
+                .values(source_ref=source_ref, updated_at=datetime.now(UTC))
+            )
+        return True
+
     def erase(self, id: str, *, reader: MemoryReader) -> bool:
         with self._engine.begin() as conn:
             if self._target(conn, id, reader) is None:
                 return False
             self._erase_items(conn, [id])
         return True
+
+    def erase_many(self, ids: Ids, *, reader: MemoryReader, conn: Connection) -> int:
+        held = [id for id in dict.fromkeys(ids) if self._target(conn, id, reader, for_update=True) is not None]
+        self._erase_items(conn, held)
+        return len(held)
 
     def erase_agent(self, agent_id: str) -> int:
         with self._engine.begin() as conn:
@@ -635,17 +652,31 @@ def pending_note_for_suggestion(conn: Connection, id: str, *, owner_user_id: str
     ).first()
     if row is None:
         return None
-    from src.corporate_memory.scope_moves import ORGANISATION_REVIEW, refuse_leaving
+    from src.corporate_memory.scope_moves import (
+        ORGANISATION_REVIEW,
+        PERSONAL_REPO,
+        REPOSITORY_DERIVED_NOTE,
+        ScopeMoveRefused,
+        refuse_leaving,
+    )
 
     locked = conn.execute(
-        sa.select(_items.c.id, _items.c.source_kind, _items.c.private_source_at)
+        sa.select(_items.c.id, _items.c.source_kind, _items.c.source_ref, _items.c.private_source_at)
         .where(_items.c.id == id, _items.c.status == "pending")
         .with_for_update()
     ).first()
     if locked is None:
         return None
+    if locked.source_kind == PERSONAL_REPO:
+        raise ScopeMoveRefused(422, REPOSITORY_DERIVED_NOTE)
     refuse_leaving(
-        {"scope": None, "source_kind": locked.source_kind, "private_source_at": locked.private_source_at},
+        {
+            "scope": None,
+            "owner_user_id": owner_user_id,
+            "source_kind": locked.source_kind,
+            "source_ref": locked.source_ref,
+            "private_source_at": locked.private_source_at,
+        },
         ORGANISATION_REVIEW,
     )
     return row

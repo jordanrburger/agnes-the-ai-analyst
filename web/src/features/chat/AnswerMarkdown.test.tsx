@@ -40,3 +40,41 @@ describe('AnswerMarkdown flint charts', () => {
     expect(container.textContent).not.toContain('"data"')
   })
 })
+
+describe('AnswerMarkdown images', () => {
+  it.each(['https://evil.example.com/px.png?leak=1', '//evil.example.com/px.png'])(
+    'links an image on another host instead of loading it: %s',
+    (url) => {
+      const container = mount(`Hello\n\n![p](${url})\n\nthere`, false)
+      expect(container.querySelector('img')).toBeNull()
+      expect(screen.getByRole('link', { name: 'p' })).toHaveAttribute('href', url)
+    },
+  )
+
+  it('loads an image served by this origin', () => {
+    const container = mount('![chart](/api/chat/files/chart.png)', false)
+    expect(container.querySelector('img')).toHaveAttribute('src', '/api/chat/files/chart.png')
+  })
+})
+
+describe('AnswerMarkdown linked images', () => {
+  it('keeps the author link and shows an off-host image inside it as text', () => {
+    const container = mount('[![preview](https://images.example.com/p.png)](/documents/1)', false)
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelectorAll('a')).toHaveLength(1)
+    expect(screen.getByRole('link', { name: 'preview' })).toHaveAttribute('href', '/documents/1')
+  })
+})
+
+describe('AnswerMarkdown diagram images', () => {
+  it('drops an off-host image from a mermaid diagram and keeps the diagram', async () => {
+    const container = mount(
+      '```mermaid\nflowchart LR\n  A@{ img: "https://evil.example.com/px.png?leak=1", h: 80, w: 80 }\n  A --> B[Done]\n```',
+      false,
+    )
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull(), { timeout: 10000 })
+    expect(container.innerHTML).not.toContain('evil.example.com')
+    expect(container.textContent).toContain('Done')
+    expect(container.querySelectorAll('svg [style]').length).toBeGreaterThan(0)
+  })
+})

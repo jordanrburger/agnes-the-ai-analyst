@@ -708,6 +708,17 @@
       return detail && typeof detail === "object" ? detail : {};
     }
 
+    function validationMessage(result) {
+      const list = result.body && result.body.detail;
+      const first = Array.isArray(list) ? list[0] : null;
+      const msg = first && typeof first === "object" ? first.msg : null;
+      if (typeof msg !== "string") return null;
+      const text = msg.replace(/^Value error, /, "").trim();
+      if (!text) return null;
+      const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+      return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+    }
+
     function limitMessage(result) {
       const limit = errorDetail(result).limit;
       return limit
@@ -737,7 +748,7 @@
           row.agent_id,
           errorDetail(result).code === "topic_limit_reached"
             ? limitMessage(result)
-            : "The topic could not be created. Try again.",
+            : validationMessage(result) || "The topic could not be created. Try again.",
         );
         render();
         return;
@@ -1093,7 +1104,13 @@
       credentials: "same-origin",
       ...(init || {}),
     });
-    if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+    if (!r.ok) {
+      const err = new Error(`${r.status} ${r.statusText}`);
+      try {
+        err.detail = (await r.json()).detail;
+      } catch (_) {}
+      throw err;
+    }
     if (r.status === 204 || r.headers.get("content-length") === "0") return null;
     return r.json();
   }
@@ -1238,8 +1255,17 @@
     railSectionsSync();
   }
 
+  function refusedTitleHint(err) {
+    const detail = err && err.detail;
+    return detail && detail.kind === "invalid_title" && typeof detail.hint === "string"
+      ? detail.hint
+      : null;
+  }
+
   function railFailed(what, err) {
-    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+    if (window.appToast) {
+      window.appToast({ msg: `${what}: ${refusedTitleHint(err) || (err && err.message)}`, kind: "error" });
+    }
   }
 
   function announceChange(change) {

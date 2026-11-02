@@ -2489,8 +2489,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                                     "user_id": agent_row.get("owner_user_id"),
                                     "caller_user_id": caller_user_id,
                                     "session_id": row.get("session_id"),
-                                },
-                                budget_ttl_s=budget_ttl_s,
+                                }
                             )
                         if usage and turn_session_id:
                             add_turn_usage(turn_session_id, usage)
@@ -2610,8 +2609,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         "user_id": agent_row.get("owner_user_id"),
                         "caller_user_id": caller_user_id,
                         "session_id": row.get("session_id"),
-                    },
-                    budget_ttl_s=budget_ttl_s,
+                    }
                 )
         except Exception:
             logger.exception(

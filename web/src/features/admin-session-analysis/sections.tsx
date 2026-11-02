@@ -176,8 +176,14 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
     primaryAction: (
       <Button
         variant="primary"
-        disabled={!status?.enabled || ctx.running}
-        title={status && !status.enabled ? 'Session analysis is off' : undefined}
+        disabled={ctx.running}
+        disabledReason={
+          status && !status.enabled
+            ? 'Session analysis is off'
+            : !status
+              ? 'Loading status…'
+              : undefined
+        }
         onClick={ctx.onRun}
       >
         {ctx.running ? 'Running…' : 'Run now'}

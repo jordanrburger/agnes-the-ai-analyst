@@ -170,6 +170,10 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
+`POST /api/admin/server-config` refuses a key that is not declared in the
+`memory` and `acl_sync` sections (`_CLOSED_SCHEMA_SECTIONS`), so a new key there
+needs its `_KNOWN_FIELDS` entry or `Switch` first.
+
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
 | Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`, with its default in the resolver code | `get_value("section", "key", default=...)` from `app/instance_config.py`, inside the function that uses it, on every call | `/admin/server-config`, wired in `app/api/admin.py`. Declare the key in `_KNOWN_FIELDS`: the panel renders only declared keys and keys the overlay already holds, and the declared kind stops a numeric or boolean key whose name contains `token`, `secret` or `key` from being masked as a credential. A new section also goes into `_STATIC_EDITABLE_SECTIONS` and gets a classification in `_SECTION_BASELINE_EFFECT`; an editable section without one fails the module import. An on/off/mode knob is a `Switch` in `app/switches.py` instead (see [`feature-flags.md`](feature-flags.md)). |
@@ -324,7 +328,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
-| One memory budget per chat session, in tokens (about four characters each), shared by the organisation's items, the person's notes and the agent's notes; `rules_share_organisation`, `rules_share_personal` and `rules_share_agent` (defaults 0.4, 0.4, 0.2) split it, normalised to sum to 1, and a share one part leaves unused goes to the others. `rules_share_repository` (default 0.5) is the part of the personal share notes drawn from the person's Personal Knowledge Repository may take; the rest stays for the notes they saved themselves. Mistyped values are clamped (total 0 to 200000) | — | `memory.rules_budget_tokens` | `15000` | `get_memory_rules_budget()` |
+| One memory budget per chat session, in tokens (about four characters each), shared by the organisation's items, the person's notes and the agent's notes; `rules_share_organisation`, `rules_share_personal` and `rules_share_agent` (defaults 0.4, 0.4, 0.2) split it, normalised to sum to 1, and a share one part leaves unused goes to the others. `rules_share_repository` (default 0.5) is the part of the personal share notes drawn from the person's Personal Knowledge Repository may take; the rest stays for the notes they saved themselves. Values outside the ranges (total 0 to 200000, shares 0 to 1) are refused when saved in Instance settings or through `POST /api/admin/server-config`; a value edited directly in `instance.yaml` is clamped | — | `memory.rules_budget_tokens` | `15000` | `get_memory_rules_budget()` |
 | Suggest a memory note for everyone without giving it up: the owner sends a general version drafted from the note, only that text reaches the organisation's reviewers, and the note stays. `false` makes promoting and drafting answer 404; suggestions already sent keep being decided and can still be taken back. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `memory.promotion_enabled` | `false` | `switch_value("memory_promotion")` |
 | How many decision requests one person, or their agents, may file a minute. Clamped to 1 to 120 | — | `company_decisions.request_file_per_minute` | `6` | `get_company_decisions_request_file_per_minute()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
@@ -536,6 +540,7 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
+| Telemetry export statement bound (seconds, `0` = no bound; a read over it answers 504) | `telemetry.export_statement_timeout_s` | `300` | `get_usage_export_statement_timeout_ms()` |
 | `audit_log` retention (days, `0` = keep forever) | `audit.retention_days` | `365` | `get_audit_retention_days()` |
 | `sync_history` retention (days, `0` = keep forever) | `retention.sync_history_days` | `0` | `get_sync_history_retention_days()` |
 | `llm_usage` retention (days, `0` = keep forever) | `retention.llm_usage_days` | `0` | `get_llm_usage_retention_days()` |
@@ -675,6 +680,8 @@ embedding above which naming waits. See
 |------|----------------------|---------|----------|
 | Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
 | Topic Findings (`None` = off) | `session_analysis.findings.enabled` | `false` | `get_session_analysis_findings_config()` |
+| Skill proposals from Topic Findings | `session_analysis.skill_proposals.enabled` | `false` | `switch_value("session_analysis_skill_proposals")` |
+| Skill checks and apply | `session_analysis.skill_proposals.apply` | `false` | `switch_value("session_analysis_skill_apply")` |
 | Agent findings (`None` = off) | `features.agent_instruction_proposals`, thresholds under `session_analysis.findings.agent` | `false` | `get_agent_findings_config()` |
 
 Also needs `session_analysis.enabled` and Postgres. `min_conversations`
@@ -715,6 +722,7 @@ share are privacy floors: a setting can make them stricter, never looser. See
 | Model for the signal pass, improvement agent and check drafting | `corporate_memory_v2.model` | blank: `claude-haiku-5-5` on Anthropic/Vertex (falls back to the session analysis model when the provider lacks it); the session analysis model on `openai_compat` | `src/corporate_memory/llm_client.py::build_memory_extractor()`, every run |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Audience hints `auto` may apply (`org-wide`, `team`; `personal` and unknown values never) | `corporate_memory_v2.auto_audience_hints` | `[org-wide]` (empty or no known value = default) | `get_memory_config()` |
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |

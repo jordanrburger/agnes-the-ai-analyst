@@ -205,6 +205,17 @@ def requeue_on(conn: Connection, task_id: str, *, failures: int, next_attempt_at
     return bool(res.rowcount)
 
 
+def hold_on(conn: Connection, task_id: str, *, until: datetime, note: str, now: datetime) -> bool:
+    res = conn.execute(
+        sa.text(
+            "UPDATE agent_tasks SET state = 'queued', next_attempt_at = :until, resume_note = :note, updated_at = :now "
+            "WHERE id = :id AND state = 'running'"
+        ),
+        {"until": until, "note": note or None, "now": now, "id": task_id},
+    )
+    return bool(res.rowcount)
+
+
 def finish_on(
     conn: Connection, task_id: str, *, state: str, end_code: str, now: datetime, failures: int | None = None
 ) -> bool:
@@ -233,17 +244,6 @@ def finish_on(
                 conn, "agent_question", "agent_question", withdrawn, resolution="Withdrawn"
             )
     return finished
-
-
-def hold_on(conn: Connection, task_id: str, *, until: datetime, note: str, now: datetime) -> bool:
-    res = conn.execute(
-        sa.text(
-            "UPDATE agent_tasks SET state = 'queued', next_attempt_at = :until, resume_note = :note, updated_at = :now "
-            "WHERE id = :id AND state = 'running'"
-        ),
-        {"until": until, "note": note or None, "now": now, "id": task_id},
-    )
-    return bool(res.rowcount)
 
 
 def append_note_and_resume_on(conn: Connection, task_id: str, text: str, *, now: datetime) -> str | None:

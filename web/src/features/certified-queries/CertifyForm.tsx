@@ -286,7 +286,16 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
       <div className="tw:flex tw:gap-2">
         <Button
           type="button"
-          disabled={!reviewed || !hasOwner || busy || expected.trim() === ''}
+          disabled={busy}
+          disabledReason={
+            !hasOwner
+              ? 'Assign an owner first.'
+              : !reviewed
+                ? 'Confirm you reviewed the SQL and the parameters.'
+                : expected.trim() === ''
+                  ? 'Describe the expected result.'
+                  : undefined
+          }
           isLoading={busy}
           onClick={() => void certify()}
         >

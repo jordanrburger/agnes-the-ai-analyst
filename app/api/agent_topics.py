@@ -24,6 +24,7 @@ from app.chat.agent_conversations import (
 )
 from app.chat.agent_posting import PostTarget, post_to_agent_thread
 from app.cursor import check_limit, decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+from src.plain_text import is_plain_text
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo
 from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotFound, TurnRunning
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
@@ -65,16 +66,22 @@ class ThreadListOut(BaseModel):
     next_cursor: str | None = None
 
 
+def _validated_topic_title(value: str) -> str:
+    if not is_plain_text(value.strip()):
+        raise ValueError("title must be plain text (no line breaks, control or invisible formatting characters)")
+    title = normalize_topic_title(value)
+    if not title:
+        raise ValueError("title must not be blank")
+    return title
+
+
 class CreateTopicBody(BaseModel):
     title: str = Field(min_length=1, max_length=400)
 
     @field_validator("title")
     @classmethod
     def _title(cls, value: str) -> str:
-        title = normalize_topic_title(value)
-        if not title:
-            raise ValueError("title must not be blank")
-        return title
+        return _validated_topic_title(value)
 
 
 class UpdateThreadBody(BaseModel):
@@ -86,10 +93,7 @@ class UpdateThreadBody(BaseModel):
     def _title(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        title = normalize_topic_title(value)
-        if not title:
-            raise ValueError("title must not be blank")
-        return title
+        return _validated_topic_title(value)
 
 
 class AgentPostBody(BaseModel):

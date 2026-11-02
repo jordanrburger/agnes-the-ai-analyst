@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { FileClient } from './api'
 import type { PublishBody } from './types'
@@ -93,6 +94,16 @@ export const PublishDialog = ({
           value={design}
           onValueChange={(value) => value && setDesign(String(value))}
         />
+        {designs.error && !designs.data ? (
+          <Note
+            tone="neutral"
+            icon="danger"
+            details={{ summary: 'Technical details', body: designs.error.message }}
+            actions={[{ label: 'Retry', onClick: () => void designs.refetch() }]}
+          >
+            Could not load design systems, so only None is listed.
+          </Note>
+        ) : null}
       </FormGroup>
     </DialogShell>
   )

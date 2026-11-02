@@ -296,6 +296,57 @@ def test_a_different_model_written_over_an_id_loses_its_package_links(system_db)
     assert repo.list_packages_for_model("git/repo-a/retail") == []
 
 
+def test_a_model_renamed_onto_a_removed_upstream_less_models_name_does_not_inherit_its_access(system_db):
+    sales = _doc_with_upstream_id("m-2", "cost").replace("name: retail", "name: sales")
+    import_documents(SOURCE, [_doc("orders"), sales])
+    _grant_to_new_group("git/repo-a/orders", "Team X")
+    semantic_model_repo().link_package("pkg-1", "git/repo-a/orders")
+
+    import_documents(SOURCE, [sales.replace("name: sales", "name: orders")])
+
+    assert [r["slug"] for r in semantic_model_repo().list_all()] == ["orders"]
+    assert _granted_ids() == set()
+    assert semantic_model_repo().list_packages_for_model("git/repo-a/orders") == []
+
+
+def test_an_upstream_id_equal_to_the_new_name_still_tells_the_renamed_model_apart(system_db):
+    sales = _doc_with_upstream_id("orders", "cost").replace("name: retail", "name: sales")
+    import_documents(SOURCE, [_doc("orders"), sales])
+    _grant_to_new_group("git/repo-a/orders", "Team X")
+
+    import_documents(SOURCE, [sales.replace("name: sales", "name: orders")])
+
+    assert _granted_ids() == set()
+
+
+def test_a_keboola_sync_renaming_onto_a_removed_upstream_less_models_name_does_not_inherit_its_access(system_db):
+    from connectors.keboola.semantic_layer import _store_ossie_documents
+
+    sales = _doc_with_upstream_id("m-2", "cost").replace("name: retail", "name: sales")
+    _store_ossie_documents([_doc("orders"), sales], source="keboola", source_ref="kbc")
+    _grant_to_new_group("keboola/kbc/orders", "Team X")
+    semantic_model_repo().link_package("pkg-1", "keboola/kbc/orders")
+
+    _store_ossie_documents([sales.replace("name: sales", "name: orders")], source="keboola", source_ref="kbc")
+
+    assert [r["slug"] for r in semantic_model_repo().list_all()] == ["orders"]
+    assert _granted_ids() == set()
+    assert semantic_model_repo().list_packages_for_model("keboola/kbc/orders") == []
+
+
+def test_an_upstream_less_model_taking_the_name_of_a_renamed_model_does_not_inherit_its_access(system_db):
+    orders = _doc_with_upstream_id("m-1").replace("name: retail", "name: orders")
+    import_documents(SOURCE, [orders])
+    _grant_to_new_group("git/repo-a/orders", "Team X")
+    semantic_model_repo().link_package("pkg-1", "git/repo-a/orders")
+
+    import_documents(SOURCE, [_doc("orders", "margin"), orders.replace("name: orders", "name: wholesale")])
+
+    assert sorted(r["slug"] for r in semantic_model_repo().list_all()) == ["orders", "wholesale"]
+    assert _granted_ids() == set()
+    assert semantic_model_repo().list_packages_for_model("git/repo-a/orders") == []
+
+
 def test_a_model_never_lands_on_the_slug_of_a_detached_model_it_is_not():
     """A detached row is never written by sync, so a different upstream model
     taking its slug would be silently left unstored."""

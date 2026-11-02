@@ -284,6 +284,13 @@ apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on fir
 
 apiArtifacts -> wkLlmClient "Editor assistant turn on the configured provider" "in-process"
 apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
+apiArtifacts -> apiArtifactKnowledgeSpaces "Composes readable pages and Artifact Collection memberships into the knowledge bundle" "in-process"
+apiArtifactKnowledgeSpaces -> apiArtifactsService "Builds and publishes page versions through the shared author and blob protocol" "in-process"
+apiArtifactsService -> apiArtifactKnowledgeSpaces "Checks explicit content editing grants and publishes additional page versions" "in-process"
+apiArtifactKnowledgeSpaces -> apiAccess "Current parent permissions, independent member access and human-owner delegation checks" "in-process"
+apiArtifactKnowledgeSpaces -> apiRepositories "Pages, immutable revisions, collection membership and agent content editing grants" "in-process"
+apiArtifactKnowledgeSpaces -> apiArtifactsBlobStore "Reads additional page content" "in-process"
+apiMcp -> apiArtifactKnowledgeSpaces "Page, Artifact Collection and agent content grant tools using the caller's bearer" "HTTP"
 apiWorkflows -> apiArtifactsService "Creates the workflow Artifact and its versions; the version row is written in the publish transaction" "in-process"
 apiWorkflows -> appState "Workflow definitions, activations, runs, approvals and receipts" "SQL"
 apiWorkflows -> apiAccess "Artifact level checks: Reader to show, Editor to save a version" "in-process"
@@ -308,6 +315,7 @@ apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter an
 
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts" "in-process"
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
+apiArtifactsReader -> apiArtifactKnowledgeSpaces "Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access" "in-process"
 apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers, view-as epochs and the spending of embed and preview codes" "Redis"
@@ -557,5 +565,5 @@ apiKnowledgeRepository -> appState "knowledge_repositories and knowledge_reposit
 apiKnowledgeRepositoryGit -> appState "Writer lease check and the per-repository advisory lock held for the whole push" "SQL"
 apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commits removals of Local-Only Paths" "git"
 apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"
-apiKnowledgeRepository -> wkKnowledgeRepositoryIndex "Queues knowledge-repository-index after every change of HEAD" "job queue"
+apiKnowledgeRepository -> wkKnowledgeRepositoryIndex "Queues knowledge-repository-index after every change of HEAD, and the person's capture backfill" "job queue"
 apiMcp -> apiKnowledgeRepository "knowledge_repository_search, _read and _links, listed only where the caller may read their own repository" "HTTP"

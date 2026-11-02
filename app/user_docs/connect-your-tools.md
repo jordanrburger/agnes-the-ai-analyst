@@ -125,8 +125,10 @@ Google account, connect yours once. See
   and when it expires. You can also revoke any token you no longer need.
 - **Revoke right away if a token might have leaked.** Then generate a new
   one and update your tools.
-- **Removing a connector** from your AI tool disconnects that tool. To stop a
-  token-based connection completely, also revoke its token.
+- **Removing a connector** from your AI tool disconnects that tool. When the
+  tool signed in through Agnes and revokes its sign-in as it disconnects,
+  every credential Agnes gave that tool for your account stops working at
+  once. To stop a token-based connection completely, also revoke its token.
 
 ## Troubleshooting
 

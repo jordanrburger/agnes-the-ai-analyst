@@ -9,6 +9,7 @@ from src.sharepoint_access.store_types import (
     AclSetRead,
     Exclusion,
     FileBinding,
+    FileMove,
     FolderParent,
     LeaseLost,
     Principal,
@@ -308,6 +309,44 @@ def test_reindexed_file_stays_hidden_until_a_verifier_newer_than_its_write(repo,
     assert repo.verify_unverified(CONN, DRIVE, epoch, {"i1": "root"}, read_version=later_verifier) == 1
     assert visible() == ["f_root"]
     assert repo.insert_reindexed_bindings(CONN, "drive-never-walked", [UnverifiedBinding("f_root", "i1")]) == 0
+
+
+def test_overlapping_connection_rebind_keeps_the_file_on_its_set_owner(repo, pg_env):  # noqa: F811
+    owner = "conn2"
+    repo.ensure_drive(owner, DRIVE, SITE, "https://tenant.sharepoint.com/sites/x")
+    repo.commit_walk(
+        owner,
+        DRIVE,
+        repo.acquire_walk_lease(owner, DRIVE),
+        _result(
+            AclSetRead("root", None, frozenset({ALICE, BOB})),
+            AclSetRead("a", "root", frozenset({BOB})),
+            bindings=(FileBinding("f_unique", "i2", "root", "root"),),
+            folders=TREE,
+        ),
+    )
+
+    assert repo.upsert_unverified_bindings(CONN, DRIVE, [UnverifiedBinding("f_unique", "i2", "root")]) == 0
+    assert _rows(pg_env, "SELECT connection_id, binding_state FROM sp_file_bindings") == [(owner, "verified")]
+
+    epoch = sharepoint_drive_sync_repo().acquire_stream(owner, DRIVE, Stream.ACL)
+    repo.commit_acl_page(
+        owner,
+        DRIVE,
+        epoch,
+        AclPageEffects(
+            file_moves=(FileMove("i2", "a", "a"),), bindings_read_version=repo.binding_version(owner, DRIVE)
+        ),
+        "next",
+    )
+    assert _rows(
+        pg_env,
+        "SELECT s.connection_id, s.root_item_id, b.parent_item_id FROM sp_file_bindings b"
+        " JOIN sp_acl_sets s ON s.id = b.acl_set_id",
+    ) == [(owner, "a", "a")]
+
+    assert repo.upsert_unverified_bindings(owner, DRIVE, [UnverifiedBinding("f_unique", "i2", "b")]) == 1
+    assert _rows(pg_env, "SELECT connection_id, parent_item_id FROM sp_file_bindings") == [(owner, "b")]
 
 
 def test_walk_seeing_more_files_than_the_bind_parameter_limit_commits(repo, pg_env):  # noqa: F811

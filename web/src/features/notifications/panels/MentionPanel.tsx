@@ -1,4 +1,5 @@
-import { Button, Markdown, Skeleton, Textarea } from '@keboola/design'
+import { Button, Skeleton, Textarea } from '@keboola/design'
+import { Markdown } from '../../../patterns/markdown'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -98,7 +99,13 @@ function ReplyBox({
         </p>
       )}
       <div>
-        <Button type="submit" variant="primary" size="small" disabled={!body || pending}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="small"
+          disabled={pending}
+          disabledReason={body ? undefined : 'Write a reply first.'}
+        >
           {pending ? 'Sending' : 'Reply'}
         </Button>
       </div>

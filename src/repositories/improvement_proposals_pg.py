@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -57,6 +57,7 @@ STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression", "checks_redrafted", "unproven")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
+CHECKABLE_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY, "skill"})
 _CHUNK = 500
 _OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
 _EDITED_COUNT = (
@@ -879,6 +880,27 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return int(conn.execute(stmt).scalar() or 0)
 
+    def oldest_verified(
+        self, *, limit: int, reader: MemoryReader, after: tuple[datetime, str] | None = None
+    ) -> list[tuple[datetime, str]]:
+        proposals = self._proposals
+        stmt = sa.select(proposals.c.created_at, proposals.c.id).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.status == STATUS_VERIFIED,
+            reader.proposal_clause(proposals),
+        )
+        if after is not None:
+            created, last_id = after
+            stmt = stmt.where(
+                sa.or_(
+                    proposals.c.created_at > created,
+                    sa.and_(proposals.c.created_at == created, proposals.c.id > last_id),
+                )
+            )
+        stmt = stmt.order_by(proposals.c.created_at, proposals.c.id).limit(limit)
+        with self._engine.connect() as conn:
+            return [(row[0], str(row[1])) for row in conn.execute(stmt)]
+
     def _scoped(
         self,
         stmt,
@@ -1241,10 +1263,16 @@ class ImprovementProposalsPgRepository:
         )
         self._refresh_support(conn, proposal_id)
 
-    def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+    def claim_for_evaluation(
+        self,
+        *,
+        limit: int,
+        proposal_ids: Sequence[str] | None = None,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         proposals = self._proposals
         select = sa.select(proposals.c.id).where(
-            proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED
+            proposals.c.target_kind.in_(list(target_kinds)), proposals.c.status == STATUS_DRAFTED
         )
         if proposal_ids is not None:
             select = select.where(proposals.c.id.in_(list(proposal_ids)))
@@ -1252,7 +1280,11 @@ class ImprovementProposalsPgRepository:
             ids = [
                 row[0]
                 for row in conn.execute(
-                    select.order_by(proposals.c.created_at, proposals.c.id)
+                    select.order_by(
+                        sa.case((proposals.c.target_kind == TARGET_KIND_MEMORY, 0), else_=1),
+                        proposals.c.created_at,
+                        proposals.c.id,
+                    )
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )
@@ -1289,7 +1321,7 @@ class ImprovementProposalsPgRepository:
             rows = conn.execute(
                 sa.update(proposals)
                 .where(
-                    proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    proposals.c.target_kind.in_(CHECKABLE_TARGET_KINDS),
                     proposals.c.status == STATUS_EVALUATING,
                     proposals.c.updated_at < updated_before,
                     ~running,
@@ -1299,7 +1331,14 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
-    def check_queue(self, *, waiting_reason: str, max_evaluations: int, reader: MemoryReader) -> list[dict]:
+    def check_queue(
+        self,
+        *,
+        waiting_reason: str,
+        max_evaluations: int,
+        reader: MemoryReader,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         evaluations = MemoryCheckEvaluation.__table__
@@ -1315,7 +1354,7 @@ class ImprovementProposalsPgRepository:
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(
-                proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                proposals.c.target_kind.in_(list(target_kinds)),
                 sa.or_(
                     proposals.c.status == STATUS_DRAFTED,
                     sa.and_(
@@ -1336,6 +1375,7 @@ class ImprovementProposalsPgRepository:
         proposal_id: str,
         *,
         statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
         conn: Connection | None = None,
     ) -> bool:
         with self._conn(conn) as c:
@@ -1343,7 +1383,7 @@ class ImprovementProposalsPgRepository:
                 sa.update(self._proposals)
                 .where(
                     self._proposals.c.id == proposal_id,
-                    self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    self._proposals.c.target_kind.in_(list(target_kinds)),
                     self._proposals.c.status.in_(list(statuses)),
                 )
                 .values(status=STATUS_DRAFTED, updated_at=sa.func.now())

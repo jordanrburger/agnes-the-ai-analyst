@@ -104,7 +104,7 @@ agent_router = APIRouter(
 admin_router = APIRouter(
     prefix="/api/admin",
     tags=["chat-channels"],
-    dependencies=[Depends(require_channels_enabled), Depends(require_person_credential)],
+    dependencies=[Depends(require_admin), Depends(require_channels_enabled), Depends(require_person_credential)],
 )
 
 

@@ -271,6 +271,12 @@ def _cant_answer_reports_enabled() -> bool:
     return bool(switch_value("cant_answer_reports"))
 
 
+def _chief_of_staff_enabled() -> bool:
+    from src.chief_of_staff.provisioning import enabled
+
+    return enabled()
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -487,6 +493,7 @@ def build_claude_md_context(
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
         "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {

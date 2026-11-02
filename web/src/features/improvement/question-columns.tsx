@@ -166,7 +166,11 @@ export function AnswerDialog({
           <Button variant="invisible" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button onClick={() => onAnswer(answer)} disabled={busy || answer.trim() === ''}>
+          <Button
+            onClick={() => onAnswer(answer)}
+            disabled={busy}
+            disabledReason={answer.trim() === '' ? 'Write an answer first.' : undefined}
+          >
             {busy ? 'Sending…' : 'Send to review'}
           </Button>
         </>

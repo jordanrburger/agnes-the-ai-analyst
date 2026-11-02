@@ -15,7 +15,6 @@ from pathlib import Path
 
 _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
-MIRROR_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
 PR_NEXT_STEP_SCRIPT = os.path.join("scripts", "dev", "pr_next_step.py")
 PR_NEXT_STEP_TIMEOUT_SECONDS = 55
 PR_COMMAND_PATTERN = r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b"
@@ -114,21 +113,6 @@ def _pack(messages: list[str], budget: int, what: str) -> str:
     return note if len(note) <= budget else ""
 
 
-def mirror_notices(root: str, path: str) -> list[str]:
-    script = os.path.join(root, MIRROR_SCRIPT)
-    if not os.path.isfile(script):
-        return []
-    spec = importlib.util.spec_from_file_location("frontend_mirror_notice", script)
-    if spec is None or spec.loader is None:
-        return []
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-        return list(module.notices_for(path))
-    except (OSError, ValueError, KeyError, AttributeError, SyntaxError, ImportError):
-        return []
-
-
 def post_tool_use(
     payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
 ) -> tuple[int, str]:
@@ -138,7 +122,6 @@ def post_tool_use(
     failures = []
     advisories = []
     for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
-        advisories.extend(mirror_notices(root, path))
         if not quality or not os.path.isfile(path):
             continue
         result = runner(script, path)

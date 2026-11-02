@@ -39,7 +39,6 @@ tests/test_design_system_contract.py
 tests/test_event_loop_offload_guard.py
 tests/test_exhaustiveness_gate.py
 tests/test_feature_flags.py
-tests/test_frontend_mirrors.py
 tests/test_head_requests.py
 tests/test_mcp_reserved_tool_names.py
 tests/test_mcp_tool_parity.py

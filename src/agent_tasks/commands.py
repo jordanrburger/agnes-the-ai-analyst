@@ -89,6 +89,7 @@ def task_view(task: dict[str, Any]) -> dict[str, Any]:
         "failures": task["failures"],
         "attempt": task["dispatch_generation"],
         "next_attempt_at": task["next_attempt_at"],
+        "note": task.get("resume_note"),
         "end_code": task["end_code"],
         "result_message_id": task["result_message_id"],
         "created_at": task["created_at"],
@@ -104,7 +105,8 @@ def _guidance(task: dict[str, Any], *, bound: bool, yielded: bool, due: bool) ->
             "You hold this task. Work only on this subject. Deliver the result once with "
             "post_to_conversation(final=true, text=..., sources=[...]); it needs at least one source and ends the task. "
             "Post nothing else. If you cannot finish without a person's answer, use ask_contact with one of the "
-            "contacts listed here and then stop at once."
+            "contacts listed here and then stop at once. If you have to wait for something (replies, a time of day), "
+            "call task_wait(until, note) and stop at once; a new run continues at that time with your note."
         )
     if task["state"] == "queued":
         when = "later in its own run" if due else f"in its own run after {task['next_attempt_at'].isoformat()}"
@@ -148,6 +150,8 @@ def _continue_view(conn: Any, task: dict[str, Any], *, bound: bool, yielded: boo
         "history": _history(conn, task),
         "message": _guidance(task, bound=bound, yielded=yielded, due=due),
     }
+    if task.get("resume_note"):
+        view["note"] = task["resume_note"]
     from src.agent_tasks.questions import task_question_views
 
     asked = task_question_views(conn, task["id"])
@@ -311,8 +315,7 @@ def _wait_mirror_text(until_local: str, note: str) -> str:
 def wait_task(
     *, run_id: str, caller_user_id: str, until: str, note: str, arrived_extra: list[str] | None = None
 ) -> dict[str, Any]:
-    from src.agent_tasks.when import parse_until, user_timezone
-    from src.agent_tasks.working_days import zone_of
+    from src.agent_tasks.when import parse_until, user_timezone, zone_of
     from src.repositories.agent_conversations_pg import AGENT_POST_KEY_PREFIX, TopicClosed
 
     note_text = _clean(note, NOTE_MAX_CHARS)
@@ -759,7 +762,8 @@ TASK_PROMPT_HEADER = (
     "post_to_conversation(final=true, text=..., sources=[...]); it needs at least one source and ends the task. "
     "Post nothing else. If you cannot finish without a person's answer, ask one of your contacts with "
     "ask_contact (name them from the contacts task_continue returns, and say what you already tried) and then "
-    "stop at once. The instruction that opened this task follows."
+    "stop at once. If you have to wait for replies or for a time of day, call task_wait(until, note) and stop at "
+    "once; a new run continues at that time with your note. The instruction that opened this task follows."
 )
 
 

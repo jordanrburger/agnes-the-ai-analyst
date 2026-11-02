@@ -1,6 +1,6 @@
 import { Component, memo, useMemo } from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { Markdown } from '@keboola/design'
+import { LINKED_IMAGE, Markdown, OffOriginImage, isOffOrigin } from '../../patterns/markdown'
 import remarkBreaks from 'remark-breaks'
 import { ExpandableImage } from '../../patterns'
 import { focusableTablesRemarkPlugin, visit, type MdNode } from '../../patterns/prose'
@@ -21,27 +21,10 @@ function remarkDiagramFencesStayCode() {
   }
 }
 
-const LINKED = 'data-linked'
-
-const IMAGE_TYPES = new Set(['image', 'imageReference'])
-
-function remarkLinkedImagesStayPlain() {
-  return (tree: MdNode) => {
-    visit(tree, (link) => {
-      if (link.type !== 'link' && link.type !== 'linkReference') return
-      visit(link, (node) => {
-        if (!IMAGE_TYPES.has(node.type)) return
-        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED]: '' } }
-      })
-    })
-  }
-}
-
 const REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']> = [
   remarkBoundNesting,
   remarkBreaks,
   remarkDiagramFencesStayCode,
-  remarkLinkedImagesStayPlain,
   focusableTablesRemarkPlugin,
 ]
 
@@ -50,16 +33,19 @@ const LITERAL_INLINE_REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']>
   remarkLiteralInline,
 ]
 
-type ImageProps = ComponentProps<'img'> & { [LINKED]?: string }
+type ImageProps = ComponentProps<'img'> & { [LINKED_IMAGE]?: string }
 
 export function IssueImage({
   src,
   alt,
   title,
   node: _node,
-  [LINKED]: linked,
+  [LINKED_IMAGE]: linked,
   ...rest
 }: ImageProps & { node?: unknown }) {
+  if (typeof src === 'string' && src !== '' && isOffOrigin(src)) {
+    return <OffOriginImage src={src} alt={alt} asText={linked !== undefined} />
+  }
   if (typeof src !== 'string' || src === '' || linked !== undefined) {
     return <img src={src} alt={alt} title={title} {...rest} />
   }

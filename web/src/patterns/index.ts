@@ -371,6 +371,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,
@@ -391,6 +392,8 @@ export {
 export {
   DateRangeFilter,
   dayAfter,
+  lastDays,
+  parseDay,
   type DateRangeFilterProps,
   type DateRangeValue,
 } from './DateRangeFilter'
@@ -462,9 +465,14 @@ export {
   ChatProcess,
   ChatStarterChips,
   ChatSuggestions,
+  ChatFootHover,
+  ChatSourceList,
+  ChatThinking,
   ChatThreadHeader,
   chatColumn,
   type ChatFileCardItem,
   type ChatStarterChip,
+  type ChatSourceGroup,
+  type ChatSourceItem,
   type ChatThreadAgent,
 } from './ChatThread'

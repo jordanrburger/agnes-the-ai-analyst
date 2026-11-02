@@ -621,7 +621,7 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
     """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
-    from app.web.router import templates
+    from app.web.shell_templates import templates
 
     return templates.TemplateResponse(
         request,

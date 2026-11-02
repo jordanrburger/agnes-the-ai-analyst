@@ -10,13 +10,9 @@
     "guard": "artifacts",
     "admin": false,
     "entity": "artifact_ask",
-    "redirect": "artifact_ask",
-    "legacy": false
+    "redirect": "artifact_ask"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "artifact-ask",
-    "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Unblocked together with /artifacts."
+    "seed": "artifact-ask"
   }
 }

@@ -324,7 +324,7 @@ class TestChainShape:
         hardcoded in a module the router does not import, so nothing else
         notices when a destination moves. Query strings are stripped — the
         wizard deep link is `/admin/data-sources?add=1`."""
-        router_src = Path("app/web/router.py").read_text(encoding="utf-8")
+        router_src = Path("app/web/server_routes.py").read_text(encoding="utf-8")
         declared = {d.split("?", 1)[0] for d in re.findall(r'"(/admin[^"]*)"', _SERVICE_SRC)}
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
         routes |= {r.path for r in load_spa_routes() if r.spa}

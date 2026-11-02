@@ -331,7 +331,7 @@ def _notify_reporters(repo: Any, row: dict[str, Any], resolution: str) -> None:
 @router.get(
     "/api/admin/data-requests",
     response_model=DataRequestList,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_admin), Depends(require_cant_answer_reports)],
 )
 def list_data_requests(
     state: Literal["open", "closed", "all"] = Query("open"),
@@ -350,7 +350,7 @@ def list_data_requests(
 @router.get(
     "/api/admin/data-requests/{request_id}",
     response_model=DataRequestDetail,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_admin), Depends(require_cant_answer_reports)],
 )
 def get_data_request(
     request_id: str,
@@ -368,7 +368,7 @@ def get_data_request(
 @router.post(
     "/api/admin/data-requests/{request_id}/resolve",
     response_model=DataRequestDetail,
-    dependencies=[Depends(require_cant_answer_reports)],
+    dependencies=[Depends(require_admin), Depends(require_cant_answer_reports)],
 )
 @refreshes_admin_queue
 def resolve_data_request(

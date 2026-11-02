@@ -166,10 +166,11 @@ export function useAgentBuilder(
   }, [openId, loaded.error, context.data])
 
   const othersAgent = !!loaded.data && !loaded.data.manageable && row.isSuccess && row.data === null
+  const toAdminInventory = !!openId && othersAgent && !!context.data?.viewer.is_admin
   useEffect(() => {
-    if (!openId || !othersAgent || !context.data?.viewer.is_admin) return
+    if (!openId || !toAdminInventory) return
     window.location.replace(adminInventory(openId))
-  }, [openId, othersAgent, context.data])
+  }, [openId, toAdminInventory])
 
   useEffect(() => {
     if (agent?.is_default) window.location.replace('/chat')
@@ -308,14 +309,16 @@ export function useAgentBuilder(
     return `${lead}This can't be undone.`
   })()
 
-  const load: BuilderLoad =
-    context.error || loaded.error
-      ? { kind: 'failed', message: failText(context.error ?? loaded.error) }
-      : agent &&
-          context.data &&
-          (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
-        ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
-        : { kind: 'loading' }
+  const leaving = toAdminInventory || bounce || !!agent?.is_default
+  const failure = context.error ?? loaded.error ?? (openId ? row.error : null)
+  const load: BuilderLoad = failure
+    ? { kind: 'failed', message: failText(failure) }
+    : agent &&
+        context.data &&
+        !leaving &&
+        (!openId || (agent.id === openId && (row.isFetched || createdId.current === openId)))
+      ? { kind: 'ready', agent, row: row.data ?? null, context: context.data }
+      : { kind: 'loading' }
 
   return {
     load,

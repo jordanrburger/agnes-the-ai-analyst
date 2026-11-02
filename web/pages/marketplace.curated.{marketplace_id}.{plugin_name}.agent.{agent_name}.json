@@ -9,7 +9,6 @@
     "chrome": "app",
     "admin": false,
     "entity": "curated_plugin",
-    "detail_back": "agent",
-    "legacy": false
+    "detail_back": "agent"
   }
 }

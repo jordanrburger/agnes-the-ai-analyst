@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -86,6 +87,12 @@ class GraphModeChoice(StrEnum):
 class RuntimeChoice(StrEnum):
     sandbox = "sandbox"
     tools = "tools"
+
+
+class RunReviewChoice(StrEnum):
+    off = "off"
+    background = "background"
+    always = "always"
 
 
 class MemoryWriteModeChoice(StrEnum):
@@ -332,6 +339,12 @@ def _print_agent(row: dict) -> None:
         f"runtime:           {runtime}"
         + ("" if effective == runtime else f" (runs use {effective}: the tools runtime is off on this instance)")
     )
+    run_review = row.get("run_review") or "off"
+    reviewed = row.get("effective_run_review") or run_review
+    typer.echo(
+        f"run_review:        {run_review}"
+        + ("" if reviewed == run_review else " (not reviewed now: needs the tools runtime and Route AI calls by task)")
+    )
     typer.echo(
         f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
     )
@@ -400,6 +413,7 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         typer.echo(
             f"{r.get('id', ''):<36}  {r.get('slug', ''):<{slug_w}}  {r.get('name', ''):<{name_w}}  "
             f"{r.get('model') or 'server default (no model policy)'}"
+            + ("  [personal agent]" if r.get("personal_agent") else "")
         )
 
 
@@ -744,6 +758,11 @@ def create_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox (default) or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off (default), background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -767,6 +786,7 @@ def create_agent(
         "template_entity_id": template,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload.update({key: value for key, value in fields.items() if value is not None})
     if prompt_file is not None:
@@ -811,6 +831,11 @@ def update_agent(
         "--runtime",
         help="Where unattended runs execute: sandbox or tools (Agnes tools only, no sandbox)",
     ),
+    run_review: RunReviewChoice | None = typer.Option(
+        None,
+        "--run-review",
+        help="Review answers before delivery: off, background (runs nobody waits for) or always",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Update an agent's settings.
@@ -837,6 +862,7 @@ def update_agent(
         "memory_mode": memory_mode,
         "graph_mode": graph_mode,
         "runtime": runtime,
+        "run_review": run_review,
     }
     payload = {key: value for key, value in fields.items() if value is not None}
     if description == "":
@@ -851,7 +877,7 @@ def update_agent(
         typer.echo(
             "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
             "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
-            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime.",
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode, --graph-mode, --runtime, --run-review.",
             err=True,
         )
         raise typer.Exit(2)
@@ -1780,10 +1806,18 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
     raise typer.Exit(1)
 
 
+_LONE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
 @agent_app.command("ask", rich_help_panel=_SECTION_RUNS)
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
-    prompt: str = typer.Argument(..., help="Prompt to send"),
+    ctx: typer.Context,
+    slug: str = typer.Argument(
+        ...,
+        help="Agent slug, or the id of an agent shared with you; give only the prompt to ask your Chief of Staff",
+        metavar="[SLUG]",
+    ),
+    prompt: str | None = typer.Argument(None, help="Prompt to send", show_default=False, metavar="PROMPT"),
     background: bool = typer.Option(
         False, "--background", help="Start the run, print its job and run ids and exit without waiting"
     ),
@@ -1806,7 +1840,10 @@ def ask(
 ):
     """Ask an agent one question and print its answer.
 
-    One-shot request/response over an agent (`POST /responses`).
+    One-shot request/response over an agent (`POST /responses`). With only
+    a prompt (`agnes ask "<question>"`) it asks your Chief of Staff, the
+    personal agent bound to you, which answers with your own context,
+    connections and memory.
 
     A `200` is the answer, ready now. A `202` means the sync wait outran
     the timeout (or the server degraded immediately) — this command polls
@@ -1820,12 +1857,25 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    if prompt is None and ctx.parent is not None and ctx.parent.info_name == "agent" and _LONE_SLUG.fullmatch(slug):
+        typer.echo(
+            f'Error: give a prompt: agnes agent ask {shlex.quote(slug)} "<prompt>". '
+            'To ask your Chief of Staff, use agnes ask "<question>".',
+            err=True,
+        )
+        raise typer.Exit(2)
+    if prompt is None:
+        from cli.lib.chief_of_staff import chief_of_staff_slug
+
+        prompt, slug, retry_cmd = slug, chief_of_staff_slug(), "agnes ask"
+    else:
+        retry_cmd = f"agnes agent ask {shlex.quote(slug)}"
     target = _resolve_runtime_ref(slug)
     key = idempotency_key or str(uuid.uuid4())
     payload: dict = {"input": prompt, "timeout_s": server_timeout}
     if background:
         payload["background"] = True
-    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
+    retry = f"{retry_cmd} <the same message> --idempotency-key {key}"
     if timeout is not None:
         retry += f" --timeout {timeout}"
     if background:

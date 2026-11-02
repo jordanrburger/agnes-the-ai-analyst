@@ -21,12 +21,12 @@ class AgentTask(Base):
     topic_session_id: Mapped[str] = mapped_column(String, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'queued'"))
     origin_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    resume_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     dispatch_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("now()")
     )
-    resume_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     end_code: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
@@ -71,7 +71,5 @@ class AgentTaskRun(Base):
 
     __table_args__ = (
         UniqueConstraint("task_id", "generation", name="uq_agent_task_runs_generation"),
-        CheckConstraint(
-            "yield_kind IS NULL OR yield_kind IN ('ask', 'deliver', 'wait')", name="ck_agent_task_runs_yield"
-        ),
+        CheckConstraint("yield_kind IS NULL OR yield_kind IN ('ask', 'deliver', 'wait')", name="ck_agent_task_runs_yield"),
     )

@@ -40,7 +40,14 @@ export function TransferDialog({
           <Button
             type="button"
             variant={ready && !run.isPending ? 'primary' : 'secondary'}
-            disabled={!ready || run.isPending}
+            disabled={run.isPending}
+            disabledReason={
+              email.trim() === ''
+                ? 'Enter the new owner’s email.'
+                : ready
+                  ? undefined
+                  : 'Confirm the transfer first.'
+            }
             onClick={() => run.mutate()}
           >
             {run.isPending ? 'Transferring…' : 'Transfer ownership'}
