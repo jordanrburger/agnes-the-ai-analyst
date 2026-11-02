@@ -211,6 +211,33 @@ def test_a_rail_row_changes_with_its_label_gate_or_destination():
     assert ("nav-wallet", "changed") in changed(moved)
 
 
+REACT_RAIL_BEFORE = """
+  const workflowsRow = can.can_workflows ? (
+    <Row
+      id="nav-workflows"
+      href="/workflows"
+      onClick={(e) => { if (e.metaKey) return }}
+      label="Workflows"
+    />
+  ) : null
+  {can.can_wallet && <Row id="nav-wallet" href="/wallet" icon={<Glyphs.wallet />} label="Wallet" />}
+"""
+
+
+def test_a_react_rail_row_changes_with_its_label_gate_or_destination():
+    renamed = REACT_RAIL_BEFORE.replace('label="Workflows"', 'label="Flows"')
+    regated = REACT_RAIL_BEFORE.replace("can.can_workflows ?", "can.can_workflows && !named ?")
+    moved = REACT_RAIL_BEFORE.replace('href="/wallet"', 'href="/wallet/purchases"')
+
+    def changed(after: str) -> list[tuple[str, str]]:
+        return [(c.ref, c.change) for c in dp.rail_changes(REACT_RAIL_BEFORE, after)]
+
+    assert changed(REACT_RAIL_BEFORE) == []
+    assert changed(renamed) == [("nav-workflows", "changed")]
+    assert changed(regated) == [("nav-workflows", "changed")]
+    assert ("nav-wallet", "changed") in changed(moved)
+
+
 def test_an_operation_id_rename_is_a_change_matched_by_either_id():
     before = {"GET /api/v1/chat-channels/rail": {"operation_id": "rail_get", "digest": "d1"}}
     after = {"GET /api/v1/chat-channels/rail": {"operation_id": "channel_rail_get", "digest": "d1"}}
