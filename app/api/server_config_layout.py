@@ -939,6 +939,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
     },
+    "ops_export.project_id": {
+        "label": "Storage project id",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The numeric Keboola project id of the bucket's project. Needed when the Storage token is a "
+        "personal access token (kbc_pat_...), which is sent as a Bearer token with this project id; "
+        "leave empty for a bucket-scoped token. Fixed once the export is provisioned.",
+    },
     "ops_export.interval_hours": {
         "label": "Export every",
         "area": "integrations",

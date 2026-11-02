@@ -43,7 +43,10 @@ def repo_dependency() -> Any:
 
 
 def validate_destination(
-    endpoint: str | None = None, bucket: str | None = None, instance_slug: str | None = None
+    endpoint: str | None = None,
+    bucket: str | None = None,
+    instance_slug: str | None = None,
+    project_id: str | None = None,
 ) -> None:
     if endpoint is not None:
         try:
@@ -54,6 +57,17 @@ def validate_destination(
         raise Refused(422, "invalid_bucket", "a Storage bucket id such as in.c-<name>")
     if instance_slug is not None and not settings.valid_slug(instance_slug):
         raise Refused(422, "invalid_instance_slug", "lower-case letters, digits and hyphens")
+    if project_id is not None and not settings.valid_project_id(project_id):
+        raise Refused(422, "invalid_project_id", "the numeric Keboola project id, digits only")
+
+
+def require_project_id(token: str, project_id: str) -> None:
+    if settings.is_pat(token) and not project_id:
+        raise Refused(
+            422,
+            "project_id_required",
+            "a personal access token (kbc_pat_...) needs the numeric project id; send project_id with the provisioning call",
+        )
 
 
 def store_token(token: str) -> None:
@@ -87,6 +101,7 @@ def provision(
     bucket: str,
     instance_slug: str,
     token: str,
+    project_id: str = "",
     interval_hours: int | None = None,
     require_unprovisioned: bool = False,
     now: datetime | None = None,
@@ -94,9 +109,16 @@ def provision(
     from app.instance_overlay import overlay_write_lock
     from src.repositories import jobs_repo, ops_export_repo
 
-    validate_destination(endpoint, bucket, instance_slug)
+    project_id = project_id.strip()
+    validate_destination(endpoint, bucket, instance_slug, project_id or None)
+    require_project_id(token, project_id)
     repo = ops_export_repo()
-    values: dict[str, Any] = {"endpoint": endpoint.strip(), "bucket": bucket, "instance_slug": instance_slug}
+    values: dict[str, Any] = {
+        "endpoint": endpoint.strip(),
+        "bucket": bucket,
+        "instance_slug": instance_slug,
+        "project_id": project_id,
+    }
     if interval_hours is not None:
         values["interval_hours"] = interval_hours
     with overlay_write_lock:
@@ -111,7 +133,7 @@ def provision(
         previous = settings.settings()
         store_token(token)
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
-        if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug")):
+        if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug", "project_id")):
             repo.reset_run_state()
         repo.set_state(provisioned_at=now or datetime.now(UTC), provisioned_slug=instance_slug)
     job = jobs_repo().enqueue(JOB_KIND, {"force": True, "trigger": "provision"}, idempotency_key=ENQUEUE_KEY_PROVISION)

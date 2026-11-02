@@ -13,13 +13,15 @@ CONNECTION_PREFIX = "connection."
 IMPORT_PREFIX = "import."
 
 BUCKET_RE = re.compile(r"^(in|out)\.c-[A-Za-z0-9_-]{1,96}$")
+PROJECT_ID_RE = re.compile(r"^[0-9]{1,12}$")
+PAT_PREFIX = "kbc_pat_"
 
 INT_SETTINGS: dict[str, tuple[int, int, int]] = {
     "interval_hours": (24, 1, 168),
     "window_days": (7, 1, 90),
 }
 
-LOCKED_KEYS = ("endpoint", "bucket", "instance_slug")
+LOCKED_KEYS = ("endpoint", "bucket", "instance_slug", "project_id")
 EDITABLE_KEYS = ("enabled", "include_recent", *LOCKED_KEYS, *INT_SETTINGS)
 
 
@@ -59,6 +61,7 @@ def settings() -> dict[str, Any]:
         "endpoint": _text("endpoint"),
         "bucket": _text("bucket"),
         "instance_slug": _text("instance_slug").lower(),
+        "project_id": _text("project_id"),
         "include_recent": coerce_flag_value(get_value(SECTION, "include_recent", default=None), True),
     }
     for key, (default, low, high) in INT_SETTINGS.items():
@@ -102,3 +105,11 @@ def valid_slug(value: str) -> bool:
 
 def valid_bucket(value: str) -> bool:
     return bool(BUCKET_RE.fullmatch(value))
+
+
+def valid_project_id(value: str) -> bool:
+    return bool(PROJECT_ID_RE.fullmatch(value))
+
+
+def is_pat(token: str) -> bool:
+    return token.startswith(PAT_PREFIX)
