@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from connectors.sharepoint import graph_client
+from connectors.sharepoint import graph_client, state_store
 from connectors.sharepoint.access.ancestry import ParentSource
 from connectors.sharepoint.access.enumerate import latest_cursor
 from connectors.sharepoint.access.gates import content_managed
@@ -48,7 +48,7 @@ from connectors.sharepoint.crawler import (
     save_state,
     stored_ctag_matcher,
 )
-from connectors.sharepoint.drive_paths import scope_kind
+from connectors.sharepoint.drive_paths import connection_collection_ids, scope_kind
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.repositories import (
     RequiresPostgresBackend,
@@ -104,6 +104,13 @@ class _Route:
         return [self.target.root_item_id] if self.target.root_item_id else []
 
 
+@dataclass(frozen=True)
+class _Peer:
+    connection_id: str
+    kinds: tuple[str, ...]
+    collections: frozenset[str]
+
+
 @dataclass
 class _Run:
     connection: dict[str, Any]
@@ -123,6 +130,7 @@ class _Run:
     anonymization_key: bytes | None
     detector: Any
     shard_key: str
+    peers: tuple[_Peer, ...] = ()
     bindings_written: int = 0
     unresolved: int = 0
     pages: int = 0
@@ -136,6 +144,34 @@ def _crawl_in_flight(connection_id: str) -> bool:
         return extraction_runs_repo().get_running(connection_id) is not None
     except RequiresPostgresBackend:
         return False
+
+
+def _peers(connection_id: str) -> tuple[_Peer, ...]:
+    peers: list[_Peer] = []
+    for other in source_connections_repo().list("sharepoint"):
+        other_id = str(other["id"])
+        collections = frozenset(connection_collection_ids(other.get("config") or {}))
+        if other_id == connection_id or not collections:
+            continue
+        kinds = ("crawl", *state_store.list_kinds(other_id, "crawl:"))
+        peers.append(_Peer(other_id, kinds, collections))
+    return tuple(peers)
+
+
+def _tracked_by_peer(run: _Run, collection_id: str, stable_id: str) -> bool:
+    return any(
+        collection_id in peer.collections and state_store.crawl_item_tracked(peer.connection_id, peer.kinds, stable_id)
+        for peer in run.peers
+    )
+
+
+def _delete_unshared(run: _Run, collection_id: str, stable_id: str) -> bool:
+    if _tracked_by_peer(run, collection_id, stable_id):
+        logger.info(
+            "sharepoint content delta: kept %s in %s, another connection still tracks it", stable_id, collection_id
+        )
+        return False
+    return bool(run.ingestor.delete(collection_id, stable_id))
 
 
 def _stable_id(item_id: str) -> str:
@@ -266,7 +302,7 @@ async def _delete_everywhere(run: _Run, item_id: str, *, reconciled: bool) -> No
     stable_id = _stable_id(item_id)
     deleted = False
     for collection_id in _candidate_collections(run.routes, run.drive_id):
-        if await _run_blocking(None, run.ingestor.delete, collection_id, stable_id):
+        if await _run_blocking(None, _delete_unshared, run, collection_id, stable_id):
             deleted = True
     if deleted:
         run.stats.add(**{"reconciled_deleted" if reconciled else "deleted": 1})
@@ -294,7 +330,7 @@ def _collections_left(run: _Run, verdicts: list[bool | None]) -> list[str]:
 async def _delete_from(run: _Run, item_id: str, collections: list[str]) -> None:
     stable_id = _stable_id(item_id)
     for collection_id in collections:
-        if await _run_blocking(None, run.ingestor.delete, collection_id, stable_id):
+        if await _run_blocking(None, _delete_unshared, run, collection_id, stable_id):
             run.stats.add(deleted=1)
 
 
@@ -550,6 +586,7 @@ async def _execute(
                 anonymization_key=anonymization_key,
                 detector=detector,
                 shard_key=shard_key,
+                peers=await _run_blocking(None, _peers, connection_id),
             )
             return await _run_rounds(run, retry_failed)
     finally:

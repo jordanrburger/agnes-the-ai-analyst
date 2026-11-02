@@ -240,6 +240,15 @@ needs a read and enqueues `sp-delta` (permissions), `sp-content-delta`
 a lost notification. Microsoft must reach the instance's public URL; an
 instance it cannot reach runs on the 5-minute dispatch alone.
 
+**Content changes** come from one `sp-content-delta` run per connection and
+drive. Each run reads the change feed of the whole drive, because Graph has no
+per-folder feed for SharePoint libraries, and acts only on files inside the
+connection's own folders. A file that moved out of those folders is removed
+from the collection, unless another connection that writes to the same
+collection still tracks it; then that connection decides. A file that the
+sync skips as unchanged is checked against the collection first, and is
+indexed again when the collection no longer has it.
+
 **Site group changes** do fire the drive security webhook. In the document
 model, every notification for a walked library also queues a refresh of the
 site groups of that library's site (an `sp-membership-part` job of kind
