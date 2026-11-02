@@ -2380,8 +2380,6 @@ async def page_answer(
     user: dict[str, Any] | None,
     route: SpaRoute,
     routes: list[SpaRoute],
-    *,
-    checked: bool,
 ) -> Response | None:
     if route.session_only:
         if user is None:
@@ -2394,9 +2392,7 @@ async def page_answer(
         if target:
             status = 308 if route.redirect in PERMANENT_REDIRECTS else 302
             return RedirectResponse(target, status_code=status)
-    if checked:
-        return await _checks_answer(request, user, route, routes)
-    return None
+    return await _checks_answer(request, user, route, routes)
 
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
@@ -2411,7 +2407,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     async def handler(
         request: Request, user: dict | None = Depends(dependency), _memo: None = Depends(request_memo_scope)
     ) -> Response:
-        answer = await page_answer(request, user, route, routes, checked=True)
+        answer = await page_answer(request, user, route, routes)
         if answer is not None:
             return answer
         return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
@@ -2517,7 +2513,7 @@ async def spa_catch_all(request: Request, full_path: str, user: dict | None = De
             refusal = await run_in_threadpool(_requires_refusal, route, user)
             if refusal is not None:
                 raise refusal
-        answer = await page_answer(request, user, route, SPA_ROUTES, checked=False)
+        answer = await page_answer(request, user, route, SPA_ROUTES)
         if answer is not None:
             return answer
         return await run_in_threadpool(lambda: render_shell(request, user, route, SPA_ROUTES))

@@ -1189,6 +1189,7 @@ def test_catch_all_labels_a_page_load_by_its_page_route(
         ("/me/keys", {"authorization": "Bearer pat"}, None, 401, None),
         ("/old-place", {}, PLAIN_USER, 302, "/new-place"),
         ("/admin/later", {}, None, 302, "/login?next=%2Fadmin%2Flater"),
+        ("/me/denied", {}, PLAIN_USER, 403, None),
     ],
 )
 def test_catch_all_serves_a_listed_page_through_page_answer(
@@ -1207,9 +1208,11 @@ def test_catch_all_serves_a_listed_page_through_page_answer(
         spa.SpaRoute(path="/me/keys", spa=True, title="Keys", chrome="app", admin=False, session_only=True),
         spa.SpaRoute(path="/old-place", spa=True, title="Old", chrome="app", admin=False, redirect="moved"),
         spa.SpaRoute(path="/admin/later", spa=True, title="Later"),
+        spa.SpaRoute(path="/me/denied", spa=True, title="Denied", chrome="app", admin=False, access="never"),
     ]
     monkeypatch.setattr(spa, "SPA_ROUTES", [*ROUTES, *unmounted])
     monkeypatch.setitem(spa.REDIRECTS, "moved", lambda request, user: "/new-place")
+    monkeypatch.setitem(spa.ACCESS, "never", lambda user: False)
     monkeypatch.setattr(spa, "client_navigation_enabled", lambda: True)
     client.app.dependency_overrides[spa.get_optional_user] = lambda: user
     r = client.get(path, headers={"accept": "text/html", **headers}, follow_redirects=False)
