@@ -26,9 +26,8 @@ def _artifacts_env(monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches, "switch_value", lambda name: True if name == "artifact_knowledge_spaces" else real(name)
-    )
+    on = {"artifact_knowledge_spaces", "artifact_collection_reader", "artifact_collection_map"}
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
 
 
 @pytest.fixture
@@ -141,10 +140,12 @@ def test_importing_member_is_left_out_of_its_collections(world):
     assert r.status_code == 204, r.text
     listed = c.get(f"/api/artifacts/{collection['id']}/collection-members", headers=tok).json()["data"]
     assert [row["id"] for row in listed] == [member["id"]]
+    mapped = c.get(f"/api/artifacts/{collection['id']}/collection-map", headers=tok)
+    assert mapped.status_code == 200 and member["id"] in mapped.text
     _set_state(member["id"], "importing")
     assert c.get(f"/api/artifacts/{collection['id']}/collection-members", headers=tok).json()["data"] == []
     nav = c.get(f"/api/artifacts/{collection['id']}/collection-map", headers=tok)
-    assert member["id"] not in nav.text
+    assert nav.status_code == 200 and member["id"] not in nav.text
 
 
 def test_importing_artifact_refuses_a_normal_publish(world):
