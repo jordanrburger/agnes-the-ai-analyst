@@ -597,7 +597,7 @@ def test_names_and_related_links_count_against_the_metadata_budget(state_backend
     assert c.post(f"/api/artifacts/{aid}/related", json={"target": other}, headers=tok).status_code == 201
     transfer_export.snapshot(service().repo, aid, manifest_budget=1 << 20, readable=lambda row: True)
     assert {"name": "Analyst"} in seen
-    assert {"id": other, "title": "Other"} in seen
+    assert {"id": other, "title": "Other", "kind": "related"} in seen
 
 
 def test_unexported_columns_do_not_count_against_the_metadata_budget(
@@ -725,3 +725,47 @@ def test_the_cli_exports_the_current_scope(state_backend, seeded_app_both, monke
     assert validate_archive(target, LIMITS).scope == "current"
     refused = CliRunner().invoke(app, ["artifact", "export", aid, "-o", str(tmp_path / "x.zip"), "--scope", "all"])
     assert refused.exit_code == 2
+
+
+def test_discussion_keeps_its_original_revision_when_the_archive_does_not_hold_it(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    assert c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Two", "base_version": 1}, headers=tok).status_code == 201
+    thread = c.post(f"/api/artifacts/{aid}/comments", json={"body": "about one", "version": 1}, headers=tok).json()
+    decision = c.post(
+        f"/api/artifacts/{aid}/decisions",
+        json={"title": "Go", "outcome": "accepted", "version_number": 1},
+        headers=tok,
+    ).json()
+    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", params={"scope": "current"}, headers=tok))
+    assert manifest["comments"][0]["target"]["revision"] == 1
+    assert manifest["decisions"][0]["target"] == {"page_id": "home", "revision": 1}
+    assert f"unavailable_reference:comment_version:{thread['id']}:1" in manifest["omissions"]
+    assert f"unavailable_reference:decision_version:{decision['id']}:1" in manifest["omissions"]
+    _, history = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
+    assert history["comments"][0]["target"]["revision"] == 1
+    assert not any("comment_version" in o for o in history["omissions"])
+
+
+def test_collection_relationships_are_exported_as_external_references(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.repositories import artifact_collections_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    collection = c.post("/api/artifacts", json={"markdown": "# Collection", "title": "Hub"}, headers=tok).json()["id"]
+    member = c.post("/api/artifacts", json={"markdown": "# Member", "title": "Leaf"}, headers=tok).json()["id"]
+    repo = artifact_collections_repo()
+    repo.enable(collection, "analyst1")
+    repo.put_member(collection, member, position=None, created_by="analyst1")
+    _, hub = _archive(c.get(f"/api/artifacts/{collection}/archive", headers=tok))
+    assert [(link["kind"], link["target_id"], link["title"]) for link in hub["links"]] == [
+        ("collection_member", member, "Leaf")
+    ]
+    _, leaf = _archive(c.get(f"/api/artifacts/{member}/archive", headers=tok))
+    assert [(link["kind"], link["target_id"]) for link in leaf["links"]] == [("collection_member_of", collection)]
+    assert "collection_membership" not in leaf["excluded"]

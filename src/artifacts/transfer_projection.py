@@ -41,7 +41,7 @@ def safe_stem(title: str) -> str:
     text = _FORBIDDEN.sub("-", text)
     text = re.sub(r"\s+", " ", text).strip(" .")
     text = _cut(text, MAX_STEM_BYTES).strip(" .")
-    if text.split(".", 1)[0].casefold() in _DEVICES:
+    if unicodedata.normalize("NFKC", text).split(".", 1)[0].strip().casefold() in _DEVICES:
         text = f"_{text}"
     return text
 
@@ -49,15 +49,17 @@ def safe_stem(title: str) -> str:
 class NameAllocator:
     def __init__(self, reserved: Iterable[str] = ()) -> None:
         self._taken = {_key(stem) for stem in reserved}
+        self._next: dict[str, int] = {}
 
     def allocate(self, title: str, extension: str) -> str:
         base = safe_stem(title) or FALLBACK_STEM
         candidate = base
-        number = 2
+        number = self._next.get(_key(base), 2)
         while _key(candidate) in self._taken:
             suffix = f" {number}"
             candidate = _cut(base, MAX_STEM_BYTES - len(suffix)).rstrip(" .") + suffix
             number += 1
+        self._next[_key(base)] = number
         self._taken.add(_key(candidate))
         return f"{candidate}{extension}"
 

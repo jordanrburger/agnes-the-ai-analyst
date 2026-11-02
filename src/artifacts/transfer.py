@@ -33,6 +33,9 @@ MAX_MANIFEST_BYTES = 128 * 1024 * 1024
 MAX_JSON_DEPTH = 64
 MAX_ENTRIES = 100_000
 MAX_PATH_CHARS = 255
+MAX_PATH_BYTES = 512
+MAX_COMPONENT_BYTES = 255
+JUNK_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
 READ_CHUNK = 1 << 20
 
 EXCLUDED: tuple[str, ...] = (
@@ -66,7 +69,6 @@ EXCLUDED: tuple[str, ...] = (
     "refresh_config",
     "publish_tokens",
     "share_generations",
-    "collection_membership",
     "user_group_agent_ids_and_emails",
     "queries_metrics",
     "actions",
@@ -262,6 +264,7 @@ class RelatedLink(_Model):
     target_id: str
     title: str
     url: str
+    kind: Literal["related", "collection_member_of", "collection_member"] = "related"
 
 
 class AssetEntry(_Model):
@@ -392,7 +395,7 @@ class TransferLimits:
 
 
 def check_member_path(name: str) -> str:
-    if not name or len(name) > MAX_PATH_CHARS:
+    if not name or len(name) > MAX_PATH_CHARS or len(name.encode("utf-8", "replace")) > MAX_PATH_BYTES:
         raise ArchiveInvalid("an entry has an empty or over-long path", reason="bad_path", member=name[:80])
     if name.startswith("/") or "\\" in name or ":" in name:
         raise ArchiveInvalid("an entry has an absolute or non-portable path", reason="bad_path", member=name)
@@ -401,6 +404,8 @@ def check_member_path(name: str) -> str:
     parts = name.split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise ArchiveInvalid("an entry path escapes or is not normalised", reason="bad_path", member=name)
+    if any(len(part.encode("utf-8", "replace")) > MAX_COMPONENT_BYTES for part in parts):
+        raise ArchiveInvalid("an entry has an over-long path component", reason="bad_path", member=name[:80])
     return name
 
 
@@ -514,6 +519,56 @@ def _entry_mode_error(info: zipfile.ZipInfo) -> str | None:
     if mode and stat.S_IFMT(mode) not in (0, stat.S_IFREG):
         return "special_file"
     return None
+
+
+def _entry_name(info: zipfile.ZipInfo) -> str:
+    name = info.orig_filename
+    if not info.flag_bits & 0x800:
+        try:
+            return name.encode("cp437").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            return name
+    return name
+
+
+def _is_junk(name: str) -> bool:
+    parts = name.rstrip("/").split("/")
+    return parts[0] == "__MACOSX" or parts[-1].casefold() in JUNK_NAMES
+
+
+def archive_index(listed: list[zipfile.ZipInfo]) -> dict[str, zipfile.ZipInfo]:
+    kept: list[tuple[str, zipfile.ZipInfo]] = []
+    for info in listed:
+        name = _entry_name(info)
+        if name.endswith("/"):
+            check_member_path(name.rstrip("/"))
+            if info.file_size or info.flag_bits & 0x1:
+                raise ArchiveInvalid(f"{name} is not a plain file", reason="directory", member=name)
+            continue
+        check_member_path(name)
+        if _is_junk(name):
+            continue
+        problem = _entry_mode_error(info)
+        if problem is not None:
+            raise ArchiveInvalid(f"{name} is not a plain stored or deflated file", reason=problem, member=name)
+        kept.append((name, info))
+    names = [n for n, _ in kept]
+    if MANIFEST_NAME not in names and LEGACY_MANIFEST_NAME not in names and names and all("/" in n for n in names):
+        tops = {n.split("/", 1)[0] for n in names}
+        top = next(iter(tops))
+        if len(tops) == 1 and (f"{top}/{MANIFEST_NAME}" in names or f"{top}/{LEGACY_MANIFEST_NAME}" in names):
+            kept = [(n[len(top) + 1 :], i) for n, i in kept]
+    by_name: dict[str, zipfile.ZipInfo] = {}
+    collisions: set[str] = set()
+    for name, info in kept:
+        key = _collision_key(name)
+        if key in collisions:
+            raise ArchiveInvalid(
+                f"{name} duplicates or case-collides with another entry", reason="duplicate", member=name
+            )
+        collisions.add(key)
+        by_name[unicodedata.normalize("NFC", name)] = info
+    return by_name
 
 
 def _corrupt(name: str, why: str = "cannot be read from the archive") -> ArchiveInvalid:
@@ -785,11 +840,18 @@ def _check_projection(projection: ProjectionEntry, pages: dict[str, PageEntry]) 
         raise ArchiveInvalid(f"{path} is not a valid reading file", reason="bad_path", member=path)
 
 
+def _dangling(kind: str, owner: str, revision: int | None, present: set[int], declared: set[str]) -> None:
+    if revision is None or revision in present:
+        return
+    if f"unavailable_reference:{kind}:{owner}:{revision}" not in declared:
+        raise _inconsistent(f"{owner} points at a revision the archive does not hold")
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
     for page in manifest.pages:
-        if not _SAFE_ID.match(page.id):
+        if not _SAFE_ID.fullmatch(page.id):
             raise _inconsistent("a page id is not a plain identifier")
     home = pages.get(HOME_PAGE_ID)
     if home is None or home.trashed:
@@ -820,16 +882,15 @@ def check_consistency(manifest: Manifest) -> None:
     for page in manifest.pages:
         if page.displayed_revision is not None and page.displayed_revision not in numbers[page.id]:
             raise _inconsistent(f"page {page.id} displays a revision the archive does not hold")
+    declared = set(manifest.omissions)
     thread_ids = _unique("comment id", [c.id for c in manifest.comments])
     _unique("reply id", [r.id for c in manifest.comments for r in c.replies])
     for comment in manifest.comments:
         target = comment.target
         if target.page_id not in pages:
             raise _inconsistent(f"comment {comment.id} points at a page the archive does not list")
-        if target.revision is not None and target.revision not in numbers[target.page_id]:
-            raise _inconsistent(f"comment {comment.id} points at a revision the archive does not hold")
-        if comment.addressed_in_revision is not None and comment.addressed_in_revision not in numbers[HOME_PAGE_ID]:
-            raise _inconsistent(f"comment {comment.id} points at a revision the archive does not hold")
+        _dangling("comment_version", comment.id, target.revision, numbers[target.page_id], declared)
+        _dangling("comment_addressed_in", comment.id, comment.addressed_in_revision, numbers[HOME_PAGE_ID], declared)
     decision_ids = _unique("decision id", [d.id for d in manifest.decisions])
     supersedes: dict[str, str] = {}
     for decision in manifest.decisions:
@@ -837,8 +898,7 @@ def check_consistency(manifest: Manifest) -> None:
         if evidence is not None:
             if evidence.page_id not in pages:
                 raise _inconsistent(f"decision {decision.id} points at a page the archive does not list")
-            if evidence.revision is not None and evidence.revision not in numbers[evidence.page_id]:
-                raise _inconsistent(f"decision {decision.id} points at a revision the archive does not hold")
+            _dangling("decision_version", decision.id, evidence.revision, numbers[evidence.page_id], declared)
         if any(t not in thread_ids for t in decision.source_thread_ids):
             raise _inconsistent(f"decision {decision.id} cites a comment the archive does not hold")
         if decision.supersedes is not None:
@@ -890,25 +950,11 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
     except (zipfile.BadZipFile, OSError, EOFError) as exc:
         raise ArchiveInvalid("this is not a readable ZIP archive", reason="not_a_zip") from exc
     with zf, open(path, "rb") as fh:
-        by_name: dict[str, zipfile.ZipInfo] = {}
-        collisions: set[str] = set()
-        declared_total = 0
         listed = zf.infolist()
         if len(listed) > limits.max_entries:
             raise ArchiveInvalid(f"the archive holds more than {limits.max_entries} entries", reason="too_many_entries")
-        for info in listed:
-            name = check_member_path(info.filename)
-            problem = _entry_mode_error(info)
-            if problem is not None:
-                raise ArchiveInvalid(f"{name} is not a plain stored or deflated file", reason=problem, member=name)
-            key = _collision_key(name)
-            if key in collisions:
-                raise ArchiveInvalid(
-                    f"{name} duplicates or case-collides with another entry", reason="duplicate", member=name
-                )
-            collisions.add(key)
-            by_name[name] = info
-            declared_total += info.file_size
+        by_name = archive_index(listed)
+        declared_total = sum(info.file_size for info in listed)
         if declared_total > limits.max_transfer_bytes:
             raise ArchiveInvalid(
                 "the archive declares more expanded bytes than the transfer limit", reason="expanded_too_large"
@@ -927,6 +973,7 @@ def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
             if ref.path in refs:
                 raise ArchiveInvalid(f"{ref.path} is declared twice", reason="duplicate", member=ref.path)
             refs[ref.path] = (role, ref)
+        refs = {unicodedata.normalize("NFC", path): value for path, value in refs.items()}
         present = set(by_name) - {MANIFEST_NAME}
         undeclared = sorted(present - set(refs))
         added = [name for name in undeclared if _is_reading_path(name)]

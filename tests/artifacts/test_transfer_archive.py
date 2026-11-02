@@ -704,16 +704,16 @@ def _file_ref(path: str, data: bytes) -> dict:
     return {"path": path, "sha256": _sha(data), "size": len(data)}
 
 
-def _projected(tmp_path, *, files=None, omit=(), extra=()):
+def _projected(tmp_path, *, files=None, omit=(), extra=(), name="Home.md"):
     body = _manifest_dict({H: HTML, S: SOURCE})
     body["projections"] = [
-        {**_file_ref("Home.md", SOURCE), "kind": "page", "page_id": "home"},
+        {**_file_ref(name, SOURCE), "kind": "page", "page_id": "home"},
         {**_file_ref("README.md", README_BYTES), "kind": "readme"},
     ]
-    body["pages"][0]["projection"] = _file_ref("Home.md", SOURCE)
+    body["pages"][0]["projection"] = _file_ref(name, SOURCE)
     return _craft(
         tmp_path,
-        files={"Home.md": SOURCE, "README.md": README_BYTES, **(files or {})},
+        files={name: SOURCE, "README.md": README_BYTES, **(files or {})},
         manifest=body,
         omit=omit,
         extra=extra,
@@ -825,3 +825,150 @@ def test_revision_properties_are_not_readable_yet(tmp_path):
     with pytest.raises(ArchiveInvalid) as caught:
         validate_archive(_mutated(with_properties)(tmp_path), LIMITS)
     assert caught.value.reason == "manifest_schema"
+
+
+def _repack(source, target, *, prefix="", directories=(), extra=(), rename=None, edit=None, clear_utf8=False):
+    with zipfile.ZipFile(source) as zf:
+        members = [(info.filename, zf.read(info)) for info in zf.infolist()]
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as out:
+        for name in directories:
+            out.writestr(zipfile.ZipInfo(name), b"")
+        for name, data in members:
+            if edit and name in edit:
+                data = edit[name]
+            out.writestr(prefix + (rename or {}).get(name, name), data)
+        for name, data in extra:
+            out.writestr(name, data)
+    if clear_utf8:
+        raw = bytearray(target.read_bytes())
+        for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            position = raw.find(signature)
+            while position != -1:
+                flags = int.from_bytes(raw[position + offset : position + offset + 2], "little") & ~0x800
+                raw[position + offset : position + offset + 2] = flags.to_bytes(2, "little")
+                position = raw.find(signature, position + 4)
+        target.write_bytes(bytes(raw))
+    return target
+
+
+def test_an_unedited_vault_zipped_again_with_a_wrapper_folder_and_os_junk_is_accepted(tmp_path):
+    source = _projected(tmp_path)
+    again = _repack(
+        source,
+        tmp_path / "again.zip",
+        prefix="My vault/",
+        directories=("My vault/", "My vault/.agnes/", "My vault/.agnes/history/", "My vault/assets/"),
+        extra=(
+            ("My vault/.DS_Store", b"junk"),
+            ("My vault/Thumbs.db", b"junk"),
+            ("My vault/desktop.ini", b"junk"),
+            ("__MACOSX/My vault/._Home.md", b"junk"),
+        ),
+    )
+    assert validate_archive(again, LIMITS).projections[0].path == "Home.md"
+
+
+def test_an_edit_inside_a_re_zipped_vault_is_still_refused(tmp_path):
+    source = _projected(tmp_path)
+    again = _repack(
+        source,
+        tmp_path / "again.zip",
+        prefix="vault/",
+        directories=("vault/",),
+        edit={"Home.md": b"# Edited\n"},
+    )
+    with pytest.raises(EditedProjection) as caught:
+        validate_archive(again, LIMITS)
+    assert caught.value.extra["paths"] == ["Home.md"]
+
+
+def test_a_reading_file_name_in_another_unicode_form_is_the_same_file(tmp_path):
+    import unicodedata
+
+    nfc = unicodedata.normalize("NFC", "Caf\u00e9.md")
+    nfd = unicodedata.normalize("NFD", nfc)
+    assert nfc != nfd
+    source = _projected(tmp_path, name=nfc)
+    again = _repack(source, tmp_path / "again.zip", rename={nfc: nfd})
+    assert validate_archive(again, LIMITS).projections[0].path == nfc
+
+
+def test_a_name_without_the_utf8_flag_is_read_as_utf8_when_it_is_valid_utf8(tmp_path):
+    source = _projected(tmp_path, name="Caf\u00e9.md")
+    again = _repack(source, tmp_path / "again.zip", clear_utf8=True)
+    assert all(not info.flag_bits & 0x800 for info in zipfile.ZipFile(again).infolist())
+    assert validate_archive(again, LIMITS).projections[0].path == "Caf\u00e9.md"
+
+
+def test_a_raw_name_that_python_would_truncate_at_a_nul_is_refused(tmp_path):
+    source = _projected(tmp_path)
+    again = _repack(source, tmp_path / "again.zip", rename={"Home.md": "Home.mdXevil"})
+    raw = again.read_bytes().replace(b"Home.mdXevil", b"Home.md\x00evil")
+    again.write_bytes(raw)
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(again, LIMITS)
+    assert caught.value.reason == "bad_path"
+
+
+def test_paths_are_bounded_in_bytes_and_by_component(tmp_path):
+    for name in ("\u00e9" * 200 + ".md", "d/" * 3 + "x" * 300):
+        source = _projected(tmp_path, extra=[(_info(name), b"x")])
+        with pytest.raises(ArchiveInvalid) as caught:
+            validate_archive(source, LIMITS)
+        assert caught.value.reason == "bad_path"
+
+
+def test_a_page_id_with_a_trailing_newline_is_not_a_plain_identifier(tmp_path):
+    def change(body):
+        body["pages"].append(_page("ap_x\n"))
+
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_mutated(change)(tmp_path), LIMITS)
+    assert caught.value.reason == "inconsistent_manifest"
+
+
+def test_a_target_the_archive_lists_as_unavailable_is_accepted_in_any_scope(tmp_path):
+    def change(body):
+        body["scope"] = "current"
+        body["comments"] = [{**COMMENT, "target": {"page_id": "home", "revision": 9}}]
+        body["decisions"] = [{**DECISION, "target": {"page_id": "home", "revision": 8}}]
+        body["omissions"] = [
+            "unavailable_reference:comment_version:c1:9",
+            "unavailable_reference:decision_version:d1:8",
+        ]
+
+    checked = validate_archive(_mutated(change)(tmp_path), LIMITS)
+    assert checked.comments[0].target.revision == 9 and checked.decisions[0].target.revision == 8
+
+
+def test_a_target_listed_for_another_owner_does_not_excuse_a_dangling_one(tmp_path):
+    def change(body):
+        body["comments"] = [{**COMMENT, "target": {"page_id": "home", "revision": 9}}]
+        body["omissions"] = ["unavailable_reference:comment_version:other:9"]
+
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_mutated(change)(tmp_path), LIMITS)
+    assert caught.value.reason == "inconsistent_manifest"
+
+
+def test_windows_device_names_are_caught_in_every_unicode_spelling():
+    for title in ("COM\u00b9", "LPT\u00b3", "com1", "NUL.txt", "Con"):
+        assert safe_stem(title).startswith("_")
+
+
+def test_many_identical_titles_are_allocated_in_linear_time(monkeypatch):
+    import src.artifacts.transfer_projection as projection
+
+    calls = 0
+    real = projection._key
+
+    def counting(stem):
+        nonlocal calls
+        calls += 1
+        return real(stem)
+
+    monkeypatch.setattr(projection, "_key", counting)
+    names = NameAllocator(("Home",))
+    got = [names.allocate("Notes", ".md") for _ in range(600)]
+    assert got[0] == "Notes.md" and got[-1] == "Notes 600.md" and len(set(got)) == 600
+    assert calls < 600 * 8

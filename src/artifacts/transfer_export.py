@@ -219,7 +219,9 @@ def snapshot(
                     "SELECT "
                     + _PAGE_VERSION_COLUMNS
                     + " FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
-                    "WHERE p.artifact_id = :id AND pv.state = 'live'" + page_head_only + " ORDER BY pv.page_id, pv.number",
+                    "WHERE p.artifact_id = :id AND pv.state = 'live'"
+                    + page_head_only
+                    + " ORDER BY pv.page_id, pv.number",
                     id=artifact_id,
                 ),
                 "unfinished_page_versions": [
@@ -292,18 +294,24 @@ def _related(
 ) -> tuple[list[dict[str, Any]], bool]:
     rows = conn.execute(
         sa.text(
-            "SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END AS other_id "
-            "FROM artifact_links WHERE kind = 'related' AND (source_artifact_id = :id OR target_artifact_id = :id) "
-            "ORDER BY created_at DESC, id LIMIT :limit"
+            "SELECT other_id, kind FROM ("
+            "SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END AS other_id, "
+            "'related' AS kind, created_at FROM artifact_links "
+            "WHERE kind = 'related' AND (source_artifact_id = :id OR target_artifact_id = :id) "
+            "UNION ALL SELECT collection_artifact_id, 'collection_member_of', created_at "
+            "FROM artifact_collection_members WHERE member_artifact_id = :id "
+            "UNION ALL SELECT member_artifact_id, 'collection_member', created_at "
+            "FROM artifact_collection_members WHERE collection_artifact_id = :id"
+            ") links ORDER BY created_at DESC, other_id, kind LIMIT :limit"
         ),
         {"id": artifact_id, "limit": MAX_RELATED + 1},
     ).all()
     out: list[dict[str, Any]] = []
     truncated = len(rows) > MAX_RELATED
-    for (other_id,) in rows[:MAX_RELATED]:
+    for other_id, kind in rows[:MAX_RELATED]:
         other = repo.get_in(conn, other_id)
         if other is not None and readable(other):
-            out.append({"id": other["id"], "title": other["title"]})
+            out.append({"id": other["id"], "title": other["title"], "kind": kind})
     return out, truncated
 
 
@@ -359,9 +367,12 @@ class _Resolver:
             return self.agents.get(agent_id)
         return self.user(user_id)
 
-    def known(
-        self, kind: str, owner: str, value: int | None, valid: set[int], *, quiet: bool = False
-    ) -> int | None:
+    def keep(self, kind: str, owner: str, value: int | None, valid: set[int]) -> int | None:
+        if value is not None and value not in valid:
+            self.omissions.append(f"unavailable_reference:{kind}:{owner}:{value}")
+        return value
+
+    def known(self, kind: str, owner: str, value: int | None, valid: set[int], *, quiet: bool = False) -> int | None:
         if value is None or value in valid:
             return value
         if not quiet:
@@ -451,7 +462,9 @@ class _Projector:
         else:
             path = self.root_names.allocate(title, extension)
         ref = self.builder.put(path, key)
-        self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=page_id))
+        self.entries.append(
+            ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=page_id)
+        )
         line = ReadmeLine(path=path, title=title, revision=row["number"], html_only=extension == ".html")
         (self.trash_lines if trashed else self.lines).append(line)
         return ref
@@ -495,9 +508,7 @@ def _build_manifest(
     projector = _Projector(builder)
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
-        revisions.append(
-            _revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope)
-        )
+        revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
     home_title = (head_row or {}).get("title") or art["title"]
     pages: list[PageEntry] = [
         PageEntry(
@@ -520,9 +531,7 @@ def _build_manifest(
         rows = page_versions.get(page["id"], [])
         page_live = {pv["number"] for pv in rows}
         for pv in rows:
-            revisions.append(
-                _revision(pv, page_id=page["id"], builder=builder, res=res, valid=page_live, scope=scope)
-            )
+            revisions.append(_revision(pv, page_id=page["id"], builder=builder, res=res, valid=page_live, scope=scope))
         displayed = res.known("page_head_version", page["id"], page.get("head_version"), page_live)
         trashed = page.get("trashed_at") is not None
         row = next((pv for pv in rows if pv["number"] == displayed), None) if displayed is not None else None
@@ -580,14 +589,14 @@ def _build_manifest(
             id=t["id"],
             target=CommentTarget(
                 page_id=HOME_PAGE_ID,
-                revision=res.known("comment_version", t["id"], t["version_number"], home_numbers),
+                revision=res.keep("comment_version", t["id"], t["version_number"], home_numbers),
                 selector=t.get("selector"),
             ),
             title=t.get("title"),
             body=t["body"],
             origin=t.get("origin") or "comment",
             status=t["status"],
-            addressed_in_revision=res.known(
+            addressed_in_revision=res.keep(
                 "comment_addressed_in", t["id"], t.get("addressed_in_version"), home_numbers
             ),
             status_note=t.get("status_note"),
@@ -610,7 +619,7 @@ def _build_manifest(
         if supersedes is not None and supersedes not in decision_ids:
             res.omissions.append(f"unavailable_reference:decision_supersedes:{d['id']}:{supersedes}")
             supersedes = None
-        number = res.known("decision_version", d["id"], d.get("version_number"), home_numbers)
+        number = res.keep("decision_version", d["id"], d.get("version_number"), home_numbers)
         decisions.append(
             DecisionEntry(
                 id=d["id"],
@@ -635,6 +644,7 @@ def _build_manifest(
             target_id=str(item["id"]),
             title=str(item.get("title") or ""),
             url=f"{source.base_url}/artifacts/{item['id']}",
+            kind=item.get("kind") or "related",
         )
         for item in snap["related"]
     ]
