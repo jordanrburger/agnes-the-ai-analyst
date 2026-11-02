@@ -1,3 +1,4 @@
+import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 
@@ -178,6 +179,34 @@ export function liveLine(status: SpStatus): string | null {
     }
   }
   return parts.join(' · ')
+}
+
+export interface RunClock {
+  startedAt: string
+  elapsed: string | null
+  asOf: string | null
+}
+
+export function runClock(status: SpStatus): RunClock | null {
+  const run = status.running
+  const startedAt = str(run?.started_at)
+  if (!run || !startedAt) return null
+  const elapsedMs = elapsedSince(num(run.elapsed_s), startedAt, status.as_of)
+  return {
+    startedAt,
+    elapsed: elapsedMs === null ? null : durationText(elapsedMs),
+    asOf: str(run.checkpoint_at),
+  }
+}
+
+function elapsedSince(
+  elapsedS: number | null,
+  startedAt: string,
+  readAt: string | null,
+): number | null {
+  if (elapsedS !== null) return elapsedS * 1000
+  const span = readAt ? Date.parse(readAt) - Date.parse(startedAt) : NaN
+  return Number.isFinite(span) && span >= 0 ? span : null
 }
 
 export function spentByStage(status: SpStatus): { stage: string; usd: number }[] {
