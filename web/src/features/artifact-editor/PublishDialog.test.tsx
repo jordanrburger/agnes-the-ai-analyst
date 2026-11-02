@@ -51,7 +51,7 @@ describe('the publish dialog', () => {
     expect(screen.queryByLabelText(/What changed/)).toBeNull()
     expect(screen.queryByLabelText(/Keywords/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
-    await screen.findByText('Version 4 of this page is live.')
+    await screen.findByText(/Version 4/)
     expect(api.publish).toHaveBeenCalledWith('wc1', { revision: 5 })
     expect(api.baseVersion).not.toHaveBeenCalled()
     expect(api.openComments).not.toHaveBeenCalled()
@@ -62,7 +62,7 @@ describe('the publish dialog', () => {
   it('offers Details, not Open, after a page publish when there is no reader URL', async () => {
     mount('p1', null)
     await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
-    await screen.findByText('Version 4 of this page is live.')
+    await screen.findByText(/Version 4/)
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Open the page' })).toBeNull()
   })

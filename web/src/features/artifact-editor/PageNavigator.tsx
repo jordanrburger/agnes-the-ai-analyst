@@ -1,7 +1,8 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useRouteContext } from '@tanstack/react-router'
 import { useId, useState } from 'react'
-import { GroupHeading, ListRow, Note, StateView } from '../../patterns'
+import { GroupHeading, ListRow, ListSearch, Note, StateView } from '../../patterns'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
 import { isNetworkError, type EditorApi, type PageItem } from './api'
 import { creationWarning, draftKey, liveSubpages, type SwitchResult } from './pages'
@@ -37,7 +38,9 @@ export function PageNavigator({
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [openProblem, setOpenProblem] = useState<Extract<SwitchResult, { ok: false }> | null>(null)
+  const [term, setTerm] = useState('')
   const subpages = liveSubpages(pages)
+  const shown = subpages.filter((page) => matchesAllTerms(page.title, term))
   const marked = (pageId: string | null) =>
     pageId === currentPageId || drafts?.has(draftKey(pageId)) === true
 
@@ -90,7 +93,18 @@ export function PageNavigator({
         disabled={busy}
         onClick={() => currentPageId !== null && void open(null)}
       />
-      {subpages.map((page) => {
+      {subpages.length > QUICK_FILTER_THRESHOLD && (
+        <ListSearch
+          count={subpages.length}
+          noun={{ one: 'page', other: 'pages' }}
+          value={term}
+          onChange={setTerm}
+        />
+      )}
+      {shown.length === 0 && subpages.length > 0 && (
+        <Note tone="neutral">No page matches. Clear the search to see them all.</Note>
+      )}
+      {shown.map((page) => {
         const markdown = page.source_type === 'markdown'
         return (
           <ListRow

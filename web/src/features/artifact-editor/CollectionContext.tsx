@@ -1,7 +1,8 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { GroupHeading, ListRow, Note } from '../../patterns'
+import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { errorCode, KEYS, type CollectionItem, type EditorApi } from './api'
 import type { SwitchResult } from './pages'
 
@@ -16,7 +17,12 @@ export function memberLink(item: CollectionItem): { href: string; newTab: boolea
     : { href: `/artifacts/${encodeURIComponent(item.id)}`, newTab: false }
 }
 
-export function useCollectionContext(api: EditorApi, artifactId: string | null, enabled: boolean) {
+export function useCollectionContext(
+  api: EditorApi,
+  artifactId: string | null,
+  enabled: boolean,
+  readerOn: boolean,
+) {
   const members = useQuery({
     queryKey: KEYS.members(artifactId ?? ''),
     queryFn: () => api.collectionMembers(artifactId ?? ''),
@@ -35,14 +41,13 @@ export function useCollectionContext(api: EditorApi, artifactId: string | null, 
   const homeMode = useQuery({
     queryKey: KEYS.homeMode(artifactId ?? ''),
     queryFn: () => api.homeMode(artifactId ?? ''),
-    enabled: enabled && artifactId !== null && isCollection,
+    enabled: enabled && artifactId !== null && isCollection && readerOn,
     retry: false,
     staleTime: 60_000,
   })
   const failed =
     (members.isError && errorCode(members.error) !== 'not_found') ||
-    memberships.isError ||
-    homeMode.isError
+    memberships.isError
   return {
     members: members.data ?? null,
     memberships: memberships.data ?? null,
@@ -51,7 +56,6 @@ export function useCollectionContext(api: EditorApi, artifactId: string | null, 
     retry: () => {
       void members.refetch()
       void memberships.refetch()
-      if (isCollection) void homeMode.refetch()
     },
   }
 }
@@ -89,7 +93,13 @@ export function CollectionContext({
     const result = await onEdit(item.id)
     if (!result.ok) setProblem(`${item.title}: ${result.message}`)
   }
+  const [memberTerm, setMemberTerm] = useState('')
+  const [partTerm, setPartTerm] = useState('')
   const belongs = memberships?.data ?? []
+  const shownMembers = (members?.data ?? []).filter((item) =>
+    matchesAllTerms([item.title, item.group_label ?? ''], memberTerm),
+  )
+  const shownBelongs = belongs.filter((item) => matchesAllTerms(item.title, partTerm))
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {members && (
@@ -98,7 +108,18 @@ export function CollectionContext({
           {members.data.length === 0 && (
             <Note tone="neutral">You can see no members of this collection yet.</Note>
           )}
-          {members.data.map((item) => {
+          {members.data.length > QUICK_FILTER_THRESHOLD && (
+            <ListSearch
+              count={members.data.length}
+              noun={{ one: 'member', other: 'members' }}
+              value={memberTerm}
+              onChange={setMemberTerm}
+            />
+          )}
+          {shownMembers.length === 0 && members.data.length > 0 && (
+            <Note tone="neutral">No member matches. Clear the search to see them all.</Note>
+          )}
+          {shownMembers.map((item) => {
             const link = memberLink(item)
             return (
               <ListRow
@@ -130,7 +151,18 @@ export function CollectionContext({
       {belongs.length > 0 && (
         <>
           <GroupHeading label="Part of" count={belongs.length} />
-          {belongs.map((item) => (
+          {belongs.length > QUICK_FILTER_THRESHOLD && (
+            <ListSearch
+              count={belongs.length}
+              noun={{ one: 'collection', other: 'collections' }}
+              value={partTerm}
+              onChange={setPartTerm}
+            />
+          )}
+          {shownBelongs.length === 0 && (
+            <Note tone="neutral">No collection matches. Clear the search to see them all.</Note>
+          )}
+          {shownBelongs.map((item) => (
             <ListRow
               key={item.id}
               href={`/artifacts/${encodeURIComponent(item.id)}`}

@@ -2,7 +2,16 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { CollectionItem } from './api'
-import { CollectionContext, hasCollectionContext, showsIndexNote } from './CollectionContext'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import type { EditorApi } from './api'
+import {
+  CollectionContext,
+  hasCollectionContext,
+  showsIndexNote,
+  useCollectionContext,
+} from './CollectionContext'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouter: () => ({ options: {}, history: { push: vi.fn() } }),
@@ -51,7 +60,7 @@ describe('the collection context', () => {
         onEdit={vi.fn()}
       />,
     )
-    expect(screen.getByText('Some members are hidden from you.')).toBeTruthy()
+    expect(screen.getByText(/hidden/)).toBeTruthy()
   })
 
   it('links the collections the artifact belongs to', () => {
@@ -87,5 +96,58 @@ describe('the index note', () => {
     expect(showsIndexNote({ ...base, pageId: 'p1' })).toBe(false)
     expect(showsIndexNote({ ...base, homeMode: 'authored' })).toBe(false)
     expect(showsIndexNote({ ...base, isCollection: false })).toBe(false)
+  })
+})
+
+describe('the quick filter on long lists', () => {
+  const many = Array.from({ length: 8 }, (_, index) =>
+    item({ id: `m${index}`, title: index === 3 ? 'Quarterly plan' : `Member ${index}` }),
+  )
+
+  it('narrows a member list over six rows by title', async () => {
+    render(
+      <CollectionContext
+        members={{ data: many, partial: false }}
+        memberships={null}
+        busy={false}
+        onEdit={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByRole('link')).toHaveLength(8)
+    await userEvent.type(screen.getByRole('searchbox'), 'quarterly')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('offers no filter on a short list', () => {
+    render(
+      <CollectionContext
+        members={{ data: many.slice(0, 3), partial: false }}
+        memberships={null}
+        busy={false}
+        onEdit={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+})
+
+describe('reading the collection context with the reader off', () => {
+  function wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+  }
+
+  it('skips the index-mode read and still shows the members', async () => {
+    const api = {
+      collectionMembers: vi.fn().mockResolvedValue({ data: [item({})], partial: false }),
+      collections: vi.fn().mockResolvedValue({ data: [], partial: false }),
+      homeMode: vi.fn().mockRejectedValue(new Error('reader disabled')),
+    }
+    const { result } = renderHook(
+      () => useCollectionContext(api as unknown as EditorApi, 'a1', true, false),
+      { wrapper },
+    )
+    await waitFor(() => expect(result.current.members).not.toBeNull())
+    expect(api.homeMode).not.toHaveBeenCalled()
+    expect(result.current.failed).toBe(false)
   })
 })

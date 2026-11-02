@@ -8,6 +8,7 @@ import {
   pageLock,
   PAGES_OFF,
   finishCreation,
+  initialLock,
   revalidateLock,
   singleFlight,
   shouldRevalidateLock,
@@ -139,6 +140,29 @@ describe('creating a page', () => {
   it('warns that a dropped connection may still have created the page', () => {
     expect(creationWarning(new TypeError('Failed to fetch'))).toContain('check the page list')
     expect(creationWarning(refusal(409, 'invalid_state'))).not.toContain('check the page list')
+  })
+})
+
+describe('the lock a page draft opens with', () => {
+  const blocked = { code: 'finalized', message: 'This artifact is final.' }
+
+  it('starts read-only when the working copy says it is blocked', () => {
+    expect(initialLock({ page_id: 'p1', blocked })).toMatchObject({
+      code: 'finalized',
+      reason: 'This artifact is final.',
+    })
+  })
+
+  it('starts writable for a draft that is not blocked and for the home page', () => {
+    expect(initialLock({ page_id: 'p1', blocked: null })).toBeNull()
+    expect(initialLock({ page_id: 'p1' })).toBeNull()
+    expect(initialLock({ page_id: null, blocked })).toBeNull()
+  })
+
+  it('is never revalidated from a page list that failed to load', () => {
+    const lock = { reason: 'x', code: 'invalid_state', at: 100 }
+    expect(shouldRevalidateLock(lock, null, 200, true)).toBe(false)
+    expect(shouldRevalidateLock(lock, null, 200, false)).toBe(true)
   })
 })
 

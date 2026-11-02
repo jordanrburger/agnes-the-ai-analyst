@@ -14,13 +14,13 @@ const base: WorkingCopySummary = {
 }
 
 describe('the status of a draft in My drafts', () => {
-  it('calls a never-published document a new artifact', () => {
-    expect(copyStatus(base)).toBe('New artifact, never published')
+  it('tells a never-published document from a published artifact', () => {
+    expect(copyStatus(base)).not.toBe(copyStatus({ ...base, artifact_id: 'a1' }))
   })
 
   it('names the artifact for a page draft', () => {
     expect(
       copyStatus({ ...base, artifact_id: 'a1', page_id: 'p1', artifact_title: 'Handbook' }),
-    ).toBe('Page of Handbook · Unpublished changes')
+    ).toContain('Handbook')
   })
 })

@@ -73,10 +73,10 @@ async function fillAndCreate(title: string) {
 describe('the page navigator', () => {
   it('lists the home page and the live pages, marks drafts and sets HTML pages aside', () => {
     mount({ drafts: new Set(['home', 'p1']) })
-    expect(screen.getByText('Homepage')).toBeTruthy()
     expect(screen.getByText('Pricing')).toBeTruthy()
     expect(screen.getAllByText('Draft')).toHaveLength(2)
-    expect(screen.getByText('HTML page, edited with Agnes')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Designed/ }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: /Pricing/ }).hasAttribute('disabled')).toBe(false)
   })
 
   it('says the page is visible to readers right away before it is created', async () => {

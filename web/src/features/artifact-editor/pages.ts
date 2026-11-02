@@ -126,8 +126,23 @@ export function shouldRevalidateLock(
   lock: ServerLock | null,
   listLock: string | null,
   listUpdatedAt: number,
+  listFailed = false,
 ): boolean {
-  return lock !== null && LIST_CAUSES.has(lock.code) && listLock === null && listUpdatedAt > lock.at
+  return (
+    lock !== null &&
+    !listFailed &&
+    LIST_CAUSES.has(lock.code) &&
+    listLock === null &&
+    listUpdatedAt > lock.at
+  )
+}
+
+export function initialLock(copy: {
+  page_id?: string | null
+  blocked?: { code: string; message: string } | null
+}): ServerLock | null {
+  if (!copy.page_id || !copy.blocked) return null
+  return { reason: copy.blocked.message, code: copy.blocked.code, at: Date.now() }
 }
 
 export async function finishCreation<T extends { id: string }>(input: {

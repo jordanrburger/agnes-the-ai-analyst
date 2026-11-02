@@ -42,6 +42,7 @@ import { PageNavigator } from './PageNavigator'
 import {
   draftPages,
   finishCreation,
+  initialLock,
   isPageRefusal,
   PAGES_OFF,
   pageLock,
@@ -115,7 +116,7 @@ export function LiveEditor({
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
-  const [serverLock, setServerLock] = useState<ServerLock | null>(null)
+  const [serverLock, setServerLock] = useState<ServerLock | null>(() => initialLock(copy))
   const [receipt, setReceipt] = useState<{
     id: string
     title: string
@@ -490,7 +491,7 @@ export function LiveEditor({
     enabled: artifactId !== null && pagesQuery.isSuccess,
     retry: false,
   })
-  const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess)
+  const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess, readerOn)
   const listLock = pageLock({ pageId, pages: pagesQuery.data, error: pagesQuery.error })
   const lockReason = listLock ?? serverLock?.reason ?? null
   const locked = lockReason !== null
@@ -513,8 +514,11 @@ export function LiveEditor({
   }, [api, copy.id])
 
   useEffect(() => {
-    if (shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt)) void revalidate()
-  }, [serverLock, listLock, pagesQuery.dataUpdatedAt, revalidate])
+    if (
+      shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError)
+    )
+      void revalidate()
+  }, [serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError, revalidate])
 
   const checkAgain = async () => {
     await pagesQuery.refetch()
