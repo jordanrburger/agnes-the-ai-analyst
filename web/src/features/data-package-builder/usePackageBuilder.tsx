@@ -26,6 +26,14 @@ import {
 } from './draft'
 import { PackageForm } from './PackageForm'
 import { createFailureText, createPackage, updateFailureText, updatePackage } from './save'
+import {
+  CONNECT_HREF,
+  discardParkedPackage,
+  parkPackageDraft,
+  readParkedPackage,
+  resumeParkedPackage,
+  returnNote,
+} from './storedDraft'
 
 const EVERYONE_SCOPE = 'everyone'
 
@@ -100,6 +108,9 @@ export function usePackageBuilder(
     refetchOnReconnect: false,
   })
 
+  const [parked] = useState(() => (editing ? null : readParkedPackage()))
+  const resumed = useRef(false)
+  const [leaving, setLeaving] = useState(false)
   const [draft, setDraft] = useState<PackageDraft>(EMPTY_DRAFT)
   const [saved, setSaved] = useState<PackageDraft>(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
@@ -150,8 +161,34 @@ export function usePackageBuilder(
     draft,
     send,
     onPatch,
-    suggestions: editing ? [] : STARTERS,
+    suggestions: editing || parked ? [] : STARTERS,
+    initialMessages: parked?.messages,
   })
+
+  useEffect(() => {
+    if (!parked || resumed.current || !tables.data) return
+    resumed.current = true
+    const back = resumeParkedPackage(
+      parked,
+      tables.data.map((table) => table.id),
+    )
+    discardParkedPackage()
+    setDraft(back.draft)
+    setMessage({ tone: 'neutral', text: returnNote(back.added) })
+  }, [parked, tables.data])
+
+  useEffect(() => {
+    if (leaving) window.location.assign(CONNECT_HREF)
+  }, [leaving])
+
+  const connect = () => {
+    parkPackageDraft({
+      draft,
+      knownTables: (tables.data ?? []).map((table) => table.id),
+      messages: conversation.messages,
+    })
+    setLeaving(true)
+  }
 
   const write = () => {
     const submitted = draft
@@ -164,6 +201,7 @@ export function usePackageBuilder(
           const failure = createFailureText(outcome)
           const href = `/admin/data-packages/${encodeURIComponent(outcome.id)}`
           setSaved(submitted)
+          discardParkedPackage()
           if (failure)
             setMessage({ tone: 'warn', text: failure, link: { label: 'Open the package', href } })
           else window.location.assign(href)
@@ -265,6 +303,7 @@ export function usePackageBuilder(
         groups={groupChoices}
         editing={editing}
         pending={saving}
+        onConnect={editing ? undefined : connect}
       />
       <ConfirmAction
         open={confirming}
@@ -287,7 +326,7 @@ export function usePackageBuilder(
       config,
       configLabel: 'Configuration',
       configHint: 'what the package carries and who gets it, editable by hand',
-      dirty: ready && !sameDraft(draft, saved),
+      dirty: ready && !leaving && !sameDraft(draft, saved),
     },
     packageName: stored.data?.pkg.name,
     primaryAction: ready ? (

@@ -14,6 +14,7 @@ export interface PackageFormProps {
   groups: Group[]
   editing: boolean
   pending: boolean
+  onConnect?: () => void
 }
 
 function count(n: number, one: string, many: string): string {
@@ -62,6 +63,7 @@ export function PackageForm({
   groups,
   editing,
   pending,
+  onConnect,
 }: PackageFormProps) {
   const [picking, setPicking] = useState(false)
   const byId = new Map(tables.map((table) => [table.id, table]))
@@ -179,6 +181,7 @@ export function PackageForm({
           chosen={draft.tables}
           onAdd={(ids) => onChange({ ...draft, tables: [...draft.tables, ...ids] })}
           onDismiss={() => setPicking(false)}
+          onConnect={onConnect}
         />
       </BuilderSection>
       <BuilderSection

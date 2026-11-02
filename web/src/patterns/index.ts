@@ -57,6 +57,7 @@ export {
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
+  type BuilderMessage,
   type BuilderPreview,
   type BuilderShellContent,
   type BuilderShellProps,

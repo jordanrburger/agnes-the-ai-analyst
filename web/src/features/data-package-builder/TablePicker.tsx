@@ -1,3 +1,5 @@
+import { ButtonInline } from '@keboola/design'
+import { AppLink } from '../../patterns'
 import { ResourcePicker } from '../../patterns/ResourcePicker'
 import type { RegistryTable } from './api'
 
@@ -18,9 +20,37 @@ export interface TablePickerProps {
   chosen: string[]
   onAdd: (ids: string[]) => void
   onDismiss: () => void
+  onConnect?: () => void
 }
 
-export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePickerProps) {
+function NotHere({ onConnect }: { onConnect?: () => void }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
+      <p className="tw:m-0 tw:font-medium">Can’t find the table you need?</p>
+      <p className="tw:m-0 tw:text-muted-foreground">
+        <AppLink href="/admin/tables">Register a table</AppLink> — it is in a source you have
+        already connected, but nothing has cataloged it yet.
+      </p>
+      {onConnect && (
+        <p className="tw:m-0 tw:text-muted-foreground">
+          <ButtonInline color="link" onClick={onConnect}>
+            Connect a source
+          </ButtonInline>{' '}
+          — its warehouse or project is not connected at all. Your draft is kept while you do it.
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function TablePicker({
+  open,
+  tables,
+  chosen,
+  onAdd,
+  onDismiss,
+  onConnect,
+}: TablePickerProps) {
   return (
     <ResourcePicker
       open={open}
@@ -45,6 +75,7 @@ export function TablePicker({ open, tables, chosen, onAdd, onDismiss }: TablePic
       submitLabel={(n) => (n > 1 ? `Add ${n} tables` : 'Add table')}
       onSubmit={(picked) => onAdd(picked.map((item) => item.id))}
       onDismiss={onDismiss}
+      footer={<NotHere onConnect={onConnect} />}
     />
   )
 }
