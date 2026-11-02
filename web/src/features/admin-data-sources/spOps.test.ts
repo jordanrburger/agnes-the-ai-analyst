@@ -120,6 +120,18 @@ describe('runClock', () => {
     })
   })
 
+  it("reads a sharded crawl's elapsed time from when the status was read", () => {
+    const status = spStatusFrom({
+      running: {
+        started_at: '2026-08-31T14:00:00+00:00',
+        checkpoint_at: '2026-08-31T14:29:00+00:00',
+        enumeration_done: true,
+      },
+      as_of: '2026-08-31T14:30:00+00:00',
+    })
+    expect(runClock(status)?.elapsed).toBe('30\u00a0min')
+  })
+
   it('says nothing when no crawl is running', () => {
     expect(runClock(spStatusFrom({ running: null }))).toBeNull()
   })

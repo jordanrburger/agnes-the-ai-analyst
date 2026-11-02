@@ -344,7 +344,7 @@ export function SharePointOps({ source, client, api }: Props) {
     ...(clock
       ? [
           {
-            label: 'Current run',
+            label: 'Current crawl',
             value: (
               <>
                 Started <Timestamp value={clock.startedAt} />
