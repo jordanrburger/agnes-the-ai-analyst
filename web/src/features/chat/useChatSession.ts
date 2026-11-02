@@ -58,6 +58,7 @@ import {
   TURN_OUTCOME_COPY,
   turnStateReconcileAction,
   type StopEntry,
+  frameLine,
 } from './turnStatus'
 import { createTurnWatcher, type TurnWatcher } from './turnWatcher'
 
@@ -649,6 +650,8 @@ export const useChatSession = ({
         handleTurnState(frame)
         break
     }
+    const status = frameLine(frame)
+    if (status) setLine(status)
     live.current.onFrame?.(frame)
     dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand })
   }
