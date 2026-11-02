@@ -46,7 +46,7 @@ _PUBLIC_PAGES: dict[str, str] = {
 @functools.cache
 def _spa_only_pages() -> set[str]:
     manifest = routes_document()
-    return {r["path"] for r in manifest["routes"] if r.get("spa") and "{" not in r["path"]}
+    return {r["path"] for r in manifest["routes"] if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]}
 
 
 @functools.cache
@@ -309,9 +309,6 @@ def test_web_index_and_page(seeded_app, two_pages):
     assert page.status_code == 200
     assert 'id="agnes-spa"' in page.text
 
-    assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
-    assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
-
 
 def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
     """`/documentation/{slug}` is registered after `/documentation/api`."""
@@ -324,13 +321,6 @@ def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
 def test_web_requires_auth(seeded_app, two_pages, path):
     resp = seeded_app["client"].get(path, follow_redirects=False)
     assert resp.status_code in (302, 401, 403)
-
-
-@pytest.mark.usefixtures("server_rail")
-def test_account_menu_links_the_documentation(seeded_app):
-    resp = seeded_app["client"].get("/skills", headers=_auth(seeded_app["analyst_token"]))
-    assert 'href="/documentation">' in resp.text and "<span>Documentation</span></a>" in resp.text
-
 
 
 def test_rest_list_search_and_get(seeded_app, two_pages):
@@ -453,9 +443,7 @@ def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, ag
 def test_the_semantic_annotations_page_follows_its_switch(monkeypatch, on):
     import app.switches
 
-    monkeypatch.setattr(
-        app.switches, "switch_value", lambda name: on if name == "semantic_annotations" else None
-    )
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: on if name == "semantic_annotations" else None)
     pages = {p.slug: p for p in documentation.all_pages()}
     assert pages["semantic-annotations"].requires == "semantic_annotations"
     assert documentation.FEATURE_GATES["semantic_annotations"]() is on

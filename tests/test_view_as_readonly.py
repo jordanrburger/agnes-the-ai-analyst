@@ -33,13 +33,17 @@ ADMIN2 = "admin2"
 ADMIN2_EMAIL = "admin2@test.com"
 
 
-def _error(response) -> dict:
+def _bootstrap(response) -> dict:
     import json
     import re
 
     match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', response.text, re.DOTALL)
     assert match, "the error response is not the SPA shell"
-    return json.loads(match.group(1))["error"]
+    return json.loads(match.group(1))
+
+
+def _error(response) -> dict:
+    return _bootstrap(response)["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +341,8 @@ def test_a_not_found_page_in_view_as_does_not_blame_admin_pages(va):
     assert _error(admin_refusal)["reason"]["kind"] == "view_as"
     missing = client.get("/no-such-page-anywhere", headers={"Accept": "text/html"}, follow_redirects=False)
     assert missing.status_code == 404
-    assert _error(missing)["reason"] is None
+    shown = _bootstrap(missing)
+    assert shown.get("not_found") is True and "error" not in shown
 
 
 def test_view_as_does_not_widen_a_target_beyond_their_own_grants(va):
