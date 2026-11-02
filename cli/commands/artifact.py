@@ -2239,7 +2239,7 @@ def export_cmd(
     """Download a whole artifact as one ZIP file that reads like an Obsidian vault.
 
     The archive holds a README, Home.md and one Markdown file per Page, plus the
-    byte-exact history under .agnes/ that `agnes artifact import` restores. Comments,
+    byte-exact history under .agnes/ that an artifact import restores. Comments,
     decisions and settings are included. Needs Editor access (or admin). People appear
     by display name only; sharing, links, passwords, webhooks and live-data settings
     are never included. The archive is checked before it is written, and the command

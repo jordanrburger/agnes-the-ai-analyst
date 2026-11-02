@@ -129,7 +129,7 @@ def render_readme(
         "## How to import it",
         "",
         (
-            "Zip the folder as it is and run `agnes artifact import FILE.zip` on the instance that should receive it. "
+            "Zip the folder as it is and import it on an Agnes instance that supports artifact import. "
             "The import restores from `.agnes/` and refuses an archive whose reading files were edited, because edits "
             "to them would be lost; re-export, or put the files back as they were."
         ),
