@@ -299,9 +299,10 @@ Devin's verdict is withdrawn and comes back once Devin has analysed the new
 head clean. The author pulls before their next push. Anything the workflow
 refuses gets the notice below, with the reason on top. Without the `migration-renumber` environment's
 `MIGRATION_RENUMBER_APP_CLIENT_ID` variable and
-`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, or when run from a branch other than
-`main`, it pushes nothing and only comments: a push with the default Actions token
-would start no CI on the new head.
+`MIGRATION_RENUMBER_APP_PRIVATE_KEY` secret, it pushes nothing and only comments:
+a push with the default Actions token would start no CI on the new head. The
+environment allows only `main`, so a manual dispatch from another branch has its
+`push` job refused by GitHub, while `select` and `notice` still run.
 
 Otherwise, the same workflow's notice job
 (`scripts/ci/migration_reparent_notice.py`) comments the renumber plan on every
