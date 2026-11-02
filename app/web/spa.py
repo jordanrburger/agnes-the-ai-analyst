@@ -2182,12 +2182,11 @@ def render_shell(
         siblings = literal_siblings_map(request.app, routes)
         serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
         react_chrome = user is not None and route.chrome != "bare" and client_navigation_enabled()
-        one_document = react_chrome and ctx.get("nav_style") != "topbar"
-        chrome = "app" if one_document and route.chrome == "admin" else route.chrome
+        chrome = "app" if react_chrome and route.chrome == "admin" else route.chrome
         nav = rail_model(ctx, admin_attention=True) if react_chrome else None
         ctx.update(
             spa_react_chrome=react_chrome,
-            spa_admin_styles=one_document,
+            spa_admin_styles=react_chrome,
             spa_title=route.title or route.path,
             spa_stylesheets=list(route.stylesheets),
             spa_sheet=route.sheet,

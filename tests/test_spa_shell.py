@@ -1124,16 +1124,19 @@ def test_shell_bootstrap_carries_the_rail_only_behind_client_navigation(
         assert data["nav"]["can"]["can_chat"] is True
 
 
+@pytest.mark.parametrize("nav_style", ["rail", "topbar"])
 @pytest.mark.parametrize("on", [True, False])
 def test_client_navigation_serves_one_shell_and_the_unknown_path_catch_all(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool, nav_style: str
 ) -> None:
     client = _shell_client(tmp_path, monkeypatch, list(ROUTES))
     spa.install_shell_catch_all(client.app)
     monkeypatch.setattr(spa, "SPA_ROUTES", list(ROUTES))
     monkeypatch.setattr(spa, "client_navigation_enabled", lambda: on)
     monkeypatch.setattr(
-        spa, "_build_context", lambda request, user=None, **extra: {"user": user, "session": {"user": user}}
+        spa,
+        "_build_context",
+        lambda request, user=None, **extra: {"user": user, "session": {"user": user}, "nav_style": nav_style},
     )
     client.app.dependency_overrides[spa.get_optional_user] = lambda: PLAIN_USER
     html = {"accept": "text/html"}
