@@ -17,12 +17,18 @@ export interface PickerItem {
   keywords?: string
 }
 
+export interface PickerSearchPage {
+  items: PickerItem[]
+  nextOffset: number | null
+  total: number
+}
+
 export interface PickerKind {
   key: string
   label: string
   glyph: KindGlyphName
   items?: readonly PickerItem[]
-  search?: (term: string) => Promise<PickerItem[]>
+  search?: (term: string, offset?: number) => Promise<PickerItem[] | PickerSearchPage>
 }
 
 export interface ResourcePickerProps {
@@ -52,28 +58,64 @@ export function pickerKey(item: PickerItem): string {
 
 function useServerSearch(source: string, kinds: readonly PickerKind[], term: string) {
   const [settled, setSettled] = useState('')
-
+  const [paging, setPaging] = useState<{ term: string; offsets: Record<string, number[]> }>({
+    term: '',
+    offsets: {},
+  })
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(term.trim()), SETTLE_MS)
     return () => window.clearTimeout(timer)
   }, [term])
-
+  const offsets = paging.term === settled ? paging.offsets : {}
+  const pages = kinds.flatMap((kind) =>
+    (offsets[kind.key] ?? [0]).map((offset) => ({ kind, offset })),
+  )
   const queries = useQueries({
-    queries: kinds.map((kind) => ({
-      queryKey: ['resource-picker', source, kind.key, settled],
-      queryFn: () => kind.search?.(settled) ?? Promise.resolve([]),
+    queries: pages.map(({ kind, offset }) => ({
+      queryKey: ['resource-picker', source, kind.key, settled, offset],
+      queryFn: async (): Promise<PickerSearchPage> => {
+        const result = (await kind.search?.(settled, offset)) ?? []
+        return Array.isArray(result)
+          ? { items: result, nextOffset: null, total: result.length }
+          : result
+      },
       enabled: settled.length >= SEARCH_MIN_CHARS,
     })),
   })
   const current = settled === term.trim()
-  const ready = current && queries.every((q) => q.isSuccess)
+  const firstPages = queries.filter((_query, index) => pages[index]?.offset === 0)
+  const ready = current && firstPages.every((query) => query.isSuccess)
+  const continuation = kinds.flatMap((kind) => {
+    const index = pages.map((page) => page.kind.key).lastIndexOf(kind.key)
+    const next = queries[index]?.data?.nextOffset
+    return next === null || next === undefined ? [] : [{ key: kind.key, offset: next }]
+  })
   return {
-    items: ready ? queries.flatMap((q) => q.data ?? []) : [],
+    items: ready ? queries.flatMap((query) => query.data?.items ?? []) : [],
+    total: ready ? firstPages.reduce((sum, query) => sum + (query.data?.total ?? 0), 0) : 0,
     active: kinds.length > 0,
     ready,
-    failed: current && queries.some((q) => q.isError),
-    retry: () => queries.forEach((q) => q.isError && void q.refetch()),
+    failed: current && queries.some((query) => query.isError),
+    retry: () => queries.forEach((query) => query.isError && void query.refetch()),
     short: term.trim().length < SEARCH_MIN_CHARS,
+    loadingMore:
+      current && queries.some((query, index) => (pages[index]?.offset ?? 0) > 0 && query.isPending),
+    hasMore: continuation.length > 0,
+    loadMore: () =>
+      setPaging({
+        term: settled,
+        offsets: Object.fromEntries(
+          kinds.map((kind) => [
+            kind.key,
+            [
+              ...new Set([
+                ...(offsets[kind.key] ?? [0]),
+                ...continuation.filter((next) => next.key === kind.key).map((next) => next.offset),
+              ]),
+            ],
+          ]),
+        ),
+      }),
   }
 }
 
@@ -103,6 +145,13 @@ export function ResourcePicker({
   const [chosen, setChosen] = useState<PickerItem[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  useEffect(() => {
+    if (!unavailable) return
+    setChosen((current) => {
+      const available = current.filter((item) => !unavailable(item))
+      return available.length === current.length ? current : available
+    })
+  }, [unavailable])
 
   const current = kinds.find((kind) => kind.key === kindKey)
   const searchKinds = current?.search
@@ -304,6 +353,17 @@ export function ResourcePicker({
             <div className="resource-picker__rows">
               {list}
               {alsoFound}
+              {server.ready && (server.hasMore || server.loadingMore) && (
+                <Button
+                  variant="secondary"
+                  disabled={server.loadingMore || busy}
+                  onClick={server.loadMore}
+                >
+                  {server.loadingMore
+                    ? 'Loading…'
+                    : `Load more results (${server.items.length} of ${server.total})`}
+                </Button>
+              )}
             </div>
           </div>
         </div>

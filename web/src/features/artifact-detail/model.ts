@@ -36,6 +36,19 @@ export const reachLabel = (artifact: ArtifactDetail, publicLinks: boolean): stri
 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
+export const peopleCount = (count: number) =>
+  `${count} ${count === 1 ? 'person' : 'people'} shared directly`
+
+export const accessMeta = (artifact: ArtifactDetail, context: PageContext): string => {
+  const groups = (context.shared_groups ?? []).length
+  const people = context.shared_people_count
+  return [
+    reachLabel(artifact, context.public_links),
+    ...(groups > 0 || people === 0 ? [plural(groups, 'group')] : []),
+    ...(people > 0 ? [peopleCount(people)] : []),
+  ].join(' · ')
+}
+
 export const metaLine = (artifact: ArtifactDetail, context: PageContext): string[] => [
   reachLabel(artifact, context.public_links),
   ...(artifact.head_version ? [`Current version v${artifact.head_version}`] : []),
@@ -56,6 +69,118 @@ export const shareLinks = (artifact: ArtifactDetail): ShareLink[] =>
         ...(artifact.raw_url ? [{ label: 'raw', url: artifact.raw_url }] : []),
       ]
     : []
+
+const hasCollectionShareId = (value: string | null | undefined): value is string =>
+  Boolean(value && /^[A-Za-z0-9_-]{1,128}$/.test(value))
+
+export const collectionPath = (
+  collection: unknown,
+  value: unknown,
+  currentShareId?: string | null,
+): string[] => {
+  if (!hasCollectionShareId(typeof collection === 'string' ? collection : undefined)) return []
+  const parent = collection as string
+  if (parent === currentShareId) return []
+  if (typeof value !== 'string' || value.length > 1031) return [parent]
+  const ids = value.split(',')
+  return ids.length <= 8 &&
+    ids.every(hasCollectionShareId) &&
+    new Set(ids).size === ids.length &&
+    ids.at(-1) === parent &&
+    !ids.includes(currentShareId ?? '')
+    ? ids
+    : [parent]
+}
+
+export const memberCollectionPath = (ancestors: string[], shareId?: string | null): string[] => {
+  if (!hasCollectionShareId(shareId)) return []
+  const path = [...ancestors, shareId]
+  return path.length <= 8 && new Set(path).size === path.length ? path : [shareId]
+}
+
+export const collectionManageHref = (
+  artifactId: string,
+  collectionShareId?: string | null,
+  path?: string[],
+) => {
+  const canonical = `/artifacts/${encodeURIComponent(artifactId)}`
+  const ids = collectionPath(collectionShareId, path?.join(','))
+  if (!ids.length) return canonical
+  const query = new URLSearchParams({ collection: ids.at(-1)! })
+  if (path?.length) query.set('collection_path', ids.join(','))
+  return `${canonical}?${query}`
+}
+
+export const collectionReaderHref = (
+  memberUrl: string | null | undefined,
+  collectionUrl: string | null | undefined,
+  collectionShareId?: string | null,
+  path?: string[],
+  hints?: Record<string, string>,
+): string | null => {
+  if (!memberUrl) return null
+  try {
+    const homepage = new URL(collectionUrl || memberUrl)
+    const member = new URL(memberUrl, homepage)
+    if (
+      !['https:', 'http:'].includes(homepage.protocol) ||
+      member.origin !== homepage.origin ||
+      !/^\/p\/[A-Za-z0-9_-]+(?:\/pages\/[A-Za-z0-9_-]+)?(?:\/v\/[1-9]\d*)?\/?$/.test(
+        member.pathname,
+      )
+    )
+      return memberUrl
+    const ids = collectionPath(collectionShareId, path?.join(','), member.pathname.split('/')[2])
+    const query = new URLSearchParams()
+    for (const key of ['v', 'vs']) {
+      const value = member.searchParams.get(key)
+      if (value && /^[1-9]\d{0,8}$/.test(value)) query.set(key, value)
+    }
+    if (ids.length) {
+      query.set('collection', ids.at(-1)!)
+      if (path?.length) query.set('collection_path', ids.join(','))
+      for (const [key, value] of Object.entries(collectionViewHints(hints ?? {})))
+        query.set(key, value)
+    }
+    member.search = query.toString()
+    member.hash = ''
+    return member.href
+  } catch {
+    return memberUrl
+  }
+}
+
+export const readerVersion = (value: unknown): number | undefined => {
+  const number =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value)
+        ? Number(value)
+        : NaN
+  return Number.isSafeInteger(number) && number > 0 && number <= 999999999 ? number : undefined
+}
+
+export const collectionViewHints = (raw: Record<string, unknown>): Record<string, string> => {
+  const result: Record<string, string> = {}
+  for (const [key, maximum, minimum] of [
+    ['collection_position', 10000000, 0],
+    ['collection_offset', 100000, 0],
+    ['collection_limit', 100, 1],
+  ] as const) {
+    const input = raw[key]
+    const value = typeof input === 'number' && Number.isSafeInteger(input) ? String(input) : input
+    if (
+      typeof value === 'string' &&
+      /^\d{1,8}$/.test(value) &&
+      Number(value) >= minimum &&
+      Number(value) <= maximum
+    )
+      result[key] = String(Number(value))
+  }
+  if (typeof raw.collection_q === 'string' && raw.collection_q.length <= 200)
+    result.collection_q = raw.collection_q
+  return result
+}
 
 export const isTrashed = (artifact: ArtifactDetail) => artifact.status === 'trashed'
 

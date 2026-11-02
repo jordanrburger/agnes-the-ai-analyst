@@ -460,16 +460,29 @@ def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
 
+def session_analysis_legacy_model(model: str | None, ai: dict | None) -> str | None:
+    from connectors.llm.factory import provider_settings
+
+    return model if provider_settings(ai) else None
+
+
+def facets_legacy_model() -> str | None:
+    from app.instance_config import get_value
+    from src.corporate_memory.llm_client import ai_block
+
+    model = str(get_value("session_analysis", "model", default="") or "").strip()
+    return session_analysis_legacy_model(model or None, ai_block())
+
+
 def session_analysis_extractor(model: str | None, purpose: str) -> Any:
     from connectors.llm import create_routed_extractor
-    from connectors.llm.factory import provider_settings
     from src.corporate_memory.llm_client import ai_block
 
     ai = ai_block()
     return create_routed_extractor(
         "session_analysis",
         purpose=purpose,
-        legacy_model=model if provider_settings(ai) else None,
+        legacy_model=session_analysis_legacy_model(model, ai),
         ai_config=ai or {},
     )
 

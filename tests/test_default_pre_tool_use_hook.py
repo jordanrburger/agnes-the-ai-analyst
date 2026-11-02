@@ -284,6 +284,11 @@ def test_prompts_for_data_app_mutations(command):
         "agnes --profile default artifact comment art_1 --body hello",
         "agnes artifact data art_1 --refresh",
         "agnes artifact settings art_1 --comments-limited",
+        "agnes artifact collection curate art_1 --file curation.json",
+        "agnes --profile default artifact collection enable art_1",
+        "agnes artifact collection disable art_1",
+        "agnes artifact collection add art_1 art_2",
+        "agnes artifact collection remove art_1 art_2",
     ],
 )
 def test_prompts_for_artifact_writes(command):
@@ -298,13 +303,18 @@ def test_prompts_for_artifact_writes(command):
         "agnes artifact summary art_1",
         "agnes artifact data art_1 --json",
         "agnes --profile default artifact settings art_1",
+        "agnes artifact collection curation art_1 --json",
+        "agnes artifact collection index art_1 --markdown",
+        "agnes artifact collection members art_1",
+        "agnes artifact collection parents art_1",
         "agnes app share demo",
         "agnes collections cat col_1 cf_1",
     ],
 )
 def test_artifact_reads_stay_allowed(command):
     rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
-    assert out.get("permissionDecision") != "ask", command
+    assert rc == 0
+    assert out.get("permissionDecision", "allow") == "allow", command
 
 
 @pytest.mark.parametrize(

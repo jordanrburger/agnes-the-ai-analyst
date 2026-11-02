@@ -1168,3 +1168,86 @@ class ArtifactEditorAssistSpend(Base):
         ),
         Index("ix_artifact_editor_assist_spend_user_day", "user_id", "day"),
     )
+
+
+class ArtifactPage(Base):
+    __tablename__ = "artifact_pages"
+    __table_args__ = (Index("ix_artifact_pages_parent", "artifact_id"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    head_version: Mapped[int | None] = mapped_column(Integer)
+    latest_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactPageVersion(Base):
+    __tablename__ = "artifact_page_versions"
+    __table_args__ = (
+        CheckConstraint("state IN ('reserved', 'live')", name="ck_artifact_page_versions_state"),
+        UniqueConstraint("page_id", "publish_token", name="uq_artifact_page_versions_token"),
+    )
+    page_id: Mapped[str] = mapped_column(String, ForeignKey("artifact_pages.id", ondelete="CASCADE"), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'reserved'"))
+    source_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'markdown'"))
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    base_version: Mapped[int | None] = mapped_column(Integer)
+    author_user_id: Mapped[str | None] = mapped_column(String)
+    author_agent_id: Mapped[str | None] = mapped_column(String)
+    html_key: Mapped[str] = mapped_column(Text, nullable=False)
+    source_key: Mapped[str] = mapped_column(Text, nullable=False)
+    html_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    source_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    html_sha256: Mapped[str | None] = mapped_column(String)
+    publish_token: Mapped[str | None] = mapped_column(String)
+    reserved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ArtifactCollection(Base):
+    __tablename__ = "artifact_collections"
+    __table_args__ = (
+        CheckConstraint("home_mode IN ('authored', 'index')", name="ck_artifact_collections_home_mode"),
+        CheckConstraint("index_layout IN ('cards', 'compact', 'list')", name="ck_artifact_collections_index_layout"),
+        CheckConstraint("revision >= 0", name="ck_artifact_collections_revision"),
+    )
+    home_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'authored'"))
+    index_layout: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cards'"))
+    navigation_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    map_initially_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactCollectionMember(Base):
+    __tablename__ = "artifact_collection_members"
+    __table_args__ = (
+        CheckConstraint("collection_artifact_id <> member_artifact_id", name="ck_artifact_collection_members_self"),
+        CheckConstraint("position >= 0", name="ck_artifact_collection_members_position"),
+        Index("ix_artifact_collection_members_member", "member_artifact_id"),
+    )
+    collection_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_collections.artifact_id", ondelete="CASCADE"), primary_key=True
+    )
+    member_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True
+    )
+    group_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactAgentContentGrant(Base):
+    __tablename__ = "artifact_agent_content_grants"
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    granted_by: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

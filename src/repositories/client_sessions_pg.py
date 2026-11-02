@@ -772,6 +772,20 @@ class ClientSessionsPgRepository:
             owners.setdefault(client_session_id, set()).add(owner)
         return owners
 
+    def private_session_of(self, user_id: str, client_session_ids: Sequence[str]) -> str | None:
+        ids = [i for i in dict.fromkeys(client_session_ids) if i]
+        if not ids:
+            return None
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "select client_session_id from private_client_sessions "
+                    "where user_id = :u and client_session_id = any(:ids) "
+                    'order by client_session_id collate "C" limit 1'
+                ),
+                {"u": user_id, "ids": ids},
+            ).scalar()
+
     def find(self, client: str, client_session_id: str) -> dict | None:
         with self._engine.connect() as conn:
             row = (

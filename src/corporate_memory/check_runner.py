@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,7 +21,7 @@ from app.switches import switch_value
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_actor import CHECK_RUNNER_ACTOR
 from src.company_decisions.memory_conflicts import file_for_proposal
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, LEDGER_LAG, CheckBudget, next_reset
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt, shown_answer
@@ -39,6 +39,7 @@ from src.corporate_memory.check_scoring import (
     both_arms_failed,
     cannot_verify,
     futile_verdict,
+    proven_verdict,
     required_attempts,
     run_verdict,
     score_evaluation,
@@ -46,13 +47,20 @@ from src.corporate_memory.check_scoring import (
 from src.corporate_memory.check_sessions import check_audience, not_checkable_reason, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
 from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
-from src.corporate_memory.policy import redrafts_unproven
-from src.corporate_memory.review import auto_apply_if_allowed, close_already_known
+from src.corporate_memory.policy import redrafts_unproven, settles_unproven
+from src.corporate_memory.review import auto_apply_if_allowed, close_already_known, sweep_verified
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
-from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL
+from src.repositories.improvement_proposals_pg import CHECKABLE_TARGET_KINDS, STATUS_EVALUATING
+from src.repositories.memory_checks_pg import CONCURRENCY_CAP, REMATERIALISED_MISMATCH, SANDBOX_FULL, STOPPED_EARLY
 from src.repository_errors import RequiresPostgresBackend
+from src.session_analysis.skill_checks import (
+    arm_skill,
+    arms_carrying_skill,
+    checked_target_kinds,
+    draft_skill_checks,
+)
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
 logger = logging.getLogger(__name__)
@@ -80,6 +88,7 @@ EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
 PAUSED = "paused"
+WAITING = "waiting"
 STALLED = "stalled"
 EXHAUSTED = "exhausted"
 FAILED = "failed"
@@ -216,7 +225,7 @@ def _exhaust(evaluation: Mapping, proposal_id: str) -> str:
 
 def _retry_or_file(proposal_id: str) -> None:
     if memory_checks_repo().evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
-        improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+        improvement_proposals_repo().requeue_for_evaluation(proposal_id, target_kinds=CHECKABLE_TARGET_KINDS)
     else:
         file_for_proposal(proposal_id)
 
@@ -253,6 +262,16 @@ def _sweep_stale(now: datetime, owner: str) -> int:
     return swept
 
 
+def _close_decided_waits() -> int:
+    closed = 0
+    for evaluation in memory_checks_repo().budget_waiting_evaluations(reader=MemoryReader.organisation()):
+        proposal = improvement_proposals_repo().get(evaluation["proposal_id"], reader=MemoryReader.organisation())
+        if proposal is None or proposal["status"] != STATUS_EVALUATING:
+            _abandon(evaluation)
+            closed += 1
+    return closed
+
+
 def _requeue_orphans(now: datetime) -> int:
     requeued = improvement_proposals_repo().requeue_orphaned_evaluations(updated_before=now - STALE_AFTER)
     for proposal_id in requeued:
@@ -284,6 +303,9 @@ def _open_or_resume(
         if proposal is None:
             _abandon(evaluation)
             continue
+        if (proposal.get("target_kind") or "memory") not in checked_target_kinds():
+            checks.release_evaluation(evaluation["id"], owner=owner)
+            continue
         work.append((proposal, checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation))
         stats["resumed"] += 1
     if work:
@@ -295,7 +317,9 @@ def _open_or_resume(
         return work
     if proposal_ids is None:
         stats["requeued"] += len(requeue_budget_waiting(room))
-    for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
+    for proposal in proposals.claim_for_evaluation(
+        limit=room, proposal_ids=proposal_ids, target_kinds=checked_target_kinds()
+    ):
         try:
             evaluation = checks.open_evaluation(
                 proposal_id=proposal["id"],
@@ -327,7 +351,9 @@ def _draft_timeout(deadline: float) -> float:
 
 def _drafted_without_a_claim(checks: Sequence[Mapping]) -> bool:
     return all(
-        check.get("created_by") == CHECK_RUNNER_ACTOR and not (check.get("expectations") or {}).get("must_state")
+        check.get("created_by") == CHECK_RUNNER_ACTOR
+        and not (check.get("expectations") or {}).get("must_state")
+        and not (check.get("expectations") or {}).get("rubric")
         for check in checks
     )
 
@@ -340,17 +366,7 @@ def _ensure_checks(
     redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     if existing and not redraft:
         return existing
-    payload = proposal.get("payload") or {}
-    replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
-    drafted = draft_checks(
-        proposal,
-        extractor,
-        current=memory_items_rows_for(replaced),
-        revisable=_target_checks(proposal),
-        known_tables=catalog.tables,
-        known_metrics=catalog.metrics,
-        timeout_s=_draft_timeout(deadline),
-    )
+    drafted = _draft(proposal, extractor, catalog, deadline=deadline)
     with memory_items_repo().transaction() as conn:
         locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
         if locked is None or locked["status"] != STATUS_EVALUATING:
@@ -374,6 +390,22 @@ def _ensure_checks(
         ]
 
 
+def _draft(proposal: Mapping, extractor, catalog: Catalog, *, deadline: float) -> list:
+    if proposal.get("target_kind") == TARGET_KIND_SKILL:
+        return draft_skill_checks(proposal, extractor, timeout_s=_draft_timeout(deadline))
+    payload = proposal.get("payload") or {}
+    replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
+    return draft_checks(
+        proposal,
+        extractor,
+        current=memory_items_rows_for(replaced),
+        revisable=_target_checks(proposal),
+        known_tables=catalog.tables,
+        known_metrics=catalog.metrics,
+        timeout_s=_draft_timeout(deadline),
+    )
+
+
 def _unique(checks: Sequence[dict]) -> list[dict]:
     seen: set[str] = set()
     unique: list[dict] = []
@@ -386,6 +418,8 @@ def _unique(checks: Sequence[dict]) -> list[dict]:
 
 def _target_checks(proposal: Mapping) -> list[dict]:
     target = proposal.get("target_id")
+    if proposal.get("target_kind") == TARGET_KIND_SKILL:
+        return []
     if proposal.get("action") not in ("update", "resolve_conflict") or not target:
         return []
     return memory_checks_repo().active_checks_for_items(
@@ -468,12 +502,12 @@ def _gate(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: floa
     return None
 
 
-def _attempt_problem(outcome, attempt: Mapping) -> str | None:
+def _attempt_problem(outcome, attempt: Mapping, carrying: Collection[str] = (ARM_CANDIDATE,)) -> str | None:
     if outcome.error:
         return str(outcome.error)
     if not attempt.get("rules_fingerprint"):
         return "rules_not_materialised"
-    if attempt["arm"] == ARM_CANDIDATE and not attempt.get("overlay_fingerprint"):
+    if attempt["arm"] in carrying and not attempt.get("overlay_fingerprint"):
         return "overlay_not_applied"
     if (attempt.get("detail") or {}).get(REMATERIALISED_MISMATCH):
         return REMATERIALISED_MISMATCH
@@ -522,7 +556,8 @@ def _run_attempt(
     attempt = repo.attempt_for_session(outcome.session_id, reader=MemoryReader.organisation()) if outcome.session_id else None
     if attempt is None:
         return _UNRECORDED
-    problem = _attempt_problem(outcome, attempt)
+    subject = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) if proposal_id else None
+    problem = _attempt_problem(outcome, attempt, arms_carrying_skill(subject or {}))
     if problem is not None:
         cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
@@ -566,15 +601,14 @@ def _knowledge_fingerprint(attempts: Sequence[Mapping]) -> str | None:
     return hashlib.sha256(joined.encode()).hexdigest()
 
 
-def _close(
+def _close_runs(
     evaluation: Mapping,
-    proposal_id: str,
     plan: Sequence[Step],
     runs: Mapping[tuple[str, str], dict],
     *,
-    positions_failed: bool = False,
-    futile: bool = False,
-) -> str:
+    partial: bool,
+    stopped_early: bool = False,
+) -> tuple[list[ArmResult], float]:
     repo = memory_checks_repo()
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
     expected = int(evaluation["runs_per_arm"])
@@ -588,10 +622,10 @@ def _close(
         total += cost
         repo.close_run(
             run["id"],
-            verdict=run_verdict(passes, len(counted), 0) if counted or not futile else None,
+            verdict=run_verdict(passes, len(counted), 0) if counted or not partial else None,
             passes=passes,
             attempts=len(counted),
-            detail={"errors": _run_errors(attempts)},
+            detail={"errors": _run_errors(attempts), **({STOPPED_EARLY: True} if stopped_early else {})},
             retrieval_set=sorted({i for a in counted for i in (a.get("detail") or {}).get("delivered_ids") or []}),
             attempts_detail=[
                 {"session_id": a["session_id"], "ordinal": a["ordinal"], "status": a["status"]} for a in attempts
@@ -600,12 +634,27 @@ def _close(
             cost_usd=cost,
         )
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
+    return results, total
+
+
+def _close(
+    evaluation: Mapping,
+    proposal_id: str,
+    plan: Sequence[Step],
+    runs: Mapping[tuple[str, str], dict],
+    *,
+    positions_failed: bool = False,
+    futile: bool = False,
+) -> str:
+    results, total = _close_runs(evaluation, plan, runs, partial=futile, stopped_early=futile)
     revised = {check["id"] for check, *_ in plan if check.get("source_ref")}
     verdict = (
         futile_verdict(results, margin=float(evaluation["margin"]), revised=revised)
         if futile
         else score_evaluation(results, margin=float(evaluation["margin"]), revised=revised)
     )
+    if futile and settles_unproven(get_memory_config()):
+        verdict = proven_verdict(results, verdict, margin=float(evaluation["margin"]), revised=revised)
     if positions_failed and verdict.reason == "incomplete":
         verdict = Verdict(STATUS_UNVERIFIED, "error", None, None)
     rates = (verdict.baseline_rate, verdict.candidate_rate)
@@ -656,6 +705,14 @@ def _auto_apply(proposal_id: str) -> dict | None:
     except Exception:
         logger.exception("memory checks: auto-apply of verified proposal %s failed; it waits for review", proposal_id)
         return None
+
+
+def _sweep_verified() -> int:
+    try:
+        return sweep_verified()["applied"]
+    except Exception:
+        logger.exception("memory checks: re-applying verified proposals failed; they wait for the next tick")
+        return 0
 
 
 def _close_known(proposal_id: str) -> dict | None:
@@ -775,6 +832,19 @@ def _counted_result(run: Mapping, check_id: str, role: str, arm: str, expected: 
     return ArmResult(check_id, role, arm, sum(1 for a in counted if a["status"] == "passed"), len(counted), 0, expected)
 
 
+def _open_positions(plan: Sequence[Step], runs: Mapping[tuple[str, str], dict]) -> int:
+    repo = memory_checks_repo()
+    answered = {
+        key: {
+            a["ordinal"]
+            for a in repo.attempts_for_run(run["id"], reader=MemoryReader.organisation())
+            if a["status"] in RESULT_STATUSES
+        }
+        for key, run in runs.items()
+    }
+    return sum(1 for check, _, ordinal, arm in plan if ordinal not in answered[(check["id"], arm)])
+
+
 def _futility(evaluation: Mapping, plan: Sequence[Step], runs: Mapping[tuple[str, str], dict]) -> str | None:
     roles = {(check["id"], arm): role for check, role, _, arm in plan}
     expected = int(evaluation["runs_per_arm"])
@@ -821,10 +891,12 @@ def _execute(
         return _abandon(evaluation)
     if reason == _BUDGET:
         if not _scorable(evaluation, runs):
+            _close_runs(evaluation, plan, runs, partial=True)
             return _exhaust(evaluation, proposal_id)
         _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
         return EXHAUSTED
     if reason == _ERROR:
+        _close_runs(evaluation, plan, runs, partial=True)
         return _retry_after_error(evaluation, proposal_id)
     return _close(evaluation, proposal_id, plan, runs, positions_failed=_POSITION_FAILED in reasons)
 
@@ -853,6 +925,9 @@ def evaluate_proposal(
     payload = proposal.get("payload") or {}
     if check_audience(payload, domain_ids=runner_domain_ids()) is None:
         return _finish(evaluation, proposal_id, not_checkable_reason(payload))
+    if ARM_BASELINE in arms_carrying_skill(current) and arm_skill(current, ARM_BASELINE) is None:
+        logger.warning("memory checks: the skill %s updates could not be read; not checked", proposal_id)
+        return _retry_after_error(evaluation, proposal_id)
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:
@@ -881,6 +956,9 @@ def evaluate_proposal(
         return PAUSED
     plan = _plan(checks, _regression_for(proposal, evaluation, checks), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
+    if budget.waits_for_reset(_open_positions(plan, runs)):
+        logger.info("memory checks: %s does not fit what is left of today's check budget; it waits", proposal_id)
+        return WAITING
     return _execute(
         evaluation,
         proposal_id,
@@ -916,10 +994,20 @@ def _tick(
     moment: datetime,
     proposal_ids: Sequence[str] | None,
 ) -> dict:
-    stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0, "failed": 0}
+    stats = {
+        "stale": 0,
+        "orphaned": 0,
+        "resumed": 0,
+        "claimed": 0,
+        "finished": 0,
+        "paused": 0,
+        "waiting": 0,
+        "failed": 0,
+    }
     stats["costs_settled"] = _settle_costs(moment)
-    stats["stale"] = _sweep_stale(moment, owner)
+    stats["stale"] = _sweep_stale(moment, owner) + _close_decided_waits()
     stats["orphaned"] = _requeue_orphans(moment)
+    stats["auto_applied"] = _sweep_verified()
     if not _room_for_an_attempt(deadline):
         return stats
     budget = CheckBudget(config)
@@ -938,6 +1026,10 @@ def _tick(
                 owner=owner,
                 budget=budget,
             )
+            if outcome == WAITING:
+                checks.park_evaluation(evaluation["id"], owner=owner, until=next_reset(moment))
+                stats[WAITING] += 1
+                continue
             settled = PAUSED if outcome == STALLED else outcome if outcome in (PAUSED, FAILED) else FINISHED
             if settled != FINISHED:
                 checks.release_evaluation(evaluation["id"], owner=owner, progressed=outcome == PAUSED)

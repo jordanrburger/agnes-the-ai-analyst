@@ -318,9 +318,18 @@ def _start_pgserver(testrun_uid: str, worker_id: str) -> Iterator[str]:
 # is created by this package but suffered by every later run on the machine.
 
 
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    _clone_db.S.node = item
+
+
+def pytest_runtest_logfinish(nodeid: str, location: tuple) -> None:
+    _clone_db.S.node = None
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _app_modules_bind_the_real_repository_factories() -> None:
-    importlib.import_module("app.main")
+    with _clone_db.outside_item_timeout():
+        importlib.import_module("app.main")
 
 
 @pytest.fixture(scope="session")
@@ -433,10 +442,16 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    yield
     if "pg_engine_with_schema" not in request.fixturenames:
+        yield
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
+    _truncate_user_tables(engine)
+    yield
+    _truncate_user_tables(engine)
+
+
+def _truncate_user_tables(engine: Engine) -> None:
     with engine.begin() as conn:
         tables = [
             row[0]

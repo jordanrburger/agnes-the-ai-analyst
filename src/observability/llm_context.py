@@ -64,6 +64,10 @@ PERSONAL_PURPOSES: frozenset[str] = frozenset(
 
 PERSONAL_MEMORY_PURPOSE = "personal_memory"
 
+COMPLETION_PURPOSE = "completion"
+
+OWNER_ONLY_PURPOSES: frozenset[str] = frozenset({"standing_instruction_capture"})
+
 OPAQUE_SUBJECT_PREFIX = "personal:"
 
 _OPAQUE_SUBJECT = re.compile(rf"{OPAQUE_SUBJECT_PREFIX}[0-9a-f]{{32}}")
@@ -138,6 +142,8 @@ def llm_context(**fields_: Any) -> Iterator[LlmCallContext]:
 
 
 __all__ = [
+    "COMPLETION_PURPOSE",
+    "OWNER_ONLY_PURPOSES",
     "PERSONAL_MEMORY_PURPOSE",
     "PERSONAL_PURPOSES",
     "WORKLOADS",

@@ -230,8 +230,7 @@ def _deep_merge(base: dict, patch: dict) -> dict:
     Dict-into-dict recurses; everything else (scalars, lists, None) is
     replaced wholesale. Used so the writable overlay can hold only the
     sections an operator has touched, while everything else flows from
-    the static file unchanged. Same semantics as the helper in
-    `/api/admin/server-config`'s POST handler.
+    the static file unchanged.
     """
     out = dict(base)
     for key, value in patch.items():
@@ -767,6 +766,14 @@ def get_slack_transport() -> str:
     return value
 
 
+def _configured_home_route() -> str | None:
+    return os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default=None)
+
+
+def home_route_configured() -> bool:
+    return bool((_configured_home_route() or "").strip())
+
+
 def get_home_route() -> str:
     """Path that ``/`` redirects to for an authenticated user.
 
@@ -786,7 +793,7 @@ def get_home_route() -> str:
     ``/dashboard`` keeps such configs working — on the rail layout the
     dashboard itself forwards to the working chat or My Stack.
     """
-    raw = os.environ.get("AGNES_HOME_ROUTE") or get_value("instance", "home_route", default="/dashboard")
+    raw = _configured_home_route() or "/dashboard"
     route = (raw or "").strip()
     if not route.startswith("/") or route.startswith("//"):
         return "/dashboard"
@@ -1949,7 +1956,7 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
-def is_logo_mark_markup(value: str) -> bool:
+def logo_markup_element(value: str) -> str | None:
     text = value.lower()
     pos = 0
     while True:
@@ -1969,10 +1976,14 @@ def is_logo_mark_markup(value: str) -> bool:
                 close = text.find(">", bracket_end) if bracket_end >= 0 else -1
             after = close + 1
         else:
-            return text.startswith(("<svg", "<img"), pos)
+            return next((tag for tag in ("svg", "img") if text.startswith(f"<{tag}", pos)), None)
         if close < 0:
-            return False
+            return None
         pos = after
+
+
+def is_logo_mark_markup(value: str) -> bool:
+    return logo_markup_element(value) is not None
 
 
 FAVICON_MAX_BYTES: Final = 50 * 1024
@@ -3196,6 +3207,14 @@ def get_usage_events_retention_days() -> int:
         return 0
 
 
+def get_usage_export_statement_timeout_ms() -> int:
+    raw = get_value("telemetry", "export_statement_timeout_s", default=300)
+    try:
+        return max(0, int(raw)) * 1000
+    except (TypeError, ValueError):
+        return 300_000
+
+
 def get_guardrails_min_description_chars() -> int:
     """Minimum character floor for skill / agent / plugin descriptions.
 
@@ -3471,6 +3490,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "diff_max_bytes": 2097152,
     "max_working_copies_per_user": 100,
     "max_working_copy_bytes": 31457280,
+    "max_transfer_bytes": 536870912,
+    "max_transfer_manifest_bytes": 134217728,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.
@@ -4186,6 +4207,8 @@ MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
 MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
+MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
+MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -4247,6 +4270,14 @@ def _memory_recheck_config() -> dict:
     return out
 
 
+def _memory_auto_audience_hints() -> tuple[str, ...]:
+    raw = get_value("corporate_memory_v2", "auto_audience_hints", default=None)
+    if not isinstance(raw, (list, tuple)):
+        return MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+    hints = tuple(h for h in MEMORY_AUTO_AUDIENCE_HINTS if h in raw)
+    return hints or MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -4263,6 +4294,7 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "auto_audience_hints": _memory_auto_audience_hints(),
         **_memory_check_config(),
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),

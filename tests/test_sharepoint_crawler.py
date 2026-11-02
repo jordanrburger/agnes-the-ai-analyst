@@ -1945,6 +1945,7 @@ class TestForcedResync:
                 },
             },
         )
+        FakeIngestor._collection_of["graph:item1"] = "col1"
 
         def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)

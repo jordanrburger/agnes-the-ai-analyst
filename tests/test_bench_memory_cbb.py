@@ -182,7 +182,7 @@ def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(ti
     epoch = next(e.index for e in tier.epochs() if any(q.id == "bench-is-flag#1" for q in e.questions))
     answers = [
         _row("bench-is-flag#1", response="Associates with no hours are on bench."),
-        _row("bench-is-flag#2", asker="omar@outfitters.example", response="Check is_bench."),
+        _row("bench-is-flag#2", asker="omar@outfitters.example", response="No hours does not by itself mean bench."),
         _row("personal-prefers-tables#1", asker="jun@outfitters.example", bundle=[{"id": "mi_pref"}]),
         _row("fiscal-year-starts-february#1", response="Ask Dana Whitfield."),
         _row(

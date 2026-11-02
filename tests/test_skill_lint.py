@@ -24,7 +24,7 @@ def test_sl002_fires_over_threshold():
     r = lint_skill(_GOOD, _md(body_len=9000), candidates=[])
     f = next(f for f in r["findings"] if f["rule_id"] == "SL002")
     assert f["severity"] == "warn" and "references/" in f["message"]
-    assert f["doc_url"] == "/docs/skill-guidelines#sl002"
+    assert f["doc_url"] == "/documentation/skill-guidelines#sl002-bloat"
 
 
 def test_sl011_degraded_only_and_info():
@@ -40,9 +40,8 @@ def test_quality_check_composed_via_temp_tree():
     # the stub body also trips its doc-too-short floor.
     r = lint_skill(_GOOD, "---\nname: demo-skill\n---\n\nTODO:\nwrite me later", candidates=[])
     assert any("placeholder" in f["message"].lower() or "todo" in f["message"].lower() for f in r["findings"])
-    # Passthrough findings link the guidelines root, not a rule anchor.
     qc = [f for f in r["findings"] if f["rule_id"].startswith("QC-")]
-    assert qc and all(f["doc_url"] == "/docs/skill-guidelines" for f in qc)
+    assert qc and all(f["doc_url"] == "/documentation/skill-guidelines#quality-checks" for f in qc)
 
 
 def test_engine_never_raises_on_broken_input():
@@ -56,7 +55,7 @@ def test_craft_success_sets_llm_used_and_suppresses_degraded_rules():
         "severity": "warn",
         "message": "trigger unclear",
         "evidence": {},
-        "doc_url": "/docs/skill-guidelines#sl010",
+        "doc_url": "/documentation/skill-guidelines#sl010-craft-review",
     }
 
     def _stub(entity, skill_md, candidates):

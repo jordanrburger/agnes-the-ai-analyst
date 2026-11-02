@@ -29,24 +29,41 @@ class TicketPgRepository:
         """Insert a new ticket and return the RAW opaque token. Only the
         sha256 digest is stored (the ``token`` PK column holds the digest, not
         the bearer value), mirroring PAT/setup-token hygiene."""
+        with self._engine.begin() as conn:
+            return self._insert(conn, session_id, scope, ttl_seconds)
+
+    def rotate_session_scopes(self, session_id: str, scopes: Sequence[str], ttl_seconds: int = 3600) -> Dict[str, str]:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"chat_broker_tickets:{session_id}"},
+            )
+            if scopes:
+                conn.execute(
+                    sa.text("DELETE FROM chat_broker_tickets WHERE session_id = :session_id AND scope = ANY(:scopes)"),
+                    {"session_id": session_id, "scopes": list(scopes)},
+                )
+            return {scope: self._insert(conn, session_id, scope, ttl_seconds) for scope in scopes}
+
+    @staticmethod
+    def _insert(conn: Any, session_id: str, scope: str, ttl_seconds: int) -> str:
         token = secrets.token_urlsafe(32)
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=ttl_seconds)
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """INSERT INTO chat_broker_tickets
-                       (token, session_id, scope, expires_at, created_at)
-                       VALUES (:token, :session_id, :scope, :expires_at, :now)"""
-                ),
-                {
-                    "token": _hash(token),
-                    "session_id": session_id,
-                    "scope": scope,
-                    "expires_at": expires_at,
-                    "now": now,
-                },
-            )
+        conn.execute(
+            sa.text(
+                """INSERT INTO chat_broker_tickets
+                   (token, session_id, scope, expires_at, created_at)
+                   VALUES (:token, :session_id, :scope, :expires_at, :now)"""
+            ),
+            {
+                "token": _hash(token),
+                "session_id": session_id,
+                "scope": scope,
+                "expires_at": expires_at,
+                "now": now,
+            },
+        )
         return token
 
     def resolve(self, token: str) -> Optional[Dict[str, Any]]:

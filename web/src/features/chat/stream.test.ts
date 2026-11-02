@@ -64,6 +64,7 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
     onStatus: (status: StreamStatus) => statuses.push(status),
     onUndelivered: vi.fn(),
     onTurn: vi.fn(),
+    onConnected: vi.fn(),
     onReadOnly: vi.fn(),
     ...overrides,
   }

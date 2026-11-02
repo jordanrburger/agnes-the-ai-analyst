@@ -18,6 +18,7 @@ class _State:
     template: str | None = None
     clone: sa.Engine | None = None
     clone_kind: str | None = None
+    node: object | None = None
 
 
 S = _State()
@@ -84,6 +85,15 @@ def _without_item_timeout(item) -> Iterator[None]:
             hooks.pytest_timeout_set_timer(item=item, settings=settings)
 
 
+@contextmanager
+def outside_item_timeout() -> Iterator[None]:
+    if S.node is None:
+        yield
+        return
+    with _without_item_timeout(S.node):
+        yield
+
+
 def engine_for(request, base: sa.Engine, *, head: bool) -> sa.Engine:
     if head and S.template is None:
         with _without_item_timeout(request.node):
@@ -109,6 +119,9 @@ def promote_to_head(engine: sa.Engine) -> bool:
     if not sr._public_is_empty(S.clone):
         return False
     name = S.clone.url.database
+    if S.template is None:
+        with outside_item_timeout():
+            _ensure_template(S.clone)
     S.clone.dispose()
     _drop_app_engines()
     _ddl(S.clone, f"DROP DATABASE {quote_ident(name)} WITH (FORCE)")

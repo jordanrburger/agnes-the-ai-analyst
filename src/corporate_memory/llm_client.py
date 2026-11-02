@@ -96,15 +96,21 @@ def _decide(ai: dict | None, pinned: str, workload: str, purpose: str | None) ->
     return resolve_route(workload, purpose, ai_config=ai, legacy_model=pinned, enabled=routing_enabled())
 
 
+def default_legacy_model(ai: dict | None, *, pinned: str, default_model: str, fallback_model: str) -> str | None:
+    if pinned:
+        return pinned
+    if _provider(ai) not in CLAUDE_PROVIDERS:
+        return fallback_model or None
+    return default_model
+
+
 def _default_model_extractor(
     ai: dict | None, *, pinned: str, default_model: str, fallback_model: str, owner: str, setting: str
 ) -> StructuredExtractor:
-    if pinned:
-        return _build(ai, pinned)
-    if _provider(ai) not in CLAUDE_PROVIDERS:
-        return _build(ai, fallback_model)
-    primary = _build(ai, default_model)
-    return DefaultModelExtractor(primary, lambda: _build(ai, fallback_model), owner=owner, setting=setting)
+    model = default_legacy_model(ai, pinned=pinned, default_model=default_model, fallback_model=fallback_model)
+    if pinned or _provider(ai) not in CLAUDE_PROVIDERS:
+        return _build(ai, model)
+    return DefaultModelExtractor(_build(ai, model), lambda: _build(ai, fallback_model), owner=owner, setting=setting)
 
 
 MEMORY_WORKLOAD = "corporate_memory"
@@ -119,13 +125,28 @@ def _has_purpose_routes(ai: dict | None, workload: str) -> bool:
     return False
 
 
-def build_memory_extractor() -> StructuredExtractor:
+def _memory_fallback_model(ai: dict | None) -> str:
     from connectors.llm.factory import provider_settings
+
+    return _session_analysis_model() if provider_settings(ai) else ""
+
+
+def memory_legacy_model() -> str | None:
+    ai = ai_block()
+    return default_legacy_model(
+        ai,
+        pinned=configured_memory_model(),
+        default_model=MEMORY_DEFAULT_MODEL,
+        fallback_model=_memory_fallback_model(ai),
+    )
+
+
+def build_memory_extractor() -> StructuredExtractor:
     from connectors.llm.routing import routing_enabled
 
     ai = ai_block()
     pinned = configured_memory_model()
-    fallback_model = _session_analysis_model() if provider_settings(ai) else ""
+    fallback_model = _memory_fallback_model(ai)
 
     def build(purpose: str | None) -> StructuredExtractor:
         return build_default_model_extractor(

@@ -308,6 +308,20 @@ html.agnes-presenting .pubmenu { display: none; }
   .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
   .pubmenu-foot a { color: #8e9cae; }
 }
+
+.pubcollection-return .pubmenu-btn {
+  position: static;
+  width: 44px;
+  height: 44px;
+  box-shadow: none;
+}
+@media (min-width: 601px) {
+  .pubmenu.pubmenu-in-header {
+    top: 3rem;
+    bottom: auto;
+  }
+}
+html.agnes-presenting .pubcollection-return { display: none; }
 `;
   /* --- end menu.css --- */
 
@@ -379,6 +393,14 @@ html.agnes-presenting .pubmenu { display: none; }
     editUrl = "";
   }
   if (!share) { return; }
+  var collectionTitle = script.getAttribute("data-collection-title") || "";
+  var collectionReturn = script.getAttribute("data-collection-return") || "";
+  if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\?|$)/.test(collectionReturn)) {
+    collectionReturn = "";
+    collectionTitle = "";
+  }
+  var collectionHome = script.getAttribute("data-collection-home") === "1";
+  var menuLabel = collectionHome ? "Collection menu" : "Document menu";
 
   /* "Available until {date}" (status bars design 2026-09-25 §2): the ONE
      place an artifact's expiry date is always shown, regardless of the
@@ -413,7 +435,22 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var base = "/p/" + encodeURIComponent(share);
+  var pageId = script.getAttribute("data-page") || "";
+  if (pageId && /^[A-Za-z0-9_-]{1,128}$/.test(pageId)) base += "/pages/" + encodeURIComponent(pageId);
   var origin = window.location.origin;
+  var copyUrl = origin + base;
+  var suppliedCopyPath = script.getAttribute("data-copy-path");
+  if (suppliedCopyPath) {
+    try {
+      var parsedCopyUrl = new URL(suppliedCopyPath, origin);
+      var suffix = parsedCopyUrl.pathname.slice(base.length);
+      if (parsedCopyUrl.origin === origin && parsedCopyUrl.pathname.indexOf(base) === 0 &&
+          (suffix === "" || /^\/v\/[1-9][0-9]{0,8}$/.test(suffix))) {
+        parsedCopyUrl.hash = "";
+        copyUrl = parsedCopyUrl.href;
+      }
+    } catch (_) {}
+  }
 
   var style = document.createElement("style");
   style.textContent = CSS;
@@ -426,8 +463,8 @@ html.agnes-presenting .pubmenu { display: none; }
   btn.setAttribute("aria-haspopup", "dialog");
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", "pubmenu-panel");
-  btn.setAttribute("aria-label", "Open document menu");
-  btn.title = "Document menu";
+  btn.setAttribute("aria-label", "Open " + menuLabel.toLowerCase());
+  btn.title = menuLabel;
   /* Agnes-injected chrome, not the author's document — the presenter
      (present.js) excludes any node carrying this attribute when it builds
      its slide model, so the menu button/panel never become slide content. */
@@ -439,15 +476,15 @@ html.agnes-presenting .pubmenu { display: none; }
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-label", "Document menu");
+  panel.setAttribute("aria-label", menuLabel);
   panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
 
   var head = el("div", "pubmenu-head");
-  head.appendChild(el("h2", null, "Document menu"));
+  head.appendChild(el("h2", null, menuLabel));
   var closeBtn = el("button", "pubmenu-close", "×");
   closeBtn.type = "button";
-  closeBtn.setAttribute("aria-label", "Close document menu");
+  closeBtn.setAttribute("aria-label", "Close " + menuLabel.toLowerCase());
   head.appendChild(closeBtn);
   panel.appendChild(head);
 
@@ -460,7 +497,12 @@ html.agnes-presenting .pubmenu { display: none; }
   }
 
   var statusWord = pubStatus === "final" ? "Final" : "Draft";
-  statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  if (pageId) {
+    statusLine(version ? "Page version " + version : "Page");
+    statusLine(statusWord ? "Artifact · " + statusWord : "");
+  } else {
+    statusLine(version ? "Version " + version + " · " + statusWord : statusWord);
+  }
 
   if (pubStatus === "final" && expiresAt) {
     var expiryDate = formatExpiryDate(expiresAt);
@@ -477,6 +519,20 @@ html.agnes-presenting .pubmenu { display: none; }
      and a view-as session is not the viewed-as person's own read. */
   if (viewAs) {
     statusLine("Viewing as another person · read-only");
+  }
+  if (collectionReturn || collectionHome) {
+    var collectionNav = group("Collection");
+    collectionNav.setAttribute("role", "navigation");
+    collectionNav.setAttribute("aria-label", "Collection navigation");
+    if (collectionHome) {
+      groupRow(collectionNav, el("span", "pubmenu-row-title", "Collection homepage"));
+    }
+    if (collectionReturn) {
+      var collectionLink = el("a", "pubmenu-row-title", "Back to " + collectionTitle);
+      collectionLink.href = collectionReturn;
+      groupRow(collectionNav, collectionLink);
+    }
+    panel.appendChild(collectionNav);
   }
 
   /* --- live data: freshness in the TRUSTED chrome (wave 2 §2.4, §2.5) ---
@@ -631,7 +687,7 @@ html.agnes-presenting .pubmenu { display: none; }
     field.readOnly = true;
     field.hidden = true;
     field.setAttribute("aria-label", "Link to this document");
-    field.value = window.location.origin + base;
+    field.value = copyUrl;
   }
   if (mayComment && !isHidden("comment")) {
     var commentLink = el("a", "pubmenu-action", "Comment");
@@ -699,12 +755,13 @@ html.agnes-presenting .pubmenu { display: none; }
   if (!isHidden("versions")) {
     var versionsLink = el("a", "pubmenu-row-title", "Version history");
     versionsLink.href = base + "/versions?format=html";
+    if (suppliedCopyPath) versionsLink.href += new URL(suppliedCopyPath, origin).search.replace("?", "&");
     groupRow(readGroup, versionsLink);
     readRows += 1;
   }
   if (!isHidden("markdown")) {
     var markdownLink = el("a", "pubmenu-row-title", "Download Markdown");
-    markdownLink.href = base + "/export/markdown";
+    markdownLink.href = base + "/export/markdown" + (version ? (pageId ? "?version=" : "?v=") + encodeURIComponent(version) : "");
     groupRow(readGroup, markdownLink);
     readRows += 1;
   }
@@ -712,6 +769,13 @@ html.agnes-presenting .pubmenu { display: none; }
     var numbersLink = el("a", "pubmenu-row-title", "Check numbers");
     numbersLink.href = base + "/numbers";
     groupRow(readGroup, numbersLink);
+    readRows += 1;
+  }
+  var pagesUrl = script.getAttribute("data-pages-url") || "";
+  if (!isHidden("versions") && /^\/p\/[A-Za-z0-9_-]{1,128}\/pages(?:\?|$)/.test(pagesUrl)) {
+    var pagesLink = el("a", "pubmenu-row-title", "Pages in this artifact");
+    pagesLink.href = pagesUrl;
+    groupRow(readGroup, pagesLink);
     readRows += 1;
   }
   if (readRows) { panel.appendChild(readGroup); }
@@ -756,10 +820,14 @@ html.agnes-presenting .pubmenu { display: none; }
     aiRows += 1;
     copyAiBtn.addEventListener("click", function () {
       var docTitle = document.title || "";
-      var url = window.location.origin + base;
+      var url = copyUrl;
       var text = (docTitle ? docTitle + "\n" : "") + url + "\n\n" +
         "This is " + (/^[aeiou]/i.test(brand) ? "an " : "a ") + brand + " artifact. Read " + origin + "/context first to learn how to read it and " +
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
+      if (pageId) {
+        text = (docTitle ? docTitle + "\n" : "") + url + "\n\nRead the Markdown companion at " +
+          origin + base + "/export/markdown" + (version ? "?version=" + encodeURIComponent(version) : "") + ".";
+      }
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */
         aiField.value = text;
@@ -809,7 +877,9 @@ html.agnes-presenting .pubmenu { display: none; }
 
   var root = document.body || document.documentElement;
   root.appendChild(panel);
-  root.appendChild(btn);
+  var menuSlot = document.querySelector("[data-reader-menu-slot]");
+  (menuSlot || root).appendChild(btn);
+  if (menuSlot) panel.classList.add("pubmenu-in-header");
 
   function focusable() {
     var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');

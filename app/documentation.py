@@ -168,6 +168,12 @@ def _gate_collaborative_sessions() -> bool:
     return _gate_chat_channels() and collaborative_sessions_enabled()
 
 
+def _gate_chief_of_staff() -> bool:
+    from src.chief_of_staff.provisioning import enabled
+
+    return _gate_agent_profiles() and enabled()
+
+
 def _gate_agent_panel() -> bool:
     from app.instance_config import get_agent_profiles_enabled
     from app.switches import switch_value
@@ -284,6 +290,18 @@ def _gate_home_dashboard() -> bool:
     return get_home_dashboard_enabled()
 
 
+def _gate_agent_exchanges() -> bool:
+    from src.agent_exchanges.settings import enabled
+
+    return enabled()
+
+
+def _gate_agent_handoffs() -> bool:
+    from src.agent_handoffs.settings import enabled
+
+    return enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.nav_availability import company_decisions_available
 
@@ -318,6 +336,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "autonomous_agent": _gate_autonomous_agent,
     "chat_channels": _gate_chat_channels,
     "agent_panel": _gate_agent_panel,
+    "chief_of_staff": _gate_chief_of_staff,
     "standing_instructions": _gate_standing_instructions,
     "agent_instruction_history": _gate_agent_instruction_history,
     "corporate_memory_v2": _gate_corporate_memory_v2,
@@ -330,6 +349,8 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "knowledge_repository": _gate_knowledge_repository,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
+    "agent_exchanges": _gate_agent_exchanges,
+    "agent_handoffs": _gate_agent_handoffs,
 }
 
 

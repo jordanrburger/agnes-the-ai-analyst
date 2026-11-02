@@ -286,9 +286,8 @@ Agnes has two UI stacks and they matter for every UI request:
 | CLI | `cli/` | Typer commands (`cli/commands/`) |
 
 Route a page URL to code through its record in `web/pages/<path>.json` (for
-example `/admin/users` -> `web/pages/admin.users.json`): `route.spa` says which
-head serves it, and a `staged` or `mirror` record lists the files of **both**
-heads. A page with two heads gets both checked; the defect may live in only one.
+example `/admin/users` -> `web/pages/admin.users.json`): the `route` record
+names its chrome, guard and access check.
 (`web/src/routeTree.gen.ts` is generated and not committed, so do not look for
 it on `main`.)
 

@@ -101,7 +101,7 @@ _DEFAULT_POLL_INTERVAL_SEC = float(os.environ.get("AGNES_KEBOOLA_POLL_INTERVAL_S
 _DEFAULT_SLICE_DOWNLOAD_TIMEOUT_SEC = int(os.environ.get("AGNES_KEBOOLA_SLICE_TIMEOUT_SEC", "300"))
 
 
-def get_temp_root() -> Optional[str]:
+def get_temp_root(*, strict: bool = False) -> Optional[str]:
     """Return the parent dir for per-call tempdirs, or None to use the
     system default.
 
@@ -129,6 +129,8 @@ def get_temp_root() -> Optional[str]:
     try:
         os.makedirs(root, exist_ok=True)
     except OSError as e:
+        if strict:
+            raise
         logger.warning(
             "AGNES_TEMP_DIR=%r not creatable (%s); tempfiles fall back "
             "to system default. Set the env to a writable path or unset "
@@ -257,6 +259,19 @@ def warn_if_scratch_survived(path: str) -> None:
             "ages past AGNES_SCRATCH_MAX_AGE_SEC",
             path,
         )
+
+
+NATIVE_DEFINITION_SWITCH = "native_table_definition_push"
+
+
+def native_definition_enabled() -> bool:
+    try:
+        from app.switches import switch_value
+
+        return bool(switch_value(NATIVE_DEFINITION_SWITCH))
+    except Exception:
+        logger.warning("could not read the %s switch, treating it as off", NATIVE_DEFINITION_SWITCH, exc_info=True)
+        return False
 
 
 FILE_TYPE_CSV = "csv"

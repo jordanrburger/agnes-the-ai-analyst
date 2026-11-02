@@ -2,6 +2,7 @@ import { StatusMark } from './StatusMark'
 import {
   Badge,
   ButtonInline,
+  copyToClipboard,
   Collapsible,
   InlineStepDetail,
   InlineStepGroup,
@@ -10,20 +11,26 @@ import {
   Switch,
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CodeBlock } from './CodeBlock'
+import { FactList, type Fact } from './FactList'
 import { ProseBlock } from './ProseView'
 import { StateView } from './StateView'
 import { useLookNext } from './look'
+import { toast } from './toast'
 import { stepKind, StepKindIcon } from './stepKind'
 import {
   buildTurns,
+  errorEventKeys,
   formatDuration,
   formatTokens,
   formatUsd,
   isErrorCard,
   isInjected,
+  locateEvent,
+  prettyPayload,
   toolRuns,
+  type CardLocation,
   type TextCard,
   type ToolCard,
   type TranscriptEvent,
@@ -48,10 +55,92 @@ function inputText(input: unknown): string {
   return JSON.stringify(input, null, 2)
 }
 
+function rawInput(input: unknown): string {
+  if (input === undefined || input === null) return ''
+  return typeof input === 'string' ? input : JSON.stringify(input)
+}
+
 function commandOf(input: unknown): string {
   if (typeof input !== 'object' || input === null) return ''
   const command = (input as { command?: unknown }).command
   return typeof command === 'string' ? command : ''
+}
+
+const anchorId = (key: number) => `ev-${key}`
+
+function Payload({ label, raw, pretty }: { label: string; raw: string; pretty: string }) {
+  const [showRaw, setShowRaw] = useState(false)
+  const copy = () =>
+    copyToClipboard(raw).then(
+      () => toast.success('Copied'),
+      () => toast.error('Your browser blocked the clipboard. Select the text and copy it.'),
+    )
+  return (
+    <div>
+      <CodeBlock label={label} code={showRaw ? raw : pretty} />
+      <span className="transcript__control-links">
+        {raw !== pretty && (
+          <ButtonInline color="link" onClick={() => setShowRaw((v) => !v)}>
+            {showRaw ? 'Pretty' : 'Raw'}
+          </ButtonInline>
+        )}
+        <ButtonInline color="link" onClick={() => void copy()}>
+          Copy
+        </ButtonInline>
+      </span>
+    </div>
+  )
+}
+
+function attributeFacts(card: ToolCard): Fact[] {
+  const source = card.call ?? card.result
+  const usage = source?.usage
+  const rows: [string, string | number | null | undefined][] = [
+    ['Event ID', source?.uuid],
+    ['Tool call ID', card.call?.tool_use_id ?? card.result?.tool_use_id],
+    ['Duration', card.result?.duration_ms != null ? formatDuration(card.result.duration_ms) : null],
+    ['Model', source?.model],
+    ['Input tokens', usage?.input],
+    ['Output tokens', usage?.output],
+    ['Cache read', usage?.cache_read],
+    ['Cache written', usage?.cache_creation],
+  ]
+  return rows
+    .filter((row): row is [string, string | number] => row[1] != null && row[1] !== '')
+    .map(([label, value]) => ({ label, value: String(value) }))
+}
+
+function CopyLink({ eventKey }: { eventKey: number }) {
+  const copy = () => {
+    const { origin, pathname, search } = window.location
+    return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
+      () => toast.success('Link copied'),
+      () => {
+        window.location.hash = anchorId(eventKey)
+        toast.error('Your browser blocked the clipboard. Copy the address bar instead.')
+      },
+    )
+  }
+  return (
+    <ButtonInline color="link" onClick={() => void copy()}>
+      Copy link
+    </ButtonInline>
+  )
+}
+
+function Attributes({ card }: { card: ToolCard }) {
+  const facts = attributeFacts(card)
+  if (facts.length === 0) return null
+  return (
+    <Collapsible>
+      <Collapsible.Trigger asChild>
+        <ButtonInline color="link">Attributes</ButtonInline>
+      </Collapsible.Trigger>
+      <Collapsible.Content>
+        <FactList facts={facts} />
+      </Collapsible.Content>
+    </Collapsible>
+  )
 }
 
 function ToolStep({ card }: { card: ToolCard }) {
@@ -67,7 +156,9 @@ function ToolStep({ card }: { card: ToolCard }) {
         variant={error ? 'error' : card.result ? 'success' : 'dismissed'}
         icon={icon}
       >
-        {toolLabel(card)}
+        <span id={anchorId(card.key)} tabIndex={-1}>
+          {toolLabel(card)}
+        </span>
         {card.result?.duration_ms != null && (
           <span className="transcript__muted"> · {formatDuration(card.result.duration_ms)}</span>
         )}
@@ -77,23 +168,37 @@ function ToolStep({ card }: { card: ToolCard }) {
           {card.call === null && (
             <p className="transcript__muted">Result without its call in this transcript.</p>
           )}
-          {input !== '' && <CodeBlock label={`${toolLabel(card)} input`} code={input} />}
+          {input !== '' && (
+            <Payload
+              label={`${toolLabel(card)} input`}
+              raw={rawInput(card.call?.input)}
+              pretty={input}
+            />
+          )}
           {card.result ? (
-            <CodeBlock
+            <Payload
               label={`${toolLabel(card)} ${error ? 'error' : 'result'}`}
-              code={card.result.text}
+              raw={card.result.text}
+              pretty={prettyPayload(card.result.text)}
             />
           ) : (
             <p className="transcript__muted">No result: the call was interrupted.</p>
           )}
+          <span className="transcript__control-links">
+            <CopyLink eventKey={card.key} />
+          </span>
+          <Attributes card={card} />
         </div>
       </InlineStepDetail>
     </>
   )
 }
 
-function ToolRun({ cards, errors }: { cards: ToolCard[]; errors: number }) {
+function ToolRun({ cards, errors, reveal }: { cards: ToolCard[]; errors: number; reveal: number }) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (reveal > 0) setOpen(true)
+  }, [reveal])
   const names = [...new Set(cards.map(toolLabel))].join(', ')
   const label = `${cards.length} tool ${cards.length === 1 ? 'call' : 'calls'}${
     errors ? `, ${errors} failed` : ''
@@ -116,17 +221,29 @@ function ToolRun({ cards, errors }: { cards: ToolCard[]; errors: number }) {
 }
 
 function Message({ card }: { card: TextCard }) {
-  if (isInjected(card)) {
-    return <CodeBlock label="Injected by the client" code={card.ev.text} />
-  }
   return (
-    <MessageBubble variant={card.ev.role === 'user' ? 'user' : 'assistant'}>
-      <ProseBlock source={card.ev.text} />
-    </MessageBubble>
+    <div id={anchorId(card.key)} tabIndex={-1}>
+      {isInjected(card) ? (
+        <CodeBlock label="Injected by the client" code={card.ev.text} />
+      ) : (
+        <MessageBubble variant={card.ev.role === 'user' ? 'user' : 'assistant'}>
+          <ProseBlock source={card.ev.text} />
+        </MessageBubble>
+      )}
+      <CopyLink eventKey={card.key} />
+    </div>
   )
 }
 
-function TurnBody({ turn, showTools }: { turn: TranscriptTurn; showTools: boolean }) {
+function TurnBody({
+  turn,
+  showTools,
+  revealRun,
+}: {
+  turn: TranscriptTurn
+  showTools: boolean
+  revealRun: (runKey: number) => number
+}) {
   return (
     <div className="transcript__body">
       {toolRuns(turn.cards).map((run) =>
@@ -135,7 +252,12 @@ function TurnBody({ turn, showTools }: { turn: TranscriptTurn; showTools: boolea
             <Message key={run.card.key} card={run.card} />
           ) : null
         ) : showTools ? (
-          <ToolRun key={run.key} cards={run.cards} errors={run.errors} />
+          <ToolRun
+            key={run.key}
+            cards={run.cards}
+            errors={run.errors}
+            reveal={revealRun(run.key)}
+          />
         ) : null,
       )}
     </div>
@@ -174,6 +296,47 @@ export function TranscriptView({
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [allOpen, setAllOpen] = useState<boolean | null>(null)
   const [showTools, setShowTools] = useState(true)
+  const [target, setTarget] = useState<{ at: CardLocation; seq: number } | null>(null)
+  const errors = useMemo(() => errorEventKeys(turns), [turns])
+  const [errorCursor, setErrorCursor] = useState(-1)
+
+  const reveal = (at: CardLocation | null) => {
+    if (!at) return
+    setChosen((prev) => new Map(prev).set(at.turnKey, true))
+    if (at.runKey !== null) setShowTools(true)
+    setTarget((prev) => ({ at, seq: (prev?.seq ?? 0) + 1 }))
+  }
+
+  useEffect(() => {
+    if (!target) return
+    let frame = 0
+    const land = (tries: number) => {
+      const node = document.getElementById(anchorId(target.at.cardKey))
+      node?.focus({ preventScroll: true })
+      if (node && document.activeElement === node) node.scrollIntoView({ block: 'center' })
+      else if (tries > 0) frame = requestAnimationFrame(() => land(tries - 1))
+    }
+    frame = requestAnimationFrame(() => land(30))
+    return () => cancelAnimationFrame(frame)
+  }, [target])
+
+  useEffect(() => {
+    const follow = () => {
+      const match = /^#ev-(\d+)$/.exec(window.location.hash)
+      if (match) reveal(locateEvent(turns, Number(match[1])))
+    }
+    follow()
+    window.addEventListener('hashchange', follow)
+    return () => window.removeEventListener('hashchange', follow)
+  }, [turns])
+
+  const nextError = () => {
+    if (errors.length === 0) return
+    const next = (errorCursor + 1) % errors.length
+    setErrorCursor(next)
+    reveal(locateEvent(turns, errors[next] ?? 0))
+  }
+  const revealRun = (runKey: number) => (target && target.at.runKey === runKey ? target.seq : 0)
 
   if (turns.length === 0) return <StateView state="empty" message={emptyText} />
 
@@ -192,6 +355,11 @@ export function TranscriptView({
           Show tool calls
         </Switch>
         <span className="transcript__control-links">
+          {errors.length > 0 && (
+            <ButtonInline color="link" onClick={nextError}>
+              {`Next error (${errors.length})`}
+            </ButtonInline>
+          )}
           <ButtonInline color="link" onClick={() => setAll(true)}>
             Expand all
           </ButtonInline>
@@ -218,7 +386,7 @@ export function TranscriptView({
                 )}
               </Collapsible.Trigger>
               <Collapsible.Content>
-                <TurnBody turn={turn} showTools={showTools} />
+                <TurnBody turn={turn} showTools={showTools} revealRun={revealRun} />
               </Collapsible.Content>
             </Collapsible>
           </li>

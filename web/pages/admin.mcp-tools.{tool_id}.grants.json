@@ -8,12 +8,9 @@
     "title": "Tool grants",
     "chrome": "admin",
     "admin": true,
-    "legacy": false,
     "entity": "mcp_tool"
   },
   "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
     "seed": "mcp-tool"
   }
 }

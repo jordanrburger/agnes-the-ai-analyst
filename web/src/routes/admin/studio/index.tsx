@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from '../../../patterns/toast'
 import { IndexPage } from '../../../patterns'
@@ -15,6 +15,7 @@ export const Route = createFileRoute('/admin/studio/')({
 function StudioIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioApi(api), [api])
+  const [term, setTerm] = useState('')
 
   const domains = useQuery({ queryKey: ['studio-domains'], queryFn: client.listDomains })
 
@@ -50,6 +51,13 @@ function StudioIndexRoute() {
         isPending: domains.isPending,
         isError: domains.isError,
         error: domains.error,
+      }}
+      search={{
+        label: 'Search domains',
+        placeholder: 'Search domains…',
+        value: term,
+        onChange: setTerm,
+        searchText: (d: StudioDomain) => [d.title, d.subtitle, d.slug],
       }}
       body={{
         columns: DOMAIN_COLUMNS,

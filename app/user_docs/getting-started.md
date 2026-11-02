@@ -172,7 +172,7 @@ are typing):
 
 - **Report a problem** and **My reports**, if your instance has issue
   reporting turned on — see
-  [Troubleshooting and getting help](/documentation/troubleshooting).
+  [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
   getting-started guide and the rest of the user guide.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool

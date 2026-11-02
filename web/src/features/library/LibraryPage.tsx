@@ -94,12 +94,19 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from './MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
-const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
+const CATALOG_FACETS: ReadonlySet<string> = new Set([
+  'avail',
+  'trust',
+  'marketplace',
+  'owner',
+  'tag',
+])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
 const FOCUS_RETURN_MS = 60
@@ -764,6 +771,12 @@ export function useLibraryPage({
     viewsModel: showSlices || savedHere.length > 0 ? viewsModel : undefined,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+          loadFailed={data?.load_errors.includes('memory') === true}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>

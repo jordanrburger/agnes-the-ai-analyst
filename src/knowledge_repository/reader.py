@@ -5,7 +5,9 @@ from dataclasses import dataclass
 OWNER = "owner"
 SESSION = "session"
 INDEXER = "indexer"
+CAPTURE = "capture"
 METADATA = "metadata"
+PRIVACY = "privacy"
 LEASE_KEEPER = "lease_keeper"
 
 
@@ -37,8 +39,20 @@ class RepositoryReader:
         return cls(kind=INDEXER, user_id=str(user_id))
 
     @classmethod
+    def capture(cls, user_id: str) -> RepositoryReader:
+        if not user_id:
+            raise ValueError("capture reads one owner's repository into that owner's memory")
+        return cls(kind=CAPTURE, user_id=str(user_id))
+
+    @classmethod
     def metadata(cls) -> RepositoryReader:
         return cls(kind=METADATA)
+
+    @classmethod
+    def privacy(cls, user_id: str) -> RepositoryReader:
+        if not user_id:
+            raise ValueError("a privacy check reads one owner's repository labels")
+        return cls(kind=PRIVACY, user_id=str(user_id))
 
     @classmethod
     def lease_keeper(cls) -> RepositoryReader:
@@ -57,6 +71,16 @@ class RepositoryReader:
     def require_indexer(self) -> str:
         if self.kind != INDEXER or not self.user_id:
             raise ValueError("this repository read serves the index job only")
+        return self.user_id
+
+    def require_capture(self) -> str:
+        if self.kind != CAPTURE or not self.user_id:
+            raise ValueError("this repository read serves capture into its owner's personal memory only")
+        return self.user_id
+
+    def require_privacy(self) -> str:
+        if self.kind != PRIVACY or not self.user_id:
+            raise ValueError("this repository read serves the privacy check of a repository-derived note only")
         return self.user_id
 
     def require_metadata(self) -> None:

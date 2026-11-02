@@ -55,7 +55,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
-from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+from app.auth.mcp_oauth import MCP_OAUTH_DEFAULT_SCOPES, AgnesMCPOAuthProvider
 from app.auth.public_url import (
     alias_hosts,
     alias_public_base_url,
@@ -269,7 +269,7 @@ def _caller_in_artifact_chat() -> bool:
 
 
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
-    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
+    return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=list(MCP_OAUTH_DEFAULT_SCOPES))
 
 
 def _oauth_revocation_options() -> RevocationOptions:
@@ -329,7 +329,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
 
         loaders: list[Callable[[str], Awaitable[AccessToken | RefreshToken | None]]] = [
             self.provider.load_access_token_for_revocation,
-            partial(self.provider.load_refresh_token, client),
+            partial(self.provider.load_refresh_token_for_revocation, client),
         ]
         if revocation_request.token_type_hint == "refresh_token":
             loaders = list(reversed(loaders))
@@ -612,6 +612,37 @@ class _FixMcpOAuthResourceMetadataMiddleware:
         await self.app(scope, receive, send_wrapper)
 
 
+class _UnpinnedDiscoveryFromRequestMiddleware:
+    _PATHS = ("/.well-known/oauth-authorization-server", _MCP_OAUTH_PROTECTED_RESOURCE_PATH)
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+        self._router = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and pinned_public_base_url() is None:
+            root_path = scope.get("root_path", "")
+            tail = scope["path"].removeprefix(root_path)
+            if tail in self._PATHS:
+                if self._router is None:
+                    from mcp.server.auth.routes import cors_middleware
+                    from starlette.routing import Route, Router
+
+                    self._router = Router(
+                        routes=[
+                            Route(
+                                r.path,
+                                endpoint=cors_middleware(r.endpoint, ["GET", "OPTIONS"]),
+                                methods=["GET", "OPTIONS"],
+                            )
+                            for r in _mcp_oauth_discovery_routes()
+                        ]
+                    )
+                await self._router({**scope, "path": tail, "raw_path": tail.encode(), "root_path": ""}, receive, send)
+                return
+        await self._app(scope, receive, send)
+
+
 class _PatchPublicClientDiscoveryMiddleware:
     """Append 'none' to the advertised auth-method lists in FastMCP's OAuth discovery.
 
@@ -743,7 +774,9 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return McpClientNameCapture(patched)
+    discovery = _UnpinnedDiscoveryFromRequestMiddleware(patched)
+    discovery.state = inner.state  # type: ignore[attr-defined]
+    return McpClientNameCapture(discovery)
 
 
 def _caller_graph_disabled() -> bool:

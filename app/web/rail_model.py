@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -13,19 +14,20 @@ from app.instance_config import (
     get_instance_name,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
+    logo_markup_element,
 )
 from app.library_page import data_apps_nav_enabled
 from app.switches import switch_value
 from app.web.admin_nav import ADMIN_NAV_DOCS, ADMIN_NAV_HOME, ADMIN_NAV_SECTIONS, visible_sections
+from app.web.chrome_state import (
+    admin_nav_attention,
+    admin_nav_attention_hints,
+    admin_nav_holder_entries,
+    admin_setup_rail,
+    journey_rail,
+)
 from app.web.look import look_next
 from app.web.nav_availability import onboarding_enabled
-from app.web.router import (
-    _admin_nav_attention,
-    _admin_nav_attention_hints,
-    _admin_nav_holder_entries,
-    _admin_setup_rail,
-    _journey_rail,
-)
 from app.web.static_assets import static_url
 
 CAPABILITIES: tuple[str, ...] = (
@@ -52,8 +54,20 @@ def client_navigation_enabled() -> bool:
     return bool(switch_value("spa_client_navigation"))
 
 
-def _svg_data_uri(svg: str | None) -> str | None:
-    return "data:image/svg+xml;charset=utf-8," + quote(svg) if svg else None
+_IMG_SOURCE = re.compile(r"""\bsrc\s*=\s*["'](data:image/[^"']*)["']""", re.IGNORECASE)
+
+
+def _logo_image_uri(markup: str | None) -> str | None:
+    text = (markup or "").lstrip("\ufeff").strip()
+    if not text:
+        return None
+    if text.lower().startswith("data:image/"):
+        return text
+    element = logo_markup_element(text)
+    if element == "img":
+        found = _IMG_SOURCE.search(text)
+        return found.group(1) if found else None
+    return "data:image/svg+xml;charset=utf-8," + quote(text) if element == "svg" else None
 
 
 def _entry(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -83,8 +97,8 @@ def _admin_model(ctx: Mapping[str, Any], *, attention: bool) -> dict[str, Any]:
         "home": {"label": ADMIN_NAV_HOME["label"], "href": ADMIN_NAV_HOME["href"]},
         "sections": [_section(s) for s in visible_sections(lambda flag: bool(ctx.get(flag)))],
         "docs": [{"label": d["label"], "href": d["href"]} for d in ADMIN_NAV_DOCS],
-        "attention": _admin_nav_attention(ctx) if attention else {},
-        "hints": _admin_nav_attention_hints(ctx) if attention else {},
+        "attention": admin_nav_attention(ctx) if attention else {},
+        "hints": admin_nav_attention_hints(ctx) if attention else {},
     }
 
 
@@ -104,7 +118,7 @@ def _holders(ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
             "icon": entry["icon"],
             "match": _entry_matches(entry["href"]),
         }
-        for entry in _admin_nav_holder_entries(ctx)
+        for entry in admin_nav_holder_entries(ctx)
     ]
 
 
@@ -114,7 +128,7 @@ def _memory_review(ctx: Mapping[str, Any]) -> dict[str, int] | None:
 
 
 def _setup(admin: bool) -> dict[str, Any] | None:
-    chain = _admin_setup_rail() if admin else None
+    chain = admin_setup_rail() if admin else None
     if not isinstance(chain, Mapping) or not chain.get("remaining"):
         return None
     return {
@@ -137,7 +151,7 @@ def _journey(ctx: Mapping[str, Any], user: Mapping[str, Any]) -> dict[str, Any] 
         return None
     from app.services.journey import JOURNEY_STEP_KEYS
 
-    journey = _journey_rail(user.get("id"))
+    journey = journey_rail(user.get("id"))
     done = int(journey["done"]) if isinstance(journey, Mapping) else None
     return {"steps": list(JOURNEY_STEP_KEYS), "done": done}
 
@@ -155,8 +169,8 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             "name": ctx.get("instance_brand") or instance or "Agnes",
             "short": ctx.get("instance_brand_short") or "Agnes",
             "instance": instance,
-            "logo": _svg_data_uri(logo),
-            "logo_mark": _svg_data_uri(get_instance_logo_mark_svg()) if logo else None,
+            "logo": _logo_image_uri(logo),
+            "logo_mark": _logo_image_uri(get_instance_logo_mark_svg()) if logo else None,
             "orb": static_url("img/agnes-orb.webp"),
         },
         "user": {

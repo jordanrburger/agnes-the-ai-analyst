@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from tests.remote._client import RemoteClient, brief, error_code, json_or_none
-from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, load_config
+from tests.remote._config import ENV_RUN_ID, MISSING_ENV_REASON, RUN_PREFIX_RE, load_config
 from tests.remote._seed import CLEANUP_OK_STATUSES
 
 EXIT_CLEAN = 0
@@ -54,7 +54,6 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-RUN_PREFIX_RE = re.compile(r"^rcqa-(?:(?![gG][hH]-)[A-Za-z0-9]+|gh-[0-9]+-[0-9]+(?:-baseline)?)-$")
 
 
 class PurgeError(RuntimeError):
@@ -398,7 +397,7 @@ def purge(admin: RemoteClient, prefix: str) -> PurgeResult:
     if not RUN_PREFIX_RE.match(prefix):
         raise PurgeError(
             f"refusing to purge with prefix {prefix!r}: the run id must be letters and digits only, or a "
-            "workflow's gh-<run id>-<attempt>[-baseline] (never gh alone), so that no other run's prefix starts with it"
+            "workflow's gh-<run id>-<attempt>[-baseline|-<role>-<shard>] (never gh alone), so that no other run's prefix starts with it"
         )
     result = PurgeResult()
     deferred: dict[str, str] = {}
@@ -458,7 +457,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_UNUSABLE
     if not RUN_PREFIX_RE.match(cfg.prefix):
         print(
-            f"purge: {ENV_RUN_ID} must be letters and digits only, or gh-<run id>-<attempt>, got {cfg.run_id!r}",
+            f"purge: {ENV_RUN_ID} must be letters and digits only, or "
+            f"gh-<run id>-<attempt>[-<role>-<shard>], got {cfg.run_id!r}",
             file=sys.stderr,
         )
         return EXIT_UNUSABLE

@@ -345,7 +345,9 @@ Labels on a row tell you more about it:
 | Slack DM, Slack thread, API… | Where the conversation happened, when it was not the web chat. |
 
 A conversation keeps its title automatically once it gets going; rename it
-to something you will recognize later.
+to something you will recognize later. A title is plain text of up to 200
+characters: line breaks, control characters and invisible formatting
+characters (such as right-to-left overrides or zero-width spaces) are refused.
 
 Your pinned and most recent conversations are also listed in the navigation
 on every page. Each one is a link: Cmd-click (Ctrl-click on Windows and Linux)

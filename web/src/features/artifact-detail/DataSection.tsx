@@ -117,7 +117,12 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
       <div className="tw:flex tw:flex-wrap tw:gap-2">
         <Button
           size="small"
-          disabled={save.isPending || (form.mode === 'viewer' && locked)}
+          disabled={save.isPending}
+          disabledReason={
+            form.mode === 'viewer' && locked
+              ? 'Only an approved author or an admin can let viewers query live data.'
+              : undefined
+          }
           onClick={() => {
             setProblem(null)
             try {
@@ -133,7 +138,8 @@ export function DataSection({ client, artifactId, panel, pageAdmin }: DataSectio
           <Button
             variant="secondary"
             size="small"
-            disabled={refresh.isPending || waiting !== null}
+            disabled={refresh.isPending}
+            disabledReason={waiting !== null ? 'A refresh is already on its way.' : undefined}
             onClick={() => {
               setProblem(null)
               refresh.mutate()

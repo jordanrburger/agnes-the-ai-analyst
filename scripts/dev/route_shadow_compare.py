@@ -65,7 +65,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def estimate_cost(model: str, sample: int) -> dict[str, Any]:
+def estimate_cost(model: str, sample: int, comparable: int) -> dict[str, Any]:
     from src.llm_pricing import call_cost_usd
     from src.repositories import llm_calls_repo
 
@@ -73,7 +73,7 @@ def estimate_cost(model: str, sample: int) -> dict[str, Any]:
     rows = llm_calls_repo().cost_summary(since=since, by="purpose", workload=WORKLOAD)
     row = next((r for r in rows if r["key"] == "session_facets"), None)
     if row is None or not row["calls"]:
-        return {"calls": 0, "per_call_usd": None, "total_usd": None}
+        return {"calls": 0, "per_call_usd": None, "total_usd": None, "comparable": comparable}
     calls = row["calls"]
     per_call = call_cost_usd(
         model=model,
@@ -82,7 +82,7 @@ def estimate_cost(model: str, sample: int) -> dict[str, Any]:
         cache_read_tokens=row["cache_read_tokens"] / calls,
         cache_creation_tokens=row["cache_creation_tokens"] / calls,
     )
-    return {"calls": calls, "per_call_usd": per_call, "total_usd": per_call * sample}
+    return {"calls": calls, "per_call_usd": per_call, "total_usd": per_call * comparable, "comparable": comparable}
 
 
 def _flags_for(version: Any) -> tuple[bool, bool] | None:
@@ -190,7 +190,7 @@ def _usd(value: float | None) -> str:
     return "n/a" if value is None else f"${value:.4f}"
 
 
-def _print_dry_run(model: str, sample: int, estimate: dict[str, Any]) -> None:
+def _print_dry_run(model: str, sample: int, estimate: dict[str, Any], probes_skipped: int) -> None:
     print("dry run: no LLM call is made, nothing is written")
     print(f"model: {model}")
     print(f"sample size: {sample}")
@@ -199,7 +199,8 @@ def _print_dry_run(model: str, sample: int, estimate: dict[str, Any]) -> None:
         return
     print(f"session_facets calls in the last 30 days: {estimate['calls']}")
     print(f"estimated cost per call on {model}: {_usd(estimate['per_call_usd'])}")
-    print(f"estimated cost for {sample} conversations: {_usd(estimate['total_usd'])}")
+    print(f"estimated cost for {estimate['comparable']} comparable conversations ({probes_skipped} probes skipped)")
+    print(f"estimated total cost: {_usd(estimate['total_usd'])}")
 
 
 def _print_result(result: dict[str, Any]) -> None:
@@ -229,7 +230,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.dry_run or not args.yes:
-            _print_dry_run(args.model, args.sample, estimate_cost(args.model, args.sample))
+            stored = _stored_rows(args.sample)
+            comparable = sum(1 for row in stored if not row.get("is_probe"))
+            _print_dry_run(
+                args.model,
+                args.sample,
+                estimate_cost(args.model, args.sample, comparable),
+                len(stored) - comparable,
+            )
             if args.dry_run:
                 return 0
             print("a real run spends money; re-run with --yes to make the calls", file=sys.stderr)

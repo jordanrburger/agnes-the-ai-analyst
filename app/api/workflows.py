@@ -166,6 +166,9 @@ class WorkflowShow(BaseModel):
     active_activation_id: str | None = None
     needs_reactivation: bool = False
     deputy_view: bool = False
+    viewer_is_deputy: bool = Field(
+        default=False, description="True when the caller is an active deputy of the workflow's owner."
+    )
     can_manage: bool = False
     versions: list[WorkflowVersionOut]
     versions_next_before: int | None = None
@@ -282,14 +285,14 @@ def show_workflow(
     ctx: Any = Depends(_read_or_deputy),
 ) -> dict:
     """A workflow with its versions (50 per page, see versions_next_before) and one version's definition."""
-    _user, pub, level = ctx
+    user, pub, level = ctx
     try:
         shown = workflows.show_workflow(pub, version, versions_before)
     except workflows.NotAWorkflow as exc:
         raise _not_a_workflow() from exc
     except workflows.VersionNotFound as exc:
         raise HTTPException(status_code=404, detail={"error": "version_not_found"}) from exc
-    from src.repositories import workflow_activations_repo
+    from src.repositories import workflow_activations_repo, workflow_authority_repo
 
     owner = people_info([shown["owner_user_id"]]).get(shown["owner_user_id"]) or {}
     active = workflow_activations_repo().get_active(pub["id"])
@@ -303,6 +306,12 @@ def show_workflow(
         "needs_reactivation": active_epoch is not None and active_epoch != shown["authority_epoch"],
         "can_manage": level is not None and pub_access.at_least(level, "manage"),
         "undo_target": workflows.undo_target(pub["id"]) if level is not None else None,
+        "viewer_is_deputy": level is None
+        or (
+            shown["owner_user_id"] is not None
+            and human_id(user) != shown["owner_user_id"]
+            and workflow_authority_repo().is_active_deputy(pub["id"], human_id(user), datetime.now(UTC))
+        ),
     }
     if level is None:
         out.update(versions=[], versions_next_before=None, version=None, deputy_view=True)

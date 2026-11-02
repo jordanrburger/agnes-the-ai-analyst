@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesignerChat } from './DesignerChat'
 import { versionLine, WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from './designer'
-import { DEPUTIES, SHOW, WF_ID } from './testing/fixtures'
+import { SHOW, WF_ID } from './testing/fixtures'
 import {
   bodyOf,
   json,
@@ -162,23 +162,6 @@ describe('Saved version bar', () => {
       expect(text).toContain('2')
     })
     expect(link('Review and activate')).toBeNull()
-    expect(link('Check readiness')).toBeNull()
-  })
-
-  it('gives no role-specific guidance until the deputies lookup has answered', async () => {
-    let answer: () => void = () => {}
-    const gate = new Promise<void>((resolve) => (answer = resolve))
-    await openAndSave({ type: WORKFLOW_SAVED_MESSAGE, artifactId: WF_ID, version: 2 }, OTHER, {
-      [`GET /api/workflows/${WF_ID}/deputies`]: async () => {
-        await gate
-        return json(DEPUTIES)
-      },
-    })
-    const pending = (await savedBar()).textContent
-    expect(link('Check readiness')).toBeNull()
-    expect(link('Review and activate')).toBeNull()
-    answer()
-    await waitFor(async () => expect((await savedBar()).textContent).not.toBe(pending))
     expect(link('Check readiness')).toBeNull()
   })
 

@@ -279,7 +279,6 @@ def test_web_index_and_page(seeded_app, two_pages):
         index = client.get(path, headers=_auth(token))
         assert index.status_code == 200
         assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
-    assert client.get("/_legacy/documentation", headers=_auth(token)).status_code == 404
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200

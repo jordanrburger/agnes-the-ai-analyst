@@ -81,7 +81,7 @@ from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
-from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, has_control_chars, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -153,6 +153,35 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 # thousands of tiny files and exhaust inodes / stall extraction on the data
 # volume. Generous: real skill/agent/plugin trees are well under a thousand.
 MAX_ZIP_ENTRIES = 2000
+
+
+def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
+    if type_ != "plugin" or len(suffixed_name(name, username)) <= 64:
+        return None
+    return _plugin_name_length_message(username)
+
+
+def _plugin_name_length_message(username: str) -> str:
+    max_name_length = 64 - len(suffixed_name("", username))
+    message = "Plugin names including the '-by-<username>' suffix must be at most 64 characters. "
+    if max_name_length < 1:
+        return message + (
+            "This account's username leaves no room for even a one-character plugin name; "
+            "use an account with a shorter username."
+        )
+    return message + f"Use a name of at most {max_name_length} characters for this owner."
+
+
+def _require_stored_plugin_name_fits(entity: dict) -> None:
+    if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
+        return
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "code": "plugin_name_too_long",
+            "message": _plugin_name_length_message(entity["owner_username"]) + " Rename this plugin first.",
+        },
+    )
 
 
 def _owner_name_conflict(existing: dict) -> HTTPException:
@@ -2422,6 +2451,7 @@ async def get_entity_doc(
 def _preview_field_issues(
     user: dict,
     *,
+    type_: str,
     final_name: str,
     category: str | None,
 ) -> list[PreviewFieldIssue]:
@@ -2455,6 +2485,19 @@ def _preview_field_issues(
         # Name-slot collisions: both are 409s on save, and both are invisible
         # to the author until then — exactly the class of failure a pre-flight
         # exists to move earlier.
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type_, final_name, username) if username else None
+        if length_error:
+            issues.append(
+                PreviewFieldIssue(
+                    field="name",
+                    code="plugin_name_too_long",
+                    message=length_error,
+                )
+            )
         if store_entities_repo().get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
             issues.append(
                 PreviewFieldIssue(
@@ -2464,10 +2507,6 @@ def _preview_field_issues(
                 )
             )
         else:
-            try:
-                username = sanitize_username(user["email"])
-            except (KeyError, ValueError):
-                username = ""
             if username and _suffixed_already_taken(suffixed_name(final_name, username), exclude_archived=True):
                 issues.append(
                     PreviewFieldIssue(
@@ -2531,6 +2570,7 @@ async def preview_entity(
     # the fallback — so preview judges the name the save would actually use.
     field_issues = _preview_field_issues(
         user,
+        type_=type,
         final_name=(name or extracted_name or "").strip(),
         category=category,
     )
@@ -3508,6 +3548,7 @@ async def create_entity_from_components(
                 title=humanize_name(extracted_name) if extracted_name else None,
                 field_issues=_preview_field_issues(
                     user,
+                    type_="plugin",
                     final_name=name,
                     category=body.category,
                 ),
@@ -3687,6 +3728,7 @@ async def create_entity(
     # .skill intake errors). _intake_bundle_to_scratch owns cleanup of its
     # own temp file; the try/finally here owns the scratch dir.
     scratch = Path(tempfile.mkdtemp(prefix="agnes_store_"))
+    uncommitted_entity_dir: Path | None = None
     try:
         await _intake_bundle_to_scratch(file, type, scratch)
 
@@ -3698,6 +3740,12 @@ async def create_entity(
             raise HTTPException(status_code=400, detail="missing_name")
         if not _NAME_RE.match(final_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(type, final_name, username)
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         final_description = description or meta.get("description")
 
         # v49: Title is user-supplied; pre-filled in the upload form by
@@ -3733,6 +3781,7 @@ async def create_entity(
         if _suffixed_already_taken(suffixed, exclude_archived=True):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         plugin_dir = _plugin_dir(entity_id)
+        uncommitted_entity_dir = _entity_dir(entity_id)
         file_size = _bake_plugin_tree(
             type_=type,
             extracted_root=scratch,
@@ -3833,6 +3882,7 @@ async def create_entity(
             if not conflicting:
                 raise
             raise _owner_name_conflict(conflicting) from None
+        uncommitted_entity_dir = None
         _audit(
             conn,
             user["id"],
@@ -3890,6 +3940,15 @@ async def create_entity(
         # from the admin UI — no silent auto-approval. v46: no separate
         # attribution write needed in either branch — `MarketplaceItemLookup`
         # resolves flea entities via `store_entities.name` at event time.
+    except BaseException:
+        if uncommitted_entity_dir is not None:
+            try:
+                row_persisted = repo.get(entity_id) is not None
+            except Exception:
+                row_persisted = True
+            if not row_persisted:
+                shutil.rmtree(uncommitted_entity_dir, ignore_errors=True)
+        raise
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -4195,6 +4254,7 @@ async def _update_entity_locked(
     # idempotency check: skip entirely when this call would be a no-op, or
     # is bound for `private` (which needs no review).
     if access == "everyone" and _current_access(entity) == "private":
+        _require_stored_plugin_name_fits(entity)
         access_plugin_dir = _plugin_dir(entity_id)
         access_inline = run_inline_checks(
             access_plugin_dir,
@@ -4253,6 +4313,12 @@ async def _update_entity_locked(
         new_name = name.strip()
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(entity["type"], new_name, entity["owner_username"])
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         # Same-owner conflict (skip archived which already freed slot).
         conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
@@ -4270,6 +4336,9 @@ async def _update_entity_locked(
         ):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         rename_to = new_name
+
+    if file is not None:
+        _require_stored_plugin_name_fits(entity)
 
     new_version: str | None = None
     inline_after_update: InlineResult | None = None
@@ -6220,6 +6289,8 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
     for upload in docs:
         if upload is None or not upload.filename:
             continue
+        if has_control_chars(upload.filename):
+            raise HTTPException(status_code=400, detail="invalid_filename")
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
@@ -6238,7 +6309,7 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
             # validators don't sniff body, so we don't pay any cost for them.
             with open(tmp.name, "rb") as fh:
                 head = fh.read(8)
-            check = validate_doc_file(safe_name, head)
+            check = validate_doc_file(safe_name, head, url=False)
             if not check.ok:
                 Path(tmp.name).unlink(missing_ok=True)
                 raise HTTPException(
@@ -6249,6 +6320,9 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
                         "plain text (.txt)."
                     ),
                 )
+            if "?" in safe_name or "#" in safe_name:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="invalid_filename")
             shutil.move(tmp.name, str(target))
         except HTTPException:
             raise

@@ -17,6 +17,7 @@ turn, and the expensive call is worth skipping in that case.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -29,7 +30,13 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
+from services.session_pipeline.lib import (
+    CONVERSATION_TURN_TYPES,
+    INJECTED_PROMPT_PREFIXES,
+    LEADING_SYSTEM_REMINDERS,
+    parse_jsonl,
+    thread_id_of,
+)
 from services.session_processors.telemetry_merge import store_owns_file
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
@@ -63,6 +70,11 @@ _LEGACY_TOOL_RESULT_TYPE = "tool_use_result"
 _SKIP_TYPES = frozenset({"system", "summary", "file-history-snapshot", "queue-operation", "progress"})
 
 _MESSAGE_TYPES = CONVERSATION_TURN_TYPES | {_LEGACY_TOOL_RESULT_TYPE}
+
+_ATTACHMENT_TYPE = "attachment"
+_QUEUED_ATTACHMENT = "queued_command"
+_PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message)\b[^>]*>")
+PEER_ROLE = "other_session"
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -150,6 +162,25 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+def _queued_message(attachment: Any) -> Message | None:
+    if not isinstance(attachment, dict) or attachment.get("type") != _QUEUED_ATTACHMENT:
+        return None
+    if attachment.get("commandMode") != "prompt":
+        return None
+    text = _content_text(attachment.get("prompt")).strip()
+    origin = attachment.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if kind == "peer" or text.startswith("<cross-session-message"):
+        body = _PEER_WRAPPER.sub("", text).strip()
+        return Message(role=PEER_ROLE, content=body) if body else None
+    text = LEADING_SYSTEM_REMINDERS.sub("", text).strip()
+    if attachment.get("isMeta") or not text or text.startswith(INJECTED_PROMPT_PREFIXES):
+        return None
+    if kind == "human" or (kind is None and not text.startswith("<")):
+        return Message(role="user", content=text)
+    return None
+
+
 def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = None) -> ConversationRecord:
     """Map parsed session JSONL onto the shared input contract."""
     from datetime import datetime
@@ -181,6 +212,14 @@ def record_from_turns(turns: list[dict], thread_id: str, user_id: str | None = N
                 pass
 
         turn_type = turn.get("type")
+        if turn_type == _ATTACHMENT_TYPE:
+            queued = _queued_message(turn.get("attachment"))
+            if queued is None:
+                continue
+            messages.append(queued)
+            if queued.role == "user":
+                user_turns += 1
+            continue
         if turn_type is not None and str(turn_type) not in _MESSAGE_TYPES:
             continue
 

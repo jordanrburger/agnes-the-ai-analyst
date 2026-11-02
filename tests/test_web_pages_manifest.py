@@ -83,7 +83,6 @@ def test_manifest_matches_router(routes_mod, shared_app) -> None:
 def test_manifest_entries_have_gate_shape(routes_mod) -> None:
     current = page_registry.gate_document()
     assert current["viewport"] == {"width": 1280, "height": 800}
-    assert isinstance(current["globalMasks"], list)
     seen: set[str] = set()
     for entry in current["pages"]:
         path = entry["path"]
@@ -95,61 +94,23 @@ def test_manifest_entries_have_gate_shape(routes_mod) -> None:
             assert entry.get("seed"), f"{path}: a templated manifest entry needs a 'seed'"
         assert path not in seen, f"duplicate manifest entry for {path}"
         seen.add(path)
-        assert isinstance(entry["maxDiffRatio"], (int, float)) and 0 <= entry["maxDiffRatio"] <= 1, path
-        assert isinstance(entry["masks"], list), path
-        if entry["maxDiffRatio"] > routes_mod.DEFAULT_MAX_DIFF_RATIO or entry["masks"] or "skip" in entry:
-            assert entry.get("reason") or entry.get("skip"), (
-                f"{path}: a raised maxDiffRatio, a mask, or a skip needs a 'reason' (or a 'skip' text)"
-            )
-        if "skipParity" in entry:
-            # `skipParity` IS its prose: it waives only the pixel comparison, so the page stays
-            # in the axe audit and the manifest must say why the CAPTURE cannot be trusted. A
-            # page that cannot render at all carries `skip` instead; carrying both says nothing
-            # about which one the reader should believe.
-            assert isinstance(entry["skipParity"], str) and entry["skipParity"].strip(), path
-            assert "skip" not in entry, (
-                f"{path}: 'skip' and 'skipParity' together — a page that never renders needs only the 'skip'"
-            )
-
-
-def test_merge_keeps_a_parity_only_waiver(routes_mod) -> None:
-    """``skipParity`` survives a regeneration, like every other hand-written field.
-
-    It is preserved today because ``merged_manifest`` copies the whole entry, so this reads as a
-    tautology — which is the point: the one field the writer OWNS (``redirectOnly``) is popped by
-    name, and the next field to need that treatment would be added the same way. A waiver silently
-    dropped by ``--write`` would put the page back in the parity gate as a red check nobody asked
-    for, and the obvious repair is to re-add the waiver rather than to notice the writer ate it.
-    """
-    current = {
-        "viewport": {"width": 1280, "height": 800},
-        "globalMasks": [],
-        "pages": [{"path": "/tall", "maxDiffRatio": 0.001, "masks": [], "skipParity": "too tall"}],
-    }
-    merged = routes_mod.merged_manifest(current, ["/tall"])
-    assert merged["pages"][0]["skipParity"] == "too tall"
-
-
-def test_excluded_prefixes_never_listed(routes_mod, shared_app) -> None:
-    for path in routes_mod.html_page_paths(shared_app):
-        assert not path.startswith(routes_mod.EXCLUDED_PREFIXES), path
+        if "skip" in entry:
+            assert entry["skip"].strip(), f"{path}: a skip needs its reason as the 'skip' text"
 
 
 def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     current = {
         "viewport": {"width": 1280, "height": 800},
-        "globalMasks": ["#toast-stack"],
         "pages": [
-            {"path": "/a", "maxDiffRatio": 0.02, "masks": [".clock"], "reason": "live clock"},
-            {"path": "/gone", "maxDiffRatio": 0.001, "masks": []},
+            {"path": "/a", "settleMs": 900, "reason": "slow chart"},
+            {"path": "/gone"},
         ],
     }
     merged = routes_mod.merged_manifest(current, ["/a", "/b"])
     by_path = {p["path"]: p for p in merged["pages"]}
     assert set(by_path) == {"/a", "/b"}
-    assert by_path["/a"]["maxDiffRatio"] == 0.02 and by_path["/a"]["masks"] == [".clock"]
-    assert by_path["/b"] == {"path": "/b", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
-    assert merged["globalMasks"] == ["#toast-stack"]
+    assert by_path["/a"]["settleMs"] == 900 and by_path["/a"]["reason"] == "slow chart"
+    assert by_path["/b"] == {"path": "/b"}
 
 
 def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
@@ -158,8 +119,6 @@ def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
             {
                 "path": "/admin/data-packages/{package_id}",
                 "seed": "data-package",
-                "maxDiffRatio": 0.001,
-                "masks": [],
             }
         ]
     }
@@ -175,13 +134,13 @@ def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
 
 
 def test_unseeded_param_entry_is_dropped(routes_mod) -> None:
-    current = {"pages": [{"path": "/admin/data-packages/{package_id}", "maxDiffRatio": 0.001, "masks": []}]}
+    current = {"pages": [{"path": "/admin/data-packages/{package_id}"}]}
     merged = routes_mod.merged_manifest(current, [], param_routes=["/admin/data-packages/{package_id}"])
     assert merged["pages"] == []
 
 
 def test_param_entry_for_a_dead_route_is_dropped(routes_mod) -> None:
-    current = {"pages": [{"path": "/admin/gone/{x}", "seed": "s", "maxDiffRatio": 0.001, "masks": []}]}
+    current = {"pages": [{"path": "/admin/gone/{x}", "seed": "s"}]}
     assert routes_mod.merged_manifest(current, [], param_routes=[])["pages"] == []
 
 
@@ -275,7 +234,7 @@ def test_write_still_reports_a_page_that_renders_html_without_declaring_it(
     captured = capsys.readouterr()
     assert config.exists(), "--write must still write the manifest it can generate"
     assert page_registry.gate_document(pages_dir, config)["pages"] == [
-        {"path": "/proper", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
+        {"path": "/proper"}
     ]
     assert "/reports" in captured.err, captured.err + captured.out
     assert code == 1, "an undeclared HTML page is a red result in --write mode too"

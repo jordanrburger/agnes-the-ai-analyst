@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import type { IndexAsk } from '../../patterns/AskSearch'
 import { useLookNext } from '../../patterns/look'
+import { validationMessage } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
 import {
   chatAskSearch,
@@ -185,9 +186,10 @@ function ChatsRoute() {
     const failures = failed.length
     if (failures === 0) return failed
     const n = targets.length
+    const rejection = results.find((r) => r.status === 'rejected')
     toast(
       n === 1
-        ? `That conversation could not be ${label}.`
+        ? (validationMessage(rejection?.reason) ?? `That conversation could not be ${label}.`)
         : failures === n
           ? `None of the ${n} conversations could be ${label}.`
           : `${failures} of ${n} ${noun(n)} could not be ${label}. The rest were.`,

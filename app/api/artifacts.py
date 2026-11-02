@@ -41,9 +41,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
+from app.api._people_search import find_people
 from app.api.artifacts_models import (
     ArtifactAskContext,
-    ArtifactPageContext,
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
@@ -60,6 +60,7 @@ from app.api.artifacts_models import (
     ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
+    ArtifactPageContext,
     ArtifactPeopleSearchResponse,
     ArtifactQueryResult,
     ArtifactReadsResponse,
@@ -78,6 +79,7 @@ from app.api.artifacts_models import (
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
+from app.artifacts.export_response import TempFileResponse
 from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
@@ -710,33 +712,6 @@ def list_my_tags(user: Any = Depends(get_current_user), svc: Any = Depends(_serv
     return {"data": artifact_user_tags_repo().list_tags(uid)}
 
 
-_PEOPLE_SEARCH_PER_MINUTE = 30
-
-
-def _check_people_rate(user_id: str) -> None:
-    """Per-user cap on the "Add person" type-ahead — a fixed one-minute
-    window on the coordination backend, sibling of ``_check_suggest_rate``
-    above. A coordination outage fails OPEN: a search the caller is
-    entitled to is worth more than the cap."""
-    import time
-
-    from app.coordination.factory import coordination
-
-    window = int(time.time() // 60)
-    try:
-        used = coordination().incr(f"artifact-people-search:{user_id}:{window}", ttl_s=120)
-    except Exception:  # noqa: BLE001 — see docstring
-        return
-    if used > _PEOPLE_SEARCH_PER_MINUTE:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                "error": "rate_limited",
-                "message": f"At most {_PEOPLE_SEARCH_PER_MINUTE} people searches a minute. Try again shortly.",
-            },
-        )
-
-
 @router.get("/people", response_model=ArtifactPeopleSearchResponse, response_model_exclude_unset=True)
 def search_people(
     q: str = Query(...),
@@ -756,20 +731,11 @@ def search_people(
     ``tests/test_documentation_api_triple_surface.py``.
     """
     from app import instance_config
-    from src.repositories import users_repo
 
     if not instance_config.artifacts_config().get("enabled"):
         raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
     uid = pub_access.require_person(user)
-    query = q.strip()
-    if len(query) < 2 or len(query) > 64:
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "invalid_query", "message": "q must be 2-64 characters"},
-        )
-    _check_people_rate(uid)
-    effective_limit = min(limit, 10)
-    return {"data": users_repo().search_people(query, exclude_user_id=uid, limit=effective_limit)}
+    return {"data": find_people("artifact-people-search", uid, q, limit)}
 
 
 class TagsUpdate(BaseModel):
@@ -1254,9 +1220,62 @@ def get_knowledge(
 
     user, pub, level = ctx
     try:
-        return knowledge.build(svc, user, pub, level, _actor(user, level=level), max_chars=max_chars)
+        actor = _actor(user, level=level)
+        return knowledge.build(
+            svc,
+            user,
+            pub,
+            level,
+            actor,
+            max_chars=max_chars,
+            space=knowledge.space_context(svc, user, pub, actor),
+        )
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+@router.get(
+    "/{artifact_id}/archive",
+    response_class=TempFileResponse,
+    status_code=200,
+    responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},
+    dependencies=[Depends(_require_knowledge_spaces)],
+)
+def export_artifact(
+    request: Request, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)
+) -> TempFileResponse:
+    """Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
+    all comments, replies and form responses, decisions, related links, the cover and the settings.
+
+    Editor (``manage``) access or admin, because the archive carries every comment and form response.
+    People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
+    bindings and every user, group or agent id or email are never included. One unit of the hourly
+    export counter per ZIP. The archive is built from one database snapshot, checked end to end and
+    only then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial
+    file. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+    switch is off.
+    """
+    from app.auth.public_url import public_base_url
+    from app.version import APP_VERSION
+
+    user, pub, _level = ctx
+    try:
+        result = svc.export_archive(
+            pub["id"],
+            client_key=human_id(user),
+            base_url=public_base_url(request=request),
+            agnes_version=APP_VERSION,
+            readable=lambda other: links_view.readable(user, other),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.exported",
+        resource=pub["id"],
+        params={"export_id": result.manifest.export_id, "bytes": result.size, **result.manifest.counts()},
+    )
+    return TempFileResponse(result.path, filename=result.filename, size=result.size, lock=result.lock)
 
 
 @router.post(

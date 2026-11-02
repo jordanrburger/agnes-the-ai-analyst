@@ -102,6 +102,7 @@ export function ErrorPage({ error }: { error: PageError }) {
       state={STATE[error.tone]}
       size="page"
       icon={error.tone === 'wait' ? <Clock aria-hidden /> : undefined}
+      titleAs="h1"
       title={title}
       message={message}
       action={action}

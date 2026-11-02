@@ -9,7 +9,6 @@
     "chrome": "app",
     "admin": false,
     "entity": "store_entity_inner",
-    "detail_back": "skill",
-    "legacy": false
+    "detail_back": "skill"
   }
 }

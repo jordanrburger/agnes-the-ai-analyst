@@ -183,7 +183,8 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={rebase.isPending || !!compiledRefusal}
+              disabled={rebase.isPending}
+              disabledReason={compiledRefusal ?? undefined}
               onClick={() => compiled !== null && finish({ markdown: compiled }, false)}
             >
               {rebase.isPending ? 'Applying…' : 'Use this text'}
@@ -254,7 +255,10 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="secondary"
-              disabled={rebase.isPending || !canTake}
+              disabled={rebase.isPending}
+              disabledReason={
+                canTake ? undefined : 'The new version cannot be compared with yours.'
+              }
               onClick={() => setConfirmSwitch(true)}
             >
               Switch to the new version
@@ -262,7 +266,14 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="secondary"
-              disabled={rebase.isPending || !canTake || analysis.changes.length === 0}
+              disabled={rebase.isPending}
+              disabledReason={
+                !canTake
+                  ? 'The new version cannot be compared with yours.'
+                  : analysis.changes.length === 0
+                    ? 'The new version changes nothing you could take.'
+                    : undefined
+              }
               onClick={() => setView('parts')}
             >
               Take parts of it
@@ -270,7 +281,8 @@ export function RebaseDialog({
             <Button
               type="button"
               variant="primary"
-              disabled={rebase.isPending || !newest.data}
+              disabled={rebase.isPending}
+              disabledReason={newest.data ? undefined : 'Waiting for the newest version to load.'}
               onClick={() => finish({}, true)}
             >
               {rebase.isPending ? 'Applying…' : 'Publish mine on top'}

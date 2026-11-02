@@ -11,7 +11,7 @@ export interface ServerSectionProps {
   failed: boolean
   onRetry: () => void
   chosenId: string | null
-  disabled: boolean
+  pending: boolean
   onChoose: (id: string | null) => void
 }
 
@@ -38,7 +38,7 @@ export function ServerSection({
   failed,
   onRetry,
   chosenId,
-  disabled,
+  pending,
   onChoose,
 }: ServerSectionProps) {
   const [term, setTerm] = useState('')
@@ -83,7 +83,8 @@ export function ServerSection({
                 actions={
                   <Button
                     variant="secondary"
-                    disabled={disabled || reason !== null}
+                    disabled={pending}
+                    disabledReason={reason ?? undefined}
                     onClick={() => onChoose(isChosen ? null : server.id)}
                   >
                     {isChosen ? '✓ Chosen' : 'Choose'}

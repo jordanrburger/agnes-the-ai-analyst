@@ -146,6 +146,8 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
             _call(user_id="analyst1", purpose="model_labels", model="claude-haiku-4-5@20251001"),
             _call(user_id="analyst1", purpose="model_labels", model="alice@example.com"),
+            _call(user_id="analyst1", purpose="model_labels", model="alice@20251001"),
+            _call(user_id="analyst1", purpose="model_labels", model="claude-alice.smith@20251001"),
         ]
     )
     token = _maintainer_token(seeded_app_both)
@@ -168,9 +170,9 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     labels = _query(
         seeded_app_both,
         token,
-        "SELECT model FROM agnes_ops_llm_daily WHERE purpose = 'model_labels' ORDER BY 1",
+        "SELECT model, SUM(calls) FROM agnes_ops_llm_daily WHERE purpose = 'model_labels' GROUP BY 1 ORDER BY 1",
     ).json()["rows"]
-    assert [r[0] for r in labels] == ["claude-haiku-4-5@20251001", "other"]
+    assert [(r[0], r[1]) for r in labels] == [("claude-haiku-4-5@20251001", 1), ("other", 3)]
 
     activity = _query(
         seeded_app_both, token, "SELECT COALESCE(SUM(active_users), 0), SUM(n) FROM agnes_ops_active_users_daily"
