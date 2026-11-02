@@ -225,3 +225,44 @@ def test_a_draft_only_target_is_plain_text_in_the_resolver(linked):
     assert resolver(DRAFT) is None
     assert resolver(PAGE) == f"{_fx.BASE_URL}/p/{SHARE}/pages/{PAGE}"
     assert page_links.PageLinkResolver(None, base_url="https://r")("home") is None
+
+
+def test_an_html_artifact_with_its_own_meta_and_marker_is_not_rewritten(reader_client, reader_state, linked):
+    from src.artifacts.builder import build_from_html
+
+    authored = build_from_html(f"<html>{HEAD}<body>{_m('home', 'H')}</body></html>", "T").html
+    reader_state["service"].html = authored.encode()
+    reader_state["repo"].versions[0]["source_type"] = "html"
+    assert page_links.start_marker("home", NONCE) in reader_client.get(f"/p/{SHARE}").text
+    assert reader_client.get(f"/p/{SHARE}/v/1").text.count("data-agnes-n") == 1
+
+
+def test_a_long_title_is_shortened_not_dropped():
+    marker = page_links.start_marker("home", NONCE, "x" * 500)
+    assert 'title="' + "x" * 199 + "\u2026" + '"' in marker
+
+
+def test_multibyte_titles_across_a_chunk_boundary_still_resolve():
+    title = "\U0001f600" * 400
+    block = _m("home", "H", title).encode()
+    boundary = 256 * 1024
+    for shift in (1, 50, len(block) // 2, len(block) - 1):
+        lead = HEAD.encode() + b"a" * (boundary - len(HEAD) - shift)
+        data = lead + block + b"tail"
+        chunks = [data[i : i + boundary] for i in range(0, len(data), boundary)]
+        out = b"".join(page_links.rewrite_stream(iter(chunks), {"home": "https://r"}.get))
+        assert b'<a href="https://r" title="' in out and b"</a>tail" in out
+        assert b"data-agnes" not in out
+
+
+def test_buffering_stops_once_the_head_meta_is_seen():
+    pulled = []
+
+    def source():
+        for chunk in (f"<html>{HEAD}<body>".encode(), b"x", b"y"):
+            pulled.append(chunk)
+            yield chunk
+
+    stream = page_links.rewrite_stream(source(), lambda t: None)
+    next(stream)
+    assert len(pulled) <= 2

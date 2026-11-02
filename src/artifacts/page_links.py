@@ -31,8 +31,8 @@ TARGET = r"home|ap_[0-9a-f]{32}"
 _EXACT = re.compile(r"agnes-page:(" + TARGET + ")")
 _NONCE_META = re.compile(rb'<meta name="agnes-page-links" content="([0-9a-f]{16})">')
 _HEAD_BYTES = 16384
-_MAX_TITLE = 400
-_HOLD_BACK = 1024
+_MAX_TITLE_CHARS = 200
+_HOLD_BACK = 2048
 
 
 def new_nonce(source: str) -> str:
@@ -43,8 +43,10 @@ def new_nonce(source: str) -> str:
 
 
 def start_marker(target: str, nonce: str, title: str | None = None) -> str:
+    if title and len(title) > _MAX_TITLE_CHARS:
+        title = title[: _MAX_TITLE_CHARS - 1] + "\u2026"
     escaped = html.escape(title, quote=True) if title else ""
-    attr = f' title="{escaped}"' if escaped and len(escaped) <= _MAX_TITLE else ""
+    attr = f' title="{escaped}"' if escaped else ""
     return f'<a href="agnes-page:{target}" data-agnes-page="{target}" data-agnes-n="{nonce}"{attr}>'
 
 
@@ -123,12 +125,13 @@ def rewrite_stream(iterator: Iterator[bytes], resolve: Resolve) -> Iterator[byte
         head: list[bytes] = []
         size = 0
         try:
+            prefix = b""
             for chunk in iterator:
                 head.append(chunk)
                 size += len(chunk)
-                if size >= _HEAD_BYTES:
+                prefix = b"".join(head)
+                if size >= _HEAD_BYTES or b"</head>" in prefix.lower() or _NONCE_META.search(prefix):
                     break
-            prefix = b"".join(head)
             found = _NONCE_META.search(prefix[:_HEAD_BYTES])
             if found is None:
                 if prefix:

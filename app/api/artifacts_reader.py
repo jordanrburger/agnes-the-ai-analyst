@@ -867,10 +867,18 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
     return "".join(lines).encode("utf-8")
 
 
-def _linked(stream: Iterator[bytes], artifact: dict | None) -> Iterator[bytes]:
+def _linked(stream: Iterator[bytes], artifact: dict | None, source_type: str | None) -> Iterator[bytes]:
     from src.artifacts import page_links
 
+    if source_type != "markdown":
+        return stream
+
     return page_links.rewrite_stream(stream, page_links.resolver_for(artifact, _service()))
+
+
+def _version_source(ctx: ReaderContext, number: int) -> str | None:
+    row = _service().repo.get_version(ctx.artifact_id, number)
+    return (row or {}).get("source_type")
 
 
 def _document_response(
@@ -2374,7 +2382,9 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     index = _collection_index_response(request, ctx)
     if index is not None:
         return index
-    stream = _linked(_open_document(ctx, pub["head_version"], source="page"), pub)
+    stream = _linked(
+        _open_document(ctx, pub["head_version"], source="page"), pub, _version_source(ctx, pub["head_version"])
+    )
     _follow_on_open(ctx, request)
     return _document_response(
         stream,
@@ -2537,7 +2547,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     stream = _page_stream(ctx, row)
     if raw:
         return _document_response(stream, request=request)
-    stream = _linked(stream, ctx.artifact)
+    stream = _linked(stream, ctx.artifact, row.get("source_type", "markdown"))
     parent = resolve_collection_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
     from src.repositories import artifact_collections_repo
@@ -2837,7 +2847,9 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     if raw:
         return _document_response(stream, request=request)
     return _document_response(
-        _linked(stream, ctx.artifact), request=request, tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number)
+        _linked(stream, ctx.artifact, _version_source(ctx, number)),
+        request=request,
+        tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number)
     )
 
 
@@ -2896,7 +2908,7 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
     parent = main_origin()
-    stream = _linked(_service().read_html(ctx.artifact_id, number), ctx.artifact)
+    stream = _linked(_service().read_html(ctx.artifact_id, number), ctx.artifact, _version_source(ctx, number))
     body = _with_head_snippet(stream, _ai_snippet(ctx, number))
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
@@ -3186,7 +3198,9 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _linked(_open_document(ctx, int(number), source="review"), ctx.artifact)
+    stream = _linked(
+        _open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number))
+    )
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     forms_tail = b""
     if ctx.artifact.get("form_responses"):
