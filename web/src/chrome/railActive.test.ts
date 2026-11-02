@@ -6,6 +6,7 @@ import {
   adminActiveSection,
   isAdminMode,
   railPlace,
+  type RailRow,
 } from './railActive'
 
 const admin: NonNullable<Nav['admin']> = {
@@ -64,6 +65,20 @@ describe('rail active state', () => {
     )
     expect(rows.has('data-packages')).toBe(true)
     expect(rows.has('library')).toBe(false)
+  })
+
+  it('lights only the band a Library query names, and Library itself when the bands are off', () => {
+    const browse: RailRow[] = ['library', 'marketplace', 'data-packages', 'memory']
+    const shown = (bands: boolean, search: string) => {
+      const on = activeRows(nav({ rail_library_bands: bands }), railPlace('/library', search))
+      return browse.filter((row) => on.has(row))
+    }
+    expect(shown(true, '')).toEqual(['library'])
+    expect(shown(true, '?scope=available')).toEqual(['marketplace'])
+    expect(shown(true, '?section=data_package')).toEqual(['data-packages'])
+    expect(shown(true, '?section=memory_domain')).toEqual(['memory'])
+    for (const search of ['', '?section=data_package', '?section=memory_domain', '?scope=available'])
+      expect(shown(false, search)).toEqual(['library'])
   })
 
   it('lights Library on a definitions page unless the named destinations own it', () => {

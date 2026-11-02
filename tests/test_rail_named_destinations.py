@@ -6,7 +6,7 @@ Design: docs/superpowers/specs/2026-09-23-named-browse-destinations-design.md
 
 Companion suites: ``tests/test_rail_library_bands_flag.py`` (the OFF-by-
 default band rows this switch supersedes when it is on) and
-``tests/test_rail_nav_vocabulary.py`` (the band rows' own "on" behavior,
+``web/src/chrome/railActive.test.ts`` (the band rows' own "on" behavior,
 unaffected by this switch when it is off).
 """
 

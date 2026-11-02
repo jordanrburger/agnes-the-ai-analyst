@@ -155,10 +155,13 @@ def test_artifacts_page_renders_and_uses_artifact_noun(web_client, owner_headers
     assert "artifact artifact" not in r.text.lower()
 
 
-def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
+@pytest.mark.parametrize("path", ["/artifacts", "/artifacts/does-not-matter", "/me/artifact-watches"])
+def test_artifacts_pages_are_switched_off_while_artifacts_are_off(
+    web_client, owner_headers, fake_config, monkeypatch, path
+):
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
-    assert closed_guard(web_client, "/artifacts", headers=owner_headers) == "artifacts"
+    assert closed_guard(web_client, path, headers=owner_headers) == "artifacts"
 
 
 @pytest.mark.parametrize("place", ["design-systems", "content-systems"])
@@ -171,12 +174,6 @@ def test_the_systems_galleries_redirect_to_their_artifacts_tab(web_client, owner
 # ---------------------------------------------------------------------------
 # /artifacts/{id}
 # ---------------------------------------------------------------------------
-def test_artifact_detail_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
-    fake_config["enabled"] = False
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
-    assert closed_guard(web_client, "/artifacts/does-not-matter", headers=owner_headers) == "artifacts"
-
-
 def test_artifact_detail_page_404_not_403_for_no_access(
     web_client, viewer_headers, fake_service, fake_repo, monkeypatch
 ):
@@ -262,11 +259,6 @@ def test_cadence_is_a_select_that_keeps_a_non_standard_value(web_client, owner_h
 # ---------------------------------------------------------------------------
 # Readers' watches — the Watch panel and the /me/artifact-watches page
 # ---------------------------------------------------------------------------
-
-
-def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
-    fake_config["enabled"] = False
-    assert closed_guard(web_client, "/me/artifact-watches", headers=viewer_headers) == "artifacts"
 
 
 def test_my_watches_page_serves_the_spa_shell(web_client, viewer_headers, monkeypatch):
