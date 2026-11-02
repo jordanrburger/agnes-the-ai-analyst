@@ -7,6 +7,7 @@ import {
   BuilderSection,
   BuilderShell,
   useBuilderConversation,
+  type BuilderMessage,
   type BuilderTurnRequest,
 } from './BuilderShell'
 
@@ -71,7 +72,9 @@ function Demo({
   saved = false,
   packages = PACKAGES,
   streaming = false,
+  restored = [],
 }: {
+  restored?: BuilderMessage[]
   streaming?: boolean
   failing?: boolean
   engine?: string
@@ -91,6 +94,7 @@ function Demo({
         : reply(request, failing, engine),
     onPatch: (patch) => setDraft((current) => ({ ...current, ...patch })),
     suggestions: ['A model of our orders'],
+    initialMessages: restored,
   })
   return (
     <BuilderShell
@@ -171,6 +175,15 @@ export const Narrow: Story = {
 }
 
 export const Blocked: Story = { args: { blocked: true } }
+
+export const RestoredConversation: Story = {
+  args: {
+    restored: [
+      { role: 'user', text: 'A model of our orders' },
+      { role: 'assistant', text: 'Naming it **orders**. Which tables should it read?' },
+    ],
+  },
+}
 
 export const LinkAfterSave: Story = { args: { saved: true } }
 

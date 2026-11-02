@@ -21,6 +21,7 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   handlers.clear()
   calls.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -102,5 +103,23 @@ describe('McpSourceBuilderRoute', () => {
       target: { value: 'acme_crm' },
     })
     await waitFor(() => expect(register()).toBeEnabled())
+  })
+
+  it('keeps a half-built source across a reload, like the Jinja builder', async () => {
+    const first = mount()
+    const url = await screen.findByRole('textbox', { name: /Endpoint URL/ })
+    fireEvent.change(url, { target: { value: 'https://mcp.example.com' } })
+    fireEvent.change(screen.getByRole('textbox', { name: /^Name/ }), {
+      target: { value: 'acme_crm' },
+    })
+    await waitFor(() =>
+      expect(window.localStorage.getItem('agnes_mcp_builder_draft_v1')).toContain('acme_crm'),
+    )
+    first.unmount()
+    mount()
+    expect(await screen.findByRole('textbox', { name: /Endpoint URL/ })).toHaveValue(
+      'https://mcp.example.com',
+    )
+    expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('acme_crm')
   })
 })
