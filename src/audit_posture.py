@@ -2585,6 +2585,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/issues/shared": "issue.shared_read",
     "GET /api/issues/{issue_id}": "issue.read",
     "GET /api/issues/{issue_id}/screenshot": "issue.read",
+    "GET /api/issues/{issue_id}/participant-search": "exempt:ui_support",
     # -- app.api.artifacts / app.api.artifact_comments / design_systems /
     # artifacts_admin (spec 2026-09-15, plan Task 6) -----------------------
     "GET /api/artifacts": "artifact.read",

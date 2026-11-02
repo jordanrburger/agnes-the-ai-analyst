@@ -219,9 +219,10 @@ export function useIssueParticipantsPanel(
   refresh: () => Promise<unknown>,
   onLeft: () => void,
 ): ReactNode {
+  const issueId = detail?.id
   const search = useCallback(
-    (term: string): Promise<PersonOption[]> => client.people(term).catch(() => []),
-    [client],
+    (term: string): Promise<PersonOption[]> => client.people(issueId!, term),
+    [client, issueId],
   )
   const add = useMutation({
     mutationFn: (email: string) => client.addParticipant(detail!.id, email),

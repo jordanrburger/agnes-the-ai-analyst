@@ -20985,6 +20985,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/participant-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Participant Candidates
+         * @description Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email
+         *     contains `q`, the caller left out, as `{data: [{user_id, email, name}]}`.
+         *
+         *     Only for who may add people to the report (the reporter, a responder of the report or an admin;
+         *     `403 cannot_add_participants` for anyone else who can see it). `q` must be 2-64 characters after trimming
+         *     (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
+         *     (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
+         */
+        get: operations["search_participant_candidates_api_issues__issue_id__participant_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/participants": {
         parameters: {
             query?: never;
@@ -54665,6 +54691,20 @@ export interface components {
             max: number;
             /** People */
             people: components["schemas"]["IssueParticipantView"][];
+        };
+        /** IssuePeopleSearchResponse */
+        IssuePeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["IssuePersonMatch"][];
+        };
+        /** IssuePersonMatch */
+        IssuePersonMatch: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /**
          * IssueQueueEnvelope
@@ -120106,6 +120146,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueDuplicateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_participant_candidates_api_issues__issue_id__participant_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuePeopleSearchResponse"];
                 };
             };
             /** @description Not authenticated */

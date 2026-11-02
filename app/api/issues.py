@@ -41,7 +41,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -548,6 +548,16 @@ class IssueParticipantAdd(BaseModel):
 class IssueParticipantAdded(BaseModel):
     added: bool = Field(description="False when the user already took part in the report.")
     participant: IssueParticipantView
+
+
+class IssuePersonMatch(BaseModel):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class IssuePeopleSearchResponse(BaseModel):
+    data: list[IssuePersonMatch]
 
 
 class IssueQueueTruncated(BaseModel):
@@ -2251,6 +2261,36 @@ def remove_participant(
     from app.services.support_sender import send_pending_participants
 
     background.add_task(send_pending_participants, issue_id=row["id"])
+
+
+@router.get("/api/issues/{issue_id}/participant-search", response_model=IssuePeopleSearchResponse)
+def search_participant_candidates(
+    issue_id: str,
+    q: str = Query(...),
+    limit: int = Query(default=10, ge=1, le=10),
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Type-ahead behind the report's Add a participant picker: active users of this instance whose name or email
+    contains `q`, the caller left out, as `{data: [{user_id, email, name}]}`.
+
+    Only for who may add people to the report (the reporter, a responder of the report or an admin;
+    `403 cannot_add_participants` for anyone else who can see it). `q` must be 2-64 characters after trimming
+    (`422 invalid_query`); `limit` defaults to and is capped at 10; 30 people searches a minute per user
+    (`429 rate_limited`). Needs participants on (`404 not_found` otherwise).
+    """
+    if not participants_on():
+        raise _participants_off()
+    row = _owned_or_admin(repo, issue_id, user)
+    if not _manages_participants(row, user):
+        raise _err(
+            403,
+            "cannot_add_participants",
+            "Only the reporter, the report's responders and admins add people to a report.",
+        )
+    from app.api._people_search import search_people
+
+    return {"data": search_people(_reporter(user)[0], q, limit)}
 
 
 @router.post("/api/issues/{issue_id}/comments", status_code=201, response_model=IssueComment)

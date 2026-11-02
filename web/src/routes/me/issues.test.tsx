@@ -1428,13 +1428,17 @@ describe('Shared with me', () => {
     expect(calls.some((c) => c.path === '/api/issues/shared')).toBe(true)
   })
 
-  it('adds someone by email and removes them after a confirmation', async () => {
+  it('finds someone by name, adds them and removes someone after a confirmation', async () => {
     let added: unknown = null
     let removed = ''
+    let searched = ''
     mount(
       {
         'GET /api/issues/i1': () => json({ ...DETAIL, participants: PEOPLE }),
-        'GET /api/artifacts/people': () => json({ data: [] }),
+        'GET /api/issues/i1/participant-search': (req) => {
+          searched = new URL(req.url).searchParams.get('q') ?? ''
+          return json({ data: [{ user_id: 'u3', email: 'carol@example.com', name: 'Carol' }] })
+        },
         'POST /api/issues/i1/participants': async (req) => {
           added = await req.json()
           return json({ added: true, participant: PEOPLE.people[0] })
@@ -1448,9 +1452,10 @@ describe('Shared with me', () => {
     )
     await userEvent.type(
       await screen.findByRole('combobox', { name: 'Add a participant' }),
-      'carol@example.com',
+      'carol',
     )
-    await userEvent.click(await screen.findByRole('option', { name: 'Add carol@example.com' }))
+    await userEvent.click(await screen.findByRole('option', { name: /Carol/ }))
+    expect(searched).toBe('carol')
     await waitFor(() => expect(added).toEqual({ email: 'carol@example.com' }))
     await toastShown('Added carol@example.com to #42.')
 

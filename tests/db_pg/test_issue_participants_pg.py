@@ -120,6 +120,27 @@ def test_an_invite_refuses_who_cannot_take_part_and_the_twenty_first(env):
     assert events.count("added") == 21 and events.count("removed") == 1
 
 
+def test_the_picker_finds_people_with_artifacts_off_for_who_may_add(env, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    report = file_report(env["client"], env["analyst_token"])
+    search = f"/api/issues/{report['id']}/participant-search?q=COLL"
+    assert _get(env, "/api/artifacts/people?q=coll", env["analyst_token"]).status_code == 404
+
+    found = _get(env, search, env["analyst_token"])
+    assert found.status_code == 200, found.text
+    assert found.json()["data"] == [{"user_id": "colleague1", "email": "colleague@test.com", "name": "Colleague"}]
+    assert _get(env, f"/api/issues/{report['id']}/participant-search?q=c", env["analyst_token"]).status_code == 422
+
+    assert _invite(env, report["id"], env["analyst_token"], "colleague@test.com").status_code == 200
+    denied = _get(env, search, env["colleague"])
+    assert denied.status_code == 403 and denied.json()["detail"]["error"] == "cannot_add_participants"
+    assert _get(env, search, env["stranger"]).status_code == 404
+
+    env["flags"]["issue_participants"] = False
+    off = _get(env, search, env["analyst_token"])
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found"
+
+
 SECRET = "push-secret-for-tests-" + "x" * 16
 
 

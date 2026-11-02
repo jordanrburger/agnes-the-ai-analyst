@@ -1797,6 +1797,12 @@ _EXEMPT: dict[str, str] = {
     # surface today. Same reasoning as `/api/admin/groups/member-search`
     # above, narrower in scope (people who could be granted an artifact,
     # not every user in a group).
+    "/api/issues/{issue_id}/participant-search": (
+        "type-ahead behind a report's 'Add a participant' picker, web UI only. "
+        "`agnes issue participants add` and the MCP `issue_participant_add` tool "
+        "take an email directly and have no scriptable use for a name/email "
+        "substring search. Same reasoning as /api/artifacts/people below."
+    ),
     "/api/artifacts/people": (
         "type-ahead behind the artifact sharing panel's 'Add person' picker, web UI "
         "only — CLI/MCP grant flows take an email directly and have no scriptable use "
