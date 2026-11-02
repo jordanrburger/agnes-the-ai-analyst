@@ -4,8 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0459_artifact_import_schema"
-down_revision = "0458_artifact_collection_map"
+revision = "0464_artifact_import_schema"
+down_revision = "0463_artifact_working_copy_page"
 branch_labels = None
 depends_on = None
 
@@ -59,7 +59,7 @@ def downgrade() -> None:
     pending = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM artifacts WHERE import_state IS NOT NULL")).scalar()
     if pending:
         raise RuntimeError(
-            f"Refusing to downgrade 0459_artifact_import_schema: {pending} artifact(s) are still importing or "
+            f"Refusing to downgrade 0464_artifact_import_schema: {pending} artifact(s) are still importing or "
             "failed an import and would become visible as ordinary artifacts. Let the imports finish or delete "
             "them first."
         )

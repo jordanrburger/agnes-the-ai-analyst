@@ -10423,6 +10423,43 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
           "mentions": {
             "anyOf": [
               {
@@ -10553,6 +10590,54 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "imported_status_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Status By Name"
           },
           "kind": {
             "anyOf": [
@@ -12012,6 +12097,19 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
           },
           "instance_audience": {
             "anyOf": [
@@ -14587,6 +14685,19 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -15418,6 +15529,19 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "imported_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where an imported artifact came from; absent for one made here.",
+            "title": "Imported From"
           },
           "instance_audience": {
             "anyOf": [
@@ -17632,6 +17756,43 @@
             ],
             "title": "Html Sha256"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
           "keywords": {
             "anyOf": [
               {
@@ -18068,6 +18229,43 @@
               }
             ],
             "title": "Html Sha256"
+          },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
           },
           "keywords": {
             "anyOf": [
@@ -77636,6 +77834,40 @@
             ],
             "title": "Finalized At"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
           "note": {
             "anyOf": [
               {
@@ -121422,6 +121654,51 @@
             "title": "Id",
             "type": "string"
           },
+          "imported_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Author Name"
+          },
+          "imported_created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Created At"
+          },
+          "imported_original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Original Id"
+          },
+          "imported_recorder_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported Recorder Name"
+          },
           "outcome": {
             "enum": [
               "accepted",
@@ -122018,7 +122295,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

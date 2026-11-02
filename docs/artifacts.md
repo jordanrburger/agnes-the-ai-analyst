@@ -3203,7 +3203,7 @@ cannot be edited, cited or superseded; a decision is its own record:
 ## Imported artifacts: schema, visibility barrier and provenance
 
 Groundwork for moving a whole artifact between instances (migration
-`0459_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+`0464_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
 switch).
 
 - **Operation record on the artifact row.** `import_state` (`NULL` for every
@@ -3236,7 +3236,7 @@ switch).
   touches any object of an artifact that has `import_state` set, and the
   reserved-version and pending-page expiry skips such artifacts, whatever the
   lease says; only the import recovery sweep removes them, through the
-  deletion outbox. Downgrading migration 0459 locks `artifacts` and is refused
+  deletion outbox. Downgrading migration 0464 locks `artifacts` and is refused
   while an import is unfinished.
 - **Lifecycle invariant.** `import_state` is only set when an import inserts a
   new artifact row and only cleared by its completion; an existing visible
