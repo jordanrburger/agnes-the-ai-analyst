@@ -121,8 +121,15 @@ describe('what the editor writes back', () => {
     expect(save(written)).toBe(written)
   })
 
-  it('refuses a numbered item whose fence holds a list-looking line that breaks the structure', () => {
-    const opened = open('1. item\n   ```\n   x\n   1. command\n   y\n   ```\n2. next\n')
+  it.each([
+    '1. item\n   ```\n   x\n   1. command\n   y\n   ```\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n    ```\n2. next\n',
+    '1. item\n   - sub\n    ~~~\n    x\n    y\n    ~~~\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n2. next\n',
+    '1. item\n   1. sub\n\n   ```\n   x\n   y\n   ```\n2. next\n',
+    '    1. item\n    ```\n    x\n    1. command\n    y\n    ```\n2. next\n',
+  ])('refuses a numbered list with a fence that the library reads differently: %j', (input) => {
+    const opened = open(input)
     expect('refusal' in opened).toBe(true)
     if ('editor' in opened) opened.editor.destroy()
   })

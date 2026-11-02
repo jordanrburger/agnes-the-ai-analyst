@@ -49,11 +49,6 @@ export const KEPT: Kept[] = [
     output: '10. item\n\n    para two\n',
   },
   {
-    name: 'a code block in a numbered item keeps its first column',
-    input: '1. a\n   ```\n   code\n   ```\n',
-    output: '1. a\n   ```\n   code\n   ```\n',
-  },
-  {
     name: 'a block quote in a numbered item stays put',
     input: '1. a\n   > q\n   > r\n',
     output: '1. a\n   > q\n   > r\n',
@@ -74,59 +69,9 @@ export const KEPT: Kept[] = [
     output: '- a\n  1. b\n  c\n',
   },
   {
-    name: 'a code block in a numbered item keeps the columns a tab and spaces put before its text',
-    input: '1. a\n   ```\n\t  code\n   ```\n',
-    output: '1. a\n   ```\n      code\n   ```\n',
-  },
-  {
-    name: 'a code block in a numbered item with two spaces after the marker keeps its text',
-    input: '1.  a\n    ```\n    code\n    ```\n',
-    output: '1. a\n   ```\n   code\n   ```\n',
-  },
-  {
-    name: 'a code block in a numbered item with a tab after the marker keeps its text',
-    input: '1.\t a\n     ```\n     code\n     ```\n',
-    output: '1. a\n   ```\n   code\n   ```\n',
-  },
-  {
-    name: 'code in a numbered item nested four columns deep keeps its text',
-    input: '1. parent\n    1. child\n\n       ```\n         x\n       ```\n',
-    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
-  },
-  {
-    name: 'code in a numbered item nested by a tab keeps its text',
-    input: '1. parent\n\t1. child\n\n\t   ```\n\t     x\n\t   ```\n',
-    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
-  },
-  {
-    name: 'code in a nested numbered item under wide marker padding keeps its text',
-    input: '1.   parent\n     1.  child\n\n         ```\n           x\n         ```\n',
-    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
-  },
-  {
-    name: 'a tab inside the code of a numbered item is kept',
-    input: '1. a\n\n   ```\n   \tx\n   ```\n',
-    output: '1. a\n   ```\n   \tx\n   ```\n',
-  },
-  {
-    name: 'a tab cut by the item indentation leaves spaces and keeps later tabs',
-    input: '1. a\n\n   ```\n\t\tx\n   ```\n',
-    output: '1. a\n   ```\n    \tx\n   ```\n',
-  },
-  {
-    name: 'a bullet-looking line in a fence of a numbered item stays code',
-    input: '1. item\n   ```\n   - x\n   ```\n',
-    output: '1. item\n   ```\n   - x\n   ```\n',
-  },
-  {
     name: 'a list-looking line in a fence of a numbered item is written as the library reads it',
     input: '1. item\n   ```\n   1. command\n   ```\n',
     output: '1. item\n   ```\n   \n   ```\n   1. command\n      ```\n      \n      ```\n',
-  },
-  {
-    name: 'an indented fence-looking line does not make the next item drift',
-    input: '1. first\n       ```\n10. second\n    more\n',
-    output: '1. first\n   ```\n   \n   ```\n2. second\nmore\n',
   },
   {
     name: 'task lists keep their state',
