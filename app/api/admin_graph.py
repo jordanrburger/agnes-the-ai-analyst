@@ -220,6 +220,8 @@ class MergeApplyResult(BaseModel):
     results: List[MergeResultRow]
     totals: MergeTotals
     extraction_in_flight: Optional[ExtractionInFlight] = None
+    stopped_by: Optional[ExtractionInFlight] = None
+    not_attempted: int = 0
 
 
 class MergeLogEntry(BaseModel):
@@ -279,19 +281,29 @@ def graph_merges_apply(body: MergeApplyRequest, user: dict = Depends(require_adm
     a relationship links them without `drop_internal_edges`. `dry_run` runs the
     same checks and returns the same per-merge counts, then writes nothing.
     A real run answers `409` while a facts-extraction pass or submitted batch
-    is in flight; a dry run reports it as `extraction_in_flight`.
+    is in flight, and checks again before each merge: extraction starting
+    mid-run stops it at the next merge, with `stopped_by` and `not_attempted`
+    saying what is left. A dry run reports it as `extraction_in_flight`.
     """
     in_flight = _extraction_in_flight()
     if in_flight and not body.dry_run:
         raise HTTPException(status_code=409, detail=in_flight)
     user_id, _email = identity_for_audit(user)
     result = graph_merge_repo().apply_merges(
-        [entry.model_dump() for entry in body.merges], applied_by=user_id, dry_run=body.dry_run
+        [entry.model_dump() for entry in body.merges],
+        applied_by=user_id,
+        dry_run=body.dry_run,
+        stop_check=_extraction_in_flight,
     )
     log_safe(
         user_id=user_id,
         action="graph.merge.apply",
-        params={"dry_run": body.dry_run, **result["totals"]},
+        params={
+            "dry_run": body.dry_run,
+            **result["totals"],
+            "not_attempted": result["not_attempted"],
+            "stopped_by": result["stopped_by"]["reason"] if result["stopped_by"] else None,
+        },
     )
     return MergeApplyResult(**result, extraction_in_flight=in_flight)
 

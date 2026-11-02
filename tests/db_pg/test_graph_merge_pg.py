@@ -308,6 +308,40 @@ def test_dry_run_writes_nothing_and_a_rerun_skips_what_was_applied(pg_env, graph
     assert again["results"][0]["reason"] == "already_applied"
 
 
+def test_extraction_starting_mid_run_stops_at_the_next_merge_and_a_rerun_finishes(pg_env, graph, merges):
+    _seed_files("cf_1")
+    canonical = _node(graph, "client", "northwind-trading")
+    first = _node(graph, "client", "northwind-trading-co")
+    second = _node(graph, "client", "northwind-trading-inc")
+    for node_id, quote in ((canonical, "One."), (first, "Two."), (second, "Three.")):
+        _claim(graph, fact_id=node_id, file_id="cf_1", quote=quote)
+    entries = [
+        {"canonical_id": canonical, "merged_id": first},
+        {"canonical_id": canonical, "merged_id": second},
+    ]
+    blocker = {"reason": "facts_extraction_running", "message": "A pass is running."}
+    answers = iter([None, blocker])
+
+    stopped = merges.apply_merges(entries, applied_by="admin1", dry_run=False, stop_check=lambda: next(answers))
+
+    assert stopped["totals"]["merged"] == 1
+    assert stopped["stopped_by"] == blocker
+    assert stopped["not_attempted"] == 1
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM nodes WHERE id = :id"), {"id": second}).scalar() == 1
+        pending = conn.execute(
+            sa.text("SELECT COUNT(*) FROM graph_merge_log WHERE stats_rebuilt_at IS NULL")
+        ).scalar()
+        claims = conn.execute(sa.text("SELECT claims_count FROM graph_collection_stats")).scalar()
+    assert pending == 0
+    assert claims == 3
+
+    finished = merges.apply_merges(entries, applied_by="admin1", dry_run=False, stop_check=lambda: None)
+
+    assert finished["totals"] == {"merged": 1, "skipped": 1, "refused": 0}
+    assert finished["not_attempted"] == 0
+
+
 def test_a_relationship_between_the_nodes_refuses_unless_dropped_and_undo_brings_it_back(pg_env, graph, merges):
     _seed_files("cf_1", "cf_2")
     canonical = _node(graph, "client", "northwind-trading")

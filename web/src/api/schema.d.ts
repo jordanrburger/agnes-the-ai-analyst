@@ -3005,7 +3005,9 @@ export interface paths {
          *     a relationship links them without `drop_internal_edges`. `dry_run` runs the
          *     same checks and returns the same per-merge counts, then writes nothing.
          *     A real run answers `409` while a facts-extraction pass or submitted batch
-         *     is in flight; a dry run reports it as `extraction_in_flight`.
+         *     is in flight, and checks again before each merge: extraction starting
+         *     mid-run stops it at the next merge, with `stopped_by` and `not_attempted`
+         *     saying what is left. A dry run reports it as `extraction_in_flight`.
          */
         post: operations["graph_merges_apply_api_admin_graph_merges_apply_post"];
         delete?: never;
@@ -60026,8 +60028,14 @@ export interface components {
             /** Dry Run */
             dry_run: boolean;
             extraction_in_flight?: components["schemas"]["ExtractionInFlight"] | null;
+            /**
+             * Not Attempted
+             * @default 0
+             */
+            not_attempted: number;
             /** Results */
             results: components["schemas"]["MergeResultRow"][];
+            stopped_by?: components["schemas"]["ExtractionInFlight"] | null;
             totals: components["schemas"]["MergeTotals"];
         };
         /** MergeCounts */

@@ -131,7 +131,9 @@ def graph_merge(
 
     Build the plan with scripts/facts_merge_plan.py and review it first. Each
     merge runs on its own, so it is safe to stop and run again: merges already
-    applied are skipped. Needs the graph_merge_tools switch on.
+    applied are skipped. It stops at the next merge if a facts-extraction pass
+    starts. Stop extraction workers before a real run. Needs the
+    graph_merge_tools switch on.
     """
     try:
         entries = _flatten_plan(json_lib.loads(plan.read_text(encoding="utf-8")))
@@ -141,12 +143,16 @@ def graph_merge(
 
     results: List[dict] = []
     totals = {"merged": 0, "skipped": 0, "refused": 0}
+    stopped_by: Optional[dict] = None
     for start in range(0, len(entries), batch_size):
         resp = api_post(
             "/api/admin/graph/merges/apply",
             json={"merges": entries[start : start + batch_size], "dry_run": dry_run},
             timeout=600.0,
         )
+        if resp.status_code == 409 and isinstance(resp.json().get("detail"), dict):
+            stopped_by = resp.json()["detail"]
+            break
         if resp.status_code != 200:
             typer.echo(render_error(resp.status_code, resp.json()), err=True)
             raise typer.Exit(1)
@@ -156,9 +162,26 @@ def graph_merge(
             totals[key] += value
         if data.get("extraction_in_flight") and start == 0:
             typer.echo(f"Note: {data['extraction_in_flight']['message']} A real run would stop here.", err=True)
+        if data.get("stopped_by"):
+            stopped_by = data["stopped_by"]
+            break
 
+    not_attempted = len(entries) - len(results)
     if as_json:
-        typer.echo(json_lib.dumps({"dry_run": dry_run, "results": results, "totals": totals}, indent=2))
+        typer.echo(
+            json_lib.dumps(
+                {
+                    "dry_run": dry_run,
+                    "results": results,
+                    "totals": totals,
+                    "stopped_by": stopped_by,
+                    "not_attempted": not_attempted,
+                },
+                indent=2,
+            )
+        )
+        if stopped_by:
+            raise typer.Exit(1)
         return
     for row in results:
         label = f"{row['merged_id']} -> {row['canonical_id']}"
@@ -175,6 +198,13 @@ def graph_merge(
             typer.echo(f"refused {label}: {row['reason']}: {row.get('message', '')}")
     verb = "Would merge" if dry_run else "Merged"
     typer.echo(f"{verb} {totals['merged']}, skipped {totals['skipped']}, refused {totals['refused']}.")
+    if stopped_by:
+        typer.echo(
+            f"Stopped: {stopped_by.get('message', stopped_by.get('reason'))} {not_attempted} merge(s) not attempted. "
+            "Run the same plan again once extraction has finished.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 @admin_graph_app.command("merges")

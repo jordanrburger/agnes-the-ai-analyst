@@ -5,7 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import secrets
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -691,12 +691,29 @@ class GraphMergePgRepository:
             **(refused.detail if refused else {}),
         }
 
-    def apply_merges(self, entries: Sequence[dict[str, Any]], *, applied_by: str, dry_run: bool) -> dict[str, Any]:
-        results = self._simulate(entries, applied_by) if dry_run else self._apply(entries, applied_by)
+    def apply_merges(
+        self,
+        entries: Sequence[dict[str, Any]],
+        *,
+        applied_by: str,
+        dry_run: bool,
+        stop_check: Callable[[], dict[str, str] | None] | None = None,
+    ) -> dict[str, Any]:
+        stopped_by = None
+        if dry_run:
+            results = self._simulate(entries, applied_by)
+        else:
+            results, stopped_by = self._apply(entries, applied_by, stop_check)
         totals: dict[str, int] = {"merged": 0, "skipped": 0, "refused": 0}
         for row in results:
             totals[row["status"]] += 1
-        return {"dry_run": dry_run, "results": results, "totals": totals}
+        return {
+            "dry_run": dry_run,
+            "results": results,
+            "totals": totals,
+            "stopped_by": stopped_by,
+            "not_attempted": len(entries) - len(results),
+        }
 
     def _simulate(self, entries: Sequence[dict[str, Any]], applied_by: str) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
@@ -717,10 +734,19 @@ class GraphMergePgRepository:
                 outer.rollback()
         return results
 
-    def _apply(self, entries: Sequence[dict[str, Any]], applied_by: str) -> list[dict[str, Any]]:
+    def _apply(
+        self,
+        entries: Sequence[dict[str, Any]],
+        applied_by: str,
+        stop_check: Callable[[], dict[str, str] | None] | None,
+    ) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
         results: list[dict[str, Any]] = []
+        stopped_by = None
         try:
             for entry in entries:
+                stopped_by = stop_check() if stop_check else None
+                if stopped_by:
+                    break
                 try:
                     with self._engine.begin() as conn:
                         row = self._apply_one(conn, entry, applied_by=applied_by)
@@ -733,7 +759,7 @@ class GraphMergePgRepository:
                 results.append(row)
         finally:
             self.rebuild_pending_stats()
-        return results
+        return results, stopped_by
 
     def list_entries(self, *, limit: int, before_seq: int | None = None) -> dict[str, Any]:
         with self._engine.connect() as conn:

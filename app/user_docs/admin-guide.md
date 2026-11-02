@@ -708,9 +708,10 @@ allow.
    you set `allow_disjoint` to `true` on that merge.
 3. Try it: `agnes admin graph merge --plan plan.json --dry-run` shows what each
    merge would move and what it refuses, and changes nothing.
-4. Apply it without `--dry-run`. You can stop and run it again; merges already
-   done are skipped. It refuses to start while a facts-extraction pass or
-   submitted batch is running.
+4. Stop your extraction workers, then apply it without `--dry-run`. You can stop
+   and run it again; merges already done are skipped. It refuses to start while a
+   facts-extraction pass or submitted batch is running, and if one starts part way
+   through, it stops at the next merge and tells you how many are left.
 
 `agnes admin graph merges` lists past merges and `agnes admin graph undo <id>`
 reverses one, newest first. The entity comes back with a new id. Quotes from a
