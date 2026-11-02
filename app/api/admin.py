@@ -7857,6 +7857,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admin count. OFF by default. Takes effect on the next queue check."
             ),
         },
+        "native_table_definition_push": {
+            "kind": "bool",
+            "default": _flag_default("features", "native_table_definition_push", False),
+            "hint": (
+                "The metadata push writes column descriptions into the Keboola table definition and the "
+                "connector reads the column types of a typed table from it. OFF by default. Takes effect on "
+                "the next push or extraction."
+            ),
+        },
         "issue_triage": {
             "kind": "bool",
             "default": _flag_default("features", "issue_triage", False),
