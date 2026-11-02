@@ -207,6 +207,29 @@ describe('what the editor writes back', () => {
     plain.editor.destroy()
   })
 
+  it('marks a whitespace-only change inside a formula as an edit and saves it', () => {
+    const opened = open('$$\nx %c\n+y\n$$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const before = contentKey(opened.editor)
+    opened.editor.commands.command(({ tr }) => {
+      tr.setNodeMarkup(0, undefined, { raw: '$$\nx %c +y\n$$' })
+      return true
+    })
+    expect(contentKey(opened.editor)).not.toBe(before)
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(written).toBe('$$\nx %c +y\n$$\n')
+    const again = open(written)
+    if ('refusal' in again) throw new Error(again.refusal)
+    const raws: string[] = []
+    again.editor.state.doc.descendants((node) => {
+      if (node.type.name === 'mathBlock') raws.push(String(node.attrs.raw))
+      return true
+    })
+    again.editor.destroy()
+    expect(raws).toEqual(['$$\nx %c +y\n$$'])
+  })
+
   it('knows when a position sits in a list that has numbered items', () => {
     const where = (source: string, text: string) => {
       const editor = new Editor({

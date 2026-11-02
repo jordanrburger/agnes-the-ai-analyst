@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { mathSpans, opaqueInline, pickNonce } from './math'
 
-const LIST_TYPES = new Set(['orderedList', 'bulletList', 'taskList'])
+export const LIST_TYPES = new Set(['orderedList', 'bulletList', 'taskList'])
 const OPEN = '\uE010'
 const CLOSE = '\uE011'
 const NOT_TEXT = '\uFFFC'
@@ -11,7 +11,7 @@ function isCode(node: JSONContent): boolean {
   return (node.marks ?? []).some((mark) => mark.type === 'code')
 }
 
-function containsOrdered(node: JSONContent): boolean {
+export function containsOrdered(node: JSONContent): boolean {
   if (node.type === 'orderedList') return true
   return (node.content ?? []).some(containsOrdered)
 }

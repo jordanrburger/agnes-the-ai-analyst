@@ -1,7 +1,14 @@
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
-import { formulaPrefixes, prepareMath } from './mathSerialize'
+import {
+  LIST_TYPES,
+  canCollapse,
+  collapseDisplay,
+  containsOrdered,
+  formulaPrefixes,
+  prepareMath,
+} from './mathSerialize'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
@@ -106,31 +113,32 @@ function dedentContinuation(raw: string): string {
   ].join('\n')
 }
 
-function withCanonicalMath(node: JSONContent): JSONContent {
-  if (node.type === 'mathInline' || node.type === 'mathBlock') {
+function withCanonicalMath(node: JSONContent, ordered = false): JSONContent {
+  if (node.type === 'mathInline') {
+    return {
+      ...node,
+      attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) },
+    }
+  }
+  if (node.type === 'mathBlock') {
     const raw = String(node.attrs?.raw ?? '')
     return {
       ...node,
-      attrs: {
-        ...node.attrs,
-        raw: node.type === 'mathBlock' ? raw.replace(/\s+/g, ' ').trim() : dedentContinuation(raw),
-      },
+      attrs: { ...node.attrs, raw: ordered && canCollapse(raw) ? collapseDisplay(raw) : raw },
     }
   }
   if (!node.content) return node
-  return { ...node, content: node.content.map(withCanonicalMath) }
+  const inOrdered = ordered || (LIST_TYPES.has(String(node.type)) && containsOrdered(node))
+  return { ...node, content: node.content.map((child) => withCanonicalMath(child, inOrdered)) }
 }
 
-function meaningKey(editor: Editor): string {
-  return JSON.stringify(
-    withCanonicalMath(
-      withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true))),
-    ),
-  )
+function meaningKey(editor: Editor, tolerant: boolean): string {
+  const base = withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true)))
+  return JSON.stringify(tolerant ? withCanonicalMath(base) : base)
 }
 
 export function contentKey(editor: Editor): string {
-  return meaningKey(editor)
+  return meaningKey(editor, false)
 }
 
 export function serializeContent(editor: Editor, content: JSONContent, escapeStray = true): string {
@@ -176,7 +184,7 @@ export function writesBackSame(
     contentType: 'markdown',
   })
   try {
-    return meaningKey(editor) === meaningKey(scratch)
+    return meaningKey(editor, true) === meaningKey(scratch, true)
   } finally {
     scratch.destroy()
   }
