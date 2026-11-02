@@ -4970,6 +4970,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/shared
 - /api/issues/{issue_id}/participants
 - /api/issues/{issue_id}/participants/{participant}
+- /api/issues/{issue_id}/participant-search
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
 - /api/admin/issues/{issue_id}/unlink-external
@@ -5277,7 +5278,16 @@ responders and admins only, `participant_history`; comments with
 `author_kind: participant`. `GET /api/issues/shared` lists the reports the
 caller takes part in, as `/api/issues/mine` lists their own (audited
 `issue.shared_read`); `/api/issues/mine` says `shared_with_me: true` while the
-switch is on. Audited `issue.participant_added` and `issue.participant_removed`.
+switch is on. `GET /api/issues/{issue_id}/participant-search?q=` is the type-ahead
+behind the web picker, for who may add people to the report (`403
+cannot_add_participants` otherwise): `q` 2-64 characters (`422 invalid_query`),
+`limit` default and cap 10, 30 people searches a minute per user
+(`429 rate_limited`), with a person's own credential (`403
+principal_not_supported` for an agent or a shared session), answering
+`{data: [{user_id, email, name}]}` of active users, leaving out the caller, the
+reporter and anyone who cannot see the report. It works whether artifacts are
+on or off. Audited `issue.participant_search`, `issue.participant_added` and
+`issue.participant_removed`.
 CLI: `agnes issue shared`, `agnes issue participants list|add|remove|leave`.
 MCP (HTTP server only): `shared_issues_list`, `issue_participant_add`,
 `issue_participant_remove`, hidden from `tools/list` while the switch is off.
