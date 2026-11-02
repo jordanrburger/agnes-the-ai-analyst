@@ -1931,9 +1931,9 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 ##### Web pages — `apiWeb`
 
-*Component · Jinja2, FastAPI*
+*Component · FastAPI, Jinja2*
 
-Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages marked spa: true in web/pages and keeps the Jinja twin at /\_legacy\<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
+One catch-all serves the SPA document (spa_document.html, or spa_document_bare.html for the sign-in pages) for every route record in web/pages, with the bootstrap JSON; every page is React and the API is the authority on access. Also the bundled user documentation and what's new, and the data-app waking page. The catch-all resolves the caller before it renders and labels a document load with the matched page route.
 
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]
@@ -1969,7 +1969,7 @@ The React chat page (web/src/features/chat) renders the chat page, history, onbo
 
 *Component · JavaScript, CSS*
 
-Static assets served from /static with no CDN: design-system tokens and components, page scripts (rail, admin console, artifacts pages, library, tour), the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-\* tokens; some older stylesheets still hard-code hex values and legacy variables.
+Static assets served from /static with no CDN: design-system tokens and components, the scripts the SPA document loads (search, tour, modal, tooltips, report a problem, identity watch), artifacts pages, the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-\* tokens; some older stylesheets still hard-code hex values and legacy variables.
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Page scripts call the JSON API with the session cookie [HTTPS]
