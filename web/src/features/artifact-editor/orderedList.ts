@@ -21,6 +21,15 @@ function dropColumns(line: string, count: number): string {
   return spill + line.slice(at)
 }
 
+function nextFence(open: string, text: string): string {
+  if (!open) {
+    const opening = /^(`{3,}[^`]*|~{3,}.*)$/.exec(text)
+    return opening ? (text.match(/^[`~]+/)?.[0] ?? '') : ''
+  }
+  const closing = /^([`~]+)$/.exec(text)?.[1] ?? ''
+  return closing[0] === open[0] && closing.length >= open.length ? '' : open
+}
+
 export function alignOrderedContinuations(src: string): string {
   const lines = src.split('\n')
   const first = ITEM.exec(lines[0] ?? '')
@@ -29,9 +38,10 @@ export function alignOrderedContinuations(src: string): string {
   let marked = 0
   let content = 0
   let sawBlank = false
+  let fence = ''
   for (let at = 0; at < lines.length; at += 1) {
     const line = lines[at] ?? ''
-    const item = ITEM.exec(line)
+    const item = fence ? null : ITEM.exec(line)
     if (item) {
       const indent = item[1] ?? ''
       const afterMarker = indent.length + (item[2]?.length ?? 0) + 1
@@ -54,9 +64,10 @@ export function alignOrderedContinuations(src: string): string {
       out.push(...lines.slice(at))
       break
     }
-    out.push(
-      columnsOf(leading, 0) >= content ? ' '.repeat(marked) + dropColumns(line, content) : line,
-    )
+    const aligned = columnsOf(leading, 0) >= content
+    const inner = aligned ? dropColumns(line, content) : line
+    out.push(aligned ? ' '.repeat(marked) + inner : line)
+    fence = nextFence(fence, inner.trim())
   }
   return out.join('\n')
 }
