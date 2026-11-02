@@ -82,6 +82,31 @@ describe('what the editor writes back', () => {
     expect(written).toContain('\\(x\\_1\\)')
   })
 
+  it.each([
+    ['https://example.com/$x$\n', 'https://example.com/$x$'],
+    ['<https://example.com/$x$>\n', 'https://example.com/$x$'],
+    ['see https://example.com/a$x$b ok\n', 'https://example.com/a$x$b'],
+    ['www.example.com/$x$\n', '$x$'],
+  ])('opens %j without leaking a placeholder', (source, kept) => {
+    const written = save(source)
+    expect(written).toContain(kept)
+    expect(written).not.toMatch(/[⁂]/)
+  })
+
+  it('does not reuse placeholders between two documents opened one after the other', () => {
+    const first = save('$x$ and $y$\n')
+    const second = save('⁂0⁂ and ⁂abcdefghijkl0⁂\n')
+    expect(first).toBe('$x$ and $y$\n')
+    expect(second).toBe('⁂0⁂ and ⁂abcdefghijkl0⁂\n')
+  })
+
+  it('keeps the own indentation of a formula inside a bullet item', () => {
+    const opened = open('- $$\n    x\n  $$\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(serializeBody(opened.editor)).toBe('- $$\n    x\n  $$\n')
+    opened.editor.destroy()
+  })
+
   it('keeps the marks around a formula, not only the formula', () => {
     const opened = open('**$x$** and [$y$](http://e.test)\n')
     if ('refusal' in opened) throw new Error(opened.refusal)

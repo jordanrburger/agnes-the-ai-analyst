@@ -1,7 +1,7 @@
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
-import { hasFormula, prepareMath } from './mathSerialize'
+import { formulaPrefixes, prepareMath } from './mathSerialize'
 import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
@@ -91,13 +91,16 @@ function withPlainImages(node: JSONContent): JSONContent {
   }
 }
 
+function dedentContinuation(raw: string): string {
+  const lines = raw.split('\n')
+  const indents = lines.slice(1).filter((line) => line.trim() !== '').map((line) => line.length - line.trimStart().length)
+  const common = indents.length ? Math.min(...indents) : 0
+  return [lines[0] ?? '', ...lines.slice(1).map((line) => line.slice(Math.min(common, line.length - line.trimStart().length)))].join('\n')
+}
+
 function withCanonicalMath(node: JSONContent): JSONContent {
   if (node.type === 'mathInline' || node.type === 'mathBlock') {
-    const raw = String(node.attrs?.raw ?? '')
-      .split('\n')
-      .map((line, index) => (index === 0 ? line : line.trimStart()))
-      .join('\n')
-    return { ...node, attrs: { ...node.attrs, raw } }
+    return { ...node, attrs: { ...node.attrs, raw: dedentContinuation(String(node.attrs?.raw ?? '')) } }
   }
   if (!node.content) return node
   return { ...node, content: node.content.map(withCanonicalMath) }
@@ -172,8 +175,12 @@ export function verifyRoundTrip(
   const json = editor.getJSON()
   if (opaqueRaws(json).some((raw) => !body.includes(raw))) return REFUSAL_ROUND_TRIP
   const formulas = mathRaws(json)
-  if (formulas.some((raw) => !hasFormula(body, raw))) return REFUSAL_ROUND_TRIP
   const written = serializeBody(editor)
-  if (formulas.some((raw) => !hasFormula(written, raw))) return REFUSAL_ROUND_TRIP
+  for (const raw of formulas) {
+    const before = formulaPrefixes(body, raw)
+    const after = formulaPrefixes(written, raw)
+    if (before.size === 0 || after.size === 0) return REFUSAL_ROUND_TRIP
+    if ([...after].some((prefix) => !before.has(prefix))) return REFUSAL_ROUND_TRIP
+  }
   return writesBackSame(editor, written, extensions) ? null : REFUSAL_ROUND_TRIP
 }

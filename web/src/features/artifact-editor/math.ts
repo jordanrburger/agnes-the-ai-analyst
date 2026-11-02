@@ -214,6 +214,9 @@ export function codeSpans(text: string): [number, number][] {
 
 const LINK_DESTINATION =
   /\]\(\s*(?:<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/g
+const SCHEME_URL =
+  /\b(?:https?|ftp):\/\/(?:[^\s<>()[\]{}"']|\([^\s<>)]*\)|\[[^\s<>\]]*\]|\{[^\s<>}]*\})+/g
+const ANGLE_AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*|[^\s@<>]+@[^\s@<>]+)>/g
 const INLINE_HTML =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>/g
 
@@ -238,6 +241,13 @@ function opaqueInline(unit: string): [number, number][] {
     ranges.push([found.index + 1, found.index + found[0].length])
     if (unit[open - 1] === '!') ranges.push([open, found.index])
   }
+  for (const url of unit.matchAll(SCHEME_URL)) {
+    const trimmed = url[0].replace(/[.,;:!?*_~-]+$/, '')
+    ranges.push([url.index, url.index + trimmed.length])
+  }
+  for (const link of unit.matchAll(ANGLE_AUTOLINK)) {
+    ranges.push([link.index, link.index + link[0].length])
+  }
   for (const tag of unit.matchAll(INLINE_HTML)) {
     ranges.push([tag.index, tag.index + tag[0].length])
   }
@@ -254,9 +264,10 @@ export function mathSpans(
   let range = 0
   let i = 0
   while (i < unit.length) {
-    while (range < ranges.length && (ranges[range]?.[1] ?? 0) <= i) range += 1
+    while (range < ranges.length && ((ranges[range]?.[1] ?? 0) <= i || (ranges[range]?.[0] ?? 0) < i))
+      range += 1
     const current = ranges[range]
-    if (current && current[0] <= i) {
+    if (current && current[0] === i) {
       i = current[1]
       continue
     }
@@ -280,18 +291,14 @@ export function inlineMathSpans(unit: string): MathSpan[] {
   return mathSpans(unit, [...code, ...opaqueInline(unit)])
 }
 
-export const SENTINELS = ['\u2042', '\u2051', '\u204E', '\u2055']
-
-export function maskMath(unit: string, register: (raw: string) => number): string | null {
+export function maskMath(unit: string, token: (raw: string) => string): string | null {
   if (!unit.includes('$') && !unit.includes('\\')) return null
-  const mark = SENTINELS.find((candidate) => !unit.includes(candidate))
-  if (!mark) return null
   const spans = inlineMathSpans(unit)
   if (spans.length === 0) return null
   let text = ''
   let last = 0
   for (const span of spans) {
-    text += `${unit.slice(last, span.from)}${mark}${register(unit.slice(span.from, span.to))}${mark}`
+    text += unit.slice(last, span.from) + token(unit.slice(span.from, span.to))
     last = span.to
   }
   return text + unit.slice(last)

@@ -8,7 +8,7 @@ import {
   matchInlineMath,
   normalizeFormula,
 } from './math'
-import { hasFormula } from './mathSerialize'
+import { formulaPrefixes } from './mathSerialize'
 
 function texts(unit: string): string[] {
   return inlineMathSpans(unit).map((span) => unit.slice(span.from, span.to))
@@ -76,12 +76,23 @@ describe('the formula dialect', () => {
     expect(formulaProblem('$$x$$', false, true)).toBeNull()
   })
 
-  it('finds a multi-line formula under a list or quote prefix, and only exactly', () => {
-    expect(hasFormula('1. item\n\n   $$\n   x\n   $$\n', '$$\nx\n$$')).toBe(true)
-    expect(hasFormula('> $$\n> x\n> $$', '$$\nx\n$$')).toBe(true)
-    expect(hasFormula('$$\nx\n$$', '$$\n  x\n$$')).toBe(false)
-    expect(hasFormula('$$\nx\n  $$', '$$\nx\n$$')).toBe(true)
-    expect(hasFormula('$$\nx\n$$', '$$\nx\n  $$')).toBe(false)
+  it('finds a multi-line formula only with one exact container prefix', () => {
+    const found = (text: string, raw: string) => [...formulaPrefixes(text, raw)]
+    expect(found('1. item\n\n   $$\n   x\n   $$\n', '$$\nx\n$$')).toEqual(['   '])
+    expect(found('> $$\n> x\n> $$', '$$\nx\n$$')).toEqual(['> '])
+    expect(found('$$\nx\n$$', '$$\n  x\n$$')).toEqual([])
+    expect(found('$$\nx\n  $$', '$$\nx\n$$')).toEqual([])
+    expect(found('$$\nx\n$$', '$$\nx\n  $$')).toEqual([])
+    expect(found('- $$\n    x\n  $$\n', '$$\n  x\n$$')).toEqual(['  '])
+    expect(found('- $$\n  x\n  $$\n', '$$\n  x\n$$')).toEqual([])
+    expect(found('text $a\n b$ more', '$a\n b$')).toEqual([''])
+  })
+
+  it('leaves a scheme link and an angle autolink as links, like the server', () => {
+    expect(texts('https://example.com/$x$')).toEqual([])
+    expect(texts('see https://example.com/a$x$b ok $y$')).toEqual(['$y$'])
+    expect(texts('<https://example.com/$x$>')).toEqual([])
+    expect(texts('www.example.com/$x$')).toEqual(['$x$'])
   })
 })
 

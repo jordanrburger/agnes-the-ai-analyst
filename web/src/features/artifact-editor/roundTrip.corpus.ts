@@ -193,9 +193,24 @@ export const KEPT: Kept[] = [
     output: '\\[x\\]\n\n> \\[y\\]\n\n\\[\n- z\n\\]\n',
   },
   {
-    name: 'a display formula inside a list item',
-    input: '1. item\n\n   $$\n   x\n   $$\n',
-    output: '1. item\n\n   $$\n   x\n   $$\n',
+    name: 'a display formula inside a bullet item keeps its own indentation',
+    input: '- item\n\n  $$\n  x\n  $$\n\n- $$\n    y\n  $$\n',
+    output: '- item\n\n  $$\n  x\n  $$\n\n- $$\n    y\n  $$\n',
+  },
+  {
+    name: 'text that looks like the editor placeholders stays text next to a formula',
+    input: '$x$\n\n⁂0⁂\n\n⁂ ⁑ ⁎ ⁕ $x$\n\n⁂ ⁑ ⁎ ⁕ $a<b>c$\n\nLiteral 0 end\n\n$x$  0 \n',
+    output: '$x$\n\n⁂0⁂\n\n⁂ ⁑ ⁎ ⁕ $x$\n\n⁂ ⁑ ⁎ ⁕ $a<b>c$\n\nLiteral 0 end\n\n$x$  0 \n',
+  },
+  {
+    name: 'text without formulas that looks like placeholders, code and prices is untouched',
+    input: '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+    output: '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
+  },
+  {
+    name: 'a reference link whose label holds a formula stays a link',
+    input: '[$x$]: https://example.com\n\n[$x$]\n',
+    output: '[$x$](https://example.com)\n',
   },
   {
     name: 'an escaped backslash before an escaped dollar stays text',
@@ -218,6 +233,7 @@ export const REFUSED: { name: string; input: string }[] = [
   { name: 'a footnote', input: 'x[^1]\n\n[^1]: note\n' },
   { name: 'HTML inside a list', input: '- a\n\n  <div>x</div>\n' },
   { name: 'HTML inside a quote', input: '> <div>x</div>\n' },
+  { name: 'a display formula in a numbered list', input: '1. item\n\n   $$\n   x\n   $$\n' },
 ]
 
 export interface Mode {
