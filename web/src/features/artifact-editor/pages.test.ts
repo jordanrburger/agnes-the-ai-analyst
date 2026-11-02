@@ -188,9 +188,9 @@ describe('finishing a created page', () => {
 })
 
 describe('revalidating a lock against the draft', () => {
-  it('clears only when the working copy reports nothing blocking it', async () => {
+  it('clears only on an explicit null and keeps the lock when the field is missing', async () => {
     expect(await revalidateLock(async () => ({ blocked: null }))).toEqual({ cleared: true })
-    expect(await revalidateLock(async () => ({}))).toEqual({ cleared: true })
+    expect(await revalidateLock(async () => ({}))).toEqual({ cleared: false, blocked: null })
     const blocked = { code: 'insufficient_level', message: 'Editors only.' }
     expect(await revalidateLock(async () => ({ blocked }))).toEqual({ cleared: false, blocked })
   })
@@ -205,7 +205,7 @@ describe('completing a created page', () => {
           release = () => resolve('done')
         }),
     )
-    const once = singleFlight(run)
+    const once = singleFlight(run, () => 'p1')
     const first = once()
     const second = once()
     release()
@@ -215,6 +215,24 @@ describe('completing a created page', () => {
     const third = once()
     release()
     await third
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('runs a different page separately from one still pending', async () => {
+    const releases: Record<string, () => void> = {}
+    const run = vi.fn(
+      (id: string) =>
+        new Promise<string>((resolve) => {
+          releases[id] = () => resolve(id)
+        }),
+    )
+    const once = singleFlight(run, (id) => id)
+    const a = once('A')
+    const b = once('B')
+    releases.A?.()
+    releases.B?.()
+    expect(await a).toBe('A')
+    expect(await b).toBe('B')
     expect(run).toHaveBeenCalledTimes(2)
   })
 

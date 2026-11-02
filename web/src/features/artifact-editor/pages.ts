@@ -142,14 +142,19 @@ export async function finishCreation<T extends { id: string }>(input: {
   return input.open(input.page)
 }
 
-export function singleFlight<A extends unknown[], T>(run: (...args: A) => Promise<T>) {
-  let inflight: Promise<T> | null = null
+export function singleFlight<A extends unknown[], T>(
+  run: (...args: A) => Promise<T>,
+  keyOf: (...args: A) => string,
+) {
+  const inflight = new Map<string, Promise<T>>()
   return (...args: A): Promise<T> => {
-    if (inflight) return inflight
+    const key = keyOf(...args)
+    const running = inflight.get(key)
+    if (running) return running
     const started = run(...args).finally(() => {
-      inflight = null
+      inflight.delete(key)
     })
-    inflight = started
+    inflight.set(key, started)
     return started
   }
 }
@@ -159,11 +164,16 @@ export interface BlockedState {
   message: string
 }
 
-export type Revalidation = { cleared: true } | { cleared: false; blocked: BlockedState }
+export type Revalidation =
+  | { cleared: true }
+  | { cleared: false; blocked: BlockedState }
+  | { cleared: false; blocked: null }
 
 export async function revalidateLock(
   fetchCopy: () => Promise<{ blocked?: BlockedState | null }>,
 ): Promise<Revalidation> {
   const copy = await fetchCopy()
-  return copy.blocked ? { cleared: false, blocked: copy.blocked } : { cleared: true }
+  if (copy.blocked === null) return { cleared: true }
+  if (copy.blocked === undefined) return { cleared: false, blocked: null }
+  return { cleared: false, blocked: copy.blocked }
 }

@@ -504,7 +504,7 @@ export function LiveEditor({
         async () => (await api.get(copy.id)) as WorkingCopy & { blocked?: BlockedState | null },
       )
       if (outcome.cleared) setServerLock(null)
-      else
+      else if (outcome.blocked)
         setServerLock({
           reason: outcome.blocked.message,
           code: outcome.blocked.code,
@@ -545,7 +545,9 @@ export function LiveEditor({
 
   const completeCreation = useMemo(
     () =>
-      singleFlight((made: { id: string; title: string }) => {
+      singleFlight(
+        (made: { id: string; title: string }) => {
+        epochRef.current += 1
         const epoch = epochRef.current
         return finishCreation({
           page: made,
@@ -554,7 +556,9 @@ export function LiveEditor({
           open: openCreatedRef.current,
           superseded: () => epochRef.current !== epoch,
         })
-      }),
+        },
+        (made) => made.id,
+      ),
     [],
   )
 
