@@ -11,6 +11,7 @@ import type { WorkflowForm } from '../../features/workflows/types'
 import { Note, StateView } from '../../patterns'
 import { FormPage, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { randomUuid } from '../../uuid'
 
 export const Route = createFileRoute('/workflows/$artifact_id_/form')({
   validateSearch: (raw: Record<string, unknown>): { test?: true } =>
@@ -57,7 +58,7 @@ function WorkflowFormRoute() {
       })
       return
     }
-    const key = crypto.randomUUID()
+    const key = randomUuid()
     for (let attempt = 0; ; attempt += 1) {
       try {
         const sent = await client.submitForm(id, {
