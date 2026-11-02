@@ -46,8 +46,7 @@ export function useCollectionContext(
     staleTime: 60_000,
   })
   const failed =
-    (members.isError && errorCode(members.error) !== 'not_found') ||
-    memberships.isError
+    (members.isError && errorCode(members.error) !== 'not_found') || memberships.isError
   return {
     members: members.data ?? null,
     memberships: memberships.data ?? null,

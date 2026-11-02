@@ -514,9 +514,7 @@ export function LiveEditor({
   }, [api, copy.id])
 
   useEffect(() => {
-    if (
-      shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError)
-    )
+    if (shouldRevalidateLock(serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError))
       void revalidate()
   }, [serverLock, listLock, pagesQuery.dataUpdatedAt, pagesQuery.isError, revalidate])
 
