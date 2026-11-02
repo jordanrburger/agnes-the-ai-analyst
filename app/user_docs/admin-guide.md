@@ -707,7 +707,7 @@ light`, optionally `--window 7d` and `--json`) prices the last 30 days of that
 work's recorded calls at the target's rates: its uncached input, cache writes,
 cache reads and output, each at its own rate, next to what the calls cost as
 recorded. It counts only the calls the route would move, and it refuses a kind
-of call that ignores routes, such as the readiness probe. It is an estimate,
+of call that ignores routes, such as the readiness probe or chat's own turns. It is an estimate,
 because it assumes the new model gets the same tokens. It says so when the target does not cache prompts, since a workload
 that reads most of its input from the cache can then cost more on a model with
 a lower list price, and when the target has no price yet.

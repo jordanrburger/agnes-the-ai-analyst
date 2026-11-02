@@ -385,6 +385,16 @@ def test_preview_prices_only_the_calls_the_route_would_move(seeded_app_both):
         pytest.param(None, "knowledge", 404, "llm_model_routing_disabled", id="routing-off"),
         pytest.param({"llm_model_routing_enabled": True}, "bilder", 422, "unknown_workload", id="unknown-workload"),
         pytest.param({"llm_model_routing_enabled": True}, "readiness", 422, "route_not_followed", id="unrouted"),
+        pytest.param(
+            {"llm_model_routing_enabled": True}, "chat/completion", 422, "route_not_followed", id="chat-turns"
+        ),
+        pytest.param(
+            {"llm_model_routing_enabled": True},
+            "chat/standing_instruction_capture",
+            422,
+            "owner_only_purpose",
+            id="folded-capture",
+        ),
     ],
 )
 def test_preview_refuses(seeded_app_both, features, key, status, code):

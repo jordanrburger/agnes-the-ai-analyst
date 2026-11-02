@@ -57,7 +57,15 @@ CALL_SITE_DEFAULTS: dict[str, tuple[str | None, str | None]] = {
     "readiness": ("app.chat.readiness:probe_model", None),
     "builder/agent_avatar_role": ("app.agent_avatar_ai:avatar_role_model", None),
 }
-UNROUTED_CALL_SITES: frozenset[str] = frozenset({"readiness", "builder/agent_avatar_role"})
+UNROUTED_CALL_SITES: frozenset[str] = frozenset(
+    {
+        "readiness",
+        "builder/agent_avatar_role",
+        "chat/completion",
+        "agent_api/completion",
+        "corporate_memory/memory_check_run",
+    }
+)
 RESOLVER_PURPOSES: dict[str, str | None] = {
     "auto_title/auto_title": None,
     "extraction/facts_extraction": None,

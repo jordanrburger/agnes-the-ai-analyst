@@ -1690,7 +1690,8 @@ window, use `GET /export`.
   priced as uncached input), `unpriced` (the target has no price, so the
   default price was used) and `notes`, which always open with the estimate's
   assumption. `422` with `code` `bad_key`, `unknown_workload`,
-  `route_not_followed` (no call follows a route on that key) or
+  `route_not_followed` (no call follows a route on that key),
+  `owner_only_purpose` (a purpose every aggregate folds into `completion`) or
   `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
   `404 llm_model_routing_disabled` while the switch is off, mirrored by
   `agnes admin telemetry llm-route-preview`.

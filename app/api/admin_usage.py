@@ -46,6 +46,7 @@ from connectors.llm.factory import (
     vertex_config_or_none,
 )
 from connectors.llm.routing import (
+    CALL_SITE_DEFAULTS,
     CLAUDE_ONLY_WORKLOADS,
     DERIVED_CALL_SITES,
     RESOLVER_PURPOSES,
@@ -1181,7 +1182,7 @@ def llm_route_preview(
     target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
     otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
     """
-    from src.observability.llm_context import WORKLOADS
+    from src.observability.llm_context import COMPLETION_PURPOSE, OWNER_ONLY_PURPOSES, WORKLOADS
     from src.observability.llm_record import TOKEN_KINDS
 
     if window not in _PREVIEW_WINDOWS:
@@ -1196,6 +1197,12 @@ def llm_route_preview(
     if not target.strip():
         raise _preview_refusal("empty_target", "a target is a tier or a model id")
     key = route_key(workload, purpose)
+    folded_key = route_key(workload, COMPLETION_PURPOSE)
+    if purpose in OWNER_ONLY_PURPOSES:
+        raise _preview_refusal(
+            "owner_only_purpose",
+            f"{key} is counted under {folded_key} in every aggregate, so it is not previewed on its own",
+        )
     if not route_followed(key):
         if key in RESOLVER_PURPOSES:
             followed = route_key(workload, resolver_purpose(workload, purpose))
@@ -1246,6 +1253,13 @@ def llm_route_preview(
     if purpose is None and left_out:
         keys = ", ".join(route_key(workload, row["purpose"]) for row in left_out)
         notes.append(f"Leaves out the calls of {keys}, which take their model from elsewhere.")
+    folded = [
+        route_key(workload, p) for p in sorted(OWNER_ONLY_PURPOSES) if route_key(workload, p) in CALL_SITE_DEFAULTS
+    ]
+    if purpose is None and folded and not route_followed(folded_key):
+        notes.append(
+            f"Also leaves out {', '.join(folded)}, because every aggregate counts its calls under {folded_key}."
+        )
     borrowed = [row for row in moved if row["purpose"] != purpose]
     if purpose is not None and borrowed:
         keys = ", ".join(route_key(workload, row["purpose"]) for row in borrowed)

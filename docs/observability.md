@@ -850,8 +850,9 @@ they may read (one no knowledge repository was opened in; while super-admin
 mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
 leave it out for anyone else, and for an admin viewing as the person. The
 `agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
-that splits by purpose (`llm-cost by=purpose`, the LLM routes page and
-`agnes_ops_llm_daily`) counts it under chat's ordinary `completion` label, so a
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page, the route
+cost preview and `agnes_ops_llm_daily`) counts it under chat's ordinary
+`completion` label, and the cost preview refuses to price it on its own, so a
 rolling window shows chat spend moving, not an instruction being captured; the
 totals are unchanged. The latest-chat-turn model on the server overview and a
 turn's failure in product events leave the call out. The tool call that

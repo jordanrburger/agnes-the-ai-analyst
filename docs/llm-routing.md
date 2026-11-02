@@ -638,7 +638,12 @@ the log, and the model prices as before. With the switch off, or with no
   the agent avatar role pick (`builder/agent_avatar_role`) always run their
   own fixed model. The routes view shows that model with source `legacy`,
   and a route or cascade whose key names one of them carries the
-  `route_not_followed` warning.
+  `route_not_followed` warning. The same goes for the turns the chat engine
+  runs, whose model the agent or `chat.llm` sets: `chat/completion`,
+  `agent_api/completion` and `corporate_memory/memory_check_run`. The routes
+  view resolves them as with the switch off, and `observed_models` shows the
+  models they ran on. `UNROUTED_CALL_SITES` in `connectors/llm/routing.py`
+  lists them.
 - **Call sites that resolve above their purpose.** Some calls are recorded
   under a purpose but take their model from a less specific key: the chat
   title (`auto_title/auto_title`) and SharePoint facts extraction
@@ -762,7 +767,7 @@ other settings:
 | `tier_unset_on_gateway` | on `openai_compat`, the route or cascade names a tier that has no model in `ai.tiers` |
 | `claude_only_non_claude` | the route or cascade is on a Claude-only workload and its effective model (the tier's model for a tier) is not Claude, so the call ignores it and resolves as with the switch off |
 | `cascade_not_followed` | the cascade is on a Claude-only workload, which runs no cascade, so a failed answer is not rerun |
-| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
+| `route_not_followed` | the route or cascade names a call site that always runs its own fixed model (the readiness probe, the agent avatar role pick), a chat, agent API or memory check turn (its agent or `chat.llm` sets the model), or a purpose whose calls resolve a less specific key (the chat title, SharePoint facts extraction, the scan OCR retry), so the call ignores it |
 | `unknown_model` | the model, an observed model or the cascade model has no price in the price table or in `ai.prices` and is not a current Claude model |
 | `context_window` | the largest input seen in the window is larger than the context window of the model or of an observed model |
 | `cascade_costs_more` | `cost_per_call_usd` is higher than `cascade_only_cost_per_call_usd`, so the cascade costs more than running the cascade model alone would; send the purpose back to the cascade's tier |
@@ -813,5 +818,7 @@ change, and the ledger does not record which calls came from an agent whose
 own model wins over routes. `422` answers a key that is not `workload` or
 `workload/purpose` (`bad_key`), a workload not in `WORKLOADS`
 (`unknown_workload`), a key whose route no call follows, the same keys the
-routes view warns `route_not_followed` for (`route_not_followed`), or a blank
-target (`empty_target`).
+routes view warns `route_not_followed` for (`route_not_followed`), the
+standing-instruction capture (`owner_only_purpose`: every aggregate counts its
+calls under `chat/completion`, so they are never shown on their own, and a
+`chat` preview leaves them out), or a blank target (`empty_target`).
