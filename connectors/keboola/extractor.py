@@ -275,7 +275,7 @@ def _unparsable_timestamp_columns(src_parquet: Path, targets: dict) -> list[str]
     names = list(targets)
     checks = []
     for name in names:
-        q = '"' + name.replace('"', '""') + '"'
+        q = quote_ident(name)
         checks.append(
             f"count(*) FILTER (WHERE NULLIF(trim({q}), '') IS NOT NULL AND {_timestamp_cast_sql(q, targets[name])} IS NULL)"
         )

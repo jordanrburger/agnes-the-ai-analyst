@@ -26,6 +26,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from connectors.keboola.parquet_io import (
+    mark_timestamp_checked,
+    timestamp_reload_columns,
     apply_schema_to_table,
     convert_date_columns_to_date32,
     _convert_column,
@@ -251,7 +253,16 @@ def compute_chunk_windows(
 # ───────────────────────────── orchestrator ───────────────────────────────────
 
 
-def extract_partitioned(
+TIMESTAMP_MARKER_FILE = ".timestamp_checked"
+
+
+def extract_partitioned(*args, **kwargs):
+    result = _extract_partitioned(*args, **kwargs)
+    mark_timestamp_checked(Path(kwargs["output_dir"]) / TIMESTAMP_MARKER_FILE)
+    return result
+
+
+def _extract_partitioned(
     *,
     table_config: Dict[str, Any],
     output_dir: Path,
@@ -332,6 +343,18 @@ def extract_partitioned(
         date_columns = client.get_date_columns(table_id) if pyarrow_schema else []
     except Exception:
         date_columns = []
+
+    if last_sync is not None and pyarrow_schema is not None:
+        stale = timestamp_reload_columns(
+            output_dir / TIMESTAMP_MARKER_FILE, sorted(output_dir.glob("*.parquet")), pyarrow_schema
+        )
+        if stale:
+            logger.info(
+                "partitioned: %s has timestamp column(s) %s without values; reloading the whole history",
+                table_id,
+                stale,
+            )
+            last_sync = None
 
     if last_sync is None:
         return _first_sync_chunked(

@@ -62,3 +62,18 @@ def test_pandas_fallback_keeps_the_column_when_a_value_is_unparsable():
     table = pa.table({"ts": pa.array(["2026-10-20 08:40:01", "not a date"], pa.string())})
     result = apply_schema_to_table(table, pa.schema([("ts", pa.timestamp("us"))]))
     assert result.column("ts").to_pylist() == ["2026-10-20 08:40:01", "not a date"]
+
+
+def test_all_null_timestamp_history_is_reloaded_once(tmp_path):
+    from connectors.keboola.parquet_io import mark_timestamp_checked, timestamp_reload_columns
+
+    schema = pa.schema([("id", pa.string()), ("ts", pa.timestamp("us")), ("gone", pa.timestamp("us"))])
+    path = tmp_path / "t.parquet"
+    pq.write_table(
+        pa.table({"id": ["a"], "ts": pa.array([None], pa.timestamp("us")), "gone": pa.array([None], pa.timestamp("us"))}),
+        path,
+    )
+    marker = tmp_path / ".timestamp_checked"
+    assert timestamp_reload_columns(marker, [path], schema) == ["gone", "ts"]
+    mark_timestamp_checked(marker)
+    assert timestamp_reload_columns(marker, [path], schema) == []
