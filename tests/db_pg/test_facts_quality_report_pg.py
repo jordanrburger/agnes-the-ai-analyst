@@ -163,6 +163,9 @@ def test_layer_one_numbers_on_a_known_graph(graph, tmp_path):
     assert excluded["by_type"] == {"sponsor": 1}
     assert excluded["edges_evidenced_only_by_excluded"] == 1
 
+    elsewhere = _run(graph, tmp_path, "--exclude-path", "*/excluded/*", "--exclude-collection", "col_other")
+    assert elsewhere["sections"]["excluded_paths"]["claims_excluded"] == 0
+
     from scripts.facts_fragmentation_report import audit, read_only_engine
 
     engine = read_only_engine(graph.url.render_as_string(hide_password=False))

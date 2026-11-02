@@ -784,7 +784,7 @@ def judge_prompt(claim: SampledClaim, definition: str) -> str:
         },
         ensure_ascii=False,
     )
-    return f"<<<UNTRUSTED_RECORD\n{record}\n<<<END_UNTRUSTED_RECORD"
+    return "<<<UNTRUSTED_RECORD\n" + record.replace("<<<", "< < <") + "\n<<<END_UNTRUSTED_RECORD"
 
 
 def judge_claim(extractor: Any, claim: SampledClaim, definition: str) -> tuple[str, Verdict | None]:
@@ -1449,7 +1449,7 @@ def main(argv: list[str] | None = None) -> int:
             if options.judge:
                 prepared = _prepare_judge(conn, report, options)
         engine.dispose()
-    except sa.exc.SQLAlchemyError as exc:
+    except (sa.exc.SQLAlchemyError, ImportError) as exc:
         print(f"error: could not run the report: {type(getattr(exc, 'orig', exc)).__name__}", file=sys.stderr)
         return 2
 
