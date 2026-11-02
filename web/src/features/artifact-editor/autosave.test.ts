@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
 import { Autosaver, digest } from './autosave'
 
 const draft = { markdown: 'text', title: 'Title', mode: 'document' as const }
@@ -69,5 +70,73 @@ describe('autosave while the page is read-only', () => {
     suspended.value = false
     saver.resume()
     expect(statuses.at(-1)).toBe('saved')
+  })
+})
+
+describe('autosave while the document is being published', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps the text, shows it unsaved and retries until the save goes through', async () => {
+    let busy = true
+    const save = vi.fn(async () => {
+      if (busy) throw new ApiError('busy', 409, [], { error: 'document_publishing' })
+      return { revision: 2 }
+    })
+    const states: string[] = []
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => states.push(status.state),
+      onAcknowledged: () => undefined,
+      debounceMs: 10,
+      retryMs: 10,
+    })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(15)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(states.at(-1)).toBe('unsaved')
+    busy = false
+    await vi.advanceTimersByTimeAsync(15)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(states.at(-1)).toBe('saved')
+    saver.dispose()
+  })
+})
+
+describe('autosave backs off while the document is being published', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('waits longer after each refusal, says why, and stops when disposed', async () => {
+    const save = vi.fn(async () => {
+      throw new ApiError('busy', 409, [], { error: 'document_publishing' })
+    })
+    const messages: (string | undefined)[] = []
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => messages.push(status.message),
+      onAcknowledged: () => undefined,
+      debounceMs: 10,
+      retryMs: 100,
+    })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(save).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(messages.some((message) => Boolean(message))).toBe(true)
+    saver.dispose()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(save).toHaveBeenCalledTimes(3)
   })
 })

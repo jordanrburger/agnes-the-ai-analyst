@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useRouteContext } from '@tanstack/react-router'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note, StateView } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -19,6 +19,7 @@ export function PageNavigator({
   refreshPages,
   onOpen,
   onCreated,
+  extra,
 }: {
   api: EditorApi
   artifactId: string
@@ -30,6 +31,7 @@ export function PageNavigator({
   refreshPages: () => Promise<unknown>
   onOpen: (pageId: string | null) => Promise<SwitchResult>
   onCreated: (page: { id: string; title: string }) => Promise<unknown>
+  extra?: ReactNode
 }) {
   const template = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.edit_prompt
   const titleId = useId()
@@ -124,6 +126,7 @@ export function PageNavigator({
           message="This artifact has no other pages yet. Choose New page to add one."
         />
       )}
+      {extra}
       {openProblem && (
         <Note
           tone="warn"

@@ -1,5 +1,6 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Pencil } from '@keboola/design/icons'
 import { useRouteContext } from '@tanstack/react-router'
 import { useCallback, useId, useState } from 'react'
 import {
@@ -7,6 +8,7 @@ import {
   ConfirmAction,
   DialogShell,
   IndexSection,
+  IconButton,
   Note,
   StateView,
   Timestamp,
@@ -446,6 +448,13 @@ export function PagesSection({
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
+  const editPage = useMutation({
+    mutationFn: (pageId: string) => client.openEditor(artifactId, pageId),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    onError: () => toast.error('Could not open the editor. Try again, or edit the page as text.'),
+  })
   const pages = useQuery({
     queryKey: ['artifact-detail', artifactId, 'pages', canEdit],
     queryFn: async () =>
@@ -555,11 +564,26 @@ export function PagesSection({
             else onSelectPage(row.id)
           },
           rowActions: {
+            quick: (row) =>
+              canEdit && !row.trashed_at && webEditor && row.source_type === 'markdown' ? (
+                <IconButton
+                  label={`Edit ${row.title}`}
+                  variant="invisible"
+                  size="icon-sm"
+                  disabled={editPage.isPending && editPage.variables === row.id}
+                  onClick={() => editPage.mutate(row.id)}
+                >
+                  <Pencil aria-hidden size={16} />
+                </IconButton>
+              ) : null,
             menu: (row) =>
               canEdit
                 ? [
                     ...(!row.trashed_at
-                      ? [{ label: 'Manage Page', onSelect: () => onSelectPage(row.id) }]
+                      ? [
+                          { label: 'Manage Page', onSelect: () => onSelectPage(row.id) },
+                          { label: 'Edit as text', onSelect: () => onSelectPage(row.id) },
+                        ]
                       : []),
                     {
                       label: row.trashed_at ? 'Restore page' : 'Move to trash',

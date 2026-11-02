@@ -7,6 +7,7 @@ import { relativeAgo } from '../../patterns/moment'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
+import { discardBody, pagesNoun } from './documentPages'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
 const VISIBLE = 5
@@ -48,8 +49,24 @@ export function copyStatus(copy: WorkingCopySummary): string {
     : 'Unpublished changes'
 }
 
+export function copyDetail(copy: WorkingCopySummary): string {
+  const pending = copy.pending_pages
+  const saved = Math.max(
+    Date.parse(copy.updated_at),
+    copy.pending_pages_updated_at ? Date.parse(copy.pending_pages_updated_at) : 0,
+  )
+  return [
+    `Last saved ${relativeAgo(new Date(saved).toISOString())}`,
+    copyStatus(copy),
+    pending > 0 ? `${pending} draft ${pagesNoun(pending)}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
   if (copy.access_lost) return false
+  if (copy.pending_pages > 0) return true
   return copy.published_revision == null || copy.revision > copy.published_revision
 }
 
@@ -128,8 +145,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
                 ? 'Working copy of an artifact you can no longer open'
                 : row.title || 'Untitled document'
             }
-            sub={row.access_lost ? 'Only deleting is possible' : copyStatus(row)}
-            meta={`Last saved ${relativeAgo(row.updated_at)}`}
+            sub={row.access_lost ? 'Only deleting is possible' : copyDetail(row)}
             action={
               <span style={{ display: 'flex', gap: 8 }}>
                 {!row.access_lost && (
@@ -183,7 +199,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       <ConfirmAction
         open={asking !== null}
         title="Discard this working copy?"
-        body="Your unpublished text is deleted. Published versions are not affected."
+        body={discardBody(asking?.pending_pages ?? 0)}
         confirmLabel="Discard"
         busyLabel="Discarding…"
         busy={remove.isPending}

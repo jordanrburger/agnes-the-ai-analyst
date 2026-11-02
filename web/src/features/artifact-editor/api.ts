@@ -27,6 +27,8 @@ export type PageItem = components['schemas']['PageItem']
 export type PageVersionRow = components['schemas']['PageVersion']
 export type PageChunk = components['schemas']['PageContent']
 export type CollectionItem = components['schemas']['CollectionItem']
+export type DraftPage = components['schemas']['DraftPage']
+export type PagePublishOutcome = components['schemas']['PagePublishOutcome']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -60,6 +62,8 @@ export interface ErrorBody {
   base_deleted?: boolean
   artifact_id?: string
   page_id?: string
+  root_working_copy_id?: string
+  pages?: { working_copy_id: string; title?: string; code?: string; message?: string }[]
 }
 
 export function errorBody(error: unknown): ErrorBody {
@@ -93,6 +97,7 @@ export function editorApi(api: ApiClient) {
     create: (body: {
       artifact_id?: string | null
       page_id?: string | null
+      parent_working_copy_id?: string | null
       title?: string | null
       mode?: EditorMode
     }) => unwrap(api.POST('/api/artifacts/working-copies', { body })),
@@ -132,6 +137,7 @@ export function editorApi(api: ApiClient) {
         summary?: string | null
         keywords?: string[] | null
         snapshot_cover?: string
+        initiating_page?: { working_copy_id: string; revision: number }
       },
     ) =>
       unwrap(

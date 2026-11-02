@@ -151,6 +151,13 @@ this browser still held. Your working copies are listed under **Open in the edit
 published** at the top of [Artifacts](/artifacts), where you can open or
 discard them. Each says when it was last saved: *Unpublished changes* for an
 edit of a published artifact, *New artifact, never published* for a new document.
+A new document can have several pages before it is first published. Choose
+**Pages** in the top bar of the editor to see the **Homepage** and its pages, and **New page**
+to add a draft page; nothing is published until you publish the document, and **Publish**
+from any page publishes the document and all its pages together. The side panel stays
+open on the tab you chose when you move between pages. If some pages cannot be published,
+the document is published anyway and the dialog lists those pages with the reason and a
+way to try again. Discarding the document also discards its draft pages.
 An artifact you have unpublished changes in also shows the status
 **Unpublished changes** in the list, to you only; nobody else sees it, and it
 goes away when you publish or discard the working copy.
