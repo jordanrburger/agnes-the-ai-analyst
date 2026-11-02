@@ -170,6 +170,10 @@ migrated twice.
 **The rule: an admin can change a new value on a running instance, and the
 change takes effect without restarting the container, pod or VM.**
 
+`POST /api/admin/server-config` refuses a key that is not declared in the
+`memory` and `acl_sync` sections (`_CLOSED_SCHEMA_SECTIONS`), so a new key there
+needs its `_KNOWN_FIELDS` entry or `Switch` first.
+
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
 | Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`, with its default in the resolver code | `get_value("section", "key", default=...)` from `app/instance_config.py`, inside the function that uses it, on every call | `/admin/server-config`, wired in `app/api/admin.py`. Declare the key in `_KNOWN_FIELDS`: the panel renders only declared keys and keys the overlay already holds, and the declared kind stops a numeric or boolean key whose name contains `token`, `secret` or `key` from being masked as a credential. A new section also goes into `_STATIC_EDITABLE_SECTIONS` and gets a classification in `_SECTION_BASELINE_EFFECT`; an editable section without one fails the module import. An on/off/mode knob is a `Switch` in `app/switches.py` instead (see [`feature-flags.md`](feature-flags.md)). |
