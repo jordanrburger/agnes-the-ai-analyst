@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
+import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, type MouseEvent } from 'react'
 import type { ApiClient } from '../../../api/client'
+import { loadPage } from '../../../pageData'
 import { KindTile, ListRow, OutcomeView, StateView } from '../../../patterns'
 import { improvementApi } from '../../improvement/api'
 import { checkState } from '../../improvement/check-state'
-import { IMPROVEMENT_PATH, proposalPath } from '../../improvement/paths'
+import { IMPROVEMENT_PATH, proposalPath, reviewRoles } from '../../improvement/paths'
 import { proposalTitle } from '../../improvement/proposal-columns'
 import { reviewQueueSummary } from '../../improvement/proposalList'
 import type { NotificationItem } from '../api'
@@ -20,10 +22,14 @@ export interface ReviewQueuePanelProps {
 const SHOWN = 5
 
 export function ReviewQueuePanel({ api, item, onOpenPage, onMarkRead }: ReviewQueuePanelProps) {
+  const { bootstrap } = useRouteContext({ from: '__root__' })
   const client = useMemo(() => improvementApi(api), [api])
   const queue = useQuery({
     queryKey: ['improvement', 'proposals', 'inbox-summary'],
-    queryFn: () => reviewQueueSummary(client, SHOWN),
+    queryFn: async () => {
+      const page = bootstrap.memory_review ? {} : await loadPage(api, 'memory_review')
+      return reviewQueueSummary(client, reviewRoles({ ...bootstrap, ...page }), SHOWN)
+    },
   })
   if (queue.isPending) return <StateView state="loading" message="Loading the review queue" />
   if (queue.isError)

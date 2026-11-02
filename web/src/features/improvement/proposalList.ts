@@ -186,10 +186,11 @@ export async function fetchFilteredPage(
 
 export async function reviewQueueSummary(
   client: ImprovementApi,
+  roles: ReviewRoles,
   shown: number,
 ): Promise<{ total: number; rows: ProposalSummary[] }> {
   const pages = await Promise.all(
-    KINDS.map((kind) => fetchKind(client, kind, 'open', null, undefined, {}, shown)),
+    reviewKinds(roles).map((kind) => fetchKind(client, kind, 'open', null, undefined, {}, shown)),
   )
   return {
     total: pages.reduce((sum, page) => sum + statusTotal(page.counts, 'open'), 0),
