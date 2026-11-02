@@ -40,14 +40,20 @@ describe('ReaderSettingsForm', () => {
     await user.click(screen.getByRole('button', { name: 'Save reader experience' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith({ presentation: 'available' }))
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save reader experience' })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: 'Save reader experience' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
     )
     await user.click(screen.getByRole('radio', { name: /Presentation first/ }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(
       screen.getByRole('radio', { name: /Document, with presentation available/ }),
     ).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('button', { name: 'Save reader experience' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save reader experience' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(save).toHaveBeenCalledTimes(1)
   })
 
@@ -70,7 +76,10 @@ describe('ReaderSettingsForm', () => {
     await user.click(screen.getByRole('button', { name: 'Save reader experience' }))
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save reader experience' })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: 'Save reader experience' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      ),
     )
     expect(save).toHaveBeenLastCalledWith({ presentation: 'start' })
   })

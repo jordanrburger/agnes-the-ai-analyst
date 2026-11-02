@@ -46,8 +46,10 @@ export function SettingsPanel({
             active.id === 'lifecycle' ? (
               <Button
                 variant="secondary"
-                disabled={dirty || busy}
-                title={dirty ? 'Save settings or close and discard changes first.' : undefined}
+                disabled={busy}
+                disabledReason={
+                  dirty ? 'Save settings or close and discard changes first.' : undefined
+                }
                 onClick={() => onChangeStatus(final ? 'draft' : 'final')}
               >
                 {busy ? 'Updating status…' : final ? 'Mark as draft' : 'Mark as final'}

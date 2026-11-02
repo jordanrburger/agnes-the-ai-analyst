@@ -220,9 +220,7 @@ export function DetailPage<T>({
   const remembered = (id: string) =>
     rememberSections ? rememberedOpen(sectionMemoryKey(id)) : undefined
   const isOpen = (s: DetailSection) =>
-    s.open ??
-    openIds[s.id] ??
-    (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
+    s.open ?? openIds[s.id] ?? (s.id === anchor || (remembered(s.id) ?? s.collapsible === 'open'))
   const choose = (choices: [string, boolean][]) => {
     if (rememberSections) for (const [id, open] of choices) rememberOpen(sectionMemoryKey(id), open)
     setOpenIds((prev) => ({ ...prev, ...Object.fromEntries(choices) }))

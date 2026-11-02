@@ -223,7 +223,8 @@ export function DataSection({
           <Button
             variant="invisible"
             size="small"
-            disabled={!dirty || save.isPending}
+            disabled={save.isPending}
+            disabledReason={dirty ? undefined : 'Nothing to reset.'}
             onClick={() => {
               setForm(dataForm(panel))
               setBaseline(dataForm(panel))

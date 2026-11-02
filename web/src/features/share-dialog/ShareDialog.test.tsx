@@ -172,7 +172,10 @@ describe('artifact sharing panels', () => {
     expect(
       screen.getByRole('checkbox', { name: /Anyone who can open it may comment/ }),
     ).toBeChecked()
-    expect(screen.getByRole('button', { name: /^Save( groups)?$/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Save( groups)?$/ })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    )
     expect(calls[0]?.body).toEqual({
       group_ids: ['g_fin'],
       confirm_broad_share: false,

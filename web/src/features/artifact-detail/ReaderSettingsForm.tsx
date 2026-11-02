@@ -256,13 +256,19 @@ export function ReaderSettingsForm({
       )}
       {dirty && <p role="status">Unsaved changes in {section.title.toLowerCase()}.</p>}
       <div className="form-page__actions">
-        <Button type="submit" variant={dirty ? 'primary' : 'secondary'} disabled={!dirty || busy}>
+        <Button
+          type="submit"
+          variant={dirty ? 'primary' : 'secondary'}
+          disabled={busy}
+          disabledReason={dirty ? undefined : 'Nothing to save yet.'}
+        >
           {busy ? 'Saving…' : section.submitLabel}
         </Button>
         <Button
           type="button"
           variant="invisible"
-          disabled={!dirty || busy}
+          disabled={busy}
+          disabledReason={dirty ? undefined : 'Nothing to cancel.'}
           onClick={() => {
             setValues(baseline)
             setError(null)

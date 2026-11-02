@@ -258,7 +258,10 @@ export function SharingEditor({
                 <Button
                   variant="secondary"
                   size="small"
-                  disabled={disabled}
+                  disabled={sharing.busy}
+                  disabledReason={
+                    sharing.canShare ? undefined : 'You cannot change who can open this artifact.'
+                  }
                   onClick={() => sharing.undo(grant.key)}
                 >
                   Undo
@@ -337,14 +340,16 @@ export function SharingEditor({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           <Button
             variant="primary"
-            disabled={!sharing.dirty || sharing.busy}
+            disabled={sharing.busy}
+            disabledReason={sharing.dirty ? undefined : 'Nothing to save yet.'}
             onClick={() => void sharing.save()}
           >
             {sharing.busy ? 'Saving…' : 'Save sharing'}
           </Button>
           <Button
             variant="invisible"
-            disabled={!sharing.dirty || sharing.busy}
+            disabled={sharing.busy}
+            disabledReason={sharing.dirty ? undefined : 'Nothing to cancel.'}
             onClick={sharing.cancel}
           >
             Cancel

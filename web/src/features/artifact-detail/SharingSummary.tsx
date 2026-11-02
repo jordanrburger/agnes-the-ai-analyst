@@ -39,7 +39,8 @@ export function SharingSummary({ sharing }: { sharing: UseArtifactSharing }) {
         <Button
           variant="secondary"
           size="small"
-          disabled={!sharing.saved || sharing.busy}
+          disabled={sharing.busy}
+          disabledReason={sharing.saved ? undefined : 'Sharing is still loading.'}
           onClick={() => void copy()}
         >
           Copy link
