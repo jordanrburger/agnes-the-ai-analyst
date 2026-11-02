@@ -9,5 +9,6 @@
   themselves a password.** While a domain is on `auth.allowed_domain` and one of
   those providers is on, a person with no password is sent to sign-in from
   **First Time? Sign Up**, gets no reset link from **Forgot password**, and an
-  earlier setup link stops working. Existing passwords and the reset link an
-  admin sends keep working.
+  earlier setup or reset link stops working, and neither can a magic link be used
+  to set a password. Existing passwords and the reset link an admin sends keep
+  working.

@@ -45,6 +45,7 @@ router = APIRouter(
 
 RESET_TOKEN_TTL = timedelta(hours=24)
 SETUP_TOKEN_TTL = timedelta(days=7)
+ADMIN_RESET_TOKEN_PREFIX = "admin-"
 MIN_PASSWORD_LEN = 8
 
 
@@ -130,6 +131,10 @@ def build_setup_url(request: Request, email: str, token: str) -> str:
 
 def build_sign_in_url(request: Request, path: str) -> str:
     return f"{_base_url(request)}{path}"
+
+
+def _any_row_holds_password(rows: list[dict]) -> bool:
+    return any(row.get("password_hash") for row in rows)
 
 
 def _row_verifying_password(repo, email: str, password: str) -> tuple[dict | None, bool]:
@@ -552,6 +557,7 @@ async def reset_request(
         # address (it would re-open the password door for an account whose
         # access control the operator delegated to the external tenant).
         return _redirect(request, "/auth/sso/login", status_code=303)
+    door = sign_in_door_for_email(email)
     repo = users_repo()
     user = repo.get_by_email_ci(email)
     # Issue #1534: a service account is treated exactly like "no such
@@ -559,8 +565,8 @@ async def reset_request(
     # token minted, no email attempted. It never holds a password Agnes
     # would let anyone reset; the only credential it can hold is a PAT an
     # admin mints for it (POST /api/admin/service-accounts/{id}/tokens).
-    needs_no_password = user and not user.get("password_hash") and sign_in_door_for_email(email)
-    if user and bool(user.get("active", True)) and not is_service_account(user) and not needs_no_password:
+    may_hold_password = bool(door is None or _any_row_holds_password(repo.list_by_email_ci(email)))
+    if user and bool(user.get("active", True)) and not is_service_account(user) and may_hold_password:
         token = secrets.token_urlsafe(32)
         repo.update(
             id=user["id"],
@@ -678,6 +684,13 @@ async def reset_confirm(
     # a reset link for the same pair of rows. Judged after the token proved
     # itself, so this leaks nothing a holder did not already know.
     if user is not None and colliding and not bool(colliding[0].get("active", True)):
+        user = None
+    if (
+        user is not None
+        and not token.startswith(ADMIN_RESET_TOKEN_PREFIX)
+        and not _any_row_holds_password(colliding)
+        and sign_in_door_for_email(email)
+    ):
         user = None
     token_valid = user is not None
     if not token_valid:

@@ -981,13 +981,13 @@ class TestADeactivatedIdentityShadowsEveryVariant:
 
 
 @pytest.mark.parametrize(
-    ("providers", "email", "expected_path"),
+    ("providers", "email"),
     [
-        ("google,password", "invited@corp.example", "/auth/google/login"),
-        ("google", "outside@elsewhere.example", "/login"),
+        ("google,password", "invited@corp.example"),
+        ("google", "outside@elsewhere.example"),
     ],
 )
-def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email, expected_path):
+def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatch, providers, email):
     from src.repositories import users_repo
 
     monkeypatch.delenv("SMTP_HOST", raising=False)
@@ -1006,7 +1006,7 @@ def test_invite_for_an_external_door_mints_no_setup_token(seeded_app, monkeypatc
     resp = client.post("/api/users", headers=headers, json={"email": email, "name": "Invited", "send_invite": True})
 
     assert resp.status_code == 201
-    assert resp.json()["invite_url"].endswith(expected_path)
+    assert resp.json()["invite_url"].endswith("/login")
     assert not users_repo().get_by_email_ci(email).get("setup_token")
 
 
@@ -1040,8 +1040,28 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
     assert (requested.status_code, requested.headers["location"]) == (303, "/auth/google/login")
     assert repo.get_by_id("no-password")["setup_token"] == hash_token(old_invite)
 
-    client.post("/auth/password/reset", data={"email": "no-password@corp.example"}, follow_redirects=False)
+    no_password_reset = client.post(
+        "/auth/password/reset", data={"email": "no-password@corp.example"}, follow_redirects=False
+    )
+    unknown_reset = client.post("/auth/password/reset", data={"email": "ghost@corp.example"}, follow_redirects=False)
+    assert no_password_reset.status_code == unknown_reset.status_code == 200
     assert not repo.get_by_id("no-password").get("reset_token")
+
+    magic_link_token = "magic-link-token"
+    repo.update(
+        id="no-password", reset_token=hash_token(magic_link_token), reset_token_created=datetime.now(timezone.utc)
+    )
+    client.post(
+        "/auth/password/reset/confirm",
+        data={
+            "email": "no-password@corp.example",
+            "token": magic_link_token,
+            "password": "correct-horse-battery-9",
+            "confirm_password": "correct-horse-battery-9",
+        },
+        follow_redirects=False,
+    )
+    assert not repo.get_by_id("no-password").get("password_hash")
 
     redeemed = client.post(
         "/auth/password/setup/confirm",

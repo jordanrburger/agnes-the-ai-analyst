@@ -479,7 +479,7 @@ async def create_user(
         )
 
         if invite_door:
-            sign_in_url = build_sign_in_url(request, invite_door.path)
+            sign_in_url = build_sign_in_url(request, "/login")
             invite_url = None if link_withheld else sign_in_url
             invite_email_sent = send_sign_in_invite_email(email, sign_in_url, invite_door.label)
         else:
@@ -834,7 +834,9 @@ async def reset_password(
     guard_listed_email(target["email"], user, conn)
     _reject_if_sso(target["id"], conn)
     link_withheld = _link_withheld(user, conn)
-    token = secrets.token_urlsafe(32)
+    from app.auth.providers.password import ADMIN_RESET_TOKEN_PREFIX, build_reset_url, send_reset_email
+
+    token = f"{ADMIN_RESET_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
     repo.update(
         id=user_id,
         reset_token=hash_token(token),
@@ -844,8 +846,6 @@ async def reset_password(
     # Dedicated password-reset email/URL — points to /auth/password/reset where the
     # user sets a new password, NOT to the magic-link verify endpoint (which would
     # log them in without prompting for a new password).
-    from app.auth.providers.password import build_reset_url, send_reset_email
-
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
     return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)

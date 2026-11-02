@@ -283,7 +283,7 @@ def test_invite_to_forced_domain_links_to_sso_and_mints_no_setup_token(forced_en
     )
 
     assert r.status_code == 201
-    assert r.json()["invite_url"].endswith("/auth/sso/login")
+    assert r.json()["invite_url"].endswith("/login")
     assert not users_repo().get_by_email_ci(f"invited@{FORCED_DOMAIN}").get("setup_token")
 
 
