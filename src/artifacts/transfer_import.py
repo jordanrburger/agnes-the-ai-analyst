@@ -50,6 +50,7 @@ STALE_TEMP_SECONDS = 3600
 MAX_TEXT = 300
 BUSY_RETRY_SECONDS = 60
 RENEW_EVERY = 8
+SCAN_CEILING = 20000
 ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
 FAILED_GRACE_S = 3600
@@ -103,18 +104,20 @@ def scrub(value: Any) -> Any:
 
 
 def foreign_references(text: str, *, limit: int = MAX_REPORT_ITEMS, seen: set[str] | None = None) -> list[str]:
-    from src.artifacts.links import is_local_origin, referenced_candidates
+    from src.artifacts.links import is_local_origin, iter_candidates
 
     seen = seen if seen is not None else set()
     out: list[str] = []
-    for raw in referenced_candidates(text, limit=limit + len(seen)):
+    scanned = 0
+    for raw in iter_candidates(text):
+        scanned += 1
+        if scanned > SCAN_CEILING or len(out) >= limit:
+            break
         if raw in seen:
             continue
         seen.add(raw)
         if raw.startswith("/") or not is_local_origin(raw):
             out.append(raw)
-        if len(out) >= limit:
-            break
     return out
 
 

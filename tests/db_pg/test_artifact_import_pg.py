@@ -1380,3 +1380,12 @@ def test_the_report_scan_is_linear_and_renews_the_lease(state_backend, seeded_ap
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     _import_now(c, tok, _export(c, tok, _make_source(c, tok)["id"]))
     assert calls["renew"] >= 3
+
+
+def test_a_foreign_link_after_many_local_links_is_still_reported():
+    from app.auth.public_url import public_base_url
+    from src.artifacts import transfer_import as importer
+
+    local = " ".join(f"{public_base_url()}/p/local{n}" for n in range(importer.MAX_REPORT_ITEMS + 20))
+    found = importer.foreign_references(f"{local} https://elsewhere.test/p/late")
+    assert found == ["https://elsewhere.test/p/late"]

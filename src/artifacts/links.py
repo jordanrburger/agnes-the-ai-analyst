@@ -3,6 +3,7 @@ from __future__ import annotations
 import html as html_lib
 import logging
 import re
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -87,12 +88,9 @@ def is_local_origin(url: str) -> bool:
     return origin is not None and origin in local_origins()
 
 
-def referenced_candidates(text: str | None, *, limit: int | None = None) -> list[str]:
-    out: list[str] = []
+def iter_candidates(text: str | None) -> Iterator[str]:
     found: set[str] = set()
     for match in _CANDIDATE.finditer(text or ""):
-        if limit is not None and len(out) >= limit:
-            break
         raw = match.group(0).rstrip(_TRAILING)
         if raw in found:
             continue
@@ -105,8 +103,7 @@ def referenced_candidates(text: str | None, *, limit: int | None = None) -> list
         except ValueError:
             kind = "unparseable"
         if kind != "bare":
-            out.append(raw)
-    return out
+            yield raw
 
 
 def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = False) -> list[str]:
