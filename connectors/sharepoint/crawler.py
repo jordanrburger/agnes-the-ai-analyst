@@ -5487,7 +5487,7 @@ async def _process_item(
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
-    if already and not own_ctag:
+    if already:
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
         already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
