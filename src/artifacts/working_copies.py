@@ -1075,10 +1075,11 @@ class WorkingCopies:
         prefix = f"wc:{child['id']}:"
 
         def check(conn: Connection) -> None:
+            artifact = self.artifact_repo.get_in(conn, artifact_id, for_update=True)
+            page = self.pages_repo.get(artifact_id, planned, conn=conn, lock=True)
             self.require_enabled()
             self.require_pages_enabled()
-            self._check_editable(user, self.artifact_repo.get_in(conn, artifact_id, for_update=True))
-            page = self.pages_repo.get(artifact_id, planned, conn=conn, lock=True)
+            self._check_editable(user, artifact)
             conflict = ArtifactError("planned_page_conflict", 409, "the page id reserved for this page is in use")
             if page is None or page["trashed_at"] is not None:
                 raise conflict

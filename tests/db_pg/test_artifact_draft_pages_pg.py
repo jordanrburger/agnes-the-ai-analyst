@@ -810,6 +810,7 @@ def test_adding_a_page_rechecks_both_switches_after_waiting_for_the_owner_lock(e
             switch["on"] = False
             yield
 
+    pages_switch["knowledge"] = True
     monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "owner_lock", closed)
     shut = _add(env, root)
     assert shut.status_code == 404 and shut.json()["detail"]["error"] == "artifact_web_editor_disabled"
@@ -885,3 +886,34 @@ def test_a_lock_that_cannot_be_released_cleanly_drops_its_connection(env):
     assert proxies[0].invalidated is True
     with ArtifactWorkingCopiesPgRepository(real_engine).document_lock("doc-under-test") as again:
         assert again
+
+
+def test_the_attach_rechecks_the_switches_after_it_holds_the_row_locks(env, pages_switch, monkeypatch):
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+    from src.repositories.artifact_working_copies_pg import ArtifactWorkingCopiesPgRepository
+
+    real_attach = ArtifactWorkingCopiesPgRepository.attach_child
+    real_get = ArtifactPagesPgRepository.get
+    state = {"attaching": False}
+
+    def attach(self, *args, **kwargs):
+        state["attaching"] = True
+        try:
+            return real_attach(self, *args, **kwargs)
+        finally:
+            state["attaching"] = False
+
+    def get(self, artifact_id, page_id, **kwargs):
+        found = real_get(self, artifact_id, page_id, **kwargs)
+        if state["attaching"] and kwargs.get("lock"):
+            pages_switch["knowledge"] = False
+        return found
+
+    monkeypatch.setattr(ArtifactWorkingCopiesPgRepository, "attach_child", attach)
+    monkeypatch.setattr(ArtifactPagesPgRepository, "get", get)
+    root, kids = _family(env, titles=("Alpha",))
+    first = _publish(env, root)
+    assert first.status_code == 200, first.text
+    assert _outcomes(first) == ["blocked"]
+    assert first.json()["pages"][0]["error"]["code"] == "artifact_knowledge_spaces_disabled"
+    assert _row(kids[0]["id"])["parent_working_copy_id"] == root["id"]
