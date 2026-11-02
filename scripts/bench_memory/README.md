@@ -37,7 +37,7 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
-| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2`; notes plus search: `--arms a2,b2,b2e2e` |
+| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2,b2e2e`; notes plus search: `--arms a2,b2,b2e2e` |
 | `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31 for `b1e2e`, the 21 LoCoMo ones for `b2e2e`, asked only when `--arms` names one | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
@@ -139,16 +139,16 @@ For each conversation (one LoCoMo item):
 person (the check declined them), saved by the agent itself during the relay, not attributable to a conversation
 (so not backdated), and erased. It also holds the jobs run and the capture cost.
 
-The report adds a section for issue #4846 AC-4, which B2 must meet. Each check needs A1, B1i and B2 in the same run:
+The report adds a section for issue #4846 AC-4, which B2 must meet. The checks need A1, B1i, B2 and `b2e2e` in the same run:
 - B2 keeps at least B1i's share of A1's headline score;
-- B2 scores above 0 on questions about the conversation partner;
+- `b2e2e`, B2's notes plus Past Conversation Search, scores above 0 on questions about the conversation partner. Automatic capture deliberately keeps no facts about another person's life, so B2's notes alone are printed beside it but do not decide this check;
 - B2 scores above 0 on the temporal questions.
 
 It also prints each notebook arm's ingest cost per correct answer.
 
 ```bash
 scripts/bench_memory/stack.sh reset
-.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2
+.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2,b2e2e
 ```
 
 `b2e2e` measures notes plus the shipped search the way a person meets them (#4847 AC-1). `b1e2e` understates the
