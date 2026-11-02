@@ -61,7 +61,9 @@ def origin_of(url: str) -> tuple[str, str, int] | None:
         parts = urlsplit(url)
         host = (parts.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
         scheme = parts.scheme.lower()
-        port = parts.port or {"http": 80, "https": 443}.get(scheme)
+        port = parts.port if parts.port is not None else {"http": 80, "https": 443}.get(scheme)
+        if port == 0:
+            return None
     except (ValueError, UnicodeError):
         return None
     if not host or scheme not in ("http", "https") or port is None:
@@ -85,10 +87,16 @@ def is_local_origin(url: str) -> bool:
     return origin is not None and origin in local_origins()
 
 
-def referenced_candidates(text: str | None) -> list[str]:
+def referenced_candidates(text: str | None, *, limit: int | None = None) -> list[str]:
     out: list[str] = []
+    found: set[str] = set()
     for match in _CANDIDATE.finditer(text or ""):
+        if limit is not None and len(out) >= limit:
+            break
         raw = match.group(0).rstrip(_TRAILING)
+        if raw in found:
+            continue
+        found.add(raw)
         probe = "https://local" + raw if raw.startswith("/") else raw
         try:
             kind, _token = parse_artifact_ref(probe)
@@ -96,7 +104,7 @@ def referenced_candidates(text: str | None) -> list[str]:
             continue
         except ValueError:
             kind = "unparseable"
-        if kind != "bare" and raw not in out:
+        if kind != "bare":
             out.append(raw)
     return out
 

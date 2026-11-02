@@ -174,7 +174,12 @@ def request_review(
     repo = repo or _repo()
     run = uuid4().hex
     if not repo.request_code_review(artifact_id, number, run=run, force=force):
-        return False
+        if not strict:
+            return False
+        version = repo.get_version(artifact_id, number) or {}
+        if version.get("code_review_state") != "pending" or not version.get("code_review_run"):
+            return False
+        run = str(version["code_review_run"])
     try:
         from src.repositories import jobs_repo
 

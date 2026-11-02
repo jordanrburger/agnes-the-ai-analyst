@@ -49,6 +49,7 @@ TEMP_PREFIX = "agnes-import-"
 STALE_TEMP_SECONDS = 3600
 MAX_TEXT = 300
 BUSY_RETRY_SECONDS = 60
+RENEW_EVERY = 8
 ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
 FAILED_GRACE_S = 3600
@@ -101,10 +102,20 @@ def scrub(value: Any) -> Any:
     return value
 
 
-def foreign_references(text: str) -> list[str]:
+def foreign_references(text: str, *, limit: int = MAX_REPORT_ITEMS, seen: set[str] | None = None) -> list[str]:
     from src.artifacts.links import is_local_origin, referenced_candidates
 
-    return [raw for raw in referenced_candidates(text) if raw.startswith("/") or not is_local_origin(raw)]
+    seen = seen if seen is not None else set()
+    out: list[str] = []
+    for raw in referenced_candidates(text, limit=limit + len(seen)):
+        if raw in seen:
+            continue
+        seen.add(raw)
+        if raw.startswith("/") or not is_local_origin(raw):
+            out.append(raw)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def missing_static_assets(text: str) -> list[str]:
@@ -648,6 +659,10 @@ class _Replay:
         self.dmap: dict[str, str] = dict(progress.get("decisions") or {})
         self._systems: dict[tuple[str, str | None, str | None], tuple[str | None, str | None]] = {}
 
+    def renew(self) -> None:
+        with self.repo.engine.begin() as conn:
+            self.ctx.fence(conn)
+
     def set_phase(self, phase: str) -> None:
         with self.repo.engine.begin() as conn:
             self.ctx.fence(conn)
@@ -943,15 +958,21 @@ class _Replay:
         missing_static: list[str] = []
         refs = [r for v in manifest.versions for r in (v.files.html, v.files.source)]
         refs += [r for p in manifest.pages for pv in p.versions for r in (pv.files.html, pv.files.source)]
-        for ref in refs:
+        seen_links: set[str] = set()
+        seen_static: set[str] = set()
+        for index, ref in enumerate(refs):
             if ref is None:
                 continue
+            if len(links) >= MAX_REPORT_ITEMS and len(missing_static) >= MAX_REPORT_ITEMS:
+                break
+            if index % RENEW_EVERY == 0:
+                self.renew()
             text = self.reader.read(ref, text=True).decode("utf-8")
-            for found in foreign_references(text):
-                if found not in links and len(links) < MAX_REPORT_ITEMS:
-                    links.append(found)
+            for found in foreign_references(text, limit=MAX_REPORT_ITEMS - len(links), seen=seen_links):
+                links.append(found)
             for name in missing_static_assets(text):
-                if name not in missing_static and len(missing_static) < MAX_REPORT_ITEMS:
+                if name not in seen_static and len(missing_static) < MAX_REPORT_ITEMS:
+                    seen_static.add(name)
                     missing_static.append(name)
         omissions = list(manifest.omissions)
         counts = dict(manifest.counts())

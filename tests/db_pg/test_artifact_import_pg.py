@@ -1305,3 +1305,78 @@ def test_the_import_routes_win_over_the_artifact_id_routes(state_backend, seeded
     assert reply.status_code == 404
     new = _pending_import(c, tok)
     assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["import_state"] == "importing"
+
+
+
+def test_a_pending_review_without_a_job_gets_its_job_on_finalizer_retry(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import src.repositories as repositories
+    from src.artifacts.code_review import request_review
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Review"}, headers=tok).json()["id"]
+    real = repositories.jobs_repo
+
+    class Failing:
+        def enqueue(self, *args, **kwargs):
+            raise RuntimeError("queue down")
+
+    monkeypatch.setattr(repositories, "jobs_repo", lambda: Failing())
+    with pytest.raises(RuntimeError):
+        request_review(aid, 1, repo=_service().repo, strict=True)
+    monkeypatch.setattr(repositories, "jobs_repo", real)
+    assert _one("SELECT code_review_state FROM artifact_versions WHERE artifact_id = :id", id=aid) == "pending"
+    run = _one("SELECT code_review_run FROM artifact_versions WHERE artifact_id = :id", id=aid)
+    jobs = "SELECT count(*) FROM jobs WHERE kind = 'artifacts-code-review' AND payload_json LIKE :p"
+    assert _one(jobs, p=f"%{run}%") == 0
+    assert request_review(aid, 1, repo=_service().repo, strict=True) is True
+    assert request_review(aid, 1, repo=_service().repo, strict=True) is True
+    assert _one(jobs, p=f"%{run}%") == 1
+
+
+def test_port_zero_and_ipv6_literals_are_never_local(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.links import is_local_origin, referenced_artifact_ids
+
+    scheme, host, _port = _own_origin_parts()
+    assert not is_local_origin(f"{scheme}://{host}:0/artifacts/x")
+    assert not is_local_origin("https://[::1]:9443/p/x")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    target = c.post("/api/artifacts", json={"markdown": "# T"}, headers=tok).json()["id"]
+    text = f"https://[::1]:9443/p/x {scheme}://{host}:0/artifacts/{target}"
+    assert referenced_artifact_ids(_service().repo, text, imported=True) == []
+
+
+def test_the_report_scan_is_linear_and_renews_the_lease(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import src.artifacts.links as links
+    from src.artifacts import transfer_import as importer
+
+    many = " ".join(f"https://other.test/p/a{n}" for n in range(5000))
+    calls = {"parse": 0, "renew": 0}
+    real_parse = links.parse_artifact_ref
+
+    def counting_parse(ref):
+        calls["parse"] += 1
+        return real_parse(ref)
+
+    monkeypatch.setattr(links, "parse_artifact_ref", counting_parse)
+    found = importer.foreign_references(many)
+    assert len(found) == importer.MAX_REPORT_ITEMS and calls["parse"] <= 3 * importer.MAX_REPORT_ITEMS
+
+    real_renew = importer._Replay.renew
+
+    def counting_renew(self):
+        calls["renew"] += 1
+        real_renew(self)
+
+    monkeypatch.setattr(importer._Replay, "renew", counting_renew)
+    monkeypatch.setattr(importer, "RENEW_EVERY", 2)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _import_now(c, tok, _export(c, tok, _make_source(c, tok)["id"]))
+    assert calls["renew"] >= 3
