@@ -77,7 +77,12 @@ describe('rail active state', () => {
     expect(shown(true, '?scope=available')).toEqual(['marketplace'])
     expect(shown(true, '?section=data_package')).toEqual(['data-packages'])
     expect(shown(true, '?section=memory_domain')).toEqual(['memory'])
-    for (const search of ['', '?section=data_package', '?section=memory_domain', '?scope=available'])
+    for (const search of [
+      '',
+      '?section=data_package',
+      '?section=memory_domain',
+      '?scope=available',
+    ])
       expect(shown(false, search)).toEqual(['library'])
   })
 
