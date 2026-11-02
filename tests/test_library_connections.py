@@ -8,6 +8,7 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from src.repositories import mcp_sources_repo, tool_registry_repo, user_group_members_repo, user_groups_repo
 from src.repositories.tool_registry import PASSTHROUGH
+from tests._page_refusal import refused_with
 
 SHARED = "src_lib_shared"
 PERSONAL = "src_lib_personal"
@@ -328,16 +329,7 @@ def test_connection_detail_reports_sign_in_state_for_a_personal_source(seeded_ap
 
 def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     _seed()
-    r = seeded_app["client"].get(f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 404
-
-
-def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
-    _seed()
-    r = seeded_app["client"].get(
-        f"/connections/{HIDDEN}", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
-    )
-    assert r.status_code == 404
+    assert refused_with(seeded_app["client"], f"/connections/{HIDDEN}", headers=_auth(seeded_app["analyst_token"])) == 404
 
 
 @pytest.mark.parametrize("engine", ["kai", "docker"])
