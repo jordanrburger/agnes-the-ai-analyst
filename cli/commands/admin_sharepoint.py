@@ -136,7 +136,7 @@ from rich.text import Text
 
 from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
-from cli.lib.terminal_text import terminal_plain, terminal_row
+from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
 
@@ -927,7 +927,9 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
         )
         return
 
-    table = Table(title=f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    table = Table(
+        title=terminal_text(f"Shard plan — {body.get('signal')} signal, target {body.get('target_docs')} docs/shard")
+    )
     table.add_column("DRIVE", style="bold")
     table.add_column("#", justify="right")
     table.add_column("LABEL")
@@ -1098,7 +1100,7 @@ def _split_collection_flags_checked(
 
 
 def _print_split_plan(body: Dict[str, Any]) -> None:
-    table = Table(title=f"Split plan — drive {body.get('drive_id')}")
+    table = Table(title=terminal_text(f"Split plan — drive {body.get('drive_id')}"))
     table.add_column("GROUP", style="bold")
     table.add_column("FOLDERS", justify="right")
     table.add_column("DOCUMENTS", justify="right")
@@ -1427,9 +1429,9 @@ _COMPLETENESS_STATUS_STYLE = {
 
 def _print_completeness_table(body: Dict[str, Any]) -> None:
     rows = sorted(body.get("rows") or [], key=lambda r: r.get("gap") if r.get("gap") is not None else -1, reverse=True)
-    title = f"SharePoint completeness — connection {body.get('connection_id')}"
+    title = Text(terminal_plain(f"SharePoint completeness — connection {body.get('connection_id')}"))
     if body.get("provisional"):
-        title += " [yellow](provisional — a crawl is running)[/yellow]"
+        title.append(" (provisional — a crawl is running)", style="yellow")
     table = Table(title=title)
     table.add_column("SCOPE / FOLDER", style="bold")
     table.add_column("EXPECTED", justify="right")
@@ -1864,8 +1866,13 @@ def _print_provider_limit_conditions(conditions: Optional[List[Dict[str, Any]]])
         retry_after = condition.get("retry_after_s")
         retry_hint = f"retrying in {max(1, round(retry_after / 60))}m" if retry_after else "retrying automatically"
         _console.print(
-            f"[bold yellow]{_condition_label(condition)}:[/bold yellow] {condition.get('provider')}{scope} — "
-            f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+            Text.assemble(
+                (terminal_plain(f"{_condition_label(condition)}:"), "bold yellow"),
+                terminal_plain(
+                    f" {condition.get('provider')}{scope} — "
+                    f"{condition.get('message') or condition.get('reason')}; {retry_hint}."
+                ),
+            )
         )
 
 
@@ -1874,7 +1881,7 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -1890,9 +1897,8 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
         files_done = run.get("files_done") if run else None
         files_seen = run.get("files_seen") if run else None
         files_cell = "—" if files_done is None else f"{files_done:,} / {files_seen:,}"
-        phase = Text(terminal_plain(_fmt_phase(run)))
-        if row.get("stuck"):
-            phase = Text(f"{terminal_plain(_fmt_phase(run))} STUCK?", style="bold red")
+        phase_text = terminal_plain(_fmt_phase(run))
+        phase = Text(f"{phase_text} STUCK?", style="bold red") if row.get("stuck") else Text(phase_text)
         error = _fmt_error_cell(run)
         table.add_row(
             *terminal_row(
