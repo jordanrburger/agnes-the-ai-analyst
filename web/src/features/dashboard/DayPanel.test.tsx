@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DayBrief, DayFeed, IssueDetail, homeDashboardApi } from './api'
 import { DayPanelProvider } from './DayPanel'
 import { TasksCard, TodayCard } from './YourDay'
@@ -8,7 +8,9 @@ import { withFeed, type DayGroup } from './dayModel'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
-const now = new Date()
+const now = new Date('2026-11-02T10:00:00+01:00')
+const daysBefore = (days: number) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, now.getHours())
 const inMinutes = (m: number) => new Date(now.getTime() + m * 60_000).toISOString()
 
 const group = (kind: 'meeting' | 'task', items: DayFeed['items']): DayGroup =>
@@ -44,7 +46,7 @@ const READY: DayBrief = {
 const DETAIL: IssueDetail = {
   state: 'ready',
   description: '**Problem.** Admins can’t see who uses an agent.',
-  status_since: new Date(now.getTime() - 21 * 86_400_000).toISOString(),
+  status_since: daysBefore(21).toISOString(),
   parent: {
     key: 'TEAG-292',
     title: null,
@@ -91,6 +93,12 @@ function setup(brief: DayBrief, detail: IssueDetail = DETAIL) {
 }
 
 describe('the day panel', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now)
+  })
+  afterEach(() => vi.useRealTimers())
+
   it('opens on a row and prepares a brief only when asked', async () => {
     const client = setup(READY)
     const opener = screen
