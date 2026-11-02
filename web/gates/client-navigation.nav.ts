@@ -40,8 +40,20 @@ interface Archetype {
   unknownPath: string
 }
 
-const click = (href: string) => (page: Page) =>
-  page.locator(`a[href="${href}"]:visible`).first().click()
+const viaAccount = (href: string) => async (page: Page) => {
+  const account = page.getByRole('button', { name: /^Account — / }).first()
+  const link = page.locator(`#userMenuPanel a[href="${href}"]:visible`).first()
+  await expect(async () => {
+    if ((await account.getAttribute('aria-expanded')) !== 'true') await account.click()
+    await expect(link).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await link.click()
+}
+
+const click = (href: string) =>
+  href === '/admin'
+    ? viaAccount(href)
+    : (page: Page) => page.locator(`a[href="${href}"]:visible`).first().click()
 
 const ARCHETYPES: Archetype[] = [
   {
@@ -90,15 +102,7 @@ const ARCHETYPES: Archetype[] = [
     path: '/settings/profile',
     shows: DEV_USER,
     from: '/artifacts',
-    reach: async (page) => {
-      const account = page.getByRole('button', { name: /^Account — / }).first()
-      const settings = page.locator('a[href="/settings/profile"]:visible').first()
-      await expect(async () => {
-        if ((await account.getAttribute('aria-expanded')) !== 'true') await account.click()
-        await expect(settings).toBeVisible({ timeout: 1_000 })
-      }).toPass()
-      await settings.click()
-    },
+    reach: viaAccount('/settings/profile'),
     away: { href: '/admin', path: '/admin' },
     forbidden: '/wallet',
     unknownId: '/wallet/purchases/nav-smoke-missing',
