@@ -158,6 +158,10 @@ MAX_ZIP_ENTRIES = 2000
 def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
     if type_ != "plugin" or len(suffixed_name(name, username)) <= 64:
         return None
+    return _plugin_name_length_message(username)
+
+
+def _plugin_name_length_message(username: str) -> str:
     max_name_length = 64 - len(suffixed_name("", username))
     message = "Plugin names including the '-by-<username>' suffix must be at most 64 characters. "
     if max_name_length < 1:
@@ -169,12 +173,15 @@ def _plugin_name_length_error(type_: str, name: str, username: str) -> str | Non
 
 
 def _require_stored_plugin_name_fits(entity: dict) -> None:
-    length_error = _plugin_name_length_error(entity["type"], entity["name"], entity["owner_username"])
-    if length_error:
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "plugin_name_too_long", "message": length_error + " Rename this plugin first."},
-        )
+    if entity["type"] != "plugin" or len(entity["synthetic_name"]) <= 64:
+        return
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "code": "plugin_name_too_long",
+            "message": _plugin_name_length_message(entity["owner_username"]) + " Rename this plugin first.",
+        },
+    )
 
 
 def _owner_name_conflict(existing: dict) -> HTTPException:
