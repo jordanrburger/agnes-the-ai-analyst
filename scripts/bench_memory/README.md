@@ -37,7 +37,7 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
-| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2`; notes plus search: `--arms a2,b2,b2e2e` |
+| `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | 25, as `regression` | the B2 bar (#4846): `--arms a1,b1i,b2,b2e2e`; notes plus search: `--arms a2,b2,b2e2e` |
 | `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31 for `b1e2e`, the 21 LoCoMo ones for `b2e2e`, asked only when `--arms` names one | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
@@ -148,7 +148,7 @@ It also prints each notebook arm's ingest cost per correct answer.
 
 ```bash
 scripts/bench_memory/stack.sh reset
-.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2
+.venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2,b2e2e
 ```
 
 `b2e2e` measures notes plus the shipped search the way a person meets them (#4847 AC-1). `b1e2e` understates the
