@@ -9,6 +9,8 @@ import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import {
+  buildChanged,
+  buildIdentity,
   errorCode,
   KEYS,
   readableError,
@@ -719,8 +721,7 @@ export function LiveEditor({
   const checkBuild = useCallback(async (): Promise<void> => {
     try {
       const current = await api.serverBuild()
-      if (buildAtOpen.current === null) buildAtOpen.current = current
-      else if (current !== buildAtOpen.current) setNewBuild(true)
+      if (buildChanged(buildAtOpen.current, current)) setNewBuild(true)
     } catch {
       return
     }
@@ -729,8 +730,33 @@ export function LiveEditor({
   recoveredRef.current = () => void checkBuild()
 
   useEffect(() => {
-    void checkBuild()
-  }, [checkBuild])
+    let live = true
+    let attempts = 0
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const take = async () => {
+      if (!live || buildAtOpen.current !== null) return
+      const cached = queryClient.getQueryData<{ version?: string; build_tag?: string } | null>([
+        'api',
+        'version',
+      ])
+      if (cached) {
+        buildAtOpen.current = buildIdentity(cached)
+        return
+      }
+      try {
+        const current = await api.serverBuild()
+        if (live && buildAtOpen.current === null) buildAtOpen.current = current
+      } catch {
+        attempts += 1
+        if (live && attempts < 4) timer = setTimeout(() => void take(), 15_000)
+      }
+    }
+    void take()
+    return () => {
+      live = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [api, queryClient])
 
   const leaveIfIdentityChanged = async (): Promise<boolean> => {
     const latest = latestFresh.current

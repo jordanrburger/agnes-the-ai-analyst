@@ -37,7 +37,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('the editor after the server was updated', () => {
-  it('offers a reload to the new version once a save that waited goes through', async () => {
+  it.each([{ baselineFails: false }, { baselineFails: true }])(
+    'offers a reload to the new version once a save that waited goes through (starting build unreadable: $baselineFails)',
+    async ({ baselineFails }) => {
     let versionCalls = 0
     let saves = 0
     const requests: string[] = []
@@ -47,7 +49,12 @@ describe('the editor after the server was updated', () => {
       requests.push(`${req.method} ${path}`)
       if (path === '/api/version') {
         versionCalls += 1
-        return json({ version: '1', build_tag: versionCalls > 1 ? 'b2' : 'b1', deployed_at: stamp })
+        if (baselineFails && versionCalls === 1) return json({ detail: 'down' }, 503)
+        return json({
+          version: '1',
+          build_tag: versionCalls > 1 ? 'b2' : 'b1',
+          deployed_at: `${stamp}${versionCalls}`,
+        })
       }
       if (req.method === 'PUT') {
         saves += 1
@@ -76,5 +83,7 @@ describe('the editor after the server was updated', () => {
     await userEvent.click(reload)
     await waitFor(() => expect(assign).toHaveBeenCalledWith('/artifacts/edit/wc1'))
     expect(requests.filter((r) => r === 'PUT /api/artifacts/working-copies/wc1').length).toBe(2)
-  }, 20000)
+  },
+  20000,
+  )
 })

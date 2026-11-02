@@ -93,8 +93,25 @@ export function retryAfterSeconds(error: unknown): number {
   return Math.min(Math.ceil(given), MAX_RETRY_SECONDS)
 }
 
+export function isUpgrading(error: unknown): boolean {
+  return error instanceof ApiError && errorBody(error).error === 'server_upgrading'
+}
+
 export const UPDATING_STATUS = 'Agnes is updating — your changes will be saved'
 export const UPDATING_RETRY = 'Agnes is updating, try again in a minute.'
+export const UNREACHABLE_STATUS =
+  'Agnes is not reachable right now — your changes will be saved when it is back'
+export const UNREACHABLE_RETRY = 'Agnes is not reachable right now, try again in a minute.'
+export const STILL_UNREACHABLE =
+  "Still can't reach Agnes. Your changes are kept in this browser; don't close the tab."
+
+export function buildIdentity(info: { version?: string; build_tag?: string }): string {
+  return `${info.version ?? ''}|${info.build_tag ?? ''}`
+}
+
+export function buildChanged(baseline: string | null, current: string): boolean {
+  return baseline === null || baseline !== current
+}
 
 export function errorCode(error: unknown): string {
   return errorBody(error).error ?? ''
@@ -105,7 +122,8 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function readableError(error: unknown, fallback: string): string {
-  if (isTransient(error)) return UPDATING_RETRY
+  if (isUpgrading(error)) return UPDATING_RETRY
+  if (isTransient(error)) return UNREACHABLE_RETRY
   const body = errorBody(error)
   if (body.message) return body.hint ? `${body.message} (${body.hint})` : body.message
   if (error instanceof ApiError) return `${fallback} (HTTP ${error.status})`
@@ -365,10 +383,9 @@ export function editorApi(api: ApiClient) {
     serverBuild: async (): Promise<string> => {
       const info = (await unwrap(api.GET('/api/version'))) as {
         build_tag?: string
-        deployed_at?: string
         version?: string
       }
-      return `${info.version ?? ''}|${info.build_tag ?? ''}|${info.deployed_at ?? ''}`
+      return buildIdentity(info)
     },
     baseVersion: (artifactId: string, version: number) =>
       unwrap(

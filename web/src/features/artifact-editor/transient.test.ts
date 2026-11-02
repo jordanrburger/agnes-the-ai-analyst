@@ -1,7 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { Autosaver, digest, type SaveStatus } from './autosave'
-import { isTransient, readableError, retryAfterSeconds, UPDATING_RETRY } from './api'
+import {
+  buildChanged,
+  buildIdentity,
+  isTransient,
+  readableError,
+  retryAfterSeconds,
+  STILL_UNREACHABLE,
+  UNREACHABLE_RETRY,
+  UNREACHABLE_STATUS,
+  UPDATING_RETRY,
+  UPDATING_STATUS,
+} from './api'
 
 const draft = { markdown: 'text', title: 'Title', mode: 'document' as const }
 
@@ -45,7 +56,7 @@ describe('saving while the server is updating', () => {
     await vi.advanceTimersByTimeAsync(10)
     expect(save).toHaveBeenCalledTimes(1)
     expect(states.at(-1)?.state).toBe('unsaved')
-    expect(states.at(-1)?.message).toBeTruthy()
+    expect(states.at(-1)?.message).toBe(UPDATING_STATUS)
     expect(states.some((status) => status.state === 'failed')).toBe(false)
     await vi.advanceTimersByTimeAsync(14_000)
     expect(save).toHaveBeenCalledTimes(1)
@@ -61,6 +72,7 @@ describe('saving while the server is updating', () => {
     saver.touch()
     await vi.advanceTimersByTimeAsync(10)
     expect(states.at(-1)?.state).toBe('unsaved')
+    expect(states.at(-1)?.message).toBe(UNREACHABLE_STATUS)
     await vi.advanceTimersByTimeAsync(14_999)
     expect(save).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
@@ -101,6 +113,120 @@ describe('saving while the server is updating', () => {
   })
 })
 
+describe('one pending timer while saving is interrupted', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('does not save early when the person types during the wait', async () => {
+    const { saver, save } = make([upgrading(15)])
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(save).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    saver.touch()
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(save).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(save).toHaveBeenCalledTimes(2)
+    saver.dispose()
+  })
+
+  it('leaves no stray timer when typing during a save that then fails', async () => {
+    let fail: (error: unknown) => void = () => undefined
+    const save = vi.fn(
+      () =>
+        new Promise<{ revision: number }>((_, reject) => {
+          fail = reject
+        }),
+    )
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: () => undefined,
+      onAcknowledged: () => undefined,
+      debounceMs: 10,
+    })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(10)
+    saver.touch()
+    fail(upgrading(15))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    saver.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not save again after a conflict even if a wait was pending', async () => {
+    const states: string[] = []
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('busy', 409, [], { error: 'document_publishing' }))
+      .mockRejectedValueOnce(
+        new ApiError('stale', 409, [], { error: 'stale_revision', current_revision: 9 }),
+      )
+      .mockResolvedValue({ revision: 10 })
+    const saver = new Autosaver({
+      read: () => draft,
+      save,
+      revision: 1,
+      acknowledged: digest({ ...draft, markdown: 'older' }),
+      onStatus: (status) => states.push(status.state),
+      onAcknowledged: () => undefined,
+      debounceMs: 10,
+      retryMs: 100,
+    })
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(10)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(states.at(-1)).toBe('conflict')
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(states.at(-1)).toBe('conflict')
+    saver.dispose()
+  })
+})
+
+describe('a long outage', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('warns after about two minutes and keeps retrying', async () => {
+    const { saver, save, states } = make(
+      Array.from({ length: 40 }, () => new ApiError('HTTP 503', 503)),
+    )
+    saver.touch()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(states.at(-1)?.message).toBe(UNREACHABLE_STATUS)
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(states.at(-1)?.state).toBe('offline')
+    expect(states.at(-1)?.message).toBe(STILL_UNREACHABLE)
+    const calls = save.mock.calls.length
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(save.mock.calls.length).toBeGreaterThan(calls)
+    saver.dispose()
+  })
+})
+
+describe('telling a new build from a restart', () => {
+  it('compares only the immutable build identity', () => {
+    const before = buildIdentity({ version: '1.2', build_tag: 'b1' })
+    expect(buildChanged(before, buildIdentity({ version: '1.2', build_tag: 'b1' }))).toBe(false)
+    expect(buildChanged(before, buildIdentity({ version: '1.2', build_tag: 'b2' }))).toBe(true)
+    expect(buildChanged(before, buildIdentity({ version: '1.3', build_tag: 'b1' }))).toBe(true)
+  })
+
+  it('treats an unknown starting build as worth a reload note', () => {
+    expect(buildChanged(null, buildIdentity({ version: '1.2', build_tag: 'b1' }))).toBe(true)
+  })
+})
+
 describe('recognising an update in progress', () => {
   it('knows the upgrade statuses and the named error, and nothing else', () => {
     expect(isTransient(upgrading())).toBe(true)
@@ -120,7 +246,8 @@ describe('recognising an update in progress', () => {
 
   it('shows publish and assistant failures as the update message, not an HTTP code', () => {
     expect(readableError(upgrading(), 'Could not publish')).toBe(UPDATING_RETRY)
-    expect(readableError(new ApiError('x', 503), 'Could not publish')).toBe(UPDATING_RETRY)
+    expect(readableError(new ApiError('x', 503), 'Could not publish')).toBe(UNREACHABLE_RETRY)
+    expect(readableError(new ApiError('x', 503), 'Could not publish')).not.toBe(UPDATING_RETRY)
     expect(readableError(new ApiError('x', 500), 'Could not publish')).toContain('500')
   })
 })
