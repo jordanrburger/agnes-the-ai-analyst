@@ -243,9 +243,8 @@ describe('a draft page whose context changes elsewhere', () => {
     await publishFromDialog()
     let editableAtNavigation: string | null = null
     vi.mocked(hardNavigate).mockImplementationOnce(() => {
-      editableAtNavigation = document
-        .querySelector('[role="textbox"]')
-        ?.getAttribute('contenteditable') ?? null
+      editableAtNavigation =
+        document.querySelector('[role="textbox"]')?.getAttribute('contenteditable') ?? null
     })
     await userEvent.click(await screen.findByRole('button', { name: 'Keep editing' }))
     await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith('/artifacts/edit/c1'))
