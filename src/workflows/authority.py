@@ -568,8 +568,8 @@ def claim_check(conn: Any, inv: Any) -> None:
             for artifact in view.step_destinations(definition, step, name) or ():
                 manages = conn.execute(
                     text(
-                        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id = :a AND owner_user_id = :u) "
-                        "OR EXISTS (SELECT 1 FROM artifacts t WHERE t.id = :a AND t.status <> 'trashed' AND ("
+                        "SELECT EXISTS (SELECT 1 FROM artifacts WHERE id = :a AND owner_user_id = :u AND import_state IS NULL) "
+                        "OR EXISTS (SELECT 1 FROM artifacts t WHERE t.id = :a AND t.status <> 'trashed' AND t.import_state IS NULL AND ("
                         "EXISTS (SELECT 1 FROM artifact_user_grants x WHERE x.artifact_id = t.id AND x.user_id = :u "
                         "AND x.level = 'manage') OR EXISTS (SELECT 1 FROM artifact_grants g JOIN user_group_members m "
                         "ON m.group_id = g.group_id WHERE g.artifact_id = t.id AND m.user_id = :u "

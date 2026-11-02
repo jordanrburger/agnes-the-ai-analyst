@@ -3200,6 +3200,50 @@ cannot be edited, cited or superseded; a decision is its own record:
   change vocabulary (`read`, `version`, `comment`, `expiry`) is a public
   contract for receivers, and a new kind is a separate decision.
 
+## Imported artifacts: schema, visibility barrier and provenance
+
+Groundwork for moving a whole artifact between instances (migration
+`0464_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+switch).
+
+- **Operation record on the artifact row.** `import_state` (`NULL` for every
+  normal artifact, `importing` or `failed`), `import_digest`, `import_lease_until`,
+  `import_error` and `import_progress` describe one import. A partial unique
+  index on `(owner_user_id, import_digest)` lets one owner have a single live
+  import of the same archive bytes; a `failed` row frees the digest.
+- **Deny by default.** An artifact with `import_state IS NOT NULL` answers as
+  not found on every read path: `ArtifactsPgRepository.get`, `get_many`,
+  `get_by_share_id`, `get_in`, the list, facets and search predicate
+  (`_list_view_where`), the reader host, the knowledge bundle, collection
+  members and map, links, the event feed, the notifications inbox, the workflow
+  authority routes, workflow run reconciliation and the summary and code-review
+  jobs. The barrier does
+  not depend on the switch. Only
+  `ArtifactsPgRepository.get_import_operation(artifact_id, owner_user_id)`
+  returns the row (also after the import finished, while `imported_from` is set),
+  and `effective_level` refuses any row that carries
+  `import_state`. A new query over `artifacts` adds `import_state IS NULL`.
+- **Provenance.** `imported_author_name`, `imported_created_at` and
+  `imported_original_id` on versions, page versions, comment threads, replies
+  and decisions (plus `imported_status_by_name` on threads,
+  `imported_recorder_name` on decisions, `imported_queries_key` on versions),
+  and `imported_from` on the artifact. They are untrusted claims from the
+  archive, never matched to a local user; local author, recorder and created
+  time stay the importer and now. The API and the reader host return them when
+  set and the UI appends "Originally <name>, <date>" to the local author.
+- **Blobs and cleanup.** `imported_queries_key` is in the reconcile keep set,
+  the version deletion inventory and the purge outbox; the reconcile pass never
+  touches any object of an artifact that has `import_state` set, and the
+  reserved-version and pending-page expiry skips such artifacts, whatever the
+  lease says; only the import recovery sweep removes them, through the
+  deletion outbox. Downgrading migration 0464 locks `artifacts` and is refused
+  while an import is unfinished.
+- **Lifecycle invariant.** `import_state` is only set when an import inserts a
+  new artifact row and only cleared by its completion; an existing visible
+  artifact never becomes hidden, so a hidden artifact has no workflows,
+  approvals, watch items or chat pins. Workflow routes
+  need no barrier because a hidden artifact cannot own workflow rows.
+
 ## The reader menu
 
 Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small

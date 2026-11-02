@@ -964,12 +964,14 @@ def run_code_review_job(payload: dict) -> dict:
 
     svc = service()
     repo = svc.repo
+    artifact = repo.get(artifact_id)
+    if artifact is None:
+        return {"status": "skipped", "reason": "artifact is gone"}
     version = repo.get_version(artifact_id, number)
     if version is None or version.get("state") != "live":
         return {"status": "skipped", "reason": "version is gone or not published"}
     if version.get("code_review_run") != run:
         return {"status": "skipped", "reason": "superseded by a newer request or an admin decision"}
-    artifact = repo.get(artifact_id) or {"id": artifact_id}
 
     def finish(state: str, findings: list[dict], *, reviewer: str | None, note: str | None) -> dict:
         written = repo.set_code_review_result(

@@ -154,7 +154,7 @@ class ArtifactCollectionsPgRepository:
                     sa.text(
                         "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.member_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE m.collection_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "WHERE m.collection_artifact_id = :id AND a.status <> 'trashed' AND a.import_state IS NULL AND v.state = 'live' "
                         "ORDER BY m.position, m.created_at, m.member_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": artifact_id, "limit": limit + 1, "offset": offset},
@@ -174,7 +174,7 @@ class ArtifactCollectionsPgRepository:
                     sa.text(
                         "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.collection_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND a.import_state IS NULL AND v.state = 'live' "
                         "ORDER BY m.created_at, m.collection_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": member_artifact_id, "limit": limit + 1, "offset": offset},

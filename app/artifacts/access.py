@@ -186,6 +186,8 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     through here (and ``require_artifact_level``) 404s it uniformly, and
     ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
     """
+    if artifact.get("import_state"):
+        return None
     level = _live_level(user, artifact)
     if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
         return None
@@ -203,7 +205,9 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
     grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid))
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
-        if artifact["owner_user_id"] == uid:
+        if artifact.get("import_state"):
+            levels[key] = None
+        elif artifact["owner_user_id"] == uid:
             levels[key] = "owner"
         elif artifact.get("status") == "trashed":
             levels[key] = None

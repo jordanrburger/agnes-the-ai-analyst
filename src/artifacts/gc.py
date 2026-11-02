@@ -173,7 +173,12 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
     cutoff = datetime.now(UTC) - timedelta(seconds=grace_seconds)
     claimed = repo.claim_expired_reserved(cutoff)
     for row in claimed:
-        for key in (row.get("html_key"), row.get("source_key"), row.get("queries_key")):
+        for key in (
+            row.get("html_key"),
+            row.get("source_key"),
+            row.get("queries_key"),
+            row.get("imported_queries_key"),
+        ):
             if not key:
                 continue
             try:
@@ -336,6 +341,7 @@ def _reconcile_locked(
     retained_cards = current_card_keys(repo)
     referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
+    hidden_imports = repo.hidden_import_artifact_ids() if hasattr(repo, "hidden_import_artifact_ids") else set()
 
     unknown_deleted = 0
     skipped_unknown_age = 0
@@ -344,6 +350,8 @@ def _reconcile_locked(
         for key in store.list_keys(prefix):
             seen.add(key)
             if key in referenced or key in retained_cards or key in pending:
+                continue
+            if hidden_imports and key.startswith("artifacts/") and key.split("/", 2)[1] in hidden_imports:
                 continue
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue

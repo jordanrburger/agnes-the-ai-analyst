@@ -45,6 +45,7 @@ from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
+from src.artifacts import math_markdown
 from src.artifacts.errors import DesignSystemInvalid
 from src.artifacts.page_settings import DESIGN_REF_RE, DesignHeader, PageSettings, from_agnes, page_css
 
@@ -345,7 +346,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
+def make_markdown(*, sized_images: bool = False, math: bool = False) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -356,6 +357,8 @@ def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
+    if math:
+        math_markdown.install(md)
     if sized_images:
         md.core.ruler.after("inline", "image_width", _image_width_rule)
     return md
@@ -399,6 +402,13 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
         return md.renderer.renderToken(tokens, idx, options, env)
 
     md.renderer.rules["fence"] = fence
+
+
+def _render_fragment(md_text: str, *, sized_images: bool = False, math: bool = False) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math)
+    env: dict[str, Any] = {}
+    tokens = md.parse(md_text, env)
+    return md.renderer.render(tokens, md.options, env), math and math_markdown.has_math(tokens)
 
 
 def _render_markdown_body(md_text: str, *, sized_images: bool = False) -> str:
@@ -482,10 +492,11 @@ def page_settings_of(md_text: str) -> PageSettings:
     return from_agnes(_agnes_header(md_text))
 
 
-def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
-    md = make_markdown(sized_images=sized_images)
+def _render_slides_body(md_text: str, *, sized_images: bool = False, math: bool = False) -> tuple[str, bool]:
+    md = make_markdown(sized_images=sized_images, math=math)
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
+    found_math = math and math_markdown.has_math(tokens)
     pages: list[list[Any]] = [[]]
     for token in tokens:
         if token.type == "front_matter":
@@ -499,15 +510,24 @@ def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
         for page in pages
         if page
     ]
-    return "".join(sections)
+    return "".join(sections), found_math
 
 
-def _render_page(body_html: str, title: str, *, static_base: str, page_style: str = "") -> str:
+def _render_page(
+    body_html: str, title: str, *, static_base: str, page_style: str = "", math: bool = False
+) -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
+    base_template = PAGE_TEMPLATE
+    if math:
+        base_template = base_template.replace(
+            '<link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">',
+            '<link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">\n' + math_markdown.STYLE_LINK,
+            1,
+        ).replace("</body>", math_markdown.SCRIPT + "</body>", 1)
     template = (
-        PAGE_TEMPLATE.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
+        base_template.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
         if page_style
-        else PAGE_TEMPLATE
+        else base_template
     )
     return (
         template.replace(_TITLE_SLOT, html_lib.escape(title))
@@ -736,6 +756,7 @@ def build_from_markdown(
     sized_images: bool = False,
     page_settings: bool = False,
     design: Any = None,
+    math: bool = False,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -746,17 +767,17 @@ def build_from_markdown(
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
-    body = (
-        _render_slides_body(md, sized_images=sized_images)
+    body, found_math = (
+        _render_slides_body(md, sized_images=sized_images, math=math)
         if slides and slides_mode(md)
-        else _render_markdown_body(md, sized_images=sized_images)
+        else _render_fragment(md, sized_images=sized_images, math=math)
     )
     page_style = ""
     if page_settings:
         page_style = page_css(page_settings_of(md), getattr(design, "fonts", None)) + (
             "\n" + design.style if design is not None and design.style else ""
         )
-    page = _render_page(body, resolved, static_base=static_base, page_style=page_style)
+    page = _render_page(body, resolved, static_base=static_base, page_style=page_style, math=found_math)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
 
@@ -778,4 +799,5 @@ def render_markdown(
         sized_images=web_editor,
         page_settings=web_editor,
         design=design,
+        math=web_editor,
     )

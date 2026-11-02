@@ -317,6 +317,23 @@ goes away when you publish or discard the working copy.
   another tab, you choose between the other version and yours. You can download
   your text first.
 
+### Formulas
+
+Write a formula inline between single dollar signs, `$E=mc^2$` (or `\(E=mc^2\)`),
+and as its own block between double dollar signs or `\[ ... \]`. Published pages
+and previews typeset it; the formula source stays in the text you export or
+download. An opening dollar sign must be followed directly by the formula and a
+closing one must follow it directly, so amounts such as `$5 and $10` stay plain
+text, and a backslash before a dollar sign (`\$`) keeps it as text. A formula
+that cannot be typeset is shown as its source. Three limits to know:
+
+- Shell-like text such as `$HOME/${USER}` outside a code span can be read as a
+  formula, so put it in code.
+- In a table cell a `|` inside a formula splits the cell; write `\mid` or
+  `\vert` instead.
+- Text with two dollar signs such as `($millions) / cost ($millions)` is read as a
+  formula; write the dollar sign as `\$`.
+
 ### Editing the pages of an artifact
 
 Where Artifact Pages are enabled, the editor edits one page of an artifact at a time:
@@ -856,6 +873,17 @@ which opens the draft as an editable form, and then **Save decision**. A card's 
 comments** expands to the comments the draft came from, and the same comments
 can be read in the form's *Comments it came from* list. Decisions already recorded on the artifact are not proposed again. The button is greyed out when the instance has no
 server-side model configured.
+
+## Imported artifacts
+
+An artifact can arrive from another {{ brand }} instance's export. Its
+comments, replies, decisions and versions then show **Originally Alice, 3 Oct 2026**
+next to the name of the person who imported them. The name and date are the
+original author and time the export carried in. They are a claim from the
+archive, not a local account, so {{ brand }} does not link them to anyone here.
+The person named first (the local author or recorder) is whoever imported the
+artifact. While an import is running, or after it failed, the artifact is not
+visible anywhere, not even to its owner.
 
 ## Live data
 
