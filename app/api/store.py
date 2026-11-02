@@ -2469,6 +2469,19 @@ def _preview_field_issues(
         # Name-slot collisions: both are 409s on save, and both are invisible
         # to the author until then — exactly the class of failure a pre-flight
         # exists to move earlier.
+        try:
+            username = sanitize_username(user["email"])
+        except (KeyError, ValueError):
+            username = ""
+        length_error = _plugin_name_length_error(type_, final_name, username) if username else None
+        if length_error:
+            issues.append(
+                PreviewFieldIssue(
+                    field="name",
+                    code="plugin_name_too_long",
+                    message=length_error,
+                )
+            )
         if store_entities_repo().get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
             issues.append(
                 PreviewFieldIssue(
@@ -2478,19 +2491,6 @@ def _preview_field_issues(
                 )
             )
         else:
-            try:
-                username = sanitize_username(user["email"])
-            except (KeyError, ValueError):
-                username = ""
-            length_error = _plugin_name_length_error(type_, final_name, username) if username else None
-            if length_error:
-                issues.append(
-                    PreviewFieldIssue(
-                        field="name",
-                        code="plugin_name_too_long",
-                        message=length_error,
-                    )
-                )
             if username and _suffixed_already_taken(suffixed_name(final_name, username), exclude_archived=True):
                 issues.append(
                     PreviewFieldIssue(
@@ -4319,6 +4319,17 @@ async def _update_entity_locked(
         ):
             raise HTTPException(status_code=409, detail="conflict_global_suffix")
         rename_to = new_name
+
+    if file is not None:
+        length_error = _plugin_name_length_error(entity["type"], entity["name"], entity["owner_username"])
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "plugin_name_too_long",
+                    "message": length_error + " Rename this plugin before uploading a new version.",
+                },
+            )
 
     new_version: str | None = None
     inline_after_update: InlineResult | None = None
