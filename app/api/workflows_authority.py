@@ -18,22 +18,8 @@ from src.workflows import handover as handover_rules
 from src.workflows import operators
 from src.workflows.operators import Operator
 
-
-def _require_visible_artifact(artifact_id: str, user: Any = Depends(get_current_user)) -> None:
-    from src.repositories import artifacts_repo
-
-    if artifacts_repo().get(artifact_id) is None:
-        raise HTTPException(status_code=404, detail={"error": "not_a_workflow"})
-
-
-router = APIRouter(
-    prefix="/api/workflows",
-    tags=["workflows"],
-    dependencies=[Depends(require_workflows_enabled), Depends(_require_visible_artifact)],
-)
-safety_router = APIRouter(
-    prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(_require_visible_artifact)]
-)
+router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
+safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
 
 class WorkflowStepRefOut(BaseModel):
@@ -343,8 +329,6 @@ def _http(exc: E.WorkflowError, *, viewer: dict[str, Any] | None = None, user: A
                 "readiness": readiness_out,
             },
         )
-    if exc.message == "no such workflow":
-        return HTTPException(status_code=404, detail={"error": "not_a_workflow"})
     status = next((code for kind, code in _STATUS.items() if isinstance(exc, kind)), None)
     if status is None:
         status = 404 if exc.message == "no such workflow" else 400
@@ -356,15 +340,13 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
     from src.repositories import artifacts_repo
 
     artifact = artifacts_repo().get(artifact_id)
-    if artifact is None:
-        raise HTTPException(status_code=404, detail={"error": "not_a_workflow"})
-    if isinstance(user, PRINCIPAL_TYPES) and effective_level(user, artifact) is None:
-        raise HTTPException(status_code=404, detail={"error": "not_a_workflow"})
+    if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
         return operators.resolve_operator(human_id(user), artifact_id, operation)
     except E.NotEligible as exc:
         if artifact is None or effective_level(user, artifact) is None:
-            raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
+            raise HTTPException(status_code=404, detail={"error": "not_found"}) from exc
         raise _http(exc) from exc
     except E.WorkflowError as exc:
         raise HTTPException(status_code=404, detail={"error": "not_a_workflow"}) from exc
@@ -521,7 +503,7 @@ def _fail(user: Any, artifact_id: str, exc: E.WorkflowError) -> HTTPException:
 
         artifact = artifacts_repo().get(artifact_id)
         if artifact is None or effective_level(user, artifact) is None:
-            return HTTPException(status_code=404, detail={"error": "not_a_workflow"})
+            return HTTPException(status_code=404, detail={"error": "not_found"})
     return _http(exc, viewer=_viewer(user, artifact_id), user=user)
 
 

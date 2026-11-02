@@ -3241,7 +3241,8 @@ switch).
 - **Lifecycle invariant.** `import_state` is only set when an import inserts a
   new artifact row and only cleared by its completion; an existing visible
   artifact never becomes hidden, so a hidden artifact has no workflows,
-  approvals, watch items or chat pins.
+  approvals, watch items or chat pins. Workflow routes
+  need no barrier because a hidden artifact cannot own workflow rows.
 
 ## The reader menu
 

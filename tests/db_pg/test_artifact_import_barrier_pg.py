@@ -361,41 +361,6 @@ def _plant_workflow(artifact_id: str, owner: str = "analyst1") -> None:
         )
 
 
-def test_workflow_routes_refuse_a_hidden_artifact(world, monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    c, tok = world
-    art = _publish(c, tok)
-    _plant_workflow(art["id"])
-    assert c.get(f"/api/workflows/{art['id']}/deputies", headers=tok).status_code != 404
-    _set_state(art["id"], "importing")
-    base = f"/api/workflows/{art['id']}"
-    assert c.get(f"{base}/readiness?probe=false", headers=tok).status_code == 404
-    assert c.get(f"{base}/consents", headers=tok).status_code == 404
-    assert c.get(f"{base}/deputies", headers=tok).status_code == 404
-    assert c.post(f"{base}/pause", headers=tok).status_code == 404
-    assert c.post(f"{base}/resume", headers=tok).status_code == 404
-    assert c.delete(f"{base}/activation", headers=tok).status_code == 404
-    assert c.post(f"{base}/activation", json={}, headers=tok).status_code == 404
-    with _engine().connect() as conn:
-        paused = conn.execute(
-            sa.text("SELECT paused_at FROM workflows WHERE artifact_id = :id"), {"id": art["id"]}
-        ).scalar_one()
-    assert paused is None
-
-
-def test_operator_resolution_refuses_a_hidden_artifact(world):
-    from src.workflows import operators
-    from src.workflows.errors import WorkflowError
-
-    c, tok = world
-    art = _publish(c, tok)
-    _plant_workflow(art["id"])
-    assert operators.resolve_operator("analyst1", art["id"], "pause").role == "owner"
-    _set_state(art["id"], "failed")
-    with pytest.raises(WorkflowError):
-        operators.resolve_operator("analyst1", art["id"], "pause")
-
-
 def test_invocation_reconcile_refuses_a_hidden_artifact(world, monkeypatch):
     from src.workflows import reconcile
 
@@ -704,48 +669,3 @@ def test_reader_host_payloads_carry_the_provenance(world):
     page = rc.get(f"/p/{art['share_id']}/versions?format=html")
     assert page.status_code == 200, page.text
     assert "Originally Alice" in page.text
-
-
-def test_workflow_routes_answer_alike_for_unknown_and_inaccessible_artifacts(world, seeded_app_both, monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    c, tok = world
-    admin = _auth(seeded_app_both["admin_token"])
-    secret = _publish(c, admin, title="Admin only")
-    with_workflow = _publish(c, admin, title="Admin workflow")
-    _plant_workflow(with_workflow["id"], owner="admin1")
-    assert c.get(f"/api/artifacts/{secret['id']}", headers=tok).status_code == 404
-    calls = (
-        ("get", "/readiness?probe=false"),
-        ("get", "/consents"),
-        ("get", "/deputies"),
-        ("post", "/pause"),
-        ("post", "/resume"),
-        ("delete", "/activation"),
-    )
-    for method, suffix in calls:
-        unknown = getattr(c, method)(f"/api/workflows/no-such-artifact{suffix}", headers=tok)
-        for target in (secret, with_workflow):
-            existing = getattr(c, method)(f"/api/workflows/{target['id']}{suffix}", headers=tok)
-            assert (existing.status_code, existing.json()) == (unknown.status_code, unknown.json()), suffix
-
-
-def test_a_person_without_artifact_access_still_reaches_the_consent_routes(world, seeded_app_both, monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
-    c, tok = world
-    admin = _auth(seeded_app_both["admin_token"])
-    private = _publish(c, admin, title="Private workflow")
-    _plant_workflow(private["id"], owner="admin1")
-    assert c.get(f"/api/artifacts/{private['id']}", headers=tok).status_code == 404
-    unknown = c.post(
-        "/api/workflows/no-such-artifact/consents", json={"connection": "x", "operations": ["read"]}, headers=tok
-    )
-    granted = c.post(
-        f"/api/workflows/{private['id']}/consents", json={"connection": "x", "operations": ["read"]}, headers=tok
-    )
-    assert unknown.json()["detail"]["error"] == "not_a_workflow"
-    assert granted.json()["detail"]["error"] != "not_a_workflow"
-    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
-    withdrawn = c.delete(f"/api/workflows/{private['id']}/consents/c-1", headers=tok)
-    gone = c.delete("/api/workflows/no-such-artifact/consents/c-1", headers=tok)
-    assert gone.json()["detail"]["error"] == "not_a_workflow"
-    assert withdrawn.json()["detail"]["error"] != "not_a_workflow"

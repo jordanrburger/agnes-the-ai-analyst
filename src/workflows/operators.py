@@ -41,10 +41,8 @@ class Operator:
 def resolve_operator(user_id: str, artifact_id: str, operation: str, now: datetime | None = None) -> Operator:
     from src.repositories import workflow_authority_repo, workflows_repo
 
-    from src.repositories import artifacts_repo
-
     workflow = workflows_repo().get(artifact_id)
-    if workflow is None or artifacts_repo().get(artifact_id) is None:
+    if workflow is None:
         raise WorkflowError("no such workflow")
     owner = workflow["owner_user_id"]
     if owner is not None and user_id == owner:
