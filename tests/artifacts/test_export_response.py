@@ -16,7 +16,14 @@ def _file(tmp_path, size=3 << 20):
     return str(path)
 
 
-async def _drive(response, *, fail_on: int | None = None, disconnect: bool = False, block_after: int | None = None):
+async def _drive(
+    response,
+    *,
+    fail_on: int | None = None,
+    disconnect: bool = False,
+    block_after: int | None = None,
+    blocked: asyncio.Event | None = None,
+):
     sent: list[dict] = []
     gone = asyncio.Event()
 
@@ -24,7 +31,7 @@ async def _drive(response, *, fail_on: int | None = None, disconnect: bool = Fal
         if disconnect:
             await gone.wait()
             return {"type": "http.disconnect"}
-        await asyncio.sleep(3600)
+        await asyncio.Event().wait()
 
     async def send(message):
         sent.append(message)
@@ -33,7 +40,9 @@ async def _drive(response, *, fail_on: int | None = None, disconnect: bool = Fal
         if disconnect and len(sent) >= 3:
             gone.set()
         if block_after is not None and len(sent) >= block_after:
-            await asyncio.sleep(3600)
+            if blocked is not None:
+                blocked.set()
+            await asyncio.Event().wait()
         await asyncio.sleep(0)
 
     await response(SCOPE, receive, send)
@@ -65,8 +74,10 @@ def test_the_file_is_removed_when_the_request_is_cancelled(tmp_path):
     path = _file(tmp_path)
 
     async def scenario():
-        task = asyncio.ensure_future(_drive(TempFileResponse(path, filename="a.zip", size=3 << 20), block_after=2))
-        await asyncio.sleep(0.2)
+        blocked = asyncio.Event()
+        response = TempFileResponse(path, filename="a.zip", size=3 << 20)
+        task = asyncio.ensure_future(_drive(response, block_after=2, blocked=blocked))
+        await asyncio.wait_for(blocked.wait(), 30)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
