@@ -531,11 +531,7 @@ class ArtifactPagesService:
             page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
             if page is None:
                 raise NotFound("Page not found")
-            count = conn.execute(
-                sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = :page"), {"page": page_id}
-            ).scalar_one()
-            if count >= self.artifacts.limits["max_live_versions"]:
-                raise RetentionFull("This page has reached its version limit")
+            ctx.take_version()
             number = page["latest_version"] + 1
             prefix = f"artifacts/{artifact_id}/pages/{page_id}/v{number}"
             html_key, source_key = f"{prefix}/index.html", f"{prefix}/source.md"

@@ -1083,7 +1083,6 @@ class ArtifactsService:
         html_bytes = self.check_built_sizes(document, source_bytes)
         if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
             raise ImportMismatch(f"v{imported.original_number} no longer matches the checksum in the archive")
-        self._check_retention(artifact_id, state)
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)

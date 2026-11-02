@@ -1576,36 +1576,331 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     assert _one("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id", id=new) == 2
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert report["scope"] == "current"
+    unavailable = {(i["kind"], i["revision"]) for i in report["unavailable_targets"]}
+    assert unavailable == {("comment", 4), ("comment", 1), ("comment_addressed_in", 4)}
+    assert report["unavailable_targets_total"] == 3 and report["unavailable_targets_more"] == 0
+    kept = {
+        r["body"]: r["version_number"]
+        for r in _sql("SELECT body, version_number FROM artifact_comment_threads WHERE artifact_id = :id", id=new)
+    }
+    assert kept["Open remark"] == 1 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
 
 
-def test_a_comment_on_another_page_is_listed_and_not_attached_to_the_home_page(
+def _page_archive(c, tok) -> tuple[bytes, str]:
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# P"}, headers=tok).json()
+    return _export(c, tok, aid), page["id"]
+
+
+def _page_revision(manifest: dict, page_id: str) -> dict:
+    return next(r for r in manifest["revisions"] if r["page_id"] == page_id)
+
+
+def _comment_on(page_id: str):
+    def edit(files, manifest):
+        manifest["comments"].append(
+            {
+                "id": "page-comment",
+                "target": {"page_id": page_id, "revision": 1},
+                "body": "on a page",
+                "origin": "comment",
+                "status": "open",
+                "replies": [{"id": "r1", "body": "a reply"}],
+            }
+        )
+
+    return edit
+
+
+def _decision_on(page_id: str):
+    def edit(files, manifest):
+        manifest["decisions"].append(
+            {
+                "id": "page-decision",
+                "title": "T",
+                "outcome": "accepted",
+                "decided_at": "2026-01-01T00:00:00Z",
+                "target": {"page_id": page_id, "revision": 1},
+            }
+        )
+
+    return edit
+
+
+def _page_with(**changes):
+    def make(page_id):
+        def edit(files, manifest):
+            _page_revision(manifest, page_id).update(changes)
+
+        return edit
+
+    return make
+
+
+def _page_queries(page_id):
+    def edit(files, manifest):
+        queries = b'{"schema": 1, "queries": []}'
+        revision = _page_revision(manifest, page_id)
+        number = revision["number"]
+        path = f".agnes/history/{page_id}/v{number:06d}/queries.json"
+        files[path] = queries
+        revision["files"]["queries"] = _ref(path, queries)
+
+    return edit
+
+
+def _page_html_only(page_id):
+    def edit(files, manifest):
+        revision = _page_revision(manifest, page_id)
+        files.pop(revision["files"]["source"]["path"])
+        revision["files"]["source"] = None
+
+    return edit
+
+
+UNSUPPORTED = {
+    "comment_on_a_page": (_comment_on, "comment:page-comment@"),
+    "decision_on_a_page": (_decision_on, "decision:page-decision@"),
+    "page_queries": (_page_queries, "(queries)"),
+    "page_system_ref": (_page_with(design_system_ref="ds_x@1"), "(system_refs)"),
+    "page_html_only": (_page_html_only, "(html_only)"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNSUPPORTED))
+def test_content_this_version_cannot_hold_is_refused_before_anything_is_written(
+    state_backend, seeded_app_both, monkeypatch, fake_store, case
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive, page_id = _page_archive(c, tok)
+    keys = set(fake_store.objects)
+    make, fragment = UNSUPPORTED[case]
+    detail = _refused(c, tok, _rewrite(archive, make(page_id)), "unsupported_content")
+    assert detail["count"] == 1 and fragment in detail["items"][0] and page_id in detail["items"][0]
+    assert set(fake_store.objects) == keys
+
+
+def test_imported_history_is_not_limited_by_the_destinations_new_write_cap(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app import instance_config
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _make_source(c, tok)
+    archive = _export(c, tok, source["id"])
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_live_versions", 2)
+    new = _import_now(c, tok, archive)
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id", id=new) == 3
+    page = _sql("SELECT id FROM artifact_pages WHERE artifact_id = :id AND title = 'Appendix'", id=new)[0]["id"]
+    assert _one("SELECT count(*) FROM artifact_page_versions WHERE page_id = :p", p=page) == 2
+
+
+def test_a_schema_1_upload_is_refused_even_when_its_idempotency_key_matches_an_import(
     state_backend, seeded_app_both, monkeypatch
 ):
     _pg(state_backend)
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
-    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# P"}, headers=tok).json()
-    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "on home", "version": 1}, headers=tok).status_code == 201
+    keyed = {**tok, "Idempotency-Key": "K1"}
+    first = _post(c, keyed, _plain_archive(c, tok), as_copy="true")
+    assert first.status_code == 202, first.text
+    old = io.BytesIO()
+    with zipfile.ZipFile(old, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({"format": "agnes-artifact-export", "schema": 1}))
+    refused = _post(c, keyed, old.getvalue(), as_copy="true")
+    assert refused.status_code == 422 and refused.json()["detail"]["error"] == "unsupported_schema"
+
+
+def test_a_stale_import_is_not_cleaned_up_by_an_upload_that_is_then_refused(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    keyed = {**tok, "Idempotency-Key": "K2"}
+    pending = _post(c, keyed, _plain_archive(c, tok), as_copy="true").json()["artifact_id"]
+    _sql("UPDATE artifacts SET import_lease_until = now() - interval '1 hour' WHERE id = :id", id=pending)
+    refused = _post(c, keyed, b"this is not a zip file", as_copy="true")
+    assert refused.status_code == 422
+    assert _one("SELECT import_state FROM artifacts WHERE id = :id", id=pending) == "importing"
+
+
+def test_an_idempotency_key_cannot_be_reused_for_a_different_file(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    keyed = {**tok, "Idempotency-Key": "K3"}
+    assert _post(c, keyed, _plain_archive(c, tok, "# A"), as_copy="true").status_code == 202
+    other = _post(c, keyed, _plain_archive(c, tok, "# B"), as_copy="true")
+    assert other.status_code == 409 and other.json()["detail"]["error"] == "idempotency_key_reused"
+
+
+def _repacked(archive: bytes, *, wrapper: str = "", junk: bool = False, nfd: bool = False) -> bytes:
+    import unicodedata
+
+    source = zipfile.ZipFile(io.BytesIO(archive))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        if wrapper:
+            target.writestr(zipfile.ZipInfo(wrapper + "/"), b"")
+            target.writestr(zipfile.ZipInfo(wrapper + "/.agnes/"), b"")
+        for info in source.infolist():
+            name = unicodedata.normalize("NFD", info.filename) if nfd else info.filename
+            target.writestr(f"{wrapper}/{name}" if wrapper else name, source.read(info))
+        if junk:
+            target.writestr(f"{wrapper}/.DS_Store" if wrapper else ".DS_Store", b"junk")
+            target.writestr(f"__MACOSX/{wrapper}/._Home.md", b"junk")
+    return out.getvalue()
+
+
+def test_an_unedited_vault_zipped_again_by_hand_imports_and_an_edit_inside_it_is_refused(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Cafe", "title": "Cafe"}, headers=tok).json()["id"]
+    made = c.post(
+        f"/api/artifacts/{aid}/pages", json={"title": "Caf\u00e9 \u2615 notes", "markdown": "# Notes"}, headers=tok
+    )
+    assert made.status_code == 201, made.text
     archive = _export(c, tok, aid)
-
-    def elsewhere(files, manifest):
-        manifest["comments"].append(
-            {
-                "id": "page-comment",
-                "target": {"page_id": page["id"], "revision": 1},
-                "body": "on a page",
-                "origin": "comment",
-                "status": "open",
-            }
-        )
-
-    new = _import_now(c, tok, _rewrite(archive, elsewhere))
-    assert [r["body"] for r in _sql("SELECT body FROM artifact_comment_threads WHERE artifact_id = :id", id=new)] == [
-        "on home"
+    again = _repacked(archive, wrapper="My vault", junk=True, nfd=True)
+    new = _import_now(c, tok, again)
+    assert [r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id", id=new)] == [
+        "Caf\u00e9 \u2615 notes"
     ]
+
+    source = zipfile.ZipFile(io.BytesIO(again))
+    edited = io.BytesIO()
+    with zipfile.ZipFile(edited, "w") as target:
+        for info in source.infolist():
+            data = b"# I changed it\n" if info.filename.endswith("Home.md") else source.read(info)
+            target.writestr(info, data)
+    detail = _refused(c, tok, edited.getvalue(), "edited_projection")
+    assert detail["paths"] == ["Home.md"]
+
+
+def test_an_unedited_vault_zipped_again_with_the_zip_tool_imports(state_backend, seeded_app_both, monkeypatch, tmp_path):
+    _pg(state_backend)
+    import shutil
+    import subprocess
+
+    if shutil.which("zip") is None:
+        pytest.skip("the zip tool is not installed")
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Cafe", "title": "Cafe"}, headers=tok).json()["id"]
+    made = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Caf\u00e9 notes", "markdown": "# N"}, headers=tok)
+    assert made.status_code == 201, made.text
+    folder = tmp_path / "vault"
+    folder.mkdir()
+    zipfile.ZipFile(io.BytesIO(_export(c, tok, aid))).extractall(folder)
+    target = tmp_path / "again.zip"
+    subprocess.run(["zip", "-q", "-r", str(target), "."], cwd=folder, check=True)
+    assert any(name.endswith("/") for name in zipfile.ZipFile(target).namelist())
+    _import_now(c, tok, target.read_bytes())
+
+
+QUERY_VERSIONS = 103
+
+
+def _many_queries(files, manifest):
+    first = manifest["revisions"][0]
+    for number in range(1, QUERY_VERSIONS + 1):
+        base = f".agnes/history/home/v{number:06d}"
+        html = f"<h1>v{number}</h1>".encode()
+        queries = json.dumps({"schema": 1, "queries": [{"name": f"q{number}", "sql": "SELECT 1"}]}).encode()
+        files[f"{base}/index.html"] = html
+        files[f"{base}/queries.json"] = queries
+        entry = json.loads(json.dumps(first))
+        entry.update(number=number, base_revision=number - 1 if number > 1 else None, source_type="html")
+        entry["files"] = {
+            "html": _ref(f"{base}/index.html", html),
+            "source": None,
+            "queries": _ref(f"{base}/queries.json", queries),
+            "cover": None,
+        }
+        if number == 1:
+            manifest["revisions"][0] = entry
+        else:
+            manifest["revisions"].append(entry)
+    files.pop(".agnes/history/home/v000001/source.md", None)
+
+
+def test_the_report_counts_and_bounds_every_list_and_the_whole_report(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    monkeypatch.setitem(importer.REPORT_LISTS, "unresolved_queries", 40)
+    new = _import_now(c, tok, _rewrite(archive, _many_queries))
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
-    assert f"unsupported_comment_target:page-comment:{page['id']}" in report["dropped_references"]
+    assert len(report["unresolved_queries"]) == 40
+    assert (report["unresolved_queries_total"], report["unresolved_queries_more"]) == (QUERY_VERSIONS, QUERY_VERSIONS - 40)
+    assert report["omissions_total"] == 0 and report["omissions_more"] == 0
+
+
+def test_the_whole_report_stays_inside_its_byte_budget(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    monkeypatch.setattr(importer, "REPORT_MAX_BYTES", 6000)
+    new = _import_now(c, tok, _rewrite(archive, _many_queries))
+    report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    assert len(json.dumps(report, ensure_ascii=False).encode()) <= 6000
+    assert report["unresolved_queries_total"] == QUERY_VERSIONS
+    assert report["unresolved_queries_more"] == QUERY_VERSIONS - len(report["unresolved_queries"]) > 0
+
+
+def test_the_first_report_loop_renews_the_lease(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_import as importer
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    archive = _plain_archive(c, tok)
+    events: list[str] = []
+    real_renew = importer._Replay.renew
+    real_report = importer._Replay.report
+    state = {"on": False}
+
+    def renew(self):
+        if state["on"]:
+            events.append("renew")
+        real_renew(self)
+
+    def report(self):
+        state["on"] = True
+        original = self.repo.get_version
+
+        def get_version(*args, **kwargs):
+            events.append("get")
+            return original(*args, **kwargs)
+
+        self.repo.get_version = get_version
+        try:
+            return real_report(self)
+        finally:
+            self.repo.get_version = original
+            state["on"] = False
+
+    monkeypatch.setattr(importer._Replay, "renew", renew)
+    monkeypatch.setattr(importer._Replay, "report", report)
+    monkeypatch.setattr(importer, "RENEW_EVERY", 10)
+    _import_now(c, tok, _rewrite(archive, _many_queries))
+    first_renew = events.index("renew")
+    assert events[:first_renew].count("get") <= 10
+    assert events.count("get") == QUERY_VERSIONS and events.count("renew") >= QUERY_VERSIONS // 10
 
 
 def test_the_report_lists_every_version_with_queries_and_not_just_the_first_hundred(
@@ -1615,31 +1910,9 @@ def test_the_report_lists_every_version_with_queries_and_not_just_the_first_hund
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     archive = _plain_archive(c, tok)
-    total = 103
-
-    def many(files, manifest):
-        first = manifest["revisions"][0]
-        for number in range(1, total + 1):
-            base = f".agnes/history/home/v{number:06d}"
-            html = f"<h1>v{number}</h1>".encode()
-            queries = json.dumps({"schema": 1, "queries": [{"name": f"q{number}", "sql": "SELECT 1"}]}).encode()
-            files[f"{base}/index.html"] = html
-            files[f"{base}/queries.json"] = queries
-            entry = json.loads(json.dumps(first))
-            entry.update(number=number, base_revision=number - 1 if number > 1 else None, source_type="html")
-            entry["files"] = {
-                "html": _ref(f"{base}/index.html", html),
-                "source": None,
-                "queries": _ref(f"{base}/queries.json", queries),
-                "cover": None,
-            }
-            if number == 1:
-                manifest["revisions"][0] = entry
-            else:
-                manifest["revisions"].append(entry)
-        files.pop(".agnes/history/home/v000001/source.md", None)
-
-    new = _import_now(c, tok, _rewrite(archive, many))
+    new = _import_now(c, tok, _rewrite(archive, _many_queries))
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
+    total = QUERY_VERSIONS
     assert [item["version"] for item in report["unresolved_queries"]] == list(range(1, total + 1))
     assert report["unresolved_queries"][-1]["queries"] == [f"q{total}"]
+    assert report["unresolved_queries_more"] == 0

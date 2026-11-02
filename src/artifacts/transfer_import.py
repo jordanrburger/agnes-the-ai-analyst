@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 import time
+import unicodedata
 import uuid
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
@@ -56,6 +57,10 @@ ACCEPT_LEASE_S = 3600
 RUN_LEASE_S = 300
 FAILED_GRACE_S = 3600
 MAX_REPORT_ITEMS = 100
+MAX_QUERY_REPORT_ITEMS = 2000
+REPORT_MAX_BYTES = 256 * 1024
+HISTORY_CEILING = 9999
+MAX_UNSUPPORTED_SHOWN = 50
 UPLOAD_CHUNK = 1 << 20
 STATUSES = ("draft", "final", "trashed")
 PRESENTATIONS = ("off", "available", "start")
@@ -77,6 +82,27 @@ class ImportConflict(ArtifactError):
             "an archive with the same export id but different content was already imported",
             hint="import the same file again to get that artifact, or pass --as-copy with an idempotency key",
             extra={"artifact_id": existing_id},
+        )
+
+
+class UnsupportedContent(ArtifactError):
+    def __init__(self, items: list[str]) -> None:
+        super().__init__(
+            "unsupported_content",
+            422,
+            "the archive holds content this instance cannot import yet: " + ", ".join(items[:5]),
+            hint="re-export the artifact from an instance that writes only content this version can import",
+            extra={"items": items[:MAX_UNSUPPORTED_SHOWN], "count": len(items)},
+        )
+
+
+class IdempotencyKeyReused(ArtifactError):
+    def __init__(self) -> None:
+        super().__init__(
+            "idempotency_key_reused",
+            409,
+            "this Idempotency-Key was already used for a different file",
+            hint="send a new Idempotency-Key for a different archive",
         )
 
 
@@ -102,6 +128,38 @@ def scrub(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return [scrub(v) for v in value]
     return value
+
+
+REPORT_LISTS: dict[str, int] = {
+    "unresolved_queries": MAX_QUERY_REPORT_ITEMS,
+    "detached_systems": MAX_REPORT_ITEMS,
+    "dropped_references": MAX_REPORT_ITEMS,
+    "unavailable_targets": MAX_REPORT_ITEMS,
+    "collection_references": MAX_REPORT_ITEMS,
+    "omissions": MAX_REPORT_ITEMS,
+    "source_instance_links": MAX_REPORT_ITEMS,
+    "missing_static_assets": MAX_REPORT_ITEMS,
+}
+
+
+def _size(report: dict[str, Any]) -> int:
+    return len(json.dumps(report, ensure_ascii=False).encode("utf-8"))
+
+
+def fit_report(report: dict[str, Any]) -> dict[str, Any]:
+    for key, limit in REPORT_LISTS.items():
+        items = report[key]
+        report[f"{key}_total"] = len(items)
+        report[key] = items[:limit]
+        report[f"{key}_more"] = len(items) - len(report[key])
+    while _size(report) > REPORT_MAX_BYTES:
+        key = max(REPORT_LISTS, key=lambda name: len(report[name]))
+        kept = len(report[key]) // 2
+        if kept == len(report[key]):
+            break
+        report[key] = report[key][:kept]
+        report[f"{key}_more"] = report[f"{key}_total"] - kept
+    return report
 
 
 def foreign_references(text: str, *, limit: int = MAX_REPORT_ITEMS, seen: set[str] | None = None) -> list[str]:
@@ -264,12 +322,46 @@ def _within(name: str, value: str | None, limit: int, *, required: bool = False)
         raise InvalidContent(f"{name} is over {limit} characters")
 
 
+def _unsupported_content(manifest: Manifest) -> list[str]:
+    items: list[str] = []
+    for comment in manifest.comments:
+        if comment.target.page_id != HOME_PAGE_ID:
+            items.append(f"comment:{comment.id}@{comment.target.page_id}")
+    for decision in manifest.decisions:
+        if decision.target is not None and decision.target.page_id != HOME_PAGE_ID:
+            items.append(f"decision:{decision.id}@{decision.target.page_id}")
+    for revision in manifest.page_revisions():
+        files = revision.files
+        reasons = [
+            name
+            for name, present in (
+                ("queries", files.queries is not None),
+                ("cover", files.cover is not None),
+                ("html_only", files.source is None),
+                (
+                    "system_refs",
+                    any(
+                        (
+                            revision.design_system_ref,
+                            revision.content_system_ref,
+                            revision.writing_style_ref,
+                        )
+                    ),
+                ),
+            )
+            if present
+        ]
+        if reasons:
+            items.append(f"revision:{revision.page_id}:v{revision.number}({','.join(reasons)})")
+    return items
+
+
 def validate_importable(svc: Any, manifest: Manifest) -> None:
     from src.artifacts.service import ArtifactsService as Svc
 
     _unstorable(manifest)
     art = manifest.artifact
-    cap = int(svc.limits["max_live_versions"])
+    cap = HISTORY_CEILING
     pages = {p.id: p for p in manifest.pages}
     home = pages[HOME_PAGE_ID]
     _guard("artifact.title", Svc._check_title, art.title)
@@ -307,8 +399,6 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
             )
         _guard(where, Svc._check_title, revision.title)
         _guard(where, Svc._check_note, revision.note)
-        if revision.files.source is None:
-            raise ArchiveInvalid("a page revision needs its Markdown source", reason="unstorable", member=where)
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":
@@ -326,6 +416,9 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         where = f"pages[{page.id}]"
         if not page.title.strip() or len(page.title) > 500:
             raise ArchiveInvalid("a page title must hold 1 to 500 characters", reason="unstorable", member=where)
+    unsupported = _unsupported_content(manifest)
+    if unsupported:
+        raise UnsupportedContent(unsupported)
     for comment in manifest.comments:
         where = f"comments[{comment.id}]"
         _guard(
@@ -402,6 +495,12 @@ def _existing(repo: Any, conn: Any, owner: str, spool: UploadSpool, as_copy: boo
     return repo.find_import(conn, owner_user_id=owner, digest=spool.sha256)
 
 
+def _same_file(existing: dict[str, Any], spool: UploadSpool) -> None:
+    recorded = (existing.get("import_progress") or {}).get("sha256")
+    if recorded and recorded != spool.sha256:
+        raise IdempotencyKeyReused()
+
+
 def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, idempotency_key: str | None) -> Accepted:
     from app.instance_config import artifacts_config, artifacts_limits
 
@@ -411,17 +510,18 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
         raise InvalidContent("--as-copy needs an Idempotency-Key header so a retried request does not copy twice")
     repo = svc.repo
     spool.close()
+    limits = TransferLimits.from_config()
+    manifest = transfer.validate_archive(spool.path, limits)
+    validate_importable(svc, manifest)
     for _ in range(3):
         with repo.engine.connect() as conn:
             existing = _existing(repo, conn, owner_user_id, spool, as_copy, idempotency_key)
         if existing is None:
             break
+        _same_file(existing, spool)
         if not _stale(existing):
             return Accepted(existing, False)
         purge_import(svc, existing["id"], now=datetime.now(UTC), failed_before=datetime.now(UTC))
-    limits = TransferLimits.from_config()
-    manifest = transfer.validate_archive(spool.path, limits)
-    validate_importable(svc, manifest)
     artifact_id = new_artifact_id()
     cfg = artifacts_config()
     title = manifest.artifact.title.strip()
@@ -433,6 +533,7 @@ def accept(*, svc: Any, owner_user_id: str, spool: UploadSpool, as_copy: bool, i
         repo.import_accept_lock(conn)
         existing = _existing(repo, conn, owner_user_id, spool, as_copy, idempotency_key)
         if existing is not None:
+            _same_file(existing, spool)
             if not _stale(existing):
                 return Accepted(existing, False)
             raise ImportBusy("import_in_progress", "an earlier import of this file is still being cleaned up")
@@ -511,7 +612,11 @@ def finish_accept(svc: Any, accepted: Accepted, spool: UploadSpool) -> None:
     artifact_id = row["id"]
     if not accepted.created:
         progress = row.get("import_progress") or {}
-        if row.get("import_state") == "importing" and not progress.get("lease") and progress.get("sha256") == spool.sha256:
+        if (
+            row.get("import_state") == "importing"
+            and not progress.get("lease")
+            and progress.get("sha256") == spool.sha256
+        ):
             try:
                 with _unleased_claim(svc, artifact_id) as conn:
                     if conn is not None:
@@ -574,10 +679,10 @@ class ArchiveReader:
         self.size = os.path.getsize(path)
         self._handle = open(path, "rb")  # noqa: SIM115
         self._zip = zipfile.ZipFile(path)
-        self._names = {info.filename: info for info in self._zip.infolist()}
+        self._names = transfer.archive_index(self._zip.infolist())
 
     def read(self, ref: FileRef, *, text: bool) -> bytes:
-        info = self._names[ref.path]
+        info = self._names[unicodedata.normalize("NFC", ref.path)]
         digest, size, data = transfer._stream_member(
             self._handle,
             info,
@@ -678,7 +783,7 @@ class _Replay:
         self.tmap: dict[str, str] = dict(progress.get("threads") or {})
         self.dmap: dict[str, str] = dict(progress.get("decisions") or {})
         self._systems: dict[tuple[str, str | None, str | None], tuple[str | None, str | None]] = {}
-        self.skipped: list[str] = []
+        self.unavailable: list[dict[str, Any]] = []
 
     def renew(self) -> None:
         with self.repo.engine.begin() as conn:
@@ -875,6 +980,10 @@ class _Replay:
             self.ctx.record(conn, ["cover_sha256"], normalized.sha256)
         self.progress["cover_key"], self.progress["cover_sha256"] = key, normalized.sha256
 
+    def note_unavailable(self, kind: str, owner: str, revision: int | None) -> None:
+        if revision is not None and revision not in self.vmap:
+            self.unavailable.append({"kind": kind, "id": owner, "revision": revision})
+
     def map_version(self, number: int | None) -> int:
         return self.vmap.get(number, 0) if number is not None else 0
 
@@ -882,9 +991,9 @@ class _Replay:
         for comment in self.manifest.comments:
             if comment.id in self.tmap:
                 continue
-            if comment.target.page_id != HOME_PAGE_ID:
-                self.skipped.append(f"unsupported_comment_target:{comment.id}:{comment.target.page_id}")
-                continue
+            self.note_unavailable("comment", comment.id, comment.target.revision)
+            if comment.status == "addressed":
+                self.note_unavailable("comment_addressed_in", comment.id, comment.addressed_in_revision)
             addressed = self.map_version(comment.addressed_in_revision) if comment.status == "addressed" else None
             replies = [
                 {
@@ -939,6 +1048,8 @@ class _Replay:
         for decision in self.decision_order():
             if decision.id in self.dmap:
                 continue
+            if decision.target is not None:
+                self.note_unavailable("decision", decision.id, decision.target.revision)
             with self.repo.engine.begin() as conn:
                 new_id = self.svc.decisions.repo.import_decision(
                     conn,
@@ -951,9 +1062,7 @@ class _Replay:
                     decided_by_name=decision.decided_by_name or None,
                     decided_at=decision.decided_at,
                     version_number=self.vmap.get(decision.target.revision)
-                    if decision.target is not None
-                    and decision.target.page_id == HOME_PAGE_ID
-                    and decision.target.revision is not None
+                    if decision.target is not None and decision.target.revision is not None
                     else None,
                     source_thread_ids=[self.tmap[t] for t in decision.source_thread_ids if t in self.tmap],
                     supersedes_id=self.dmap.get(decision.supersedes) if decision.supersedes is not None else None,
@@ -968,7 +1077,9 @@ class _Replay:
         manifest = self.manifest
         detached: dict[tuple[str, str], list[int]] = {}
         unresolved: list[dict[str, Any]] = []
-        for version in sorted(manifest.home_revisions(), key=lambda v: v.number):
+        for index, version in enumerate(sorted(manifest.home_revisions(), key=lambda v: v.number)):
+            if index % RENEW_EVERY == 0:
+                self.renew()
             new = self.vmap[version.number]
             row = self.repo.get_version(self.artifact_id, new) or {}
             for kind, system_ref, key in (
@@ -1000,23 +1111,31 @@ class _Replay:
                     seen_static.add(name)
                     missing_static.append(name)
         omissions = list(manifest.omissions)
-        dropped = [o for o in omissions if o.startswith("unavailable_reference:")] + self.skipped
-        return scrub({
+        dropped = [o for o in omissions if o.startswith("unavailable_reference:")]
+        external = [
+            {"kind": link.kind, "id": link.target_id, "title": link.title, "url": link.url}
+            for link in manifest.links
+            if link.kind != "related"
+        ]
+        report = {
             "counts": dict(manifest.counts()),
             "scope": manifest.scope,
             "unresolved_queries": unresolved,
             "detached_systems": [
                 {"kind": kind, "ref": ref, "versions": numbers[:MAX_REPORT_ITEMS]}
-                for (kind, ref), numbers in list(detached.items())[:MAX_REPORT_ITEMS]
+                for (kind, ref), numbers in detached.items()
             ],
-            "dropped_references": dropped[:MAX_REPORT_ITEMS],
-            "omissions": omissions[:MAX_REPORT_ITEMS],
+            "dropped_references": dropped,
+            "unavailable_targets": self.unavailable,
+            "collection_references": external,
+            "omissions": omissions,
             "source_instance_links": links,
             "missing_static_assets": missing_static,
             "source": {"base_url": manifest.source.base_url, "artifact_id": manifest.source.artifact_id},
             "notes": self.notes(),
             "provenance": PROVENANCE_NOTE,
-        })
+        }
+        return fit_report(scrub(report))
 
     def query_names(self, version: transfer.RevisionEntry) -> list[str]:
         try:
@@ -1128,9 +1247,7 @@ class _Replay:
                 "params": {"export_id": final["export_id"], "bytes": final["size"], **counts},
                 "client_kind": "worker",
             }
-            if not self.repo.finish_import(
-                conn, self.artifact_id, final, audit=audit, finalizer_kind=FINALIZER_KIND
-            ):
+            if not self.repo.finish_import(conn, self.artifact_id, final, audit=audit, finalizer_kind=FINALIZER_KIND):
                 raise ImportAborted("lease_lost", "the import no longer owns its lease")
             self.repo.recompute_head(conn, self.artifact_id)
         return final
@@ -1205,7 +1322,7 @@ def run_import(artifact_id: str) -> dict[str, Any]:
     reader: ArchiveReader | None = None
     try:
         progress = leased.get("import_progress") or {}
-        ctx = _make_context(svc, leased, token, int(svc.limits["max_live_versions"]))
+        ctx = _make_context(svc, leased, token, HISTORY_CEILING)
         temp = _download_upload(
             svc.store, artifact_id, progress.get("sha256", ""), limits.max_transfer_bytes, lambda: _renew(svc, ctx)
         )
