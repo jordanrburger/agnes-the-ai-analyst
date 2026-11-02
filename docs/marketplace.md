@@ -357,6 +357,12 @@ next successful sync simply serves whatever is now in the clone:
 in-place updates: `PUT /api/store/entities/{entity_id}` re-uploads a new
 bundle onto the **same entity** rather than requiring a new one.
 
+- Plugin names, including the `-by-<username>` suffix, must fit within 64
+  characters. Upload and rename refuse longer combined names with HTTP 400
+  `plugin_name_too_long`, before baking or modifying a bundle. The message
+  gives the available original-name length, or explains when the owner's
+  username leaves no room for any name. Upload and composed-plugin previews
+  report the same problem as a `name` field issue.
 - The entity's `type` (skill/agent/plugin) is locked — a PUT that tries to
   change it is rejected (400 `type_locked`); that really is "publish a new
   entity instead."

@@ -155,6 +155,19 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 MAX_ZIP_ENTRIES = 2000
 
 
+def _plugin_name_length_error(type_: str, name: str, username: str) -> str | None:
+    if type_ != "plugin" or len(suffixed_name(name, username)) <= 64:
+        return None
+    max_name_length = 64 - len(suffixed_name("", username))
+    message = "Plugin names including the '-by-<username>' suffix must be at most 64 characters. "
+    if max_name_length < 1:
+        return message + (
+            "This account's username leaves no room for even a one-character plugin name; "
+            "use an account with a shorter username."
+        )
+    return message + f"Use a name of at most {max_name_length} characters for this owner."
+
+
 def _owner_name_conflict(existing: dict) -> HTTPException:
     name = existing.get("name") or ""
     entity_id = existing["id"]
@@ -2422,6 +2435,7 @@ async def get_entity_doc(
 def _preview_field_issues(
     user: dict,
     *,
+    type_: str,
     final_name: str,
     category: str | None,
 ) -> list[PreviewFieldIssue]:
@@ -2468,6 +2482,15 @@ def _preview_field_issues(
                 username = sanitize_username(user["email"])
             except (KeyError, ValueError):
                 username = ""
+            length_error = _plugin_name_length_error(type_, final_name, username) if username else None
+            if length_error:
+                issues.append(
+                    PreviewFieldIssue(
+                        field="name",
+                        code="plugin_name_too_long",
+                        message=length_error,
+                    )
+                )
             if username and _suffixed_already_taken(suffixed_name(final_name, username), exclude_archived=True):
                 issues.append(
                     PreviewFieldIssue(
@@ -2531,6 +2554,7 @@ async def preview_entity(
     # the fallback — so preview judges the name the save would actually use.
     field_issues = _preview_field_issues(
         user,
+        type_=type,
         final_name=(name or extracted_name or "").strip(),
         category=category,
     )
@@ -3508,6 +3532,7 @@ async def create_entity_from_components(
                 title=humanize_name(extracted_name) if extracted_name else None,
                 field_issues=_preview_field_issues(
                     user,
+                    type_="plugin",
                     final_name=name,
                     category=body.category,
                 ),
@@ -3699,6 +3724,12 @@ async def create_entity(
             raise HTTPException(status_code=400, detail="missing_name")
         if not _NAME_RE.match(final_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(type, final_name, username)
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         final_description = description or meta.get("description")
 
         # v49: Title is user-supplied; pre-filled in the upload form by
@@ -4265,6 +4296,12 @@ async def _update_entity_locked(
         new_name = name.strip()
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
+        length_error = _plugin_name_length_error(entity["type"], new_name, entity["owner_username"])
+        if length_error:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "plugin_name_too_long", "message": length_error},
+            )
         # Same-owner conflict (skip archived which already freed slot).
         conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],

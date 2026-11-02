@@ -137,6 +137,11 @@ plugin instead, switch the type from the menu next to the Builder's title.
    your item gets in the store has your username appended, and the builder
    shows it before you save.
 
+For a plugin, the full name, including `-by-` and your username, must fit
+within 64 characters. Uploads, previews and renames explain how many
+characters are available for the name you choose. If your username alone
+leaves no room for a plugin name, you need an account with a shorter username.
+
 Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added
 for you as soon as it is approved; if you take it out later, a new version does
