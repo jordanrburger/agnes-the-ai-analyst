@@ -132,9 +132,11 @@ from typing import Any, Dict, List, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.lib.terminal_text import terminal_plain, terminal_row
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
 
@@ -755,10 +757,12 @@ def scope_list(
             mm_cell = f"since {value} (default)"
         collection = item.get("collection") or {}
         table.add_row(
-            str(item.get("source_scope_id")),
-            str(item.get("display_path")),
-            str(collection.get("name") or "-"),
-            mm_cell,
+            *terminal_row(
+                item.get("source_scope_id"),
+                item.get("display_path"),
+                collection.get("name") or "-",
+                mm_cell,
+            )
         )
     _console.print(table)
 
@@ -931,11 +935,13 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
     table.add_column("UNITS", justify="right")
     for shard in body.get("shards") or []:
         table.add_row(
-            str(shard.get("drive_id")),
-            str(shard.get("index")),
-            str(shard.get("label")),
-            str(shard.get("expected")),
-            str(shard.get("targets_count")),
+            *terminal_row(
+                shard.get("drive_id"),
+                shard.get("index"),
+                shard.get("label"),
+                shard.get("expected"),
+                shard.get("targets_count"),
+            )
         )
     _console.print(table)
     total_expected = sum(int(s.get("expected") or 0) for s in (body.get("shards") or []))
@@ -1097,7 +1103,7 @@ def _print_split_plan(body: Dict[str, Any]) -> None:
     table.add_column("FOLDERS", justify="right")
     table.add_column("DOCUMENTS", justify="right")
     for group in body.get("groups") or []:
-        table.add_row(group["name"], str(len(group.get("folders") or [])), str(group.get("documents", 0)))
+        table.add_row(*terminal_row(group["name"], len(group.get("folders") or []), group.get("documents", 0)))
     _console.print(table)
     _console.print(f"Total documents across all folders: {body.get('total_documents', 0)}")
     collection = body.get("collection")
@@ -1438,19 +1444,21 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
 
     def _add(row: Dict[str, Any], *, indent: bool = False) -> None:
         style = _COMPLETENESS_STATUS_STYLE.get(row.get("status") or "", "")
-        status = f"[{style}]{row.get('status')}[/{style}]" if style else str(row.get("status"))
+        status = Text(terminal_plain(row.get("status")), style=style)
         label = f"  {row['label']}" if indent else row["label"]
         table.add_row(
-            label,
-            _fmt_count(row.get("expected")),
-            _fmt_count(row.get("indexed")),
-            _fmt_count(row.get("rejected")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty")),
-            _fmt_count(row.get("skipped_unsupported")),
-            _fmt_count(row.get("oversize")),
-            _fmt_count(row.get("gap")),
-            status,
+            *terminal_row(
+                label,
+                _fmt_count(row.get("expected")),
+                _fmt_count(row.get("indexed")),
+                _fmt_count(row.get("rejected")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty")),
+                _fmt_count(row.get("skipped_unsupported")),
+                _fmt_count(row.get("oversize")),
+                _fmt_count(row.get("gap")),
+                status,
+            )
         )
 
     for row in rows:
@@ -1596,14 +1604,16 @@ def _print_breakdown(
     ext_table.add_column("EMPTY TEXT", justify="right")
     for row in body.get("by_extension") or []:
         ext_table.add_row(
-            row.get("extension") or "(none)",
-            _fmt_count_bytes(row.get("indexed")),
-            _fmt_count_bytes(row.get("rejected")),
-            _fmt_count_bytes(row.get("processing")),
-            _fmt_count_bytes(row.get("pending")),
-            _fmt_count_bytes(row.get("needs_review")),
-            _fmt_count(row.get("failed")),
-            _fmt_count(row.get("empty_text")),
+            *terminal_row(
+                row.get("extension") or "(none)",
+                _fmt_count_bytes(row.get("indexed")),
+                _fmt_count_bytes(row.get("rejected")),
+                _fmt_count_bytes(row.get("processing")),
+                _fmt_count_bytes(row.get("pending")),
+                _fmt_count_bytes(row.get("needs_review")),
+                _fmt_count(row.get("failed")),
+                _fmt_count(row.get("empty_text")),
+            )
         )
     _console.print(ext_table)
 
@@ -1619,7 +1629,7 @@ def _print_breakdown(
             f"{ext or '(none)'}: {n}"
             for ext, n in sorted((row.get("by_extension") or {}).items(), key=lambda kv: -kv[1])
         )
-        reason_table.add_row(row.get("reason") or "", _fmt_count(row.get("count")), exts)
+        reason_table.add_row(*terminal_row(row.get("reason") or "", _fmt_count(row.get("count")), exts))
     _console.print(reason_table)
 
 
@@ -1880,20 +1890,22 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
         files_done = run.get("files_done") if run else None
         files_seen = run.get("files_seen") if run else None
         files_cell = "—" if files_done is None else f"{files_done:,} / {files_seen:,}"
-        phase = _fmt_phase(run)
+        phase = Text(terminal_plain(_fmt_phase(run)))
         if row.get("stuck"):
-            phase = f"[bold red]{phase} STUCK?[/bold red]"
+            phase = Text(f"{terminal_plain(_fmt_phase(run))} STUCK?", style="bold red")
         error = _fmt_error_cell(run)
         table.add_row(
-            str(row.get("connection_name") or row.get("connection_id")),
-            phase,
-            files_cell,
-            _fmt_rate(row.get("files_per_min")),
-            _fmt_facts(row.get("facts")),
-            _fmt_tokens((run or {}).get("usage") or {}),
-            _fmt_cost(row.get("estimated_cost_usd")),
-            _fmt_ago(row.get("checkpoint_age_s")),
-            error[:60],
+            *terminal_row(
+                row.get("connection_name") or row.get("connection_id"),
+                phase,
+                files_cell,
+                _fmt_rate(row.get("files_per_min")),
+                _fmt_facts(row.get("facts")),
+                _fmt_tokens((run or {}).get("usage") or {}),
+                _fmt_cost(row.get("estimated_cost_usd")),
+                _fmt_ago(row.get("checkpoint_age_s")),
+                error[:60],
+            )
         )
     _console.print(table)
     doomed = totals.get("skipped_doomed") or 0
