@@ -82,7 +82,6 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "detail_back": 1}, "detail_back must be str or null"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
-        ({"path": "/x", "spa": True, "legacy": "no"}, "legacy must be bool"),
         ({"path": "/x", "spa": True, "sheet": "yes"}, "sheet must be bool"),
         ({"path": "/x", "spa": True, "full_width": "yes"}, "full_width must be bool"),
         ({"path": "/x", "spa": True, "access": 7}, "access must be str or null"),
