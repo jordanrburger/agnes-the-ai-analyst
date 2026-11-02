@@ -182,7 +182,17 @@ def _try_pandas_fallback(
     if is_string_src and pa.types.is_timestamp(target):
         try:
             series = col.to_pandas()
-            parsed = pd.to_datetime(series, errors="coerce", utc=True)
+            parsed = pd.to_datetime(series, errors="coerce", utc=True, format="mixed")
+            present = series.notna() & (series.astype(str).str.strip() != "")
+            unparsed = int((present & parsed.isna()).sum())
+            if unparsed:
+                logger.warning(
+                    "Column %r: %d value(s) are not parseable as %s; keeping the column as text so no value is lost",
+                    name,
+                    unparsed,
+                    target,
+                )
+                return None
             naive = parsed.dt.tz_convert(None)
             return pa.Array.from_pandas(naive, type=target)
         except Exception as e:

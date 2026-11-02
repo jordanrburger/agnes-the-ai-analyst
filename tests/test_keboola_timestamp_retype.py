@@ -1,0 +1,64 @@
+import datetime as dt
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+pytest.importorskip("kbcstorage")
+
+from connectors.keboola.extractor import _retype_parquet_streaming
+from connectors.keboola.parquet_io import apply_schema_to_table
+
+UTC_8_40 = dt.datetime.fromisoformat("2026-10-20T08:40:01")
+
+
+def _write(path, **columns):
+    pq.write_table(pa.table({k: pa.array(v, pa.string()) for k, v in columns.items()}), path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-10-20 08:40:01.000 Z",
+        "2026-10-20 08:40:01.000Z",
+        "2026-10-20 08:40:01 +00:00",
+        "2026-10-20 10:40:01 +0200",
+        "2026-10-20 08:40:01",
+        "2026-10-20T08:40:01Z",
+    ],
+)
+def test_storage_timestamp_text_loads_as_utc(tmp_path, text):
+    path = tmp_path / "t.parquet"
+    _write(path, ts=[text, "", None])
+    _retype_parquet_streaming(path, pa.schema([("ts", pa.timestamp("us"))]))
+    table = pq.read_table(path)
+    assert table.schema.field("ts").type == pa.timestamp("us")
+    assert table.column("ts").to_pylist() == [UTC_8_40, None, None]
+
+
+def test_timestamptz_target_reads_the_space_before_z(tmp_path):
+    path = tmp_path / "t.parquet"
+    _write(path, ts=["2026-10-20 08:40:01.000 Z"])
+    _retype_parquet_streaming(path, pa.schema([("ts", pa.timestamp("us", tz="UTC"))]))
+    assert pq.read_table(path).column("ts").to_pylist() == [UTC_8_40.replace(tzinfo=dt.UTC)]
+
+
+def test_a_column_with_an_unparsable_value_stays_text(tmp_path):
+    path = tmp_path / "t.parquet"
+    _write(path, bad=["2026-10-20 08:40:01", "not a date"], good=["2026-10-20 08:40:01", None])
+    _retype_parquet_streaming(path, pa.schema([("bad", pa.timestamp("us")), ("good", pa.timestamp("us"))]))
+    table = pq.read_table(path)
+    assert table.column("bad").to_pylist() == ["2026-10-20 08:40:01", "not a date"]
+    assert table.schema.field("good").type == pa.timestamp("us")
+
+
+def test_pandas_fallback_keeps_mixed_formats_instead_of_nulling_them():
+    table = pa.table({"ts": pa.array(["2026-10-20 08:40:01.000 Z", "2026-10-20 08:40:01", ""], pa.string())})
+    result = apply_schema_to_table(table, pa.schema([("ts", pa.timestamp("us"))]))
+    assert result.column("ts").to_pylist() == [UTC_8_40, UTC_8_40, None]
+
+
+def test_pandas_fallback_keeps_the_column_when_a_value_is_unparsable():
+    table = pa.table({"ts": pa.array(["2026-10-20 08:40:01", "not a date"], pa.string())})
+    result = apply_schema_to_table(table, pa.schema([("ts", pa.timestamp("us"))]))
+    assert result.column("ts").to_pylist() == ["2026-10-20 08:40:01", "not a date"]

@@ -259,6 +259,37 @@ def _warn_on_coerced_nulls(src_parquet: Path, typed_parquet: str, cast_columns) 
         logger.debug("Coerced-NULL stats logging skipped", exc_info=True)
 
 
+_TIMESTAMP_ZONE_GAP = r"\s+(Z|[+-][0-9]{2}(?::?[0-9]{2})?)\s*$"
+
+
+def _timestamp_cast_sql(quoted_column: str, target) -> str:
+    normalised = f"regexp_replace({quoted_column}, '{_TIMESTAMP_ZONE_GAP}', '\\1')"
+    if target.tz:
+        return f"TRY_CAST({normalised} AS TIMESTAMPTZ)"
+    return (
+        f"COALESCE(TRY_CAST(TRY_CAST({normalised} AS TIMESTAMPTZ) AS TIMESTAMP), TRY_CAST({normalised} AS TIMESTAMP))"
+    )
+
+
+def _unparsable_timestamp_columns(src_parquet: Path, targets: dict) -> list[str]:
+    names = list(targets)
+    checks = []
+    for name in names:
+        q = '"' + name.replace('"', '""') + '"'
+        checks.append(
+            f"count(*) FILTER (WHERE NULLIF(trim({q}), '') IS NOT NULL AND {_timestamp_cast_sql(q, targets[name])} IS NULL)"
+        )
+    safe_src = str(src_parquet).replace("'", "''")
+    conn = _open_consolidation_conn()
+    try:
+        with contextlib.suppress(duckdb.Error):
+            conn.execute("SET TimeZone='UTC'")
+        counts = conn.execute(f"SELECT {', '.join(checks)} FROM read_parquet('{safe_src}')").fetchone()
+    finally:
+        conn.close()
+    return [name for name, bad in zip(names, counts) if bad]
+
+
 def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     """Retype ``tmp_parquet`` in place to ``target_schema`` by streaming it
     through a memory-capped DuckDB ``COPY`` — peak memory is bounded by
@@ -292,6 +323,7 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     target_types = {f.name: f.type for f in target_schema}
 
     casts: dict[str, str] = {}
+    timestamp_targets: dict[str, Any] = {}
     unrecoverable: list[str] = []
     for field in source_schema:
         target = target_types.get(field.name)
@@ -302,6 +334,19 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
         duck_type = _duckdb_type_for(target)
         if duck_type is not None:
             casts[field.name] = duck_type
+            if pa.types.is_timestamp(target) and (
+                pa.types.is_string(field.type) or pa.types.is_large_string(field.type)
+            ):
+                timestamp_targets[field.name] = target
+    if timestamp_targets:
+        for name in _unparsable_timestamp_columns(tmp_parquet, timestamp_targets):
+            casts.pop(name)
+            timestamp_targets.pop(name)
+            logger.warning(
+                "Column %r: values are not parseable as %s; keeping the column as text so no value is lost",
+                name,
+                target_types[name],
+            )
     if unrecoverable:
         logger.warning(
             "Columns %s arrived as floating point; casting them to an exact decimal cannot restore digits already lost",
@@ -316,7 +361,9 @@ def _retype_parquet_streaming(tmp_parquet: Path, target_schema) -> None:
     select_parts = []
     for field in source_schema:
         q = quoted(field.name)
-        if field.name in casts:
+        if field.name in timestamp_targets:
+            select_parts.append(f"{_timestamp_cast_sql(q, timestamp_targets[field.name])} AS {q}")
+        elif field.name in casts:
             select_parts.append(f"TRY_CAST({q} AS {casts[field.name]}) AS {q}")
         else:
             select_parts.append(q)
