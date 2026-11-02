@@ -13793,7 +13793,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/import": {
+    "/api/artifacts/imports": {
         parameters: {
             query?: never;
             header?: never;
@@ -13812,10 +13812,34 @@ export interface paths {
          *     with the new artifact id, or `200` when this person already imported the identical file. A different file
          *     carrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which
          *     needs an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a
-         *     time (`429 import_in_progress`). Poll `GET /api/artifacts/{id}/import`. Answers
+         *     time (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers
          *     `404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.
          */
-        post: operations["import_artifact_api_artifacts_import_post"];
+        post: operations["import_artifact_api_artifacts_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/imports/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Import Status
+         * @description State, progress and report of an import the caller started.
+         *
+         *     `import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was
+         *     not carried over (unresolved queries, detached design or content systems, dropped references, links to the
+         *     source instance). Only the person who started the import can read it; for anyone else this is `404`.
+         */
+        get: operations["get_import_status_api_artifacts_imports__artifact_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15013,30 +15037,6 @@ export interface paths {
         get?: never;
         /** Set Head */
         put: operations["set_head_api_artifacts__artifact_id__head_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Import Status
-         * @description State, progress and report of an import the caller started.
-         *
-         *     `import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was
-         *     not carried over (unresolved queries, detached design or content systems, dropped references, links to the
-         *     source instance). Only the person who started the import can read it; for anyone else this is `404`.
-         */
-        get: operations["get_import_status_api_artifacts__artifact_id__import_get"];
-        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -105224,7 +105224,7 @@ export interface operations {
             };
         };
     };
-    import_artifact_api_artifacts_import_post: {
+    import_artifact_api_artifacts_imports_post: {
         parameters: {
             query?: {
                 /** @description Import again even if this export was imported before. */
@@ -105254,6 +105254,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactImportAccepted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_import_status_api_artifacts_imports__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactImportStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -108705,53 +108752,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_import_status_api_artifacts__artifact_id__import_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactImportStatus"];
                 };
             };
             /** @description Not authenticated */

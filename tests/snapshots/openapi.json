@@ -163609,10 +163609,10 @@
         ]
       }
     },
-    "/api/artifacts/import": {
+    "/api/artifacts/imports": {
       "post": {
-        "description": "Import an artifact ZIP made by `GET /api/artifacts/{id}/export` as a new artifact owned by the caller.\n\nThe request body is the ZIP itself (`application/zip`), streamed and capped by\n`artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the\nimport then runs in the background and the new artifact stays invisible until it completes. Answers `202`\nwith the new artifact id, or `200` when this person already imported the identical file. A different file\ncarrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which\nneeds an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a\ntime (`429 import_in_progress`). Poll `GET /api/artifacts/{id}/import`. Answers\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
-        "operationId": "import_artifact_api_artifacts_import_post",
+        "description": "Import an artifact ZIP made by `GET /api/artifacts/{id}/export` as a new artifact owned by the caller.\n\nThe request body is the ZIP itself (`application/zip`), streamed and capped by\n`artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the\nimport then runs in the background and the new artifact stays invisible until it completes. Answers `202`\nwith the new artifact id, or `200` when this person already imported the identical file. A different file\ncarrying an export id that was already imported answers `409 import_conflict` unless `as_copy=true`, which\nneeds an `Idempotency-Key` header so a retried upload does not copy twice. One import per person at a\ntime (`429 import_in_progress`). Poll `GET /api/artifacts/imports/{artifact_id}`. Answers\n`404 artifact_knowledge_spaces_disabled` while the `artifact_knowledge_spaces` switch is off.",
+        "operationId": "import_artifact_api_artifacts_imports_post",
         "parameters": [
           {
             "description": "Import again even if this export was imported before.",
@@ -163682,6 +163682,71 @@
           }
         },
         "summary": "Import Artifact",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/imports/{artifact_id}": {
+      "get": {
+        "description": "State, progress and report of an import the caller started.\n\n`import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was\nnot carried over (unresolved queries, detached design or content systems, dropped references, links to the\nsource instance). Only the person who started the import can read it; for anyone else this is `404`.",
+        "operationId": "get_import_status_api_artifacts_imports__artifact_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactImportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Import Status",
         "tags": [
           "artifacts"
         ]
@@ -168962,71 +169027,6 @@
           }
         },
         "summary": "Set Head",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/import": {
-      "get": {
-        "description": "State, progress and report of an import the caller started.\n\n`import_state` is `importing`, `failed` or `complete`; `report` appears once it is complete and lists what was\nnot carried over (unresolved queries, detached design or content systems, dropped references, links to the\nsource instance). Only the person who started the import can read it; for anyone else this is `404`.",
-        "operationId": "get_import_status_api_artifacts__artifact_id__import_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ArtifactImportStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Import Status",
         "tags": [
           "artifacts"
         ]

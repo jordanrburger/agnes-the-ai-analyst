@@ -561,7 +561,7 @@ def test_replay_creates_no_follows_events_jobs_or_counters_and_one_audit_row(
         == 0
     )
     queued = {r["kind"] for r in _sql("SELECT kind FROM jobs WHERE payload_json::text LIKE :p", p=f"%{new}%")}
-    assert queued <= {"artifacts-import", "artifacts-index", "artifacts-code-review"}
+    assert queued <= {"artifacts-import", "artifacts-import-finalize", "artifacts-index", "artifacts-code-review"}
     actions = [r["action"] for r in _sql("SELECT action FROM audit_log WHERE resource = :id", id=new)]
     assert actions == ["artifact.imported"]
 
