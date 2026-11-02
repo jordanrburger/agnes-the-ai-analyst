@@ -40,7 +40,7 @@ MODEL_TIERS: dict[str, str] = {
 CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-opus-5-5",
     "claude-fable-5-1",
-    "claude-sonnet-5",
+    "claude-sonnet-5-5",
     "claude-haiku-5-5",
 )
 
