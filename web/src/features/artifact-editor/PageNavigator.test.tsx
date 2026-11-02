@@ -69,7 +69,7 @@ describe('the page navigator', () => {
     mount({ drafts: new Set(['home', 'p1']) })
     expect(screen.getByText('Home page')).toBeTruthy()
     expect(screen.getByText('Pricing')).toBeTruthy()
-    expect(screen.getByText('Draft', { selector: '.list-row__sub' })).toBeTruthy()
+    expect(screen.getAllByText('Draft')).toHaveLength(2)
     expect(screen.getByText('HTML page, edited with Agnes')).toBeTruthy()
   })
 
