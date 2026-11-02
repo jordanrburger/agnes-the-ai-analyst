@@ -233,7 +233,7 @@ function labelStart(unit: string, close: number): number {
   return -1
 }
 
-function opaqueInline(unit: string): [number, number][] {
+export function opaqueInline(unit: string): [number, number][] {
   const ranges: [number, number][] = []
   for (const found of unit.matchAll(LINK_DESTINATION)) {
     const open = labelStart(unit, found.index)
@@ -294,17 +294,13 @@ export function inlineMathSpans(unit: string): MathSpan[] {
   return mathSpans(unit, [...code, ...opaqueInline(unit)])
 }
 
-export function plainKey(raw: string): string {
-  return raw.replace(/\s+/g, ' ')
-}
-
 export function maskMath(
   unit: string,
   token: (raw: string) => string,
-  isPlain: (raw: string) => boolean = () => false,
+  skipSpan: (span: MathSpan, raw: string) => boolean = () => false,
 ): string | null {
   if (!unit.includes('$') && !unit.includes('\\')) return null
-  const spans = inlineMathSpans(unit).filter((span) => !isPlain(unit.slice(span.from, span.to)))
+  const spans = inlineMathSpans(unit).filter((span) => !skipSpan(span, unit.slice(span.from, span.to)))
   if (spans.length === 0) return null
   let text = ''
   let last = 0
@@ -315,16 +311,19 @@ export function maskMath(
   return text + unit.slice(last)
 }
 
+const NONCE_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
+
 export function pickNonce(source: string, length = 12): string {
   const random = () => {
     let nonce = ''
-    while (nonce.length < length) nonce += Math.random().toString(36).slice(2)
-    return nonce.slice(0, length)
+    for (let at = 0; at < length; at += 1)
+      nonce += NONCE_ALPHABET[Math.floor(Math.random() * NONCE_ALPHABET.length) % NONCE_ALPHABET.length]
+    return nonce
   }
   let nonce = random()
   for (let attempt = 0; attempt < 8 && source.includes(nonce); attempt += 1) nonce = random()
-  for (let counter = 0; source.includes(nonce); counter += 1)
-    nonce = `${random()}${counter.toString(36)}`
+  const base = nonce
+  for (let counter = 0; source.includes(nonce); counter += 1) nonce = `${base}${counter.toString(36)}`
   return nonce
 }
 

@@ -210,6 +210,11 @@ export const KEPT: Kept[] = [
       '⁂ ⁑ ⁎ ⁕ plain\n\n⁂abcdefghijkl0⁂\n\nLiteral 0  0 \n\nRun `echo $HOME/${USER}` now\n\nPrice $5 and $10\n',
   },
   {
+    name: 'a link whose address ends in dollars that are not a formula is written as before',
+    input: 'http://e.test/$x$\n',
+    output: '[http://e.test/$x$](http://e.test/$x$)\n',
+  },
+  {
     name: 'a reference link whose label holds an uppercase formula stays a link',
     input: '[$X$]: https://example.com\n\n[$X$]\n',
     output: '[$X$](https://example.com)\n',

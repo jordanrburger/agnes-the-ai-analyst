@@ -107,6 +107,13 @@ describe('the formula dialect', () => {
       const nonce = pickNonce(source)
       expect(source.includes(nonce)).toBe(false)
     })
+
+    it('still ends when the random source always returns zero', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0)
+      const zero = '000000000000'
+      const source = [zero, `${zero}0`, `${zero}1`, `${zero}2`].join(' ')
+      expect(source.includes(pickNonce(source))).toBe(false)
+    })
   })
 })
 

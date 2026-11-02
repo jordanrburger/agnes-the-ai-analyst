@@ -1,6 +1,6 @@
 import { MarkdownManager } from '@tiptap/markdown'
 import type { JSONContent } from '@tiptap/core'
-import { maskMath, pickNonce, plainKey } from './math'
+import { maskMath, pickNonce } from './math'
 
 interface LexerLike {
   blockTokens: (src: string, tokens?: unknown[]) => unknown[]
@@ -9,6 +9,8 @@ interface LexerLike {
   }
   tokens?: unknown
   inlineTokens: (src: string, tokens?: unknown[]) => unknown[]
+  inline: (src: string, tokens?: unknown[]) => unknown[]
+  inlineQueue?: { src: string; tokens: unknown[] }[]
 }
 
 const ORDERED_WRAPPED = Symbol('orderedWrapped')
@@ -31,7 +33,6 @@ interface Scope {
   nonce: string | null
   byToken: Map<string, string>
   byRaw: Map<string, string>
-  plain: Set<string>
 }
 
 const MARK = '⁂'
@@ -39,7 +40,7 @@ const ORDERED_ITEM = /^ {0,3}\d{1,9}[.)][ \t]/
 
 const scopes = new WeakMap<object, Scope>()
 let current: LexerLike | null = null
-let listLexer: LexerLike | null = null
+const orderedUnits = new WeakSet<object>()
 let orderedDepth = 0
 let depth = 0
 let installed = false
@@ -47,7 +48,7 @@ let installed = false
 function scopeOf(lexer: LexerLike): Scope {
   let scope = scopes.get(lexer)
   if (!scope) {
-    scope = { nonce: null, byToken: new Map(), byRaw: new Map(), plain: new Set() }
+    scope = { nonce: null, byToken: new Map(), byRaw: new Map() }
     scopes.set(lexer, scope)
   }
   return scope
@@ -111,9 +112,7 @@ function unmask(text: string, scope: Scope): string {
 }
 
 export function declinesDisplayInList(raw: string): boolean {
-  if (orderedDepth === 0 || !raw.includes('\n') || !listLexer) return false
-  scopeOf(listLexer).plain.add(plainKey(raw))
-  return true
+  return orderedDepth > 0 && raw.includes('\n')
 }
 
 export function installMathLexing(): void {
@@ -135,7 +134,8 @@ export function installMathLexing(): void {
     const masked = maskMath(
       src,
       (raw) => tokenFor(scope, nonce, raw),
-      (raw) => scope.plain.has(plainKey(raw)),
+      (span, raw) =>
+        span.display && raw.includes('\n') && tokens !== undefined && orderedUnits.has(tokens),
     )
     const previous = current
     current = this
@@ -156,14 +156,11 @@ export function installMathLexing(): void {
         if (tokenize[ORDERED_WRAPPED]) return
         const wrapped: BlockTokenizer = function (this, text, found) {
           if (!ORDERED_ITEM.test(text)) return tokenize.call(this, text, found)
-          const previous = listLexer
           orderedDepth += 1
-          listLexer = this.lexer ?? null
           try {
             return tokenize.call(this, text, found)
           } finally {
             orderedDepth -= 1
-            listLexer = previous
           }
         }
         wrapped[ORDERED_WRAPPED] = true
@@ -171,6 +168,16 @@ export function installMathLexing(): void {
       })
     }
     return blockTokens.call(this, src, tokens)
+  }
+
+  const inline = lexer.inline
+  lexer.inline = function (this: LexerLike, src: string, tokens?: unknown[]) {
+    const before = this.inlineQueue?.length ?? 0
+    const result = inline.call(this, src, tokens)
+    if (orderedDepth > 0) {
+      for (const entry of this.inlineQueue?.slice(before) ?? []) orderedUnits.add(entry.tokens)
+    }
+    return result
   }
 
   const tokenizer = marked.Tokenizer.prototype

@@ -108,7 +108,7 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
   })
 
-  it('opens a numbered-list display formula as plain text, like a document without formula support', () => {
+  it('opens a numbered-list display formula as plain text and, as without formula support, gains one indentation space per save', () => {
     const opened = open('1. item\n\n   $$\n   x\n   $$\n')
     if ('refusal' in opened) throw new Error(opened.refusal)
     expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
@@ -117,6 +117,35 @@ describe('what the editor writes back', () => {
     expect(written).not.toContain('\\$')
     expect(written).toBe('1. item\n\n   $$\n    x\n    $$\n')
     expect(() => save(written)).not.toThrow()
+  })
+
+  it('applies the numbered-list fallback only to that formula, not to the same text elsewhere', () => {
+    const opened = open('1. item\n\n   $$\n   x\n   $$\n\nElsewhere $$ x $$ here\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const found: string[] = []
+    opened.editor.state.doc.descendants((node) => {
+      if (node.type.name.startsWith('math')) found.push(`${node.type.name}:${String(node.attrs.raw)}`)
+      return true
+    })
+    const written = serializeBody(opened.editor)
+    opened.editor.destroy()
+    expect(found).toEqual(['mathInline:$$ x $$'])
+    expect(written).toContain('Elsewhere $$ x $$ here')
+    expect(written).not.toContain('\\$')
+  })
+
+  it('treats a display formula under any list nesting with a numbered ancestor as plain text', () => {
+    for (const source of [
+      '1. item\n\n   - nested\n\n     $$\n     x\n     $$\n',
+      '- item\n\n  1. nested\n\n     \\[\n     x\n     \\]\n',
+      '1. item\n\n   > $$\n   > x\n   > $$\n',
+    ]) {
+      const opened = open(source)
+      if ('refusal' in opened) throw new Error(`${source}: ${opened.refusal}`)
+      expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
+      expect(serializeBody(opened.editor)).not.toContain('\\$')
+      opened.editor.destroy()
+    }
   })
 
   it('keeps the marks around a formula, not only the formula', () => {

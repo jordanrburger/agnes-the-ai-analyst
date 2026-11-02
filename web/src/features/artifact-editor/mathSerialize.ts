@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import { mathSpans, pickNonce } from './math'
+import { mathSpans, opaqueInline, pickNonce } from './math'
 
 const OPEN = '\uE010'
 const CLOSE = '\uE011'
@@ -46,9 +46,9 @@ function escapeStray(node: JSONContent, stray: string, ordered = false): JSONCon
     const owner = owners[flatIndex]
     if (owner) marked.add(`${owner[0]}:${owner[1]}`)
   }
-  for (const span of mathSpans(flat)) {
+  for (const span of mathSpans(flat, opaqueInline(flat))) {
     if (flat[span.from] !== '$') continue
-    if (ordered && flat.slice(span.from, span.to).includes('\n')) continue
+    if (ordered && span.display && flat.slice(span.from, span.to).includes('\n')) continue
     const width = span.display ? 2 : 1
     for (let k = 0; k < width; k += 1) {
       mark(span.from + k)
