@@ -1,6 +1,6 @@
 import { Node } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
-import { bracketBlockStart, matchBlock } from './math'
+import { bracketBlockStart, hasTexComment, matchBlock } from './math'
 import {
   declinesDisplayInList,
   installMathLexing,
@@ -54,7 +54,7 @@ export function insideOrderedAt(doc: PmNode, pos: number): boolean {
 export function blocksNumbering(doc: PmNode, from: number, to: number): boolean {
   const commented = (node: PmNode) => {
     const raw = String(node.attrs.raw ?? '')
-    return node.type.name === 'mathBlock' && raw.includes('\n') && raw.includes('%')
+    return node.type.name === 'mathBlock' && raw.includes('\n') && hasTexComment(raw)
   }
   let blocked = false
   doc.forEach((child, offset) => {

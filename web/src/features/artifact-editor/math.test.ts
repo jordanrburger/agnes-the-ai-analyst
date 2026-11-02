@@ -80,6 +80,8 @@ describe('the formula dialect', () => {
     expect(formulaProblem('$$x\ny$$', false, true, true)).toBeNull()
     expect(formulaProblem('$$x %c\ny$$', false, true, true)).toContain('% comment')
     expect(formulaProblem('$$x %c\ny$$', false, true, false)).toBeNull()
+    expect(formulaProblem('$$50\\%\ny$$', false, true, true)).toBeNull()
+    expect(formulaProblem('$$a\\\\%c\ny$$', false, true, true)).toContain('% comment')
     expect(formulaProblem('$$x$$', false, true, true)).toBeNull()
   })
 

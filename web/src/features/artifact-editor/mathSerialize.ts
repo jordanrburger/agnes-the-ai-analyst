@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
-import { mathSpans, opaqueInline, pickNonce } from './math'
+import { hasTexComment, mathSpans, opaqueInline, pickNonce } from './math'
 
 export const LIST_TYPES = new Set(['orderedList', 'bulletList', 'taskList'])
 const OPEN = '\uE010'
@@ -89,7 +89,7 @@ export function collapseDisplay(raw: string): string {
 }
 
 export function canCollapse(raw: string): boolean {
-  return raw.includes('\n') && !raw.includes('%')
+  return raw.includes('\n') && !hasTexComment(raw)
 }
 
 function slotted(
