@@ -50,6 +50,7 @@ a git or upload source, emptying a model IS the delete signal.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 from dataclasses import dataclass, field
@@ -63,6 +64,20 @@ from src.semantic.document_validation import validate_document
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
 logger = logging.getLogger(__name__)
+
+MODEL_PAGE_PREFIX = "/semantic-layer/"
+
+
+@functools.cache
+def reserved_model_slugs() -> frozenset[str]:
+    from app.web.router import router as web_router
+    from app.web.spa import spa_router
+
+    paths = (getattr(route, "path", "") for route in [*spa_router.routes, *web_router.routes])
+    first_segments = (
+        path.removeprefix(MODEL_PAGE_PREFIX).split("/")[0] for path in paths if path.startswith(MODEL_PAGE_PREFIX)
+    )
+    return frozenset(segment for segment in first_segments if segment and "{" not in segment)
 
 
 @dataclass
@@ -145,6 +160,12 @@ def _same_name_family(slug: str, name: str, upstream: str) -> bool:
     return slug == name or slug == own or slug.startswith(f"{own}-")
 
 
+def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str], stored_name: Optional[str]) -> bool:
+    if _same_name_family(slug, name, upstream):
+        return True
+    return name in reserved and stored_name == name and slug.startswith(f"{name}-")
+
+
 def allocate_model_slugs(
     candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
     existing_rows: List[Dict[str, Any]],
@@ -158,22 +179,72 @@ def allocate_model_slugs(
             if row.get("sync_mode") == "detached":
                 detached_holder.setdefault(row["slug"], upstream)
 
+    reserved = reserved_model_slugs()
+    name_by_slug = {row["slug"]: _model_name(row.get("document_json")) for row in existing_rows}
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
         upstream = _upstream_id(parsed)
         held = slug_by_upstream_id.get(upstream) if upstream is not None else None
-        if held is not None and held not in claimed and _same_name_family(held, name, upstream):
+        if (
+            held is not None
+            and held not in claimed
+            and _held_by_name(held, name, upstream, reserved, name_by_slug.get(held))
+        ):
             slugs[index] = held
             claimed.add(held)
+
+    _keep_reserved_replacement_slugs(
+        candidates, existing_rows, reserved, slugs, claimed, frozenset(slug_by_upstream_id)
+    )
 
     for index, (name, parsed, content_hash) in enumerate(candidates):
         if slugs[index] is None:
             upstream = _upstream_id(parsed)
             blocked = frozenset(slug for slug, holder in detached_holder.items() if holder != upstream)
-            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked)
+            slugs[index] = _disambiguated_slug(name, parsed, content_hash, claimed, blocked, reserved)
             claimed.add(slugs[index])
     return [slug for slug in slugs if slug is not None]
+
+
+def _keep_reserved_replacement_slugs(
+    candidates: List[tuple[str, Optional[Dict[str, Any]], str]],
+    existing_rows: List[Dict[str, Any]],
+    reserved: frozenset[str],
+    slugs: List[Optional[str]],
+    claimed: set[str],
+    known_upstreams: frozenset[str],
+) -> None:
+    for name in reserved:
+        pending = [
+            index
+            for index, (candidate, parsed, _hash) in enumerate(candidates)
+            if slugs[index] is None and candidate == name and _upstream_id(parsed) not in known_upstreams
+        ]
+        stored = [
+            row
+            for row in existing_rows
+            if row["slug"] not in claimed
+            and (row["slug"] == name or row["slug"].startswith(f"{name}-"))
+            and _upstream_id(row.get("document_json")) is None
+            and _model_name(row.get("document_json")) == name
+        ]
+        for index in list(pending):
+            match = next((row for row in stored if row.get("content_hash") == candidates[index][2]), None)
+            if match is not None:
+                slugs[index] = match["slug"]
+                claimed.add(match["slug"])
+                stored.remove(match)
+                pending.remove(index)
+        legacy = next((row for row in stored if row["slug"] == name), None)
+        if legacy is not None and pending:
+            slugs[pending[0]] = legacy["slug"]
+            claimed.add(legacy["slug"])
+            stored.remove(legacy)
+            pending.pop(0)
+        if len(pending) == 1 and len(stored) == 1:
+            slugs[pending[0]] = stored[0]["slug"]
+            claimed.add(stored[0]["slug"])
 
 
 def release_repurposed_access(
@@ -202,6 +273,7 @@ def _disambiguated_slug(
     content_hash: str,
     seen_slugs: set[str],
     detached_slugs: frozenset[str] = frozenset(),
+    reserved: frozenset[str] = frozenset(),
 ) -> str:
     """``slug`` itself the first time it appears in a batch, ``slug-<stable
     id>`` after that.
@@ -215,7 +287,7 @@ def _disambiguated_slug(
     row was deleted by ``delete_missing``. The connector composer this
     pipeline replaced disambiguated instead, under exactly this scheme.
     """
-    taken = seen_slugs | detached_slugs
+    taken = seen_slugs | detached_slugs | reserved
     if slug not in taken:
         return slug
     candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}"
@@ -223,7 +295,15 @@ def _disambiguated_slug(
     while candidate in taken:
         candidate = f"{slug}-{_stable_suffix(parsed, content_hash)}-{suffix}"
         suffix += 1
-    if slug in seen_slugs:
+    if slug in reserved:
+        logger.warning(
+            "Semantic import: the model name %r is reserved because %s%s is a fixed page; storing it as %r.",
+            slug,
+            MODEL_PAGE_PREFIX,
+            slug,
+            candidate,
+        )
+    elif slug in seen_slugs:
         logger.warning(
             "Semantic import: two documents declare the model name %r; storing the later one as %r so neither is lost.",
             slug,

@@ -8,23 +8,54 @@ ROOT = Path(__file__).resolve().parents[1]
 SCAN_DIRS = ("app", "cli", "services", "src", "connectors")
 
 RAW_READERS: dict[tuple[str, str], str] = {
-    ("app/api/authoring_suggestions.py", "_replay_semantic_model"): "pending-suggestion bookkeeping for the document just applied",
+    (
+        "app/api/authoring_suggestions.py",
+        "_replay_semantic_model",
+    ): "pending-suggestion bookkeeping for the document just applied",
     ("app/api/semantic_models.py", "update_semantic_model"): "admin edit of an Agnes-owned document",
     ("app/api/semantic_models.py", "delete_semantic_model"): "prune of the stored document on delete",
     ("app/api/semantic_models.py", "semantic_models_bundle"): "receives rows _accessible_valid_rows made effective",
-    ("app/web/semantic_layer_view.py", "model_of"): "receives rows readable_semantic_model_rows and _readable_model_for_link made effective",
+    (
+        "app/web/semantic_layer_view.py",
+        "model_of",
+    ): "receives rows readable_semantic_model_rows and _readable_model_for_link made effective",
     ("app/web/semantic_layer_view.py", "projected_metric_ids"): "metric ids only; annotations never change names",
     ("src/corporate_memory/source_gaps.py", "semantic_layer_names"): "model names only; annotations never change names",
-    ("src/semantic/annotation_review.py", "_source_owned_model"): "checks the stored row exists, is valid and is owned by a source",
-    ("src/semantic/annotation_review.py", "decide_locked"): "an annotation's base is the source's own text, never the effective text",
-    ("src/semantic/annotation_review.py", "volatile_counts_for"): "re-derives the volatile-count check decide_locked ran on the stored document",
+    (
+        "src/semantic/annotation_review.py",
+        "_source_owned_model",
+    ): "checks the stored row exists, is valid and is owned by a source",
+    (
+        "src/semantic/annotation_review.py",
+        "decide_locked",
+    ): "an annotation's base is the source's own text, never the effective text",
+    (
+        "src/semantic/annotation_review.py",
+        "volatile_counts_for",
+    ): "re-derives the volatile-count check decide_locked ran on the stored document",
     ("src/semantic/cache_render.py", "render_semantic_cache"): "receives rows its callers made effective",
-    ("src/semantic/coverage.py", "_metrics_missing_relationships"): "health check over the document's structure, not its text",
-    ("src/semantic/importer.py", "allocate_model_slugs"): "matches stored rows to incoming documents by the source's own upstream id",
-    ("src/semantic/importer.py", "release_repurposed_access"): "compares the stored row's own upstream id with the incoming document's",
+    (
+        "src/semantic/coverage.py",
+        "_metrics_missing_relationships",
+    ): "health check over the document's structure, not its text",
+    (
+        "src/semantic/importer.py",
+        "allocate_model_slugs",
+    ): "matches stored rows to incoming documents by the source's own upstream id",
+    (
+        "src/semantic/importer.py",
+        "_keep_reserved_replacement_slugs",
+    ): "matches stored rows to incoming documents by the source's own model name",
+    (
+        "src/semantic/importer.py",
+        "release_repurposed_access",
+    ): "compares the stored row's own upstream id with the incoming document's",
     ("src/semantic/metric_owner_routes.py", "metric_id_for_address"): "metric ids only; annotations never change names",
     ("src/semantic/projection.py", "_sibling_column_claims"): "prune scoping over stored documents",
-    ("src/semantic/projection.py", "_stored_model_candidates"): "maps projected models back to their stored row ids by model key",
+    (
+        "src/semantic/projection.py",
+        "_stored_model_candidates",
+    ): "maps projected models back to their stored row ids by model key",
     ("src/semantic_coverage.py", "tables_without_semantic_coverage"): "coverage bookkeeping over dataset bindings",
 }
 
