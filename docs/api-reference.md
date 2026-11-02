@@ -1638,6 +1638,7 @@ window, use `GET /export`.
 - /api/admin/telemetry/llm-calls
 - /api/admin/telemetry/llm-cost
 - /api/admin/telemetry/llm-routes
+- /api/admin/telemetry/llm-routes/preview
 - /api/admin/telemetry/next-actions
 - /api/admin/telemetry/prune
 - /api/admin/telemetry/query
@@ -1675,6 +1676,22 @@ window, use `GET /export`.
   Admin-only, Postgres-backed only, `404 llm_model_routing_disabled` while
   the `llm_model_routing` switch is off, mirrored by
   `agnes admin telemetry llm-routes`.
+
+  `GET /api/admin/telemetry/llm-routes/preview?key=<workload[/purpose]>&target=<tier or model id>&window=7d|30d`
+  (default `30d`) is a cost preview, an estimate: the recorded tokens of that
+  work in the window, priced at the target model's rates per token kind.
+  Body: `key`, `window`, `target`, `target_model` (the target resolved through
+  `ai.tiers`), `calls`, `ok_calls`, `recorded_cost_usd`,
+  `recorded_cost_per_call_usd`, `estimated_cost_usd`,
+  `estimated_cost_per_call_usd` (both per call `null` without a completed
+  call), `tokens` (the four token sums), `cached_input_share`,
+  `no_prompt_cache` (the target does not cache prompts, so cached tokens are
+  priced as uncached input), `unpriced` (the target has no price, so the
+  default price was used) and `notes`, which always open with the estimate's
+  assumption. `422` with `code` `bad_key`, `unknown_workload` or
+  `empty_target` for a bad key or target. Admin-only, Postgres-backed only,
+  `404 llm_model_routing_disabled` while the switch is off, mirrored by
+  `agnes admin telemetry llm-route-preview`.
 
   `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
   the read side of client-measured web-chat journey timings (#2951 phase 1,

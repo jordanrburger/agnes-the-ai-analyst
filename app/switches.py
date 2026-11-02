@@ -3502,14 +3502,17 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Per-task model routing. On, each server-side LLM call takes its model from `ai.routes` by "
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
-            "reruns a failed structured answer once on a stronger model. On, an agent run on the tools runtime "
+            "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
+            "built-in price table does not know, and an admin can preview what a route change would cost on the "
+            "work's recorded tokens. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
             "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
             "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
             "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
-            "and no shadow run starts. Read on every call and every run."
+            "a model the price table does not know is priced at the default price, and no shadow run starts. "
+            "Read on every call and every run."
         ),
     ),
     Switch(

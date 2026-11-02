@@ -662,12 +662,20 @@ ignored:
   beats the model setting of the feature itself.
 - **Model cascades** names a stronger tier or model for the same keys. When the first
   model's answer comes back malformed, cut off or refused, the call runs once
-  more on the stronger one. A cascade needs a route under the same key.
+  more on the stronger one. A cascade needs a route under the same key, and its
+  model needs a price.
+- **Model prices** gives a price to a model {{ brand }} has no price for, such as a
+  Gemini model, so its calls are not costed at Claude Opus rates. The key is the
+  model id and the value its price in USD per million tokens, for example
+  `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
+  that does not cache prompts. A model {{ brand }} already prices cannot be
+  given another price.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, or a non-Claude model for a workload that
-only works with Claude, and the refusal names the field. Chat and agents running
-in a sandbox are not routed; an agent's own model setting always wins.
+exist, a cascade without a route, a cascade onto a model with no price, a price
+it cannot read, or a non-Claude model for a workload that only works with
+Claude, and the refusal names the field. Chat and agents running in a sandbox
+are not routed; an agent's own model setting always wins.
 
 #### Check the routes (technical)
 
@@ -689,6 +697,18 @@ would have cost had the cascade model answered every call (the cascade-only
 cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
 tier and drop the cheaper first attempt.
+
+#### Estimate a route change (technical)
+
+Before you route a kind of call to another model, `agnes admin telemetry
+llm-route-preview KEY TARGET` (for example `session_analysis/session_facets
+light`, optionally `--window 7d` and `--json`) prices the last 30 days of that
+work's recorded calls at the target's rates: its uncached input, cache writes,
+cache reads and output, each at its own rate, next to what the calls cost as
+recorded. It is an estimate, because it assumes the new model gets the same
+tokens. It says so when the target does not cache prompts, since a workload
+that reads most of its input from the cache can then cost more on a model with
+a lower list price, and when the target has no price yet.
 
 ## SharePoint read model
 
