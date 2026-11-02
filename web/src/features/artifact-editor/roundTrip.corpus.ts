@@ -89,6 +89,31 @@ export const KEPT: Kept[] = [
     output: '1. a\n   ```\n   code\n   ```\n',
   },
   {
+    name: 'code in a numbered item nested four columns deep keeps its text',
+    input: '1. parent\n    1. child\n\n       ```\n         x\n       ```\n',
+    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
+  },
+  {
+    name: 'code in a numbered item nested by a tab keeps its text',
+    input: '1. parent\n\t1. child\n\n\t   ```\n\t     x\n\t   ```\n',
+    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
+  },
+  {
+    name: 'code in a nested numbered item under wide marker padding keeps its text',
+    input: '1.   parent\n     1.  child\n\n         ```\n           x\n         ```\n',
+    output: '1. parent\n   1. child\n      ```\n        x\n      ```\n',
+  },
+  {
+    name: 'a tab inside the code of a numbered item is kept',
+    input: '1. a\n\n   ```\n   \tx\n   ```\n',
+    output: '1. a\n   ```\n   \tx\n   ```\n',
+  },
+  {
+    name: 'a tab cut by the item indentation leaves spaces and keeps later tabs',
+    input: '1. a\n\n   ```\n\t\tx\n   ```\n',
+    output: '1. a\n   ```\n    \tx\n   ```\n',
+  },
+  {
     name: 'task lists keep their state',
     input: '- [ ] one\n- [x] two\n',
     output: '- [ ] one\n- [x] two\n',
