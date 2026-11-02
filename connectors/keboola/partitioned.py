@@ -256,6 +256,7 @@ def compute_chunk_windows(
 
 
 TIMESTAMP_MARKER_FILE = ".timestamp_checked"
+RELOAD_PENDING_FILE = ".reload_pending"
 
 
 def extract_partitioned(*args, **kwargs):
@@ -346,11 +347,12 @@ def _extract_partitioned(
     except Exception:
         date_columns = []
 
+    pending = output_dir / RELOAD_PENDING_FILE
     if last_sync is not None and pyarrow_schema is not None:
         stale = timestamp_reload_columns(
             output_dir / TIMESTAMP_MARKER_FILE, sorted(output_dir.glob("*.parquet")), pyarrow_schema
         )
-        if stale:
+        if stale or pending.exists():
             logger.info(
                 "partitioned: %s has timestamp column(s) %s without values; reloading the whole history",
                 table_id,
@@ -404,18 +406,16 @@ def _extract_partitioned(
 
 
 def _reload_history_into_staging(*, output_dir: Path, **kwargs) -> Dict[str, Any]:
-    staging = output_dir / ".reload"
+    staging = output_dir.parent.parent / f".reload-{output_dir.name}"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
     try:
-        result = _first_sync_chunked(output_dir=staging, **kwargs)
-        fresh = sorted(staging.glob("*.parquet"))
-        fresh_names = {f.name for f in fresh}
-        for path in fresh:
+        result = _first_sync_chunked(output_dir=staging, stop_on_empty=False, **kwargs)
+        pending = output_dir / RELOAD_PENDING_FILE
+        pending.write_text("1", encoding="utf-8")
+        for path in sorted(staging.glob("*.parquet")):
             os.replace(path, output_dir / path.name)
-        for old in output_dir.glob("*.parquet"):
-            if old.name not in fresh_names:
-                old.unlink()
+        pending.unlink()
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     result["rows"] = _count_total_rows(output_dir)
@@ -437,6 +437,7 @@ def _first_sync_chunked(
     chunk_days: int,
     max_history_days: Optional[int],
     now: datetime,
+    stop_on_empty: bool = True,
 ) -> Dict[str, Any]:
     windows = compute_chunk_windows(
         now=now,
@@ -462,7 +463,11 @@ def _first_sync_chunked(
             rows_in_chunk = export_info.get("exported_rows", 0)
             if rows_in_chunk == 0:
                 consecutive_empty += 1
-                if max_history_days is None and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP:
+                if (
+                    stop_on_empty
+                    and max_history_days is None
+                    and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP
+                ):
                     logger.info(
                         "Initial load: %d consecutive empty chunks, stopping (table_id=%s)",
                         consecutive_empty,

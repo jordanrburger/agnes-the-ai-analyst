@@ -275,7 +275,7 @@ def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_pa
     assert "keep floating-point storage" in caplog.text
 
 
-def test_timestamp_history_reload_replaces_partitions_instead_of_merging(tmp_path, monkeypatch):
+def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_rest(tmp_path, monkeypatch):
     from connectors.keboola.client import KeboolaClient
     from connectors.keboola.partitioned import extract_partitioned
 
@@ -294,10 +294,10 @@ def test_timestamp_history_reload_replaces_partitions_instead_of_merging(tmp_pat
         pa.Table.from_pylist([{"id": 9, "date": date(2026, 3, 1), "ts": None}], schema=schema),
         out_dir / "2026_03.parquet",
     )
-    bodies = iter(["id,date,ts\n1,2026-05-01,2026-05-01 08:00:00.000 Z\n"] + ["id,date,ts\n"] * 5)
+    bodies = iter(["id,date,ts\n1,2026-05-01,2026-05-01 08:00:00.000 Z\n"])
 
     def fake_export(self, table_id, output_path, changed_since=None, changed_until=None, **kw):
-        body = next(bodies)
+        body = next(bodies, "id,date,ts\n")
         Path(output_path).write_text(body)
         return {"exported_rows": max(0, len(body.strip().split("\n")) - 1)}
 
@@ -322,7 +322,9 @@ def test_timestamp_history_reload_replaces_partitions_instead_of_merging(tmp_pat
         keboola_url="https://kbc.example", keboola_token="tok",
         now=datetime(2026, 5, 7, tzinfo=timezone.utc),
     )
-    assert sorted(p.name for p in out_dir.glob("*.parquet")) == ["2026_05.parquet"]
-    assert result["rows"] == 1
+    assert sorted(p.name for p in out_dir.glob("*.parquet")) == ["2026_03.parquet", "2026_05.parquet"]
+    assert result["rows"] == 2
+    assert pq.read_table(out_dir / "2026_05.parquet").num_rows == 1
     assert pq.read_table(out_dir / "2026_05.parquet").column("ts").null_count == 0
-    assert not (out_dir / ".reload").exists()
+    assert not (tmp_path / ".reload-sales").exists()
+    assert not (out_dir / ".reload_pending").exists()
