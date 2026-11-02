@@ -793,3 +793,16 @@ def test_the_restarted_api_covers_its_own_target_so_only_the_other_targets_need_
 
     monkeypatch.setattr("src.repositories.process_restart_requests_repo", lambda: Requests())
     assert compute_pending_restart(rows, _STARTED, acks=True) == []
+
+
+def test_a_save_after_the_api_started_still_waits_for_the_api_ack(monkeypatch):
+    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+    monkeypatch.setattr("app.startup_guards.is_multi_process", lambda: True)
+
+    class NoRequests:
+        def list_recent(self, *, limit):
+            return []
+
+    monkeypatch.setattr("src.repositories.process_restart_requests_repo", lambda: NoRequests())
+    rows = [_row("instance_config.update", _diff(("chat.enabled", False, True)), minutes_ago=1)]
+    assert [p.key for p in compute_pending_restart(rows, _STARTED, acks=True)] == ["chat.enabled"]

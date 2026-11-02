@@ -286,10 +286,15 @@ export function serverConfigApi(api: ApiClient) {
       try {
         let servingRestarts = false
         for (const target of wanted.length ? wanted : (['api'] as const)) {
-          const created = await unwrap(
-            api.POST('/api/admin/processes/restart', { body: { target } }),
-          )
-          servingRestarts ||= created.affects_serving_process
+          try {
+            const created = await unwrap(
+              api.POST('/api/admin/processes/restart', { body: { target } }),
+            )
+            servingRestarts ||= created.affects_serving_process
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 429) continue
+            throw err
+          }
         }
         return servingRestarts
           ? 'Restarting. Agnes is back in about a minute; this page reconnects by itself.'

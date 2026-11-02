@@ -214,7 +214,7 @@ def _acked_restart(section: str, saved_at: datetime, started_at: datetime) -> bo
     from app.api import admin
     from src.repositories import process_restart_requests_repo, use_pg
 
-    targets = admin._SECTION_RESTART_TARGETS.get(section, ())
+    targets = admin._SECTION_RESTART_TARGETS.get(section, ("api",))
     if not use_pg() or not targets:
         return False
     try:
@@ -224,7 +224,7 @@ def _acked_restart(section: str, saved_at: datetime, started_at: datetime) -> bo
     covered: set[str] = {"api"} if saved_at <= started_at else set()
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
-        if requested_at is None or requested_at <= saved_at:
+        if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
         if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
             covered.add(str(req.get("target")))

@@ -1,2 +1,2 @@
 ### Fixed
-- **Admin → Instance settings no longer lists a saved change as pending after the API itself restarted.** A section that restarts several processes (for example chat: API and gateway) now counts the freshly started API as applied and waits only for the other processes' restart acknowledgements.
+- **Admin → Instance settings no longer keeps a saved change as pending after Restart.** Restarting several processes at once no longer stops at the first one that answers `429 restart_cooldown` (for example after a second click), so the remaining targets, usually the API, are still requested. A section that restarts several processes also counts the freshly started API as applied and waits only for the other processes' acknowledgements.
