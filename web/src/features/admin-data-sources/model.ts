@@ -37,7 +37,7 @@ export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string 
     const f = s.file_source
     if (!f) return null
     if (f.certificate_status === 'expired') return { tone: 'failed', reason: 'Certificate expired' }
-    if (f.crawl_status === 'failed') return { tone: 'failed', reason: 'Failed' }
+    if (f.crawl_status === 'failed' && !f.content_sync) return { tone: 'failed', reason: 'Failed' }
     if (f.crawl_status === 'stalled') return { tone: 'stuck', reason: 'Stalled' }
     if (contentSyncStale(f.content_sync?.synced_at ?? null))
       return { tone: 'stuck', reason: 'Stalled' }

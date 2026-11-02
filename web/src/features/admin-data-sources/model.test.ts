@@ -133,6 +133,15 @@ describe('sourceStatus', () => {
     [
       {
         certificate_status: 'ok',
+        crawl_status: 'failed',
+        collections_no_group: 0,
+        content_sync: { synced_at: minutesAgo(5), drives: 2 },
+      },
+      'ready',
+    ],
+    [
+      {
+        certificate_status: 'ok',
         crawl_status: 'done',
         collections_no_group: 2,
         content_sync: { synced_at: minutesAgo(90), drives: 2 },
