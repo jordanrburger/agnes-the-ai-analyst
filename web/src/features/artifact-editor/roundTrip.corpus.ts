@@ -74,6 +74,21 @@ export const KEPT: Kept[] = [
     output: '- a\n  1. b\n  c\n',
   },
   {
+    name: 'a code block in a numbered item keeps the columns a tab and spaces put before its text',
+    input: '1. a\n   ```\n\t  code\n   ```\n',
+    output: '1. a\n   ```\n      code\n   ```\n',
+  },
+  {
+    name: 'a code block in a numbered item with two spaces after the marker keeps its text',
+    input: '1.  a\n    ```\n    code\n    ```\n',
+    output: '1. a\n   ```\n   code\n   ```\n',
+  },
+  {
+    name: 'a code block in a numbered item with a tab after the marker keeps its text',
+    input: '1.\t a\n     ```\n     code\n     ```\n',
+    output: '1. a\n   ```\n   code\n   ```\n',
+  },
+  {
     name: 'task lists keep their state',
     input: '- [ ] one\n- [x] two\n',
     output: '- [ ] one\n- [x] two\n',
