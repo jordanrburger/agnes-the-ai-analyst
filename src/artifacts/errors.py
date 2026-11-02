@@ -416,6 +416,7 @@ CODE_STATUS: dict[str, int] = {
         StaleRevision,
         PublishInProgress,
         WorkingCopyNotFound,
+        DocumentPublishing,
         EditorDisabled,
         NotMarkdownSource,
         ModeMismatch,
