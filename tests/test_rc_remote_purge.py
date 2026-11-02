@@ -314,6 +314,12 @@ def test_a_package_inventory_at_the_page_limit_stops_the_purge(monkeypatch):
         "rcqa-gh-x-1-",
         "rcqa-gh-",
         "rcqa-GH-",
+        "rcqa-gh-1-1-cand-",
+        "rcqa-gh-1-1-other-api-",
+        "rcqa-gh-1-1-cand-api-extra-",
+        "rcqa-gh-1-1-cand-API-",
+        "rcqa-gh-1-1-cand--",
+        "rcqa-gh-1-1-baseline-api-",
     ],
 )
 def test_a_prefix_that_is_not_a_run_is_refused(prefix):
@@ -342,6 +348,44 @@ def test_a_workflow_run_prefix_purges_its_own_users_only():
     assert result.leftovers == []
     assert any("/w1" in d for d in admin.deleted)
     assert not any("/w2" in d or "/w3" in d or "/u1" in d for d in admin.deleted)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "rcqa-run1-",
+        "rcqa-gh-39374047592-1-",
+        "rcqa-gh-39374047592-1-baseline-",
+        "rcqa-gh-1-1-cand-api-",
+        "rcqa-gh-1-1-base-content-",
+        "rcqa-gh-1-1-upg-instance-",
+        "rcqa-gh-1-1-l1-rerun-",
+        "rcqa-gh-1-1-l2-ui2-",
+    ],
+)
+def test_every_run_id_shape_a_workflow_uses_is_accepted(prefix):
+    assert _purge.RUN_PREFIX_RE.match(prefix)
+    assert purge(FakeAdmin(), prefix).leftovers == []
+
+
+def test_a_shard_prefix_purges_its_own_users_only():
+    admin = FakeAdmin()
+    admin.users += [
+        {"id": "s1", "email": "rcqa-gh-5-1-cand-api-analyst_a@example.com"},
+        {"id": "s2", "email": "rcqa-gh-5-1-cand-content-analyst_a@example.com"},
+        {"id": "s3", "email": "rcqa-gh-5-1-base-api-analyst_a@example.com"},
+    ]
+    assert purge(admin, "rcqa-gh-5-1-cand-api-").leftovers == []
+    assert any("/s1" in d for d in admin.deleted)
+    assert not any("/s2" in d or "/s3" in d for d in admin.deleted)
+
+
+def test_a_shard_run_id_survives_config_loading(monkeypatch):
+    monkeypatch.setenv("AGNES_RC_URL", "https://instance.example.com")
+    monkeypatch.setenv("AGNES_RC_TOKEN", "unused")
+    monkeypatch.setenv("AGNES_RC_RUN_ID", "gh-5-1-cand-api")
+    assert load_config().prefix == "rcqa-gh-5-1-cand-api-"
+    assert _purge.RUN_PREFIX_RE.match(load_config().prefix)
 
 
 def test_main_refuses_a_run_id_another_run_could_extend(monkeypatch, capsys):
