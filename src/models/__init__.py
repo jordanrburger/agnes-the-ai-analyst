@@ -369,6 +369,7 @@ __all__ = [
     "AgentAvatar",
     "AgentPause",
     "AgentRunShadow",
+    "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
     "CantAnswerReport",

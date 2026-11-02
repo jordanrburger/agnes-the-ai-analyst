@@ -282,10 +282,10 @@ def test_join_ticket_stranger_rejected(co_ws_app):
 def test_ws_join_route_rejects_invalid_ticket(co_ws_app):
     """WS /join with a bogus ticket → close 4401."""
     client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
-    with pytest.raises(WebSocketDisconnect):
-        # starlette test client raises on WS close codes
+    with pytest.raises(WebSocketDisconnect) as closed:
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=bogus") as ws:
             ws.receive_json()
+    assert closed.value.code == 4401
 
 
 def test_ws_join_route_rejects_non_participant_ticket(co_ws_app):
