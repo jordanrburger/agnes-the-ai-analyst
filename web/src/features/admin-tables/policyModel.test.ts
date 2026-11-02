@@ -68,8 +68,15 @@ describe('policy model', () => {
       rows_visible: 2,
       rows_total: 3,
     })
-    expect(table.columns).toEqual(['id', 'email'])
+    expect(table.columns).toEqual(['id', 'email', 'ssn'])
+    expect(table.rows).toEqual([
+      [1, 'a*@x.io', '—'],
+      [2, 'b@x.io', '—'],
+      [3, 'c@x.io', '—'],
+    ])
     expect(table.dropped).toBe(1)
+    expect([...table.removedRows]).toEqual([1])
+    expect([...table.hiddenColumns]).toEqual([2])
     expect([...table.changed]).toEqual(['0:1'])
   })
 

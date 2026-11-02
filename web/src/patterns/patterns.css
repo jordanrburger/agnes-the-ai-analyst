@@ -9151,6 +9151,16 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   font-style: italic;
 }
 
+.result-table__row[data-removed='true'] .result-table__cell,
+.result-table__table th[data-removed='true'] {
+  color: var(--ds-text-muted);
+  text-decoration: line-through;
+}
+
+.result-table__cell[data-removed='true'] {
+  color: var(--ds-text-muted);
+}
+
 .result-table__cell[data-changed='true']::before {
   content: '';
   display: inline-block;
