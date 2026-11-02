@@ -124,7 +124,8 @@ describe('what the editor writes back', () => {
     if ('refusal' in opened) throw new Error(opened.refusal)
     const found: string[] = []
     opened.editor.state.doc.descendants((node) => {
-      if (node.type.name.startsWith('math')) found.push(`${node.type.name}:${String(node.attrs.raw)}`)
+      if (node.type.name.startsWith('math'))
+        found.push(`${node.type.name}:${String(node.attrs.raw)}`)
       return true
     })
     const written = serializeBody(opened.editor)

@@ -36,7 +36,19 @@ interface Scope {
 }
 
 const MARK = '⁂'
-const ORDERED_ITEM = /^ {0,3}\d{1,9}[.)][ \t]/
+const LIST_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/
+const ORDERED_LINE = /^[ \t]*\d{1,9}[.)][ \t]/
+
+function listHasOrdered(src: string): boolean {
+  const lines = src.split('\n')
+  if (!LIST_START.test(lines[0] ?? '')) return false
+  for (const line of lines) {
+    if (line.trim() === '') continue
+    if (ORDERED_LINE.test(line)) return true
+    if (!/^\s/.test(line) && !LIST_START.test(line)) return false
+  }
+  return false
+}
 
 const scopes = new WeakMap<object, Scope>()
 let current: LexerLike | null = null
@@ -155,7 +167,7 @@ export function installMathLexing(): void {
       blocks.forEach((tokenize, index) => {
         if (tokenize[ORDERED_WRAPPED]) return
         const wrapped: BlockTokenizer = function (this, text, found) {
-          if (!ORDERED_ITEM.test(text)) return tokenize.call(this, text, found)
+          if (!listHasOrdered(text)) return tokenize.call(this, text, found)
           orderedDepth += 1
           try {
             return tokenize.call(this, text, found)

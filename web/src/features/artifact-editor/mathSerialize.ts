@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { mathSpans, opaqueInline, pickNonce } from './math'
 
+const LIST_TYPES = new Set(['orderedList', 'bulletList', 'taskList'])
 const OPEN = '\uE010'
 const CLOSE = '\uE011'
 const NOT_TEXT = '\uFFFC'
@@ -14,7 +15,7 @@ function escapeStray(node: JSONContent, stray: string, ordered = false): JSONCon
   const children = node.content
   if (!children || node.type === 'codeBlock') return node
   if (!children.some((child) => child.type === 'text' || child.type === 'mathInline')) {
-    const inOrdered = ordered || node.type === 'orderedList'
+    const inOrdered = ordered || LIST_TYPES.has(String(node.type))
     return { ...node, content: children.map((child) => escapeStray(child, stray, inOrdered)) }
   }
   let flat = ''
