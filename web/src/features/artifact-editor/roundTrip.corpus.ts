@@ -114,6 +114,31 @@ export const KEPT: Kept[] = [
     output: '1. a\n   ```\n    \tx\n   ```\n',
   },
   {
+    name: 'a list-looking line in a backtick fence of a numbered item stays code',
+    input: '1. item\n   ```\n   1. command\n   ```\n',
+    output: '1. item\n   ```\n   1. command\n   ```\n',
+  },
+  {
+    name: 'a list-looking line in a tilde fence of a numbered item stays code',
+    input: '1. item\n   ~~~\n   1. command\n   ~~~\n',
+    output: '1. item\n   ~~~\n   1. command\n   ~~~\n',
+  },
+  {
+    name: 'a parenthesis list-looking line in a fence of a numbered item stays code',
+    input: '1. item\n   ```\n   1) command\n   ```\n',
+    output: '1. item\n   ```\n   1) command\n   ```\n',
+  },
+  {
+    name: 'a bullet-looking line in a fence of a numbered item stays code',
+    input: '1. item\n   ```\n   - x\n   ```\n',
+    output: '1. item\n   ```\n   - x\n   ```\n',
+  },
+  {
+    name: 'a list-looking line after a shorter fence line inside a longer fence stays code',
+    input: '1. item\n   ````\n   ```\n   1. command\n   ````\n',
+    output: '1. item\n   ````\n   ```\n   1. command\n   ````\n',
+  },
+  {
     name: 'task lists keep their state',
     input: '- [ ] one\n- [x] two\n',
     output: '- [ ] one\n- [x] two\n',
