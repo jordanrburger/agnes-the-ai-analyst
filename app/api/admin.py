@@ -1241,6 +1241,11 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
         )
 
 
+_CLOSED_SCHEMA_SECTIONS: tuple[str, ...] = ("memory", "acl_sync")
+_MAX_SETTING_STRING_CHARS = 500_000
+_MAX_SETTING_NESTING = 12
+
+
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
     from app.instance_config import (
@@ -1259,6 +1264,9 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
     rules[("memory", TOTAL_KEY)] = (int, 0, MAX_TOTAL)
     for key in (*SETTING_KEYS.values(), REPOSITORY_SETTING_KEY):
         rules[("memory", key)] = (float, 0.0, 1.0)
+    for key in ("max_stale_hours", "interval_hours", "sweep_interval_days"):
+        rules[("acl_sync", key)] = (int, 1, None)
+    rules[("access_policies", "max_bytes_per_auto_snapshot")] = (int, 0, None)
     rules[("issue_triage", "confidence_threshold")] = (float, 0.0, 1.0)
     rules[("agent_review", "shadow", "sample_rate")] = (float, 0.0, 1.0)
     rules[("agent_review", "shadow", "daily_budget_usd")] = (float, 0.0, None)
@@ -1317,6 +1325,64 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             continue
         span = f"from {lo} to {hi}" if hi is not None else f"{lo} or more"
         raise HTTPException(status_code=422, detail=f"{name} must be {noun} {span}, got {node!r}")
+
+
+def _validate_select_switches_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    from app.switches import SWITCHES
+
+    for switch in SWITCHES:
+        if switch.kind != "select":
+            continue
+        node: Any = sections
+        for part in switch.config_keys:
+            node = node.get(part) if isinstance(node, dict) else None
+        if node is None:
+            continue
+        value = ("on" if node else "off") if isinstance(node, bool) else str(node).strip().lower()
+        if value not in switch.options:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{'.'.join(switch.config_keys)} must be one of {', '.join(switch.options)}, got {node!r}",
+            )
+
+
+def _validate_closed_sections_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    from app.switches import SWITCHES
+
+    for section in _CLOSED_SCHEMA_SECTIONS:
+        patch = sections.get(section)
+        if not isinstance(patch, dict):
+            continue
+        allowed = set(_KNOWN_FIELDS[section]) | {s.config_keys[1] for s in SWITCHES if s.config_keys[0] == section}
+        unknown = sorted(key for key, value in patch.items() if key not in allowed and value is not None)
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"unknown setting(s) in {section}: {', '.join(unknown)}. Known: {', '.join(sorted(allowed))}",
+            )
+
+
+def _validate_setting_value_sizes_in_patch(sections: dict[str, dict[str, Any]]) -> None:
+    pending: list[tuple[str, Any, int]] = [(name, patch, 0) for name, patch in sections.items()]
+    while pending:
+        path, node, depth = pending.pop()
+        if isinstance(node, str) and len(node) > _MAX_SETTING_STRING_CHARS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{path} is too long: at most {_MAX_SETTING_STRING_CHARS} characters, got {len(node)}",
+            )
+        if isinstance(node, dict):
+            children = [(f"{path}.{key}", value) for key, value in node.items()]
+        elif isinstance(node, list):
+            children = [(f"{path}[{index}]", value) for index, value in enumerate(node)]
+        else:
+            continue
+        if depth >= _MAX_SETTING_NESTING and children:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{path} is nested too deeply: at most {_MAX_SETTING_NESTING} levels",
+            )
+        pending.extend((child, value, depth + 1) for child, value in children)
 
 
 def _validate_agent_review_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -10523,7 +10589,10 @@ def update_server_config(
             detail=f"section(s) {', '.join(danger_touched)} require confirm_danger=true",
         )
 
+    _validate_setting_value_sizes_in_patch(request.sections)
     _validate_retired_keys_in_patch(request.sections)
+    _validate_closed_sections_in_patch(request.sections)
+    _validate_select_switches_in_patch(request.sections)
 
     # A `${VAR}` the overlay loader would keep verbatim is refused here, so the
     # editor never stores a reference that silently does nothing.
