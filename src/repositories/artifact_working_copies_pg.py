@@ -129,8 +129,9 @@ class ArtifactWorkingCopiesPgRepository:
                         f"""
                         INSERT INTO artifact_working_copies
                           (id, owner_user_id, parent_working_copy_id, position, planned_page_id, title, markdown, mode)
-                        SELECT :id, :owner, :parent,
-                               COALESCE(max(position), 0) + 1, :planned, :title, :markdown, 'document'
+                        SELECT CAST(:id AS text), CAST(:owner AS text), CAST(:parent AS text),
+                               COALESCE(max(position), 0) + 1, CAST(:planned AS text),
+                               CAST(:title AS text), CAST(:markdown AS text), 'document'
                           FROM artifact_working_copies WHERE parent_working_copy_id = :parent
                         ON CONFLICT DO NOTHING
                         RETURNING {_COLUMNS}
