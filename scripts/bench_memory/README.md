@@ -139,9 +139,9 @@ For each conversation (one LoCoMo item):
 person (the check declined them), saved by the agent itself during the relay, not attributable to a conversation
 (so not backdated), and erased. It also holds the jobs run and the capture cost.
 
-The report adds a section for issue #4846 AC-4, which B2 must meet. Each check needs A1, B1i and B2 in the same run:
+The report adds a section for issue #4846 AC-4, which B2 must meet. The checks need A1, B1i, B2 and `b2e2e` in the same run:
 - B2 keeps at least B1i's share of A1's headline score;
-- B2 scores above 0 on questions about the conversation partner;
+- `b2e2e`, B2's notes plus Past Conversation Search, scores above 0 on questions about the conversation partner. Automatic capture deliberately keeps no facts about another person's life, so B2's notes alone are printed beside it but do not decide this check;
 - B2 scores above 0 on the temporal questions.
 
 It also prints each notebook arm's ingest cost per correct answer.
