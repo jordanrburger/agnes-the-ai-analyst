@@ -44,7 +44,11 @@ def emitted_facts(extracted: Iterable[Mapping[str, Any]]) -> list[Emitted]:
 
 
 def _names(emitted: str | None, known: str) -> bool:
-    return emitted is not None and (emitted == known or known.startswith(f"{emitted}-"))
+    return emitted is not None and emitted in (known, known.rsplit("-", 1)[0])
+
+
+def _leading_number(emitted: str, known: str) -> bool:
+    return emitted == known.split(" ", 1)[0] and any(char.isdigit() for char in emitted)
 
 
 def _same_edge(item: Emitted, relation: str, subject: str, target: str) -> bool:
@@ -62,7 +66,7 @@ def _matches(fact: Mapping[str, Any], item: Emitted) -> bool:
         if item.kind == "attr":
             if not _names(item.subject, subject) or item.value is None:
                 return False
-            return normalise_text(name) in item.value or _names(slugify(item.value), slugify(name))
+            return normalise_text(name) in item.value or _leading_number(item.value, normalise_text(name))
         return _same_edge(item, relation, subject, slugify(name))
     target = _slug(fact["object"])
     if item.kind == "edge":
@@ -126,9 +130,10 @@ def score_extraction(
         "note": (
             "Graded against facts.jsonl: a fact counts as found when the document facts.jsonl names for it yields its "
             "subject and object together as an edge or an attribute, whatever name the ontology gave it. An edge that "
-            "uses the fact's own relation name must also point the same way. A shortened name counts when its words start "
-            "the known name, so region:prairie names the Prairie region and 4.5 names 4.5 out of 5; entities_with_split_ids "
-            "lists every entity this let through under more than one id. Anything matching no fact counts against "
+            "uses the fact's own relation name must also point the same way. An id may drop the known name's last word, so "
+            "region:prairie names the Prairie region, and a value may be its complete leading number, so 4.5 names 4.5 out "
+            "of 5 and 4 does not; entities_with_split_ids lists every entity found under more than one id of a type. "
+            "Anything matching no fact counts against "
             "precision, so a true statement facts.jsonl does not list lowers it."
         ),
         "recall": _rate(sum(found.values()), sum(known.values())),

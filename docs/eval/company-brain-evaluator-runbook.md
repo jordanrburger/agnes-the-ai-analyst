@@ -102,10 +102,10 @@ value that appears only in held-out facts. The manifest records the input docume
 
 **Step 4.** The score names the facts extraction found and the ones it missed, by fact type and by split. A fact counts
 only when the document `facts.jsonl` names for it yields it, and an edge using the fact's own relation name must point
-the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. A
-shortened name counts when its words start the known name, so `region:prairie` names the Prairie region and `4.5` names
-`4.5 out of 5`. `entities_with_split_ids` lists every entity found under more than one id of the same type, which is
-what that tolerance would otherwise hide. Precision counts a true statement `facts.jsonl` does not list as wrong. The
+the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. An
+id may drop the known name's last word, so `region:prairie` names the Prairie region, and a value may be its complete
+leading number, so `4.5` names `4.5 out of 5` and `4` does not. `entities_with_split_ids` lists every entity found under
+more than one id of the same type, which that tolerance would otherwise hide. Precision counts a true statement `facts.jsonl` does not list as wrong. The
 score is its own block and never feeds the Test B verdict.
 
 ```bash
