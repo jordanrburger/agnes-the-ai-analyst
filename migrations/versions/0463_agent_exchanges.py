@@ -1,7 +1,7 @@
 """agent exchanges and handoffs: questions between people's agents in Agent Channels, and work one agent hands to another of the same owner
 
-Revision ID: 0409_agent_exchanges
-Revises: 0408_session_events_ref_idx
+Revision ID: 0463_agent_exchanges
+Revises: 0462_agent_settings_versions
 Create Date: 2026-10-27
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0409_agent_exchanges"
-down_revision: str | Sequence[str] | None = "0408_session_events_ref_idx"
+revision: str = "0463_agent_exchanges"
+down_revision: str | Sequence[str] | None = "0462_agent_settings_versions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
