@@ -7220,8 +7220,10 @@ typed `501`). See
 
 When `graph.enabled` is off, authenticated requests return HTTP `404` with
 `{"detail": {"error": "graph_disabled", "hint": "Ask an administrator to enable graph.enabled."}}`.
-The same refusal applies to the legacy `/api/facts` aliases, ontology and
-graph-gated fact-maintenance routes. MCP `graph_search`, `graph_type_map`,
+The same refusal applies to the legacy `/api/facts` aliases and the ontology
+routes. The two graph-gated fact-maintenance routes return it once their
+earlier checks pass: `reset-no-claims` first refuses non-admins with `403`
+and, while `sharepoint.enabled` is off, everyone with `409`. MCP `graph_search`, `graph_type_map`,
 `graph_facets`, `graph_neighbors`, `graph_claims` and `graph_edges` report
 the code and hint on direct calls and are absent from `tools/list` while
 the switch is off. Unauthenticated REST requests still return `401`.
