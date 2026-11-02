@@ -131,6 +131,7 @@ class _Run:
     detector: Any
     shard_key: str
     peers: tuple[_Peer, ...] = ()
+    own: _Peer | None = None
     bindings_written: int = 0
     unresolved: int = 0
     pages: int = 0
@@ -199,8 +200,16 @@ def _peer_tracks(peer: _Peer, stable_id: str) -> bool:
     return state_store.crawl_item_tracked(peer.connection_id, peer.kinds, stable_id)
 
 
+async def _tracked_here(run: _Run, stable_id: str) -> bool:
+    if stable_id in run.state.get("ctags", {}):
+        return True
+    return run.own is not None and bool(await _run_blocking(None, _peer_tracks, run.own, stable_id))
+
+
 async def _delete_unshared(run: _Run, collection_id: str, item_id: str) -> bool:
     stable_id = _stable_id(item_id)
+    if not await _tracked_here(run, stable_id):
+        return False
     for peer in run.peers:
         if collection_id not in peer.folders:
             continue
@@ -627,6 +636,7 @@ async def _execute(
                 detector=detector,
                 shard_key=shard_key,
                 peers=await _run_blocking(None, _peers, connection_id, drive_id),
+                own=_Peer(connection_id, await _run_blocking(None, _crawl_kinds, connection_id), {}),
             )
             return await _run_rounds(run, retry_failed)
     finally:
