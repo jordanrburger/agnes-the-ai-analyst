@@ -35,6 +35,7 @@ import {
   STATUS_POLL_RUNNING_MS,
   REJECTION_CATEGORIES,
   claimExtractionBusy,
+  contentSyncStale,
   crawlQueued,
   factsLines,
   rejectionGroups,
@@ -102,6 +103,9 @@ interface Props {
   api: ApiClient
 }
 
+const RUN_NOW_DOCUMENT_MODE =
+  'The content sync keeps documents current. Run now walks every library once by hand.'
+
 export function SharePointOps({ source, client, api }: Props) {
   const id = source.id
   const queryClient = useQueryClient()
@@ -143,6 +147,7 @@ export function SharePointOps({ source, client, api }: Props) {
 
   const data = status.data
   const running = data?.running ?? null
+  const documentMode = Boolean(data?.content_sync)
   const queued = data ? crawlQueued(data) : false
   const crawlBusy = running !== null || queued
   useEffect(() => {
@@ -280,7 +285,13 @@ export function SharePointOps({ source, client, api }: Props) {
     </>
   ) : (
     <Tooltip
-      tooltip={extractionReady ? 'Index what changed since the last crawl' : undefined}
+      tooltip={
+        extractionReady
+          ? documentMode
+            ? RUN_NOW_DOCUMENT_MODE
+            : 'Index what changed since the last crawl'
+          : undefined
+      }
       triggerAsChild
     >
       <Button
@@ -340,23 +351,33 @@ export function SharePointOps({ source, client, api }: Props) {
       value: notIndexedTotal(data).toLocaleString(),
       tone: notIndexedTotal(data) > 0 ? 'warn' : undefined,
     },
-    {
-      label: 'Last run',
-      value: (
-        <>
-          <StatusMark {...runTone(shownLast)} />
-          {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
-            ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
-            : ''}
-          {shownLast && (
+    data.content_sync
+      ? {
+          label: 'Last sync',
+          tone: contentSyncStale(data.content_sync.synced_at) ? 'warn' : undefined,
+          value: data.content_sync.synced_at ? (
+            <Timestamp value={data.content_sync.synced_at} />
+          ) : (
+            'Not synced yet'
+          ),
+        }
+      : {
+          label: 'Last run',
+          value: (
             <>
-              {' · '}
-              <Timestamp value={String(shownLast.started_at ?? '')} />
+              <StatusMark {...runTone(shownLast)} />
+              {shownLast && triggerText((shownLast as Record<string, unknown>).trigger)
+                ? ` · ${triggerText((shownLast as Record<string, unknown>).trigger)}`
+                : ''}
+              {shownLast && (
+                <>
+                  {' · '}
+                  <Timestamp value={String(shownLast.started_at ?? '')} />
+                </>
+              )}
             </>
-          )}
-        </>
-      ),
-    },
+          ),
+        },
     ...(spent !== null
       ? [
           {
@@ -371,10 +392,14 @@ export function SharePointOps({ source, client, api }: Props) {
           },
         ]
       : []),
-    {
-      label: 'Next run',
-      value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
-    },
+    ...(data.content_sync
+      ? []
+      : [
+          {
+            label: 'Next run',
+            value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
+          },
+        ]),
   ]
   const rows = notIndexedRows(data)
   const factsBusy = claimExtractionBusy(data)
@@ -485,7 +510,7 @@ export function SharePointOps({ source, client, api }: Props) {
       </SidePanelSection>
 
       <SidePanelSection
-        title={`Crawls (${data.runs_total})`}
+        title={data.content_sync ? 'Crawls' : `Crawls (${data.runs_total})`}
         end={
           <>
             <Button
@@ -499,7 +524,7 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <RunHistory client={client} connectionId={id} />
+        <RunHistory client={client} connectionId={id} recentOnly={data.content_sync !== null} />
       </SidePanelSection>
 
       <DialogShell
@@ -528,7 +553,11 @@ export function SharePointOps({ source, client, api }: Props) {
           </>
         }
       >
-        <p>Index what changed since the last crawl. Documents already indexed are not touched.</p>
+        <p>
+          {documentMode
+            ? `${RUN_NOW_DOCUMENT_MODE} Documents already indexed are not touched.`
+            : 'Index what changed since the last crawl. Documents already indexed are not touched.'}
+        </p>
         {RUN_OPTIONS.map((option) => (
           <FormGroup key={option.key}>
             <Checkbox
@@ -618,12 +647,16 @@ export function SharePointOps({ source, client, api }: Props) {
   )
 }
 
+const RECENT_CRAWL_DAYS = 7
+
 function RunHistory({
   client,
   connectionId,
+  recentOnly,
 }: {
   client: AdminDataSourcesClient
   connectionId: string
+  recentOnly: boolean
 }) {
   const runs = useQuery({
     queryKey: ['admin-data-sources', 'sp-runs', connectionId],
@@ -643,15 +676,28 @@ function RunHistory({
         }
       />
     )
-  if (runs.data.runs.length === 0)
-    return <StateView state="empty" message="No crawls yet — Run now starts the first one." />
-  const older = runs.data.total - runs.data.runs.length
+  const since = Date.now() - RECENT_CRAWL_DAYS * 24 * 60 * 60 * 1000
+  const shown = recentOnly
+    ? runs.data.runs.filter((run) => run.started_at && Date.parse(String(run.started_at)) >= since)
+    : runs.data.runs
+  if (shown.length === 0)
+    return (
+      <StateView
+        state="empty"
+        message={
+          recentOnly
+            ? `No crawls in the last ${RECENT_CRAWL_DAYS} days. Run now starts one.`
+            : 'No crawls yet — Run now starts the first one.'
+        }
+      />
+    )
+  const older = recentOnly ? 0 : runs.data.total - runs.data.runs.length
   return (
     <>
       <CollapsibleList
         label="Runs"
         initialCount={10}
-        items={runs.data.runs.map((run, index) => ({
+        items={shown.map((run, index) => ({
           id: String(run.id ?? index),
           summary: <RunHead run={run} />,
           detail: hasRunDetail(run) ? (

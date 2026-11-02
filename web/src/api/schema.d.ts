@@ -69692,6 +69692,16 @@ export interface components {
             /** Wait */
             wait?: boolean | null;
         };
+        /** SourceContentSync */
+        SourceContentSync: {
+            /**
+             * Drives
+             * @default 0
+             */
+            drives: number;
+            /** Synced At */
+            synced_at?: string | null;
+        };
         /**
          * SourceCostCell
          * @description BigQuery / Snowflake / Databricks query caps, as the operator wrote them.
@@ -69766,6 +69776,7 @@ export interface components {
              * @default 0
              */
             collections_total: number;
+            content_sync?: components["schemas"]["SourceContentSync"] | null;
             /** Crawl Status */
             crawl_status: string | null;
             /**

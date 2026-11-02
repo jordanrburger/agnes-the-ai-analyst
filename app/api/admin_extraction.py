@@ -2144,6 +2144,7 @@ def extraction_status(
     connection's state.
     """
     connection = _sharepoint_connection_or_404(connection_id)
+    from connectors.sharepoint.access.gates import content_sync
     from src.repositories import extraction_runs_repo
 
     repo = extraction_runs_repo()
@@ -2241,6 +2242,7 @@ def extraction_status(
         # connection is `off` or the instance-wide sweep has no cadence
         # configured at all.
         "next_run_at": _crawl_schedule_next_run_at(connection, now=now),
+        "content_sync": content_sync(connection),
         "as_of": now.isoformat(),
     }
 
