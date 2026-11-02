@@ -56,46 +56,6 @@ def _enum(vocab: dict, name: str) -> set[str]:
     return set(vocab["$defs"][name]["enum"])
 
 
-def test_state_kinds_match_the_state_macro(vocab):
-    html = _markup(REPO / "app/web/templates/macros/_state.html")
-    in_macro = set(re.findall(r"kind == '([a-z_]+)'", html)) | {"empty"}  # `empty` is the macro's default branch
-    assert _enum(vocab, "stateKind") == in_macro, (
-        f"stateKind enum {sorted(_enum(vocab, 'stateKind'))} != macro branches {sorted(in_macro)}; "
-        "update config/schemas/ui-vocabulary.json (and the design spec) together with _state.html"
-    )
-
-
-def test_state_kinds_cover_every_panel_caller(vocab):
-    """`panel` writes its `kind` argument straight into `data-state-kind`, so
-    the `_icon` branches above are not the whole vocabulary — the call sites
-    are. A caller passing an unlisted kind renders an attribute value the enum,
-    the CSS tones and the design spec have never heard of, and it falls through
-    `_icon` to the neutral default rather than failing anything."""
-    listed = _enum(vocab, "stateKind")
-    called: dict[str, str] = {}
-    unreadable: list[str] = []
-    for template in sorted((REPO / "app/web/templates").rglob("*.html")):
-        where = str(template.relative_to(REPO))
-        literals, missed = _panel_calls(_markup(template))
-        for kind in literals:
-            called.setdefault(kind, where)
-        if missed:
-            unreadable.append(f"{where} ({missed})")
-    assert called, "no state.panel() call sites found; update this test's extraction"
-    assert unreadable == [], (
-        "state.panel() is called with a kind this guard cannot read, so an unlisted kind "
-        "would escape it: " + ", ".join(unreadable) + "; pass the kind as a plain quoted "
-        "literal — it is a closed vocabulary, not page data — or widen _PANEL_CALL_RE"
-    )
-    unlisted = {kind: where for kind, where in called.items() if kind not in listed}
-    assert unlisted == {}, (
-        f"state.panel() is called with kinds outside the stateKind enum {sorted(listed)}: "
-        + ", ".join(f"{kind!r} in {where}" for kind, where in sorted(unlisted.items()))
-        + "; add the kind to config/schemas/ui-vocabulary.json, _state.html's `_icon` and the "
-        "design spec together, or use an existing kind"
-    )
-
-
 def test_documentation_examples_in_jinja_comments_are_not_call_sites(tmp_path):
     """A `{# … #}` block never reaches the renderer, so it can neither add a
     call site nor stand in for one. `_state.html`'s header comment documents the

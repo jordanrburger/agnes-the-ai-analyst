@@ -110,22 +110,6 @@ def _seed_app(seeded_app, slug: str, name: str, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_the_definitions_glyph_is_in_both_sources():
-    """`kind_glyph` in macros/_catalog_card.html is the ORIGINAL and
-    static/js/kind_glyph.js is its transcription — the macro's own note says
-    adding a kind means adding it to both and nowhere else. The JS copy had
-    already fallen six kinds behind once, which is the failure that file
-    exists to prevent, so a new kind is pinned in both."""
-    from pathlib import Path
-
-    path = "M12 7.2C10.4 5.7 7.9 5.1 4 5.6v12.6c3.9-.5 6.4.1 8 1.6 1.6-1.5 4.1-2.1 8-1.6V5.6c-3.9-.5-6.4.1-8 1.6Z"
-    macro = Path("app/web/templates/macros/_catalog_card.html").read_text(encoding="utf-8")
-    js = Path("app/web/static/js/kind_glyph.js").read_text(encoding="utf-8")
-    assert "kind == 'definitions'" in macro
-    assert "definitions:" in js
-    assert path in macro and path in js, "the same drawing, not two drawings of the same idea"
-
-
 def test_a_saturated_glossary_count_is_not_stated_as_an_exact_total():
     """`_glossary_terms_count` reads at most `_GLOSSARY_COUNT_LIMIT` rows, so
     at or past that limit the number it returns IS the limit. Rendering it

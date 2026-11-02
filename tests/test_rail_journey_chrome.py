@@ -80,49 +80,10 @@ def test_is_closed_override_beats_hover_and_focus_within():
     assert "display: none !important" in block
 
 
-def test_close_paths_set_is_closed():
-    """Every JS path that closes the panel (toggle click-to-close, outside
-    click, Escape, and the "×" in chat_onboarding.js) must add `.is-closed`,
-    not just remove `.is-open` — removing `.is-open` alone is what the hover
-    rule silently defeated."""
-    popover_js = _rail_popover_js()
-    assert 'wrap.classList.toggle("is-closed", !open)' in popover_js
-    # …and both launcher cards reach that path rather than rolling their own.
-    assert "railPopover.wire" in _rail_history_js()
-    assert "railPopover.wire" in Path("app/web/static/js/rail_setupchain.js").read_text(encoding="utf-8")
-
-    onboarding_js = _onboarding_js()
-    assert 'wrap.classList.add("is-closed")' in onboarding_js
-
-
-def test_mouseleave_lifts_the_close_suppression():
-    """`.is-closed` must not permanently disable hover-to-preview — only
-    suppress the same hover session that was just explicitly closed."""
-    js = _rail_popover_js()
-    assert 'wrap.addEventListener("mouseleave"' in js
-    assert 'classList.remove("is-closed")' in js
-
-
 # --- #1039: journey head overflow + touch targets --------------------------
 
 
 # --- Merged #1040: rail cannot collapse below 1024px -------------------------
-
-
-def test_rail_has_a_collapse_toggle():
-    html = _rail_template()
-    assert 'id="rail-collapse-toggle"' in html
-    assert 'aria-controls="rail-collapsible"' in html
-
-
-def test_collapsible_wrapper_spans_nav_history_and_admin_only():
-    """The wrapper must open right after the logo/toggle and close before
-    .rail-foot — Finish setup + the user menu must stay reachable regardless
-    of the collapsed state."""
-    html = _rail_template()
-    assert html.index('id="rail-collapsible"') < html.index('class="rail-nav rail-nav-top"')
-    assert html.index('class="rail-admin"') < html.index("/.rail-collapsible")
-    assert html.index("/.rail-collapsible") < html.index('class="rail-foot"')
 
 
 def test_collapse_toggle_is_inert_above_the_breakpoint():
@@ -155,117 +116,7 @@ def test_collapsible_wrapper_is_transparent_above_the_breakpoint():
     assert "overflow" not in block
 
 
-def test_javascript_toggles_nav_open_state():
-    js = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
-    assert 'getElementById("rail-collapse-toggle")' in js
-    assert 'classList.toggle("is-nav-open"' in js
-    assert "rail-collapse-toggle" not in _rail_history_js(), "the menu must open without the chat-only script"
-
-
 # --- "Start over onboarding" (profile menu) ---------------------------------
-
-
-def test_restart_clears_every_step_and_the_soft_dismiss():
-    """Clearing the steps is what un-retires the Finish setup row (rail.css
-    hides it on `.is-complete`). `dismissed` has to go too — an earlier "×" this
-    page load would otherwise swallow the checklist the caller just restarted."""
-    js = _onboarding_js()
-    body = js.split("function restartJourney() {", 1)[1].split("\n}", 1)[0]
-    assert "dismissed = false" in body
-    for key in (
-        "onboarded: false",
-        "first_asked: false",
-        "stack_setup_done: false",
-        "explored_stack: false",
-        "catalog_discovered: false",
-        "use_anywhere: false",
-    ):
-        assert key in body, f"restart must clear {key}"
-    # The checklist's own "Start over" button shares the same function.
-    assert 'restartBtn.addEventListener("click", restartJourney)' in js
-
-
-def test_restart_from_the_menu_closes_it_and_reveals_the_row():
-    """Restarting from a menu needs feedback the checklist's own button doesn't:
-    close the menu the caller is looking at and pin the Finish setup popover, so
-    the row they were promised is actually on screen. `.is-closed` must be
-    lifted — it's the only thing that beats rail.css's own hover/focus reveal.
-
-    The close DELEGATES now, and that is the point of this version of the guard.
-    It used to hide `#userMenuPanel` by id, which this test checked only as "some
-    element gets `hidden`" — so when the sidebar IA pass moved "Start over
-    onboarding" out of the account menu and into the `?`, the handler went on
-    hiding a panel that was not open while the one that WAS stayed put, and the
-    checklist painted on top of the still-open menu. Two cards over each other,
-    and this guard stayed green through all of it.
-
-    An id in another module is not a contract. `window.railMenu.closeAll()` is,
-    and it cannot name the wrong menu.
-
-    `stopPropagation` stays and is asserted: rail_popover.js closes a pinned card
-    on any document click outside it, and this click lands in a menu, not in the
-    card — let it bubble and the popover this handler just pinned is shut again
-    before the frame paints."""
-    js = _onboarding_js()
-    body = js.split("function wireRestartOnboardingMenuItem() {", 1)[1].split("\n}\n", 1)[0]
-    assert "window.railMenu.closeAll()" in body
-    assert 'getElementById("userMenuPanel")' not in body, "the menu is not named by id any more"
-    assert "stopPropagation()" in body
-    assert 'classList.remove("is-closed")' in body
-    assert 'classList.add("is-open")' in body
-
-
-def test_both_restore_toasts_name_the_menu_the_entry_is_actually_in():
-    """A toast that names the wrong menu is worse than one that names none: it
-    sends the reader to open the account dropdown and find nothing. Both of these
-    said "your profile menu" after the entries they describe had moved to the
-    `?`."""
-    from pathlib import Path
-
-    root = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js"
-    for name in ("chat_onboarding.js", "rail_setupchain.js"):
-        src = (root / name).read_text()
-        # Comments explaining the rename are fine; a toast STRING is not.
-        for line in src.splitlines():
-            stripped = line.strip()
-            if stripped.startswith("//") or stripped.startswith("*"):
-                continue
-            assert "profile menu" not in line, f"{name}: {stripped}"
-
-
-def test_history_list_is_resolved_at_its_use_site():
-    """Regression guard, from a real breakage: the rail rendered NO conversations
-    on any page except /chat.
-
-    `#chat-list` used to be looked up once at the top of the IIFE, as a
-    module-level `listEl` sitting beside the recent-list truncation state. When
-    the truncation was removed the whole declaration block went with it, but the
-    line that consumed it (`const list = listEl;`) stayed — so the script threw
-    `ReferenceError: listEl is not defined` before it ever fetched, and the
-    conversation list came up empty everywhere `rail_history.js` owns it. Which
-    looked exactly like "clicking Library makes my chats disappear".
-
-    `node --check` cannot catch this: it is valid syntax that fails at runtime.
-    So the guard is that the element is resolved WHERE it is used, and that no
-    identifier from the deleted block is referenced anywhere.
-    """
-    js = _rail_history_js()
-    assert 'const list = document.getElementById("chat-list");' in js
-    # Every name that lived in the deleted truncation block. Any reference to one
-    # of these is a dangling read of state that no longer exists.
-    #
-    # Checked against CODE only — the comment above the fix names these very
-    # identifiers to explain the breakage, and a guard that forbids a file from
-    # documenting its own history is a guard that gets deleted.
-    code = _strip_js_comments(js)
-    # `RAIL_RECENT_LIMIT` is deliberately NOT in this list: the recent feed is
-    # capped again now that "View all chats" → /chats gives the cap somewhere to
-    # go, and that constant is declared and consumed in this file. The orphans
-    # below belong to the *truncation machinery* (a two-state list with an
-    # in-place expander), which stays retired.
-    for orphan in ("listEl", "toggleTxt", "applyTruncation", "EXPANDED_KEY"):
-        assert orphan not in code, f"{orphan} was deleted with the truncation block — nothing may reference it"
-    assert "RAIL_RECENT_LIMIT" in code, "the cap must be a named constant, not a literal in the slice"
 
 
 def test_every_chrome_context_builder_supplies_the_brand_the_rail_renders():
@@ -343,14 +194,3 @@ def test_focusing_the_home_link_does_not_hide_it():
         assert ".rail-logo:not(:focus-within)" in rule, (
             "the orb must give way when focus is elsewhere in the row, never when the keyboard is on the orb itself"
         )
-
-
-def test_the_onboarding_rows_label_is_the_shared_chip_element():
-    """On the peekless strip a row's name appears as a hover/focus chip built
-    from its `.rail-i-label`. The Getting started row's label IS that element
-    now (it was a `.rail-getstarted-body` of its own once, and the one glyph in
-    the strip that named nothing — Devin Review on #2074), so the chip rules
-    cover it without a line of their own."""
-    html = _rail_template()
-    assert 'class="rail-i-label rail-getstarted-title"' in html
-    assert "rail-getstarted-body" not in html

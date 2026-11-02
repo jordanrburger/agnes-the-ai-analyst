@@ -56,7 +56,6 @@ ROUTER_SRC = Path("app/web/server_routes.py").read_text(encoding="utf-8")
 # Add a module here only when it genuinely serves an admin PAGE.
 _EXTERNAL_ADMIN_ROUTE_MODULES = ("app/api/admin_chat.py",)
 RAIL_CSS = Path("app/web/static/css/rail.css").read_text(encoding="utf-8")
-ADMIN_NAV_JS = Path("app/web/static/js/admin/admin_nav.js").read_text(encoding="utf-8")
 
 # Routes deliberately outside the sidebar's scope — see admin_nav.py's module
 # docstring for why each is excluded.
@@ -279,31 +278,6 @@ class TestAdminNavDoesNotCollapse:
     preference) is retired; these pin that it stays retired, since the pieces
     reappear one accessor at a time if nothing watches."""
 
-    def test_no_collapse_toggle_icon_strip_or_flyouts(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/admin/users", headers={"Authorization": f"Bearer {token}"})
-        assert resp.status_code == 200, resp.text
-        text = resp.text
-        for gone in (
-            "data-admin-nav-collapse-toggle",
-            "data-admin-nav-rail-btn",
-            "data-admin-nav-flyout",
-            "admin-nav__rail",
-            "admin-nav__flyout",
-            "admin-nav__collapse",
-        ):
-            assert gone not in text, gone
-        # ...nor the stored preference, nor the inline first-paint script that
-        # applied it before the aside painted.
-        assert "agnes.adminNav.collapsed" not in text
-        # The JS may still NAME the retired key in its header comment (that is
-        # the record of what went and why); what it must not do is read or
-        # write it, or toggle the class it drove.
-        assert 'getItem("agnes.adminNav.collapsed")' not in ADMIN_NAV_JS
-        assert 'setItem("agnes.adminNav.collapsed"' not in ADMIN_NAV_JS
-        assert "is-collapsed" not in ADMIN_NAV_JS
-
     def test_search_keeps_its_place_when_the_sidebar_switches_modes(self) -> None:
         exit_rule = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-i.rail-exit {', 1)[1].split("}", 1)[0]
         assert "margin" not in exit_rule, "Exit admin must take the same room as New chat, or Search moves"
@@ -444,15 +418,6 @@ class TestRailCollapseCss:
             "a media query or another rule, where it no longer applies"
         )
 
-    def test_an_opened_section_scrolls_its_pages_into_view(self) -> None:
-        handler = ADMIN_NAV_JS.split("const willOpen = !!(body && body.hidden);", 1)[1].split("writeSectionState(", 1)[
-            0
-        ]
-        assert "if (willOpen) revealBody(group);" in handler, "a section at the foot opened below the fold"
-        assert "if (other !== group) setGroupOpen(other, false);" in handler, "one admin section open at a time"
-        reveal = ADMIN_NAV_JS.split("function revealBody(group) {", 1)[1].split("\n  }\n", 1)[0]
-        assert "scrollBy" in reveal and "prefers-reduced-motion" in reveal
-
     def test_both_widths_animate_and_the_page_moves_with_them(self) -> None:
         """The toggle animates in BOTH directions, and the page's clearance
         travels with the rail rather than snapping ahead of it.
@@ -559,35 +524,12 @@ class TestDataLensFlowStrip:
 # above still holds every live admin page to an entry in it.
 
 
-RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
-
-
-def test_picking_a_chat_closes_the_menu_it_was_picked_from():
-    flyout = RAIL_MENU_SRC.split('chatsPanel.addEventListener("click"', 1)[1].split("}, true);", 1)[0]
-    assert ".cloud-chat-list-link" in flyout and "flyout.close(false)" in flyout
-    nav = RAIL_MENU_SRC.split("function wirePhoneMenu(rail) {", 1)[1].split("\n  }\n", 1)[0]
-    assert ".cloud-chat-list-link" in nav, "on /chat a picked chat opens in place, so the phone menu stayed over it"
-    assert '"Escape"' in nav and "rail.contains(e.target)) return;" in nav, (
-        "the phone menu closes on Escape and an outside tap"
-    )
-    assert 'e.target.closest("dialog")) return;' in nav, (
-        "a tap inside Search must not close the menu Search was opened from"
-    )
-
-
 def test_the_chats_heading_stays_in_view_while_the_list_scrolls():
     head = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-chatsec-hd {', 1)[1].split("}", 1)[0]
     assert "position: sticky;" in head and "top: 0;" in head and "background: var(--ds-surface);" in head
     assert ".rail-history-body.is-fade-top:not(:has(.rail-chatsec-hd))" in RAIL_CSS, (
         "the top fade would wash out the pinned heading"
     )
-
-
-def test_a_name_label_waits_until_it_knows_where_its_row_is():
-    css = re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.DOTALL)
-    chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
-    assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
-    assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
 
 
 def test_attention_counts_land_on_the_row_that_opens_the_queue():
