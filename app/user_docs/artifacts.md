@@ -154,7 +154,9 @@ edit of a published artifact, *New artifact, never published* for a new document
 A new document can have several pages before it is first published. Choose
 **Pages** in the top bar of the editor to see the **Homepage** and its pages, and **New page**
 to add a draft page; nothing is published until you publish the document, and **Publish**
-from any page publishes the document and all its pages together. The side panel stays
+from any page publishes the document and all its pages together. The comments button next to it
+opens the **Comments** tab of the same side panel; each button opens its own tab and closes
+the panel when that tab is already showing. The side panel stays
 open on the tab you chose when you move between pages. If some pages cannot be published,
 the document is published anyway and the dialog lists those pages with the reason and a
 way to try again. Discarding the document also discards its draft pages.
