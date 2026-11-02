@@ -22,7 +22,10 @@ describe('the bundle the page runs', () => {
   })
 
   it('reads the loaded page the same way', () => {
-    const doc = new DOMParser().parseFromString(shell('/static/spa/assets/main-AAA.js'), 'text/html')
+    const doc = new DOMParser().parseFromString(
+      shell('/static/spa/assets/main-AAA.js'),
+      'text/html',
+    )
     expect(loadedBundle(doc)).toBe('/static/spa/assets/main-AAA.js')
   })
 
