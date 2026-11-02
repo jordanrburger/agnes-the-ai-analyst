@@ -168,6 +168,15 @@ def _plugin_name_length_error(type_: str, name: str, username: str) -> str | Non
     return message + f"Use a name of at most {max_name_length} characters for this owner."
 
 
+def _require_stored_plugin_name_fits(entity: dict) -> None:
+    length_error = _plugin_name_length_error(entity["type"], entity["name"], entity["owner_username"])
+    if length_error:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "plugin_name_too_long", "message": length_error + " Rename this plugin first."},
+        )
+
+
 def _owner_name_conflict(existing: dict) -> HTTPException:
     name = existing.get("name") or ""
     entity_id = existing["id"]
@@ -4238,6 +4247,7 @@ async def _update_entity_locked(
     # idempotency check: skip entirely when this call would be a no-op, or
     # is bound for `private` (which needs no review).
     if access == "everyone" and _current_access(entity) == "private":
+        _require_stored_plugin_name_fits(entity)
         access_plugin_dir = _plugin_dir(entity_id)
         access_inline = run_inline_checks(
             access_plugin_dir,
@@ -4321,15 +4331,7 @@ async def _update_entity_locked(
         rename_to = new_name
 
     if file is not None:
-        length_error = _plugin_name_length_error(entity["type"], entity["name"], entity["owner_username"])
-        if length_error:
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "code": "plugin_name_too_long",
-                    "message": length_error + " Rename this plugin before uploading a new version.",
-                },
-            )
+        _require_stored_plugin_name_fits(entity)
 
     new_version: str | None = None
     inline_after_update: InlineResult | None = None
