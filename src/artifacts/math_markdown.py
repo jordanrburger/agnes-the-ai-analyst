@@ -61,11 +61,11 @@ def _bracket_rule(state: Any, silent: bool) -> bool:
     return True
 
 
-def _inline(tokens: list[Token], idx: int, *_: Any) -> str:
+def _inline(_renderer: Any, tokens: list[Token], idx: int, *_: Any) -> str:
     return f'<span class="math-inline">{html_lib.escape(tokens[idx].content)}</span>'
 
 
-def _display(tokens: list[Token], idx: int, *_: Any) -> str:
+def _display(_renderer: Any, tokens: list[Token], idx: int, *_: Any) -> str:
     return f'<div class="math-display">{html_lib.escape(tokens[idx].content)}</div>\n'
 
 
