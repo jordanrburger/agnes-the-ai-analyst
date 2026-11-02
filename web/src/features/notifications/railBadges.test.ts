@@ -107,6 +107,7 @@ describe('rail badges', () => {
   })
 
   it('the React rail follows every sync without a reload', () => {
+    rail()
     const first = { needs_you: 4, needs_you_new: true, updates_unread: false, label: 'Inbox' }
     const { result } = renderHook(() => useRailBell(first))
     act(() => syncRailBadge({ ...counts(3, 0, 1), agents_need_you: 2 }))
@@ -115,6 +116,7 @@ describe('rail badges', () => {
       needs_you_new: false,
       updates_unread: true,
     })
+    expect(result.current.label).toBe(bell()?.getAttribute('aria-label'))
     document.documentElement.setAttribute('data-agents-inbox-next', '')
     act(() => syncRailBadge({ ...counts(3, 1, 0), agents_need_you: 2, admin_signals: 1 }))
     expect(result.current).toMatchObject({
@@ -122,5 +124,6 @@ describe('rail badges', () => {
       needs_you_new: true,
       updates_unread: false,
     })
+    expect(result.current.label).toBe(bell()?.getAttribute('aria-label'))
   })
 })
