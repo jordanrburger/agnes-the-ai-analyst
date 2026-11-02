@@ -11,6 +11,7 @@ from app.auth.session_principal import (
     DataAppViewerPrincipal,
     SessionPrincipal,
 )
+from app.chat.types import Surface
 from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
 from connectors.internal.registry import (
     MAINTAINER_GROUP,
@@ -25,6 +26,7 @@ from src.observability.llm_context import PERSONAL_PURPOSES, LlmCallContext
 from src.observability.llm_record import build_record
 from src.rbac import can_access_table, get_accessible_tables
 from src.repositories import (
+    chat_session_repo,
     data_packages_repo,
     llm_calls_repo,
     resource_grants_repo,
@@ -294,14 +296,12 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
 
 def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
     _boot()
+    sessions = chat_session_repo()
+    sessions.create_session(user_email="analyst1@example.com", surface=Surface.WEB, session_id="s-open")
+    sessions.create_session(
+        user_email="analyst1@example.com", surface=Surface.WEB, session_id="s-private", private=True
+    )
     with get_engine().begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO chat_sessions (id, user_email, surface, private_since) VALUES "
-                "('s-open', 'analyst1@example.com', 'web', NULL), "
-                "('s-private', 'analyst1@example.com', 'web', now())"
-            )
-        )
         conn.execute(
             sa.text(
                 "INSERT INTO chat_turns (chat_id, turn_id, seq, generation, user_email, exec_state, outcome, "
@@ -316,7 +316,9 @@ def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
             _call(user_id="analyst1", purpose="completion", status="error", turn_id="t-open", session_id="s-open"),
             _call(user_id="analyst1", purpose="completion", turn_id="t-open", session_id="s-open"),
             _call(user_id="analyst1", purpose="memory_check", status="error"),
-            _call(user_id="analyst1", purpose="completion", status="error", turn_id="t-private", session_id="s-private"),
+            _call(
+                user_id="analyst1", purpose="completion", status="error", turn_id="t-private", session_id="s-private"
+            ),
         ]
     )
     token = _maintainer_token(seeded_app_both)
@@ -329,14 +331,14 @@ def test_turn_outcomes_and_error_links(seeded_app_both, switch_on):
     links = _query(
         seeded_app_both,
         token,
-        "SELECT l.turn_id, l.calls_same_purpose_in_turn, l.ok_after FROM agnes_ops_llm_error_links_recent l "
-        "JOIN agnes_ops_llm_errors_recent e ON e.id = l.id ORDER BY e.purpose, l.turn_id",
+        "SELECT turn_id, calls_same_purpose_in_turn, ok_after FROM agnes_ops_llm_error_links_recent "
+        "ORDER BY turn_id NULLS LAST",
     ).json()
 
     assert turns["rows"] == [["t-open", "s-open", "failed", "other", 2, 1]]
     assert links["rows"] == [
         ["t-open", 2, 1],
-        ["t-private", 1, 0],
+        [None, None, None],
         [None, None, None],
     ]
 

@@ -31,18 +31,32 @@ def _definitions() -> dict[str, str]:
     return {
         "ops_turn_outcomes_recent": f"""
 SELECT t.turn_id,
-       t.chat_id AS session_id,
-       t.created_at AS started_at,
-       t.outcome_at AS ended_at,
-       agnes_ops_label(t.exec_state) AS exec_state,
-       agnes_ops_label(t.outcome) AS outcome,
-       agnes_ops_label(t.outcome_reason) AS outcome_reason,
-       CAST(EXTRACT(EPOCH FROM (t.outcome_at - t.created_at)) * 1000 AS bigint) AS duration_ms,
+       t.session_id,
+       t.started_at,
+       t.ended_at,
+       t.exec_state,
+       t.outcome,
+       t.outcome_reason,
+       t.duration_ms,
        c.calls,
        c.failed_calls,
        c.unpriced_calls,
        c.cost_usd
-FROM chat_turns t
+FROM (
+    SELECT turn_id,
+           chat_id AS session_id,
+           created_at AS started_at,
+           outcome_at AS ended_at,
+           agnes_ops_label(exec_state) AS exec_state,
+           agnes_ops_label(outcome) AS outcome,
+           agnes_ops_label(outcome_reason) AS outcome_reason,
+           CAST(EXTRACT(EPOCH FROM (outcome_at - created_at)) * 1000 AS bigint) AS duration_ms
+    FROM chat_turns
+    WHERE created_at >= agnes_ops_window_start()
+      AND NOT EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = chat_turns.chat_id AND s.private_since IS NOT NULL)
+    ORDER BY created_at DESC, turn_id
+    LIMIT 2000
+) t
 LEFT JOIN LATERAL (
     SELECT count(*) AS calls,
            count(*) FILTER (WHERE status <> 'ok') AS failed_calls,
@@ -51,19 +65,22 @@ LEFT JOIN LATERAL (
     FROM llm_calls
     WHERE turn_id = t.turn_id AND {not_personal} AND {not_capture}
 ) c ON true
-WHERE t.created_at >= agnes_ops_window_start()
-  AND NOT EXISTS (SELECT 1 FROM chat_sessions s WHERE s.id = t.chat_id AND s.private_since IS NOT NULL)
-ORDER BY t.created_at DESC, t.turn_id
-LIMIT 2000
 """,
         "ops_llm_error_links_recent": f"""
 SELECT e.id,
-       e.turn_id,
-       e.session_id,
-       CASE WHEN e.turn_id IS NULL THEN NULL ELSE s.calls END AS calls_same_purpose_in_turn,
-       CASE WHEN e.turn_id IS NULL THEN NULL ELSE s.ok_after END AS ok_after
+       CASE WHEN e.private THEN NULL ELSE e.turn_id END AS turn_id,
+       CASE WHEN e.private THEN NULL ELSE e.session_id END AS session_id,
+       s.calls AS calls_same_purpose_in_turn,
+       s.ok_after
 FROM (
-    SELECT id, created_at, turn_id, session_id, purpose
+    SELECT id,
+           created_at,
+           turn_id,
+           session_id,
+           purpose,
+           EXISTS (
+               SELECT 1 FROM chat_sessions p WHERE p.id = llm_calls.session_id AND p.private_since IS NOT NULL
+           ) AS private
     FROM llm_calls
     WHERE created_at >= agnes_ops_window_start() AND status <> 'ok' AND {not_personal} AND {not_capture}
     ORDER BY created_at DESC, id
@@ -74,7 +91,7 @@ LEFT JOIN LATERAL (
            count(*) FILTER (WHERE r.status = 'ok' AND r.created_at > e.created_at) AS ok_after
     FROM llm_calls r
     WHERE r.turn_id = e.turn_id AND r.purpose IS NOT DISTINCT FROM e.purpose
-) s ON true
+) s ON e.turn_id IS NOT NULL AND NOT e.private
 """,
     }
 
