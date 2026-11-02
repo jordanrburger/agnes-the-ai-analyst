@@ -189,8 +189,9 @@ The invitation depends on how that person signs in. It links straight to
 sign-in, with no password to set, when SSO applies to their address, when Google
 or Microsoft sign-in is on and their domain is on the instance's allowed list,
 or when password sign-in is off. Otherwise, it asks them to set a password. If
-your identity provider refuses someone who got a sign-in link, send them a
-reset link with **Send reset link** on [People](/admin/users).
+Google or Microsoft refuses someone who got a sign-in link and password sign-in
+is on, choose **Send reset link** on [People](/admin/users) so they can set a
+password. Where that does not apply, fix their access at the identity provider.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
