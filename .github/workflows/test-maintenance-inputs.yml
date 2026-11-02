@@ -45,13 +45,15 @@ jobs:
           mkdir -p reports
           fetch() {
             workflow=$1; artifact=$2; filter=$3
-            for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --status success $filter --limit "$RUN_LOOKBACK" --json databaseId --jq '.[].databaseId'); do
-              if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact" 2>/dev/null; then
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --status success $filter --limit "$RUN_LOOKBACK" --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs.txt"
+            while read -r run_id head_sha; do
+              git merge-base --is-ancestor "$head_sha" origin/main 2>/dev/null || continue
+              if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact" 2>/dev/null < /dev/null; then
                 echo "$artifact from run $run_id"
                 echo "$run_id" > "reports/$artifact.run"
                 return 0
               fi
-            done
+            done < "$RUNNER_TEMP/runs.txt"
             echo "::warning title=Test maintenance inputs::no $artifact artifact found"
           }
           fetch ci.yml feature-coverage "--event merge_group"
