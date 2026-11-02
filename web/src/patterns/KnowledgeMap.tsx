@@ -305,8 +305,21 @@ const FOCUS_PADDING = 72
 const FOCUS_MAX_ZOOM = 3
 const PANEL_ROOM_FROM = 900
 
-const panelShift = (inset: number, width: number) =>
-  width > PANEL_ROOM_FROM ? Math.min(inset / 2, width / 3) : 0
+const SHEET_SHARE = 0.62
+
+interface PanelRoom {
+  shift: number
+  lift: number
+}
+
+const NO_PANEL: PanelRoom = { shift: 0, lift: 0 }
+
+const panelRoom = (inset: number, width: number, height: number): PanelRoom => {
+  if (inset === 0) return NO_PANEL
+  return width > PANEL_ROOM_FROM
+    ? { shift: Math.min(inset / 2, width / 3), lift: 0 }
+    : { shift: 0, lift: (height * SHEET_SHARE) / 2 }
+}
 
 export interface RingPoint {
   x: number
@@ -360,7 +373,7 @@ function frameNodes(
   width: number,
   height: number,
   ms: number,
-  shift: number,
+  { shift, lift }: PanelRoom,
   ids?: ReadonlySet<string>,
 ): void {
   const box = methods.getGraphBbox(ids ? (node) => ids.has(String(node.id)) : undefined)
@@ -369,9 +382,13 @@ function frameNodes(
   const zoom = Math.min(
     ids ? FOCUS_MAX_ZOOM : MAX_ZOOM,
     (width - 2 * shift - 2 * padding) / Math.max(1, box.x[1] - box.x[0]),
-    (height - 2 * padding) / Math.max(1, box.y[1] - box.y[0]),
+    (height - 2 * lift - 2 * padding) / Math.max(1, box.y[1] - box.y[0]),
   )
-  methods.centerAt((box.x[0] + box.x[1]) / 2 + shift / zoom, (box.y[0] + box.y[1]) / 2, ms)
+  methods.centerAt(
+    (box.x[0] + box.x[1]) / 2 + shift / zoom,
+    (box.y[0] + box.y[1]) / 2 + lift / zoom,
+    ms,
+  )
   methods.zoom(zoom, ms)
 }
 
@@ -381,10 +398,10 @@ function fitView(
   height: number,
   ms: number,
   rings: boolean,
-  shift = 0,
+  room: PanelRoom = NO_PANEL,
 ): void {
   if (!rings) {
-    frameNodes(methods, width, height, ms, shift)
+    frameNodes(methods, width, height, ms, room)
     return
   }
   const box = methods.getGraphBbox()
@@ -648,15 +665,15 @@ function MapCanvas({
     [tuned, aspect, radius],
   )
 
-  const shift = panelShift(inset, width)
+  const room = useMemo(() => panelRoom(inset, width, shownHeight), [inset, width, shownHeight])
   const around = useCallback(
     (id: string) => new Set([id, ...(neighbours.get(id) ?? [])]),
     [neighbours],
   )
   const placeView = (methods: MapMethods, ms: number) => {
     const ids = tuned && selectedId ? around(selectedId) : null
-    if (ids && ids.size > 1) frameNodes(methods, width, shownHeight, ms, shift, ids)
-    else fitView(methods, width, shownHeight, ms, rings, shift)
+    if (ids && ids.size > 1) frameNodes(methods, width, shownHeight, ms, room, ids)
+    else fitView(methods, width, shownHeight, ms, rings, room)
   }
   const latestPlace = useRef(placeView)
   useEffect(() => {
@@ -684,9 +701,9 @@ function MapCanvas({
   useEffect(() => {
     if (space || !command || !graph.current) return
     const methods = graph.current
-    if (command.kind === 'fit') fitView(methods, width, shownHeight, still ? 0 : 400, rings, shift)
+    if (command.kind === 'fit') fitView(methods, width, shownHeight, still ? 0 : 400, rings, room)
     else methods.zoom(methods.zoom() * (command.kind === 'in' ? 1.4 : 1 / 1.4), still ? 0 : 250)
-  }, [command, space, still, width, shownHeight, rings, shift])
+  }, [command, space, still, width, shownHeight, rings, room])
 
   useEffect(() => {
     if (space || !selectedId || !graph.current) return
@@ -694,9 +711,12 @@ function MapCanvas({
     if (node?.x === undefined || node.y === undefined) return
     const ids = around(selectedId)
     if (tuned && ids.size > 1)
-      frameNodes(graph.current, width, shownHeight, still ? 0 : 600, shift, ids)
-    else graph.current.centerAt(node.x + shift / graph.current.zoom(), node.y, still ? 0 : 500)
-  }, [selectedId, data.nodes, still, space, tuned, around, width, shownHeight, shift])
+      frameNodes(graph.current, width, shownHeight, still ? 0 : 600, room, ids)
+    else {
+      const zoom = graph.current.zoom()
+      graph.current.centerAt(node.x + room.shift / zoom, node.y + room.lift / zoom, still ? 0 : 500)
+    }
+  }, [selectedId, data.nodes, still, space, tuned, around, width, shownHeight, room])
 
   const paintNode = useCallback(
     (node: MapNode, ctx: CanvasRenderingContext2D, scale: number) => {

@@ -525,6 +525,10 @@
   }
 
   .knowledge-explorer__frame:has(.knowledge-explorer__panels) .knowledge-explorer__controls {
+    bottom: calc(62vh + 16px);
+  }
+
+  .knowledge-explorer__frame:has(.knowledge-explorer__panels) .knowledge-explorer__zoom {
     display: none;
   }
 
