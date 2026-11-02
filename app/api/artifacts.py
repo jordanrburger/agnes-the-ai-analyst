@@ -1235,7 +1235,7 @@ def get_knowledge(
 
 
 @router.get(
-    "/{artifact_id}/export",
+    "/{artifact_id}/archive",
     response_class=TempFileResponse,
     status_code=200,
     responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},

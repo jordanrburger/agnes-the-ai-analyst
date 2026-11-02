@@ -6151,7 +6151,7 @@ a paused delivery is visible only on `/admin/server-config` and in
 
 ## Whole-artifact export
 
-`GET /api/artifacts/{id}/export` returns one ZIP (`application/zip`, attachment
+`GET /api/artifacts/{id}/archive` returns one ZIP (`application/zip`, attachment
 `<id>.zip`) holding an artifact and its history. It is read-only, needs Editor
 (`manage`) access or admin because it carries every comment and form response,
 and sits behind the `artifact_knowledge_spaces` switch (`404

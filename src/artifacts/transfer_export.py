@@ -1,14 +1,3 @@
-"""Build the whole-artifact export ZIP (format: :mod:`src.artifacts.transfer`).
-
-Every relational fact (rows, related links, display names) is read in one
-``REPEATABLE READ`` transaction, the blob inventory comes from those rows,
-and the blobs are then streamed into a temp file under
-``artifacts.limits.max_transfer_bytes``. The finished file is validated by
-the same reader an importer uses before it is handed back, so a missing
-blob or a mismatch fails the export and never yields a partial ZIP. People
-appear only as display names with every email address removed.
-"""
-
 from __future__ import annotations
 
 import fcntl
@@ -61,6 +50,24 @@ _EMAIL = re.compile(r"[^\s<>()\[\],;:\"']+@[^\s<>()\[\],;:\"']+")
 _EMPTY_BRACKETS = re.compile(r"<\s*>|\(\s*\)|\[\s*\]")
 _EXT = re.compile(r"^[a-z0-9]{1,5}$")
 
+_VERSION_COLUMNS = (
+    "number, title, note, base_version, source_type, summary, keywords, summary_source, cover_key, cover_sha256, "
+    "design_system_ref, design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, "
+    "writing_style_digest, author_user_id, author_agent_id, reserved_at, finalized_at, html_key, html_sha256, "
+    "source_key, queries_key"
+)
+_PAGE_VERSION_COLUMNS = (
+    "pv.page_id, pv.number, pv.title, pv.note, pv.base_version, pv.source_type, pv.author_user_id, "
+    "pv.author_agent_id, pv.reserved_at, pv.finalized_at, pv.html_key, pv.html_sha256, pv.source_key"
+)
+_THREAD_COLUMNS = (
+    "id, version_number, selector, title, body, origin, status, addressed_in_version, status_note, status_by, "
+    "status_at, author_user_id, created_at"
+)
+_DECISION_COLUMNS = (
+    "id, title, statement, rationale, outcome, decided_by_name, decided_by_user_id, decided_at, version_number, "
+    "source_thread_ids, supersedes_id, recorded_by, created_at"
+)
 _ARTIFACT_SQL = (
     "SELECT id, title, status, presentation, comments_open, comments_visible, reader_menu, reader_menu_hidden, "
     "form_responses, head_mode, head_version, design_system_ref, content_system_ref, writing_style_ref, "
@@ -78,7 +85,6 @@ class ExportResult:
 
 
 def clean_name(name: Any) -> str | None:
-    """A display name with every email address removed, or ``None`` when nothing is left."""
     text = _EMAIL.sub("", str(name or ""))
     text = _EMPTY_BRACKETS.sub("", text)
     text = re.sub(r"\s+", " ", text).strip(" \t,;:-")
@@ -123,7 +129,6 @@ def snapshot(
     manifest_budget: int,
     readable: Callable[[dict[str, Any]], bool],
 ) -> dict[str, Any]:
-    """Every relational fact of one artifact, display names and related links included, in a single snapshot."""
     budget = _Budget(manifest_budget)
     with repo.engine.connect() as raw:
         conn = raw.execution_options(isolation_level="REPEATABLE READ")
@@ -136,7 +141,9 @@ def snapshot(
                 "versions": _rows(
                     conn,
                     budget,
-                    "SELECT * FROM artifact_versions WHERE artifact_id = :id AND state = 'live' ORDER BY number",
+                    "SELECT "
+                    + _VERSION_COLUMNS
+                    + " FROM artifact_versions WHERE artifact_id = :id AND state = 'live' ORDER BY number",
                     id=artifact_id,
                 ),
                 "unfinished_versions": [
@@ -152,13 +159,16 @@ def snapshot(
                 "pages": _rows(
                     conn,
                     budget,
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :id ORDER BY position, created_at, id",
+                    "SELECT id, title, position, trashed_at, latest_version, head_version FROM artifact_pages "
+                    "WHERE artifact_id = :id ORDER BY position, created_at, id",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
                     conn,
                     budget,
-                    "SELECT pv.* FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
+                    "SELECT "
+                    + _PAGE_VERSION_COLUMNS
+                    + " FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
                     "WHERE p.artifact_id = :id AND pv.state = 'live' ORDER BY pv.page_id, pv.number",
                     id=artifact_id,
                 ),
@@ -176,20 +186,24 @@ def snapshot(
                 "threads": _rows(
                     conn,
                     budget,
-                    "SELECT * FROM artifact_comment_threads WHERE artifact_id = :id ORDER BY created_at, id",
+                    "SELECT "
+                    + _THREAD_COLUMNS
+                    + " FROM artifact_comment_threads WHERE artifact_id = :id ORDER BY created_at, id",
                     id=artifact_id,
                 ),
                 "replies": _rows(
                     conn,
                     budget,
-                    "SELECT r.* FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
+                    "SELECT r.id, r.thread_id, r.body, r.author_user_id, r.created_at FROM artifact_comment_replies r JOIN artifact_comment_threads t ON t.id = r.thread_id "
                     "WHERE t.artifact_id = :id ORDER BY r.created_at, r.id",
                     id=artifact_id,
                 ),
                 "decisions": _rows(
                     conn,
                     budget,
-                    "SELECT * FROM artifact_decisions WHERE artifact_id = :id ORDER BY decided_at, id",
+                    "SELECT "
+                    + _DECISION_COLUMNS
+                    + " FROM artifact_decisions WHERE artifact_id = :id ORDER BY decided_at, id",
                     id=artifact_id,
                 ),
                 "collection": _rows(
@@ -200,7 +214,7 @@ def snapshot(
                     id=artifact_id,
                 ),
             }
-            snap["related"] = _related(conn, repo, artifact_id, readable)
+            snap["related"], snap["related_truncated"] = _related(conn, repo, artifact_id, readable)
             user_ids: set[str] = set()
             agent_ids: set[str] = set()
             for key in ("versions", "page_versions"):
@@ -224,21 +238,22 @@ def snapshot(
 
 def _related(
     conn: Any, repo: Any, artifact_id: str, readable: Callable[[dict[str, Any]], bool]
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], bool]:
     rows = conn.execute(
         sa.text(
             "SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END AS other_id "
             "FROM artifact_links WHERE kind = 'related' AND (source_artifact_id = :id OR target_artifact_id = :id) "
             "ORDER BY created_at DESC, id LIMIT :limit"
         ),
-        {"id": artifact_id, "limit": MAX_RELATED},
+        {"id": artifact_id, "limit": MAX_RELATED + 1},
     ).all()
     out: list[dict[str, Any]] = []
-    for (other_id,) in rows:
+    truncated = len(rows) > MAX_RELATED
+    for (other_id,) in rows[:MAX_RELATED]:
         other = repo.get_in(conn, other_id)
         if other is not None and readable(other):
             out.append({"id": other["id"], "title": other["title"]})
-    return out
+    return out, truncated
 
 
 def _extension(key: str) -> str:
@@ -317,6 +332,8 @@ def _build_manifest(
         res.omissions.append(f"version_not_finished:v{number}")
     for token in snap["unfinished_page_versions"]:
         res.omissions.append(f"page_version_not_finished:{token}")
+    if snap["related_truncated"]:
+        res.omissions.append(f"related_links_truncated:{MAX_RELATED}")
 
     versions: list[VersionEntry] = []
     for row in snap["versions"]:
@@ -512,11 +529,6 @@ def _build_manifest(
 
 
 def create_locked_temp() -> tuple[str, Any]:
-    """A new temp export file, exclusively locked through the very descriptor that created it.
-
-    The returned handle owns the lock and must stay open until the export is
-    removed; any failure here closes the descriptor and unlinks the file.
-    """
     fd, path = tempfile.mkstemp(prefix=TEMP_PREFIX, suffix=".zip")
     handle = None
     try:
@@ -531,11 +543,6 @@ def create_locked_temp() -> tuple[str, Any]:
 
 
 def sweep_stale_exports(older_than_s: int = STALE_EXPORT_SECONDS) -> int:
-    """Remove temp exports a killed process left behind; returns how many were removed.
-
-    A file is removed only when it is old and its advisory lock is free, so an
-    export that is still being built, verified or sent is never touched.
-    """
     removed = 0
     cutoff = time.time() - older_than_s
     for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}*.zip"):
@@ -569,10 +576,6 @@ def build_export(
     readable: Callable[[dict[str, Any]], bool],
     limits: TransferLimits | None = None,
 ) -> ExportResult:
-    """Build, verify and return the export of one artifact as a temp file.
-
-    The caller owns the returned file and removes it after sending.
-    """
     limits = limits or TransferLimits.from_config()
     sweep_stale_exports()
     snap = snapshot(repo, artifact_id, manifest_budget=limits.max_manifest_bytes, readable=readable)

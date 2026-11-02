@@ -2192,7 +2192,6 @@ _EXPORT_TIMEOUT_S = 600.0
 
 
 def _publish(partial: Path, target: Path, force: bool) -> None:
-    """Move the finished download to its final name; without ``force`` an existing file is never replaced."""
     import os
 
     if force:
@@ -2255,7 +2254,7 @@ def export_cmd(
     try:
         with (
             os.fdopen(fd, "wb") as handle,
-            api_get_stream(f"{_BASE}/{artifact_id}/export", timeout=_EXPORT_TIMEOUT_S) as resp,
+            api_get_stream(f"{_BASE}/{artifact_id}/archive", timeout=_EXPORT_TIMEOUT_S) as resp,
         ):
             if resp.status_code != 200:
                 resp.read()
