@@ -41,6 +41,16 @@ const rowOf = (values: RowValues): FilterRow => {
   }
 }
 
+const canonical = (json: string) => {
+  try {
+    return json.trim() ? JSON.stringify(JSON.parse(json)) : ''
+  } catch {
+    return json
+  }
+}
+
+const sameFilters = (a: string, b: string) => canonical(a) === canonical(b)
+
 export interface WhereFiltersEditorProps {
   label: string
   value: string
@@ -63,7 +73,8 @@ export function WhereFiltersEditor({
 
   const update = (next: Pick<FilterDraft, 'rows' | 'range'>) => {
     setDraft({ ...next, rawOnly: false })
-    onChange(jsonFromDraft(next))
+    const json = jsonFromDraft(next)
+    if (!sameFilters(json, value)) onChange(json)
   }
   const toggleRaw = () => {
     if (raw) {

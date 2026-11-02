@@ -33,4 +33,10 @@ describe('WhereFiltersEditor', () => {
       '[{"column":"region","operator":"ne","values":["EU"]}]',
     )
   })
+
+  it('leaves saved filters untouched until the admin edits them', () => {
+    const saved = '[\n  {"column": "region", "operator": "ne", "values": ["EU"]}\n]'
+    render(<Harness initial={saved} />)
+    expect(screen.getByLabelText('json').textContent).toBe(saved)
+  })
 })
