@@ -1,10 +1,3 @@
-"""Server routes that stay on the server once every page is React (D51, D54).
-
-Redirects for retired and renamed addresses, logout and view-as POSTs,
-``/install``, ``/artifacts/handoff``, the debug throws and the final
-``/{full_path:path}`` 404. ``_catch_all_404`` is registered last.
-"""
-
 import json
 import logging
 import os
