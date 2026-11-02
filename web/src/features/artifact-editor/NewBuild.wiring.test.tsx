@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -86,4 +86,53 @@ describe('the editor after the server was updated', () => {
     },
     20000,
   )
+})
+
+describe('the starting build when the editor could not read it', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('does not take a build read after saving was interrupted as the starting build', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    let versionCalls = 0
+    let saves = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      if (path === '/api/version') {
+        versionCalls += 1
+        if (versionCalls === 1) return json({ detail: 'down' }, 503)
+        return json({ version: '1', build_tag: 'b2', deployed_at: stamp })
+      }
+      if (req.method === 'PUT') {
+        saves += 1
+        if (saves === 1)
+          return json({ error: 'server_upgrading', detail: 'Agnes is upgrading.', retry_after: 30 }, 503)
+        return json({ ...copy, revision: 4 })
+      }
+      if (path === '/api/artifacts/working-copies/wc1') return json(copy)
+      return json({ detail: { error: 'not_found' } }, 404)
+    })
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    const client = createApiClient('csrf', 'http://localhost')
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EditorPage client={client} workingCopyId="wc1" userId="u1" />
+      </QueryClientProvider>,
+    )
+    await advance(300)
+    await advance(300)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Docx' } })
+    await advance(1_600)
+    expect(saves).toBe(1)
+    await advance(16_000)
+    expect(versionCalls).toBe(1)
+    await advance(20_000)
+    expect(saves).toBe(2)
+    await advance(100)
+    expect(versionCalls).toBe(2)
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
+  }, 20000)
 })

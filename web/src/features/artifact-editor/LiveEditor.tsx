@@ -148,6 +148,7 @@ export function LiveEditor({
   const [newBuild, setNewBuild] = useState(false)
   const buildAtOpen = useRef<string | null>(null)
   const recoveredRef = useRef<() => void>(() => undefined)
+  const interruptedRef = useRef(false)
   const cancelHandoff = useRef<(() => void) | null>(null)
   const handoffUrl = useRef('')
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
@@ -342,6 +343,9 @@ export function LiveEditor({
       onStatus: showStatus,
       suspended: () => lockedRef.current,
       onRecovered: () => recoveredRef.current(),
+      onInterrupted: () => {
+        interruptedRef.current = true
+      },
       onAcknowledged: () => {
         void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
@@ -734,7 +738,7 @@ export function LiveEditor({
     let attempts = 0
     let timer: ReturnType<typeof setTimeout> | null = null
     const take = async () => {
-      if (!live || buildAtOpen.current !== null) return
+      if (!live || buildAtOpen.current !== null || interruptedRef.current) return
       const cached = queryClient.getQueryData<{ version?: string; build_tag?: string } | null>([
         'api',
         'version',
@@ -745,10 +749,11 @@ export function LiveEditor({
       }
       try {
         const current = await api.serverBuild()
-        if (live && buildAtOpen.current === null) buildAtOpen.current = current
+        if (live && buildAtOpen.current === null && !interruptedRef.current)
+          buildAtOpen.current = current
       } catch {
         attempts += 1
-        if (live && attempts < 4) timer = setTimeout(() => void take(), 15_000)
+        if (live && attempts < 4 && !interruptedRef.current) timer = setTimeout(() => void take(), 15_000)
       }
     }
     void take()
