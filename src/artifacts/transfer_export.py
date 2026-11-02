@@ -406,12 +406,13 @@ def build_export(
     ]
     fd, path = tempfile.mkstemp(prefix="agnes-export-", suffix=".zip")
     try:
-        with os.fdopen(fd, "wb") as handle:
-            writer = ArchiveWriter(handle, max_bytes=limits.max_transfer_bytes, max_file_bytes=limits.max_file_bytes)
-            builder = _Builder(store, writer)
+        with (
+            os.fdopen(fd, "wb") as handle,
+            ArchiveWriter(handle, max_bytes=limits.max_transfer_bytes, max_file_bytes=limits.max_file_bytes) as writer,
+        ):
             manifest = _build_manifest(
                 snap,
-                builder,
+                _Builder(store, writer),
                 _Names(),
                 export_id=export_id,
                 exported_at=exported_at,
@@ -419,7 +420,6 @@ def build_export(
                 related=related_links,
             )
             writer.add_manifest(manifest)
-            writer.close()
         verified = transfer.validate_archive(path, limits)
         if verified.export_id != export_id or verified.counts() != manifest.counts():
             raise ExportIncomplete("the finished archive does not match what was read", reason="verify_failed")

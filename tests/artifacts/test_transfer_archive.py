@@ -133,6 +133,19 @@ def _unknown_key(tmp_path):
     return _craft(tmp_path, manifest=body)
 
 
+def _encrypted(tmp_path):
+    path = _craft(tmp_path, extra=[(_info("secret.bin"), b"x")])
+    data = bytearray(path.read_bytes())
+    pos = data.find(b"PK\x01\x02")
+    while pos != -1:
+        name_len = int.from_bytes(data[pos + 28 : pos + 30], "little")
+        if bytes(data[pos + 46 : pos + 46 + name_len]) == b"secret.bin":
+            data[pos + 8] |= 0x1
+        pos = data.find(b"PK\x01\x02", pos + 4)
+    path.write_bytes(bytes(data))
+    return path
+
+
 MALICIOUS = {
     "parent_traversal": (lambda p: _craft(p, extra=[(_info("../evil.txt"), b"x")]), "bad_path"),
     "absolute_path": (lambda p: _craft(p, extra=[(_info("/etc/passwd"), b"x")]), "bad_path"),
@@ -145,7 +158,7 @@ MALICIOUS = {
     "bad_checksum": (_bad_sha, "checksum_mismatch"),
     "oversized_manifest": (_oversized_manifest, "manifest_too_large"),
     "zip_bomb": (_bomb, "file_too_large"),
-    "encrypted": (lambda p: _craft(p, extra=[(_info("secret.bin", flag_bits=0x1), b"x")]), "encrypted"),
+    "encrypted": (_encrypted, "encrypted"),
     "bzip2": (lambda p: _craft(p, extra=[(_info("b.bin", compress=zipfile.ZIP_BZIP2), b"x")]), "compression"),
     "other_schema": (_with(schema=2), "unsupported_schema"),
     "other_format": (_with(format="something-else"), "wrong_format"),
@@ -187,21 +200,20 @@ def test_too_many_entries_are_refused(tmp_path):
 
 def test_a_written_archive_validates_and_reports_its_counts(tmp_path):
     path = tmp_path / "ok.zip"
-    with path.open("wb") as handle:
-        writer = ArchiveWriter(handle, max_bytes=1 << 20, max_file_bytes=1 << 20)
+    with path.open("wb") as handle, ArchiveWriter(handle, max_bytes=1 << 20, max_file_bytes=1 << 20) as writer:
         html = writer.add_bytes("versions/v1/index.html", HTML)
         source = writer.add_bytes("versions/v1/source.md", SOURCE)
         body = _manifest_dict({"versions/v1/index.html": HTML, "versions/v1/source.md": SOURCE})
-        manifest = Manifest.model_validate(body)
-        writer.add_manifest(manifest)
-        writer.close()
+        writer.add_manifest(Manifest.model_validate(body))
     assert (html.sha256, source.size) == (_sha(HTML), len(SOURCE))
     checked = validate_archive(path, LIMITS)
     assert checked.counts()["versions"] == 1 and checked.export_id == "e1"
 
 
 def test_the_writer_stops_at_its_byte_budget(tmp_path):
-    with (tmp_path / "w.zip").open("wb") as handle:
-        writer = ArchiveWriter(handle, max_bytes=10, max_file_bytes=1 << 20)
-        with pytest.raises(TooLarge):
-            writer.add_bytes("versions/v1/index.html", b"x" * 11)
+    with (
+        (tmp_path / "w.zip").open("wb") as handle,
+        ArchiveWriter(handle, max_bytes=10, max_file_bytes=1 << 20) as writer,
+        pytest.raises(TooLarge),
+    ):
+        writer.add_bytes("versions/v1/index.html", b"x" * 11)

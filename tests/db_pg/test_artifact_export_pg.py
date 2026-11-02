@@ -194,7 +194,10 @@ def test_export_names_people_but_carries_no_ids_emails_or_secrets(state_backend,
         ).status_code
         == 200
     )
+    rotated = c.post(f"/api/artifacts/{aid}/rotate-link", headers=tok)
+    assert rotated.status_code == 200, rotated.text
     detail = c.get(f"/api/artifacts/{aid}", headers=tok).json()
+    assert detail["share_id"] != aid
     zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
     blob = zf.read("manifest.json").decode()
     for forbidden in (
