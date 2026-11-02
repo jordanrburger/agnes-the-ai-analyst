@@ -3,7 +3,9 @@
     "0459_ops_label_model_only",
     "0460_personal_agent_about",
     "0461_agent_task_wait",
-    "0462_agent_settings_versions"
+    "0462_agent_settings_versions",
+    "0463_agent_exchanges",
+    "0464_ops_turn_outcomes"
   ],
-  "stamp": "0463_artifact_working_copy_page"
+  "stamp": "0465_artifact_working_copy_page"
 }

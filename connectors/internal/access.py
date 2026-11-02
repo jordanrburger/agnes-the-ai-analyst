@@ -868,6 +868,43 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         },
     ),
     _ops_table(
+        "llm_error_links_recent",
+        "Ops: how each recent failed LLM call relates to its chat turn",
+        "One row per failed call of `llm_errors_recent` (the same 200 calls, same `id`): the chat turn and session "
+        "it ran in and how many calls of the same purpose that turn made, so a failure that a later call recovered "
+        "can be told from one that ended the turn. No account, prompt or response; calls made for a person's own "
+        "memory are left out.",
+        {
+            "id": "Call id (uuid); joins `llm_errors_recent.id`.",
+            "created_at": "When the call ended.",
+            "turn_id": "Chat turn the call ran in; empty for background work and for a call in a conversation marked private. Joins `turn_outcomes_recent.turn_id`.",
+            "session_id": "Chat session the call ran in; empty when there is none or the conversation is marked private.",
+            "calls_same_purpose_in_turn": "Calls of the same purpose the turn made, failures included; empty without a turn.",
+            "ok_after": "Of those, calls that succeeded after this failure; empty without a turn.",
+        },
+    ),
+    _ops_table(
+        "turn_outcomes_recent",
+        "Ops: recent chat turns with their outcome and cost",
+        "The 2000 most recent chat turns of the last 90 days, one row per turn, with how it ended and what its LLM "
+        "calls cost in total, retries included. Turns of a conversation marked private are left out, as are calls "
+        "made for a person's own memory. No account, prompt or answer.",
+        {
+            "turn_id": "Chat turn id; joins `llm_calls_recent.turn_id` and `llm_error_links_recent.turn_id`.",
+            "session_id": "Chat session the turn belongs to; joins `llm_calls_recent.session_id`.",
+            "started_at": "When the turn was reserved.",
+            "ended_at": "When the outcome was recorded; empty while the turn is open.",
+            "exec_state": "reserved, delivered, ambiguous, ended or quiesced.",
+            "outcome": "How the turn ended, as recorded; empty while it is open.",
+            "outcome_reason": "Why, from the recorded reason; `other` replaces any value that is not a short label.",
+            "duration_ms": "Milliseconds from reservation to the recorded outcome.",
+            "calls": "LLM calls attributed to the turn, failures included.",
+            "failed_calls": "Of those, calls that did not succeed.",
+            "unpriced_calls": "Of those, calls the ledger could not price, so `cost_usd` is a lower bound when above 0.",
+            "cost_usd": "Summed USD cost of the turn's calls.",
+        },
+    ),
+    _ops_table(
         "llm_calls_recent",
         "Ops: recent LLM calls",
         "The 2000 most recent LLM calls of the last 90 days, one row per call, with tokens, cost, latency and the "
@@ -1572,8 +1609,78 @@ def _select_list_with_json_as_text(
     return ", ".join(parts)
 
 
+_PG_INTEGER_OIDS = frozenset({20, 21, 23})
+_DUCKDB_TYPE_BY_PG_OID = {
+    16: "BOOLEAN",
+    20: "BIGINT",
+    21: "BIGINT",
+    23: "BIGINT",
+    25: "VARCHAR",
+    700: "DOUBLE",
+    701: "DOUBLE",
+    1043: "VARCHAR",
+    1082: "DATE",
+    1114: "TIMESTAMP",
+    1184: "TIMESTAMP WITH TIME ZONE",
+}
+
+
+def _pg_materialisation_cap_error(table: InternalTable) -> InternalAccessError:
+    return InternalAccessError(
+        f"internal query over {table.source_table!r} exceeds the "
+        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
+        f"add a more selective WHERE clause"
+    )
+
+
+def _duckdb_type_of_copied_column(pg_oid: int, non_null: int, rows: int) -> str | None:
+    if not non_null:
+        return "INTEGER"
+    if pg_oid in _PG_INTEGER_OIDS and non_null < rows:
+        return "DOUBLE"
+    return _DUCKDB_TYPE_BY_PG_OID.get(pg_oid)
+
+
+def _create_empty_copy_from_pg(
+    pg, conn, table: InternalTable, columns: list[str], masks: Mapping[str, str], select_list: str, where_clause: str
+) -> bool:
+    if not columns:
+        return False
+    source = f"{quote_ident(table.source_table)} {where_clause}"
+    counts = ", ".join(
+        f"count(CASE WHEN {masks[name]} THEN {quote_ident(name)} END)"
+        if name in masks
+        else f"count({quote_ident(name)})"
+        for name in columns
+    )
+    rows, *non_null = pg.exec_driver_sql(
+        f"SELECT count(*), {counts} FROM (SELECT * FROM {source} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}) AS capped"
+    ).one()
+    if rows > _PG_MATERIALIZE_ROW_CAP:
+        raise _pg_materialisation_cap_error(table)
+    if not rows:
+        return False
+    described = pg.exec_driver_sql(f"SELECT {select_list} FROM {source} LIMIT 0")
+    types = [
+        _duckdb_type_of_copied_column(column[1], count, rows)
+        for column, count in zip(described.cursor.description, non_null, strict=True)
+    ]
+    described.close()
+    if None in types:
+        return False
+    definitions = ", ".join(
+        f"{quote_ident(name)} {column_type}" for name, column_type in zip(columns, types, strict=True)
+    )
+    conn.execute(f"CREATE TABLE {quote_ident(_local_table(table))} ({definitions})")
+    return True
+
+
 def _materialized_internal_duckdb(
-    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+    refs,
+    where_clauses: Mapping[str, str],
+    column_masks: Mapping[str, Mapping[str, str]] | None = None,
+    *,
+    empty_copy: bool = False,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1611,9 +1718,12 @@ def _materialized_internal_duckdb(
                     ).fetchall()
                 ]
                 masks = (column_masks or {}).get(table_id)
-                select_list = _select_list_with_json_as_text(
-                    table.source_table, _visible_columns(table, phys_cols), masks
-                )
+                columns = _visible_columns(table, phys_cols)
+                select_list = _select_list_with_json_as_text(table.source_table, columns, masks)
+                if empty_copy and _create_empty_copy_from_pg(
+                    pg, conn, table, columns, masks or {}, select_list, where_clause
+                ):
+                    continue
                 q = (
                     f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
                     f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
@@ -1622,11 +1732,7 @@ def _materialized_internal_duckdb(
                 col_names = list(result.keys())
                 fetched = result.mappings().all()
                 if len(fetched) > _PG_MATERIALIZE_ROW_CAP:
-                    raise InternalAccessError(
-                        f"internal query over {table.source_table!r} exceeds the "
-                        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap on Postgres; "
-                        f"add a more selective WHERE clause"
-                    )
+                    raise _pg_materialisation_cap_error(table)
                 # Empty result → keep the column names so the user SQL's column
                 # references still resolve (COUNT/GROUP BY return empty).
                 src_df = pd.DataFrame(list(fetched)) if fetched else pd.DataFrame(columns=col_names)
@@ -1848,7 +1954,7 @@ def execute_internal_query(
     wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks)
+        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks, empty_copy=plan_only)
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so

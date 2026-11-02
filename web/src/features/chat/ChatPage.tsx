@@ -11,7 +11,13 @@ import { toast } from '../../patterns/toast'
 import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
 import { ChatLanding } from './ChatLanding'
-import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
+import {
+  isAgentPaused,
+  isArtifactBound,
+  pausedLine,
+  sharedAgentLine,
+  unavailableToolsText,
+} from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { AgentPane } from './AgentPane'
 import { AgentPanelButton } from './AgentPanelButton'
@@ -144,6 +150,7 @@ export interface ChatPageProps {
   chatId: string | null
   brand: string
   branded: boolean
+  brandMark: string | null
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
@@ -176,6 +183,7 @@ export const ChatPage = ({
   chatId,
   brand,
   branded,
+  brandMark,
   landingPreview,
   viewer,
   embeddedAgent,
@@ -384,6 +392,15 @@ export const ChatPage = ({
     (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
   )
   const paused = isAgentPaused(pickerAgent)
+  const sharedLine = sharedAgentLine(pickerAgent)
+  const sharedTools = useQuery({
+    queryKey: ['chat', 'agent-unavailable-tools', pickerAgent?.id ?? ''],
+    queryFn: () => client.unavailableToolCount(pickerAgent?.id ?? ''),
+    enabled: sharedLine !== null && Boolean(pickerAgent?.id),
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
   const isDefault =
     row?.agent_is_default ??
     railRow?.is_default ??
@@ -707,7 +724,9 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView])
   const started =
     session.state.items.some(
-      (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
+      (item) =>
+        item.kind === 'notice' ||
+        (item.kind === 'message' && (item.message.role === 'user' || chatId !== null)),
     ) ||
     !!session.topNotice ||
     session.state.turnInFlight ||
@@ -777,6 +796,7 @@ export const ChatPage = ({
 
   const [gap, setGap] = useState<{
     chatKey: string | null
+    asked: string
     question: string
     candidates: StackCandidate[]
   } | null>(null)
@@ -796,12 +816,12 @@ export const ChatPage = ({
     textareaRef,
   })
 
-  const submit = (text: string, gapChecked = false) => {
+  const submit = (text: string, gapChecked = false, reuse?: string) => {
     flushDeletes(false)
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text))
+      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text), reuse)
       if (embeddedAgent === null && workflow === undefined && landing.greetIfNew()) {
         session.localReply(greetingFor(brand))
       }
@@ -821,8 +841,8 @@ export const ChatPage = ({
           sendToAgent()
           return
         }
-        session.localExchange(text, GAP_INTRO)
-        setGap({ chatKey: chatId, question: text, candidates })
+        const asked = session.localExchange(text, GAP_INTRO)
+        setGap({ chatKey: chatId, asked, question: text, candidates })
       }, sendToAgent)
     }
     if (attachments.count > 0 || !addSubject(text)) {
@@ -835,7 +855,7 @@ export const ChatPage = ({
     )
   }
 
-  const addFromGap = async (question: string, picks: readonly StackCandidate[]) => {
+  const addFromGap = async (question: string, asked: string, picks: readonly StackCandidate[]) => {
     const results = await Promise.allSettled(
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
@@ -847,7 +867,7 @@ export const ChatPage = ({
     landing.stackDone()
     setGap(null)
     session.localReply(gapDone(results.filter((r) => r.status === 'fulfilled').length))
-    submit(question, true)
+    submit(question, true, asked)
     return true
   }
 
@@ -1101,7 +1121,8 @@ export const ChatPage = ({
                 showChip={chatId !== null && !embeddedAgent && workflow === undefined}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
-                shared={sharedAgentLine(pickerAgent)}
+                shared={sharedLine}
+                unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
                 memoryOff={memory.headerOff}
                 presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
@@ -1310,6 +1331,7 @@ export const ChatPage = ({
                 view={landing.view}
                 brand={brand}
                 branded={branded}
+                brandMark={brandMark}
                 agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
                 picker={
                   chatId ? (
@@ -1401,7 +1423,7 @@ export const ChatPage = ({
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
-                onAdd={(picks) => addFromGap(gap.question, picks)}
+                onAdd={(picks) => addFromGap(gap.question, gap.asked, picks)}
               />
             </div>
           )}

@@ -1,0 +1,2 @@
+### Added
+- The ops export carries two more recent-row tables: `turn_outcomes_recent` (how each chat turn ended and what all its LLM calls cost, with how many calls failed and how many could not be priced; turns of private conversations are left out) and `llm_error_links_recent` (the chat turn and session a failed call ran in and how many calls of the same purpose that turn made, so a recovered failure can be told from one that ended the turn). Both ride the existing `ops_export` switch and carry no account, prompt or answer.

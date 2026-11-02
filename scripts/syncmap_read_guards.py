@@ -83,6 +83,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "migrations/",
             "tests/",
             "scripts/syncmap_read_guards.py",
+            "scripts/facts_quality_report.py",
         ),
         "functions": (
             *_pairs(

@@ -4,9 +4,10 @@ Everything Agnes needs from `@keboola/design` that it does not ship today, in on
 list. This file is the only place these live: a decision, PR or code exception
 that works around a gap points here by its `DS-NN` id.
 
-**Pinned version:** `@keboola/design` 16.1.0 (`web/package.json`). Every entry
-was checked against it on 2026-10-30: the package's types and built components,
-its changelog back to 13.1.3, and the rendered pages.
+**Pinned version:** `@keboola/design` 17.1.0 (`web/package.json`). Every entry
+was checked against 16.1.0 on 2026-10-30: the package's types and built
+components, its changelog back to 13.1.3, and the rendered pages. The 17.0.0 and
+17.1.0 changelogs were checked against the open entries on 2026-11-02.
 
 ## How to use this list
 
@@ -50,6 +51,8 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 | DS-21 | InlineStepLabel, InlineStepGroup | A kind icon per step, a header without a status mark | Shipped in 16.1.0 |
 | DS-22 | MessageBubble | A footer outside the fold, above the time | Shipped in 16.1.0 |
 | DS-23 | Markdown | A mark that the answer is still being written | Shipped in 16.1.0 |
+| DS-24 | AnswerActions, Clipboard | Report whether the copy succeeded | Shipped in 17.1.0 |
+| DS-25 | AnswerActions | A comment that failed to send can be sent again | Asked |
 
 ---
 
@@ -407,3 +410,29 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 - **Workaround:** none. `web/src/features/chat/AnswerMarkdown.tsx` sets the caret on
   the last block.
 - **Source:** chat Answer component, 2026-10-23.
+
+### DS-24 AnswerActions and Clipboard: report whether the copy succeeded
+
+- **Status:** Shipped in 17.1.0 (keboola/ui#10082). `AnswerActions` calls
+  `onCopy` once the answer is on the clipboard and `onCopyError` when the copy
+  failed; `Clipboard` and `ClipboardButton` take `onCopied(copied)`.
+- **Problem:** `onCopy` fired on every click, before the copy settled and even
+  when it failed, so the chat said "Message copied" after a failed copy.
+- **Ask:** tell the caller the outcome of the copy.
+- **Where:** `AnswerFooter` in `web/src/features/chat/AnswerFooter.tsx`.
+- **Workaround:** none. `AnswerFooter` shows "Message copied" from `onCopy` and
+  "Couldn't copy to clipboard" from `onCopyError`, as the Jinja chat did.
+- **Source:** safety finding 6, TEAG-1078, 2026-10-30.
+
+### DS-25 AnswerActions: a comment that failed to send can be sent again
+
+- **Status:** Asked (keboola/ui#10132).
+- **Problem:** `AnswerCommentInput` remembers a comment as sent before the send
+  settles and skips the same text next time, so after "Couldn't send feedback."
+  neither Enter nor blur resends it until it is edited.
+- **Ask:** let `onDownComment` return `false` or a rejected promise, and forget
+  the comment then.
+- **Where:** `AnswerFooter` in `web/src/features/chat/AnswerFooter.tsx`.
+- **Workaround:** the `AIKit` hunk of `web/patches/@keboola__design@17.1.0.patch`;
+  drop it with the design release that ships keboola/ui#10132.
+- **Source:** safety finding 14, TEAG-1191 (#6302), 2026-11-01.
