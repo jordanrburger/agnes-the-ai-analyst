@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post
+from cli.lib.terminal_text import terminal_row
 from cli.lib.user_input import read_user_text_or_stdin
 
 admin_skills_app = typer.Typer(help="Contributed skills management")
@@ -56,10 +57,12 @@ def skill_list(
     table.add_column("GRANT GROUP")
     for p in plugins:
         table.add_row(
-            str(p.get("name") or ""),
-            str(p.get("version") or ""),
-            str(p.get("description") or ""),
-            str(p.get("grant_group") or ""),
+            *terminal_row(
+                p.get("name"),
+                p.get("version"),
+                p.get("description"),
+                p.get("grant_group"),
+            )
         )
     _console.print(table)
 
