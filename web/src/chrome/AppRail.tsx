@@ -28,6 +28,7 @@ import {
 import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
 import { useRailTab } from './useRailTab'
+import { useRailUnread } from './useRailUnread'
 
 const COLLAPSED_KEY = 'agnes.rail.collapsed'
 const LAST_APP_URL_KEY = 'agnes.rail.lastAppUrl'
@@ -137,6 +138,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const can = nav.can
   const named = can.named_browse_destinations === true
   const bell = useRailBell(nav.bell)
+  useRailUnread(can.can_notifications === true)
   const bellNews = can.can_notifications === true && (bell.needs_you_new || bell.updates_unread)
   const lookNext = can.look_next === true
   const askUnified = !adminMode && can.can_chat === true && can.home_dashboard === true
