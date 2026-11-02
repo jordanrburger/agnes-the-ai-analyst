@@ -232,7 +232,7 @@ describe('transcript reducer', () => {
       { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
     ])
     const restart = notices(state).find((n) => n.id === 'restarting')
-    expect(restart?.retry).toBe(true)
+    expect(restart?.retry).toBe(false)
     expect(state.turnInFlight).toBe(false)
   })
 

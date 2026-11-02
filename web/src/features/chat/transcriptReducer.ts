@@ -620,14 +620,15 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
   return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }
 }
 
-const restartedItems = (
-  items: readonly TranscriptItem[],
-  brand: string,
-  retry: boolean,
-): TranscriptItem[] =>
+const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
   items.map((it) =>
     it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
-      ? noticeItem({ id: RESTARTING_NOTICE_ID, tone: 'info', text: restartedCopy(brand), retry })
+      ? noticeItem({
+          id: RESTARTING_NOTICE_ID,
+          tone: 'info',
+          text: restartedCopy(brand),
+          retry: false,
+        })
       : it,
   )
 
@@ -640,13 +641,13 @@ const onFrame = (
   switch (frame.type) {
     case 'runner_ready':
       return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
-        ? { ...state, items: restartedItems(state.items, brand, true) }
+        ? { ...state, items: restartedItems(state.items, brand) }
         : state
     case 'ready': {
       const current = state.items.some(
         (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
       )
-        ? { ...state, items: restartedItems(state.items, brand, frame.turn_in_flight !== true) }
+        ? { ...state, items: restartedItems(state.items, brand) }
         : state
       if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
       if (frame.turn_in_flight === false && !hasSending(current))
