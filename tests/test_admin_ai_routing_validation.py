@@ -42,10 +42,40 @@ def _refused(seeded_app, ai: dict, code: str, field: str, *, runtime: bool = Fal
             "ai.routes.builder",
             False,
         ),
+        ({"prices": {"gemini-2.5-flash": "input=0.30"}}, "ai_price_invalid", "ai.prices.gemini-2.5-flash", False),
+        (
+            {"prices": {"claude-haiku-5-5-20260101": "input=1 output=1"}},
+            "ai_price_known_model",
+            "ai.prices.claude-haiku-5-5-20260101",
+            False,
+        ),
+        (
+            {"routes": {"builder": "light"}, "cascades": {"builder": "gemini-2.5-flash"}},
+            "ai_cascade_unpriced",
+            "ai.cascades.builder",
+            True,
+        ),
     ],
 )
 def test_invalid_routing_config_is_refused(seeded_app, ai, code, field, runtime):
     _refused(seeded_app, ai, code, field, runtime=runtime)
+
+
+def test_a_cascade_saves_with_its_price_and_keeps_it(seeded_app):
+    ai = {
+        "routes": {"builder": "light"},
+        "cascades": {"builder": "gemini-2.5-flash"},
+        "prices": {"gemini-2.5-flash": "input=0.30 output=2.50"},
+    }
+    with patch(RUNTIME, return_value=True):
+        assert _save(seeded_app, ai).status_code == 200
+    _refused(
+        seeded_app,
+        {"prices": {"gemini-2.5-flash": None}},
+        "ai_cascade_unpriced",
+        "ai.prices.gemini-2.5-flash",
+        runtime=True,
+    )
 
 
 def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):
@@ -75,7 +105,7 @@ def test_gateway_tier_route_passes_once_the_tier_is_set(seeded_app):
 
 def test_valid_routing_config_saves(seeded_app):
     ai = {
-        "tiers": {"light": "claude-haiku-4-5", "heavy": "claude-opus-4-5"},
+        "tiers": {"light": "claude-haiku-4-5", "heavy": "claude-opus-4-8"},
         "routes": {"builder": "heavy", "chat/summary": "claude-sonnet-4-5", "ocr": "light"},
         "cascades": {"builder": "opus"},
     }

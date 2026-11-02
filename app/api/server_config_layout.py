@@ -3782,7 +3782,18 @@ FIELDS: dict[str, _Field] = {
         "group": "AI provider",
         "tier": "advanced",
         "help": "For a route key, the tier or model that reruns a call once when its "
-        "structured answer fails a check. A cascade needs a route under the same key in Model routes.",
+        "structured answer fails a check. A cascade needs a route under the same key in Model routes, "
+        "and its model needs a price.",
+    },
+    "ai.prices": {
+        "label": "Model prices",
+        "area": "ai",
+        "group": "AI provider",
+        "tier": "advanced",
+        "help": "The price of a model Agnes has no price for, in USD per million tokens, written as "
+        "input=0.30 output=2.50, optionally with cache_read= and cache_write=. Without cache_read the "
+        "model counts as not caching prompts. A model with no price is costed at Claude Opus rates. "
+        "Used while Route AI calls by task is on.",
     },
     "auth.providers": {
         "label": "How people sign in",
