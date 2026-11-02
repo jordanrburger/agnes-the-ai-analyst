@@ -13804,7 +13804,7 @@ export interface paths {
         put?: never;
         /**
          * Import Artifact
-         * @description Import an artifact ZIP made by `GET /api/artifacts/{id}/export` as a new artifact owned by the caller.
+         * @description Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.
          *
          *     The request body is the ZIP itself (`application/zip`), streamed and capped by
          *     `artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the
