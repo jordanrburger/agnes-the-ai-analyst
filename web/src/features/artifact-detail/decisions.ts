@@ -1,3 +1,4 @@
+import { originallyLabel } from './comments'
 import type { Decision, DecisionCreate, DecisionDraft, DecisionUpdate, Outcome } from './api'
 
 export const DECISION_TITLE_MAX = 200
@@ -113,4 +114,6 @@ export const replaceable = (decisions: Decision[], form: DecisionForm) =>
   )
 
 export const decisionMeta = (decision: Decision) =>
-  [decision.decided_by_name, decision.decided_at.slice(0, 10)].filter(Boolean).join(' · ')
+  [decision.decided_by_name, decision.decided_at.slice(0, 10), originallyLabel(decision)]
+    .filter(Boolean)
+    .join(' · ')

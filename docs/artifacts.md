@@ -3200,6 +3200,35 @@ cannot be edited, cited or superseded; a decision is its own record:
   change vocabulary (`read`, `version`, `comment`, `expiry`) is a public
   contract for receivers, and a new kind is a separate decision.
 
+## Imported artifacts: schema, visibility barrier and provenance
+
+Groundwork for moving a whole artifact between instances (migration
+`0459_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+switch).
+
+- **Operation record on the artifact row.** `import_state` (`NULL` for every
+  normal artifact, `importing` or `failed`), `import_digest`, `import_lease_until`,
+  `import_error` and `import_progress` describe one import. A partial unique
+  index on `(owner_user_id, import_digest)` lets one owner have a single live
+  import of the same archive bytes; a `failed` row frees the digest.
+- **Deny by default.** An artifact with `import_state IS NOT NULL` answers as
+  not found on every read path: `ArtifactsPgRepository.get`, `get_many`,
+  `get_by_share_id`, `get_in`, the list, facets and search predicate
+  (`_list_view_where`), the reader host, the knowledge bundle, collection
+  members and map, links, the event feed and notifications. The barrier does
+  not depend on the switch. Only
+  `ArtifactsPgRepository.get_import_operation(artifact_id, owner_user_id)`
+  returns the row, and `effective_level` refuses any row that carries
+  `import_state`. A new query over `artifacts` adds `import_state IS NULL`.
+- **Provenance.** `imported_author_name`, `imported_created_at` and
+  `imported_original_id` on versions, page versions, comment threads, replies
+  and decisions (plus `imported_status_by_name` on threads,
+  `imported_recorder_name` on decisions, `imported_queries_key` on versions),
+  and `imported_from` on the artifact. They are untrusted claims from the
+  archive, never matched to a local user; local author, recorder and created
+  time stay the importer and now. The API returns them when set and the UI
+  shows "Originally <name>, <date> · imported".
+
 ## The reader menu
 
 Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small

@@ -65,6 +65,15 @@ class _Out(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class _Imported(_Out):
+    """Provenance an imported object carries: claims from the archive about
+    who made it and when, never matched to a local account."""
+
+    imported_author_name: str | None = None
+    imported_created_at: Stamp | None = None
+    imported_original_id: str | None = None
+
+
 # ---------------------------------------------------------------------------
 # the artifact row
 # ---------------------------------------------------------------------------
@@ -146,6 +155,9 @@ class ArtifactOut(ArtifactReaderUrls):
     public_snapshot_allowed: bool | None = None
     created_at: Stamp | None = None
     updated_at: Stamp | None = None
+    imported_from: dict[str, Any] | None = Field(
+        default=None, description="Where an imported artifact came from; absent for one made here."
+    )
     source_type: str | None = Field(default=None, description="Set by some publish paths; absent otherwise.")
 
 
@@ -322,7 +334,7 @@ class ArtifactByShareResponse(_Out):
 # ---------------------------------------------------------------------------
 # versions
 # ---------------------------------------------------------------------------
-class ArtifactVersion(_Out):
+class ArtifactVersion(_Imported):
     """One ``artifact_versions`` row."""
 
     artifact_id: str | None = None
@@ -720,7 +732,7 @@ class ArtifactMentionablePeopleResponse(_Out):
     data: list[ArtifactMentionablePerson]
 
 
-class ArtifactCommentReply(_Out):
+class ArtifactCommentReply(_Imported):
     id: str
     thread_id: str | None = None
     body: str
@@ -732,7 +744,8 @@ class ArtifactCommentReply(_Out):
     url: str | None = None
 
 
-class ArtifactCommentThread(_Out):
+class ArtifactCommentThread(_Imported):
+    imported_status_by_name: str | None = None
     id: str
     artifact_id: str | None = None
     version_number: int | None = None

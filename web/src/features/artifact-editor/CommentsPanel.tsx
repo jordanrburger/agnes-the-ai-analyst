@@ -3,6 +3,7 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { StateView } from '../../patterns'
+import { originallyLabel } from '../artifact-detail/comments'
 import { AskAgnesAboutComment } from './assistantSlot'
 import type { EditorSlotContext } from './slots'
 import { KEYS, type CommentThread, type EditorApi } from './api'
@@ -101,7 +102,7 @@ export function CommentsList({
             }}
           >
             <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-              {thread.author_name ?? 'Someone'}
+              {originallyLabel(thread) ?? thread.author_name ?? 'Someone'}
               {selector ? '' : ' on the whole document'}
             </span>
             {selector && (

@@ -39432,6 +39432,12 @@ export interface components {
             created_at?: string | null;
             /** Id */
             id: string;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
             /** Mentions */
             mentions?: components["schemas"]["ArtifactCommentMention"][] | null;
             /** Thread Id */
@@ -39457,6 +39463,14 @@ export interface components {
             created_at?: string | null;
             /** Id */
             id: string;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
+            /** Imported Status By Name */
+            imported_status_by_name?: string | null;
             /** Kind */
             kind?: string | null;
             /** Mentions */
@@ -39840,6 +39854,13 @@ export interface components {
             head_version?: number | null;
             /** Id */
             id: string;
+            /**
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
+             */
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
             /** Instance Audience */
             instance_audience?: string | null;
             /** Meta Url */
@@ -40527,6 +40548,13 @@ export interface components {
             i_watch?: boolean | null;
             /** Id */
             id: string;
+            /**
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
+             */
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
             /** Instance Audience */
             instance_audience?: string | null;
             /** Meta Url */
@@ -40704,6 +40732,13 @@ export interface components {
             head_version?: number | null;
             /** Id */
             id: string;
+            /**
+             * Imported From
+             * @description Where an imported artifact came from; absent for one made here.
+             */
+            imported_from?: {
+                [key: string]: unknown;
+            } | null;
             /** Instance Audience */
             instance_audience?: string | null;
             /** Meta Url */
@@ -41312,6 +41347,12 @@ export interface components {
             html_key?: string | null;
             /** Html Sha256 */
             html_sha256?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
             /** Keywords */
             keywords?: string[] | null;
             /** Note */
@@ -41396,6 +41437,12 @@ export interface components {
             html_key?: string | null;
             /** Html Sha256 */
             html_sha256?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
             /** Keywords */
             keywords?: string[] | null;
             /** Meta Url */
@@ -62248,6 +62295,12 @@ export interface components {
             author_user_id?: string | null;
             /** Finalized At */
             finalized_at?: string | null;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
             /** Note */
             note?: string | null;
             /** Number */
@@ -77047,6 +77100,14 @@ export interface components {
             decided_by_user_id?: string | null;
             /** Id */
             id: string;
+            /** Imported Author Name */
+            imported_author_name?: string | null;
+            /** Imported Created At */
+            imported_created_at?: string | null;
+            /** Imported Original Id */
+            imported_original_id?: string | null;
+            /** Imported Recorder Name */
+            imported_recorder_name?: string | null;
             /**
              * Outcome
              * @enum {string}
