@@ -13195,14 +13195,12 @@ def keboola_freshness_fields(
 
 
 def keboola_precision_notice(row: dict[str, Any]) -> list[str] | None:
-    from app.switches import switch_value
-
-    if not switch_value("keboola_precision_notice"):
-        return None
     source_type = (row.get("source_type") or "").lower()
     if source_type != "keboola" and not (source_type == "" and (row.get("query_mode") or "local") == "local"):
         return None
-    if row.get("sync_strategy") != "partitioned" or not row.get("name"):
+    from src.identifier_validation import is_safe_identifier
+
+    if row.get("sync_strategy") != "partitioned" or not is_safe_identifier(row.get("name")):
         return None
     from app.utils import get_data_dir
     from connectors.keboola.partitioned import read_precision_notice
@@ -13251,6 +13249,9 @@ def _read_registry():
     # Keboola-only stamps come from one sidecar + extract read, done once for
     # the whole registry rather than once per row.
     kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    from app.switches import switch_value
+
+    precision_notice_on = bool(switch_value("keboola_precision_notice"))
 
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
@@ -13271,7 +13272,7 @@ def _read_registry():
         # string only for a materialized row with none (the hourly default).
         t["effective_sync_schedule"] = effective_sync_schedule(t)
         t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
-        t["precision_notice"] = keboola_precision_notice(t)
+        t["precision_notice"] = keboola_precision_notice(t) if precision_notice_on else None
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a

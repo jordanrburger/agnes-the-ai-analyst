@@ -36,10 +36,10 @@ function SyncCell({ t }: { t: TableRow }) {
       ) : null}
       {precision && precision.length > 0 ? (
         <span
-          title={`Stored as floating point, so large values can lose digits: ${precision.join(', ')}. Reload the table with an exact numeric type to fix it.`}
+          title={`Stored as floating point, so large values can lose digits: ${precision.join(', ')}. Change the table to a full refresh or an incremental sync to store them exactly.`}
         >
           {' · '}
-          <StatusMark tone="stuck" label="Precision" />
+          <StatusMark tone="needs-you" label="Precision" />
         </span>
       ) : null}
     </span>

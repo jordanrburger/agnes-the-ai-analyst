@@ -97,8 +97,9 @@ A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
 floating point, so large values can lose digits. When the `Mark partitioned
 Keboola tables whose numbers lose precision` setting on
 [Instance settings](/admin/server-config) is on, such a table shows a
-**Precision** mark in its sync column, naming the columns. Reload the table
-with an exact numeric type to clear it.
+**Precision** mark in its sync column, naming the columns. Change the table
+to a full refresh or an incremental sync to store them exactly; the mark goes
+once the table has synced again.
 
 A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;

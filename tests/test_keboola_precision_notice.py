@@ -31,14 +31,13 @@ def _row(**kw):
     return {"name": "orders", "source_type": "keboola", "sync_strategy": "partitioned", **kw}
 
 
-def test_registry_shows_notice_only_with_the_switch_on(notice_dir, monkeypatch):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-    assert keboola_precision_notice(_row()) is None
-    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+def test_registry_returns_the_recorded_columns(notice_dir):
     assert keboola_precision_notice(_row()) == ["price"]
 
 
-@pytest.mark.parametrize("override", [{"sync_strategy": "full_refresh"}, {"source_type": "bigquery"}])
-def test_registry_ignores_rows_the_limitation_does_not_cover(notice_dir, monkeypatch, override):
-    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+@pytest.mark.parametrize(
+    "override",
+    [{"sync_strategy": "full_refresh"}, {"source_type": "bigquery"}, {"name": "../orders"}],
+)
+def test_registry_ignores_rows_the_limitation_does_not_cover(notice_dir, override):
     assert keboola_precision_notice(_row(**override)) is None
