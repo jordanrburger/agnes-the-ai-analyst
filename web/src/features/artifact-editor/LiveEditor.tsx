@@ -637,7 +637,7 @@ export function LiveEditor({
   }, [conflict, invalidate])
 
   useEffect(() => {
-    editor?.setEditable(ready && !conflict && !locked)
+    editor?.setEditable(ready && !conflict && !frozen)
   }, [editor, ready, conflict, frozen])
 
   const keepMine = async () => {
