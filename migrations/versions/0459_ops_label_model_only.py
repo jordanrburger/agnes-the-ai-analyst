@@ -44,7 +44,7 @@ CREATE FUNCTION agnes_ops_model_label(v text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 AS $$
 SELECT CASE
-    WHEN v ~ '^claude-[A-Za-z0-9.-]{1,56}@[0-9]{8}$' THEN v
+    WHEN v ~ '^claude-([0-9]+-)*(haiku|sonnet|opus|fable|mythos)(-[0-9]+)*@[0-9]{8}$' THEN v
     ELSE agnes_ops_label(v)
 END
 $$
@@ -55,6 +55,7 @@ MODEL_COLUMNS = (
     ("ops_llm_calls_recent", "model_requested"),
     ("ops_llm_errors_recent", "model_requested"),
     ("ops_sessions_daily", "primary_model"),
+    ("ops_sessions_recent", "primary_model"),
 )
 
 
