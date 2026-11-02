@@ -1387,7 +1387,10 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             ok = isinstance(node, int) and not isinstance(node, bool)
             noun = "a whole number"
         else:
-            ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
+            try:
+                ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
+            except OverflowError:
+                ok = False
             noun = "a number"
         if ok and node >= lo and (hi is None or node <= hi):
             continue
@@ -1488,9 +1491,11 @@ def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> Non
     from src.personal_agent.settings import valid_digest_time, valid_timezone
 
     budget = patch.get("autonomous_budget_usd")
-    if budget is not None and (
-        isinstance(budget, bool) or not isinstance(budget, int | float) or not math.isfinite(budget) or budget <= 0
-    ):
+    try:
+        finite = isinstance(budget, int | float) and not isinstance(budget, bool) and math.isfinite(budget)
+    except OverflowError:
+        finite = False
+    if budget is not None and (not finite or budget <= 0):
         raise HTTPException(
             status_code=422, detail=f"personal_agent.autonomous_budget_usd must be a number above 0, got {budget!r}"
         )
