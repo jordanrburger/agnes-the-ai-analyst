@@ -4,13 +4,10 @@ import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { DeleteAppDialog } from '../../features/admin-apps/DeleteAppDialog'
 import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
-import { AppsIntro } from '../../features/admin-apps/intro'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
   APPS_KEY,
-  WINDOWS,
   adminAppsApi,
-  appsKey,
   readableError,
   type AdminAppRow,
   type GcResult,
@@ -25,7 +22,6 @@ interface AppsSearch {
   state?: string
   owner?: string
   sort?: string
-  days?: string
 }
 
 function text(value: unknown): string | undefined {
@@ -34,9 +30,7 @@ function text(value: unknown): string | undefined {
 
 function validateSearch(raw: Record<string, unknown>): AppsSearch {
   const sort = text(raw.sort)
-  const days = text(raw.days)
   return {
-    ...(days && days !== '30' && WINDOWS.some((w) => w.value === days) && { days }),
     ...(text(raw.q) && { q: text(raw.q) }),
     ...(text(raw.state) && { state: text(raw.state) }),
     ...(text(raw.owner) && { owner: text(raw.owner) }),
@@ -63,8 +57,7 @@ function AdminAppsRoute() {
   const navigate = Route.useNavigate()
   const client = useMemo(() => adminAppsApi(api), [api])
   const queryClient = useQueryClient()
-  const days = search.days ?? '30'
-  const apps = useQuery({ queryKey: appsKey(days), queryFn: () => client.list(days) })
+  const apps = useQuery({ queryKey: APPS_KEY, queryFn: client.list })
   const [transferring, setTransferring] = useState<AdminAppRow | null>(null)
   const [deleting, setDeleting] = useState<AdminAppRow | null>(null)
   const [cleaning, setCleaning] = useState(false)
@@ -105,13 +98,6 @@ function AdminAppsRoute() {
         title: 'Apps',
         subtitle: 'Every app on this instance, whoever owns it.',
       }}
-      intro={
-        <AppsIntro
-          apps={apps.data}
-          days={days}
-          onDays={(next) => update({ days: next === '30' ? undefined : next })}
-        />
-      }
       primaryAction={{ label: 'Remove unused apps', onClick: () => setCleaning(true) }}
       search={{
         label: 'Search apps',

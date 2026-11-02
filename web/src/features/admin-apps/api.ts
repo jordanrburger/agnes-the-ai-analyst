@@ -9,25 +9,10 @@ export type GcResult = components['schemas']['GcResponse']
 
 export const APPS_KEY = ['admin-data-apps'] as const
 
-export const WINDOWS = [
-  { value: '7', label: '7d', title: 'Last 7 days' },
-  { value: '30', label: '30d', title: 'Last 30 days' },
-  { value: '90', label: '90d', title: 'Last 90 days' },
-  { value: 'all', label: 'All', title: 'All time' },
-] as const
-
-export function appsKey(days: string | undefined) {
-  return [...APPS_KEY, days ?? 'all'] as const
-}
-
 export function adminAppsApi(api: ApiClient) {
   return {
-    list: async (days?: string): Promise<AdminAppRow[]> => {
-      const page = await unwrap(
-        api.GET('/api/admin/data-apps/usage', {
-          params: { query: days && days !== 'all' ? { days: Number(days) } : {} },
-        }),
-      )
+    list: async (): Promise<AdminAppRow[]> => {
+      const page = await unwrap(api.GET('/api/admin/data-apps/usage', {}))
       return page.apps
     },
     transfer: (slug: string, to: string, confirmOwnerDataAccess: boolean) =>

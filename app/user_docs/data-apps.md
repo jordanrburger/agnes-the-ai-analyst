@@ -332,6 +332,9 @@ everyone who can see an app sees its number of opens and of different people in
 names are kept: **Who opened it** lists only opens counted while tracking was on,
 so nobody is named for opening an app whose tracking was off.
 
+Administrators see opens, different people and last opened for every app on the
+Apps section of the Telemetry page, for the window chosen at the top of it.
+
 Separately from usage tracking, every signed-in visit to an app is written to the
 audit log, at most once per person per 15 minutes, whether the app is opened on
 its own address or under `/apps/<slug>/`.
