@@ -753,7 +753,8 @@ export function LiveEditor({
           buildAtOpen.current = current
       } catch {
         attempts += 1
-        if (live && attempts < 4 && !interruptedRef.current) timer = setTimeout(() => void take(), 15_000)
+        if (live && attempts < 4 && !interruptedRef.current)
+          timer = setTimeout(() => void take(), 15_000)
       }
     }
     void take()

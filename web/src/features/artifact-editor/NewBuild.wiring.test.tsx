@@ -106,7 +106,10 @@ describe('the starting build when the editor could not read it', () => {
       if (req.method === 'PUT') {
         saves += 1
         if (saves === 1)
-          return json({ error: 'server_upgrading', detail: 'Agnes is upgrading.', retry_after: 30 }, 503)
+          return json(
+            { error: 'server_upgrading', detail: 'Agnes is upgrading.', retry_after: 30 },
+            503,
+          )
         return json({ ...copy, revision: 4 })
       }
       if (path === '/api/artifacts/working-copies/wc1') return json(copy)
