@@ -15,6 +15,10 @@ def _readable(user: Any, artifact: dict | None) -> bool:
     )
 
 
+def readable(user: Any, artifact: dict | None) -> bool:
+    return _readable(user, artifact)
+
+
 def visible_links(repo: Any, user: Any, artifact_id: str) -> dict:
     rows = repo.link_rows(artifact_id)
     out: dict[str, list[dict]] = {"related": [], "references": [], "referenced_by": []}

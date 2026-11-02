@@ -14945,6 +14945,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Artifact
+         * @description Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
+         *     all comments, replies and form responses, decisions, related links, the cover and the settings.
+         *
+         *     Editor (``manage``) access or admin, because the archive carries every comment and form response.
+         *     People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
+         *     bindings and every user, group or agent id or email are never included. One unit of the hourly
+         *     export counter per ZIP. The archive is built from one database snapshot, checked end to end and
+         *     only then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial
+         *     file. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``
+         *     switch is off.
+         */
+        get: operations["export_artifact_api_artifacts__artifact_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/head": {
         parameters: {
             query?: never;
@@ -108436,6 +108465,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactEmbedCodesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_artifact_api_artifacts__artifact_id__export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole artifact as a ZIP archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
                 };
             };
             /** @description Not authenticated */

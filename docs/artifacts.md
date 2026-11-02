@@ -5645,6 +5645,7 @@ agnes artifact update <id> --html report.html --base-version 2 --no-require-head
 agnes artifact summary <id> --set "Corrected summary." --keywords revenue,board
 agnes artifact delete-version <id> 6
 agnes artifact knowledge <id> [--max-chars N] [--json]   # everything about one artifact in one read (switch artifact_knowledge_spaces)
+agnes artifact export <id> [-o FILE]       # whole artifact as one ZIP (Editor; switch artifact_knowledge_spaces)
 agnes artifact connections <id>            # related, references, referenced by
 agnes artifact link add <id> <other-id>    # link as related (Editor)
 agnes artifact head <id> latest   # or a version number to pin
@@ -6202,6 +6203,87 @@ the status view shows, never the full URL. There is no admin-alert channel:
 a paused delivery is visible only on `/admin/server-config` and in
 `agnes admin artifacts telemetry-status`.
 
+## Whole-artifact export
+
+`GET /api/artifacts/{id}/export` returns one ZIP (`application/zip`, attachment
+`<id>.zip`) holding an artifact and its history. It is read-only, needs Editor
+(`manage`) access or admin because it carries every comment and form response,
+and sits behind the `artifact_knowledge_spaces` switch (`404
+artifact_knowledge_spaces_disabled` while it is off). CLI: `agnes artifact
+export <id> [-o FILE] [--force] [--json]`. There is no MCP tool: the response is a
+binary archive.
+
+- **Format** `agnes-artifact-export`, `schema: 1`, defined in
+  `src/artifacts/transfer.py`: `manifest.json` (strict pydantic models,
+  unknown keys refused) plus `versions/v{n}/index.html|source.md|queries.json|cover.<ext>`,
+  `pages/{page_id}/v{m}/index.html|source.md` and `cover.<ext>`, the only paths
+  a reader accepts. Every file is listed with its sha256 and size. The manifest
+  carries `export_id`, `exported_at`, `source` (base URL, artifact id, Agnes
+  version), the artifact settings and creation time, all retained live versions
+  (original numbers; deleted versions are simply absent), all Pages including
+  trashed ones and Pages that have no live version (`versions: []`), comments
+  with replies (including `origin=form`), decisions, informational related links
+  (title and URL, never recreated as edges), collection settings (members are
+  not exported) and the fixed `excluded` list (everything deliberately not
+  carried, such as sharing, links, passwords, webhooks, live-data settings,
+  actions and expiry).
+- **Gaps are declared.** A reference to something the archive does not hold (a
+  `base_version` or comment version that was deleted, a head that is gone, an
+  unfinished version) is exported as `null` and listed in `omissions`
+  (`unavailable_reference:<kind>:<owner>:<value>`, `version_not_finished:v<n>`);
+  `complete` is `true` only while `omissions` is empty. The reader refuses a
+  manifest whose references do not resolve inside it, whose version numbers,
+  page ids, page version numbers or comment, reply and decision ids repeat, or
+  whose decisions supersede each other in a cycle.
+- **People are display names only.** No user, group or agent id or email, no
+  sharing grants, share id or link, password, webhooks, reads, follows, watches,
+  mentions, data snapshots, working copies, access requests, agent bindings,
+  code-review state, data identity or refresh configuration. A version or Page
+  version published by an agent carries the agent's name. Every name field has
+  email addresses removed wherever they appear (`Alice <alice@x.com>` becomes
+  `Alice`, a bare address becomes null); comment, reply and decision text and
+  the stored documents stay verbatim.
+- **Consistent and complete.** Relational rows, related links (kept to those
+  the exporter can read) and display names are read in one `REPEATABLE READ`
+  transaction, the blob inventory comes from those rows, and blobs are streamed
+  into a temp file bounded by `artifacts.limits.max_transfer_bytes` (default
+  512 MiB, editable in `/admin/server-config`, read per call). The metadata
+  part is bounded by `artifacts.limits.max_transfer_manifest_bytes` (default
+  128 MiB): the running size is counted as rows stream in, and an artifact over
+  it answers `413 export_too_large` before everything is loaded. The finished file
+  is re-read by the same validator an importer uses (sha256 per file, exactly
+  the declared files) before it is sent. A blob missing from the store answers
+  `409 export_incomplete`, as does an HTML or cover blob whose sha256 differs
+  from the digest stored with its version; source and queries blobs have no
+  stored digest to compare. An over-size export answers `413 too_large`. Nothing
+  partial is ever returned. Access is checked once, before the snapshot: a
+  person whose access is revoked while the export is running still receives
+  that archive.
+- **Cost, cleanup and audit.** One unit of the person's hourly ZIP budget
+  (`max_exports_per_hour`, counted across all artifacts together) per ZIP,
+  charged before any blob is read. The temp file is streamed by a response that
+  removes it in a `finally` around the whole send, so a disconnect, a failed
+  send or a cancelled request cannot leave it behind (Range requests get the
+  whole file), and every export first removes `agnes-export-*` temp files older
+  than an hour whose advisory lock is free, left by a killed process (an export still being built or sent holds its lock). Audit action `artifact.exported`
+  records the export id, bytes and counts, never content.
+- **Reader safety.** `validate_archive` is the only way an archive is read. It
+  refuses a ZIP whose real central-directory record count (walked with
+  bounded reads, not taken from the end record) or size is over the limit, or
+  disagrees with the end record, before `ZipFile` allocates the directory, then decompresses each entry with its
+  own bounded loop that must end exactly at the declared compressed and
+  uncompressed size and CRC (a forged header cannot hide extra bytes), counts
+  expanded bytes against `max_transfer_bytes` and each file against
+  `max_html_bytes`, and accepts only stored or deflate entries. It refuses
+  encryption, absolute or `..` paths, backslashes, symlinks and special modes,
+  duplicate or case- or normalization-colliding names, undeclared or missing
+  files, files not at their canonical path, bad checksums, and invalid UTF-8 in
+  the HTML, source and queries files by role. The manifest must be strict JSON
+  (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
+  levels deep, `schema` an integer). NUL bytes inside stored documents are
+  allowed because the server itself stores them. Checksums prove integrity, not
+  authenticity, and no URL in a manifest is ever fetched.
+
 ## Limits and usage
 
 All limits live under `artifacts.limits.*` (and
@@ -6238,6 +6320,8 @@ the table below except the form response cap, are set in
 | versions per artifact (`max_live_versions`) | 9999 |
 | concurrent blob streams per process | 32 (a `stream`-mode download counts against it, see below) |
 | exports per artifact per client per hour | 20 |
+| size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
+| metadata part of one ZIP export (`max_transfer_manifest_bytes`, 1 MiB to 1 GiB, editable live) | 128 MiB |
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |
 | change webhooks per artifact (`max_webhooks_per_artifact`) | 5 |
