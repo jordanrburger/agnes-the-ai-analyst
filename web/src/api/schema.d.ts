@@ -14366,8 +14366,11 @@ export interface paths {
         };
         /**
          * Export Artifact
-         * @description Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
-         *     all comments, replies and form responses, decisions, related links, the cover and the settings.
+         * @description Export the whole artifact as one ZIP (schema 2): a vault to read in Obsidian (a `README.md`, `Home.md`
+         *     and one Markdown file per page) plus the byte-exact history under `.agnes/` that another instance imports.
+         *     Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
+         *     replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
+         *     revision each page displays, with all comments and decisions.
          *
          *     Editor (``manage``) access or admin, because the archive carries every comment and form response.
          *     People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
@@ -106966,7 +106969,10 @@ export interface operations {
     };
     export_artifact_api_artifacts__artifact_id__archive_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `history` carries every retained revision and the trashed pages; `current` only each page's displayed revision. */
+                scope?: "history" | "current";
+            };
             header?: {
                 authorization?: string | null;
             };
