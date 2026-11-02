@@ -1124,19 +1124,30 @@ def test_runner_exit_during_shutdown_is_restart_not_crash(manager: ChatManager):
     asyncio.run(_run())
 
 
-def test_runner_unreachable_pauses_without_crash(manager: ChatManager):
+def test_runner_unreachable_reattaches_original_sandbox_without_crash(manager: ChatManager):
     async def _run():
         class UnreachableHandle(FakeHandle):
             async def wait(self) -> int:
                 await super().wait()
                 return RUNNER_UNREACHABLE_RC
 
-        handle = UnreachableHandle()
+        first = UnreachableHandle()
+        second = FakeHandle()
+        second.sandbox_id = first.sandbox_id
 
         async def fake_spawn(**kw):
-            return handle
+            return first
 
         manager._provider.spawn = fake_spawn
+        manager._provider.resume = AsyncMock(return_value=second)
+        recovered = []
+        original_recover = manager._durable.recover_before_respawn
+
+        async def spy_recover(live):
+            recovered.append(live.chat_id)
+            return await original_recover(live)
+
+        manager._durable.recover_before_respawn = spy_recover
 
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
@@ -1144,19 +1155,18 @@ def test_runner_unreachable_pauses_without_crash(manager: ChatManager):
         await _wait_until(lambda: _ws_seated(manager, s.id, ws))
         live = manager._live[s.id]
         live.turn_in_flight = True
-        handle.emit_eof()
-        handle.killed = True
-        await _wait_until(
-            lambda: any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
-        )
+        first.emit_eof()
+        first.killed = True
+        await _wait_until(lambda: manager._provider.resume.await_count == 1)
+        await _wait_until(lambda: live.handle is second)
         assert live.crash_count == 0
-        assert live.state == SessionState.PAUSED
+        assert recovered == [s.id]
+        assert any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
         assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
-        await _wait_until(lambda: ws.closed)
-        assert live.turn_in_flight is False
-        assert manager._repo.get_session(s.id).sandbox_paused_at is not None
+        assert manager._repo.get_session(s.id).sandbox_id == first.sandbox_id
 
         await manager.kill(s.id, reason="test_done")
+        second.emit_eof()
         await attach_task
 
     asyncio.run(_run())

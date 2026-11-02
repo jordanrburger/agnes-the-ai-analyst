@@ -957,6 +957,9 @@ const keepKeys = (
   })
 }
 
+const keepRestartNotice = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -979,6 +982,7 @@ export const transcriptReducer = (
           ...withDecisions,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
+          ...keepRestartNotice(state.items),
         ]),
       }
     }

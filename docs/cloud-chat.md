@@ -325,16 +325,21 @@ receives a `server_restarting` notice plus a `done` frame, so the composer
 unwedges and the user can resend instead of watching the answer stop
 mid-generation with no explanation.
 
-A runner exit while the manager is shutting down, or because the sandbox
-runner sidecar is unreachable (`DockerSandboxHandle.wait()` returns
-`RUNNER_UNREACHABLE_RC`), is a restart, not a crash: the interrupted answer is
-saved with reason `server_restarting` (the next turn still gets the
-continuation note), `crash_count` is not incremented, and an unreachable-runner
-session is left PAUSED so the next attach or message resumes or respawns it
-once the sidecar is back. The web client shows an info notice and keeps
-reconnecting for up to two minutes. `app` depends on `apps-runner`
-(`required: false`, since the service is profile-gated) so a compose recreate
-stops the app first.
+A runner exit while the manager is shutting down is a restart, not a crash:
+the interrupted answer is saved with reason `server_restarting` (the next turn
+still gets the continuation note) and `crash_count` is not incremented. When
+the sandbox runner sidecar becomes unreachable while the gateway stays up
+(`DockerSandboxHandle.wait()` returns `RUNNER_UNREACHABLE_RC`), the session
+goes through the ordinary crash respawn, including durable-turn recovery, but
+broadcasts `server_restarting`, does not count a crash, and first retries
+`provider.resume` against the original sandbox with backoff for up to two
+minutes; it keeps the sandbox reference while the sidecar is merely down, falls
+back to a fresh spawn only when the original sandbox is gone, and gives up as a
+dead session if the sidecar stays down. The browser socket stays open and
+receives `ready` when the runner is back. The web client shows an info notice
+and, after a socket drop, keeps reconnecting for up to two minutes. `app`
+depends on `apps-runner` (`required: false`, since the service is
+profile-gated) so a compose recreate stops the app first.
 
 The drain is bounded by what is left of the shared shutdown budget
 (`AGNES_DRAIN_TIMEOUT_S`, default 10 s, shared with the other teardown
