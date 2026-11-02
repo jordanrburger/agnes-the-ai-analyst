@@ -736,8 +736,12 @@ def test_a_person_without_artifact_access_still_reaches_the_consent_routes(world
     private = _publish(c, admin, title="Private workflow")
     _plant_workflow(private["id"], owner="admin1")
     assert c.get(f"/api/artifacts/{private['id']}", headers=tok).status_code == 404
-    unknown = c.post("/api/workflows/no-such-artifact/consents", json={"connection": "x"}, headers=tok)
-    granted = c.post(f"/api/workflows/{private['id']}/consents", json={"connection": "x"}, headers=tok)
+    unknown = c.post(
+        "/api/workflows/no-such-artifact/consents", json={"connection": "x", "operations": ["read"]}, headers=tok
+    )
+    granted = c.post(
+        f"/api/workflows/{private['id']}/consents", json={"connection": "x", "operations": ["read"]}, headers=tok
+    )
     assert unknown.json()["detail"]["error"] == "not_a_workflow"
     assert granted.json()["detail"]["error"] != "not_a_workflow"
     monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: False)
