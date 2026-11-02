@@ -81,24 +81,30 @@ describe('AppRail in admin mode', () => {
     renderRail('/admin/users')
     const brand = await screen.findByRole('link', { name: 'Home' })
     expect(brand).toHaveAttribute('href', '/dashboard')
-    expect(brand.querySelector('.rail-logo-sub')).toBeNull()
+    expect(brand).not.toHaveTextContent('Acme')
   })
 
   it('drops the Inbox row and keeps API docs in the help menu', async () => {
     renderRail('/admin/users')
     await screen.findByRole('navigation', { name: 'Admin' })
-    expect(document.getElementById('nav-notifications')).toBeNull()
-    expect(document.getElementById('railDocsTrigger')).toBeNull()
-    expect(document.getElementById('rail-api-docs')).toHaveAttribute('href', '/documentation/api')
+    expect(screen.queryByRole('link', { name: 'Inbox' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /docs/i, hidden: true })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'API docs', hidden: true })).toHaveAttribute(
+      'href',
+      '/documentation/api',
+    )
   })
 })
 
 describe('AppRail in the app', () => {
   it('reaches admin from the account menu, not a rail row', async () => {
     renderRail('/library')
-    const rail = await screen.findByRole('navigation', { name: 'Primary' })
-    expect(rail.querySelector('a.rail-i[href="/admin"]')).toBeNull()
-    expect(document.getElementById('rail-admin-link')).toHaveAttribute('href', '/admin')
-    expect(document.getElementById('nav-notifications')).not.toBeNull()
+    await screen.findByRole('navigation', { name: 'Primary' })
+    expect(screen.getByRole('link', { name: 'Inbox' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Admin', hidden: true })).toHaveAttribute(
+      'href',
+      '/admin',
+    )
   })
 })
