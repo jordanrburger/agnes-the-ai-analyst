@@ -49,7 +49,7 @@ def _entry(kind: str) -> dict:
 
 
 def _plugin_name(prefix: str, variant: str) -> str:
-    digest = content.sha256(f"{prefix}:{variant}".encode())[:16]
+    digest = content.sha256(f"{prefix}:{variant}".encode())[:8]
     return f"s-{digest}"
 
 
