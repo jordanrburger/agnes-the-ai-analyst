@@ -2001,7 +2001,7 @@ def client_flags(request: Request | None, user: dict[str, Any] | None) -> dict[s
         "requires": requires,
     }
     if look_next(request):
-        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name, user))}
+        flags["off"] = {name: off_payload(off, user) for name in FEATURES if (off := feature_off(name))}
         flags["off_paths"] = {prefix: {"name": name, "what": what} for prefix, (name, what) in PATH_NAMES.items()}
     return flags
 

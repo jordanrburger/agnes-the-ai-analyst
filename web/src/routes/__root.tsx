@@ -8,6 +8,7 @@ import { FORBIDDEN } from '../features/error-page/forbidden'
 import { NOT_FOUND } from '../features/error-page/notFound'
 import { FeatureOff } from '../patterns/FeatureOff'
 import type { Bootstrap, PageError } from '../bootstrap'
+import { useTellPaneUnavailable } from '../embeddedUnavailable'
 import { pageBootstrap } from '../pageData'
 import { clientGate, createGateMemory, OPEN, type Gate } from '../routeGate'
 import { servedAsSpa, shellKey } from '../routePattern'
@@ -85,6 +86,7 @@ function GatedPage() {
 
 function GateState({ gate }: { gate: Gate }) {
   const { bootstrap } = Route.useRouteContext()
+  useTellPaneUnavailable(gate.state === 'not_found' || gate.state === 'forbidden', bootstrap.framed)
   if (gate.state === 'leave') return null
   if (gate.state === 'off')
     return (
