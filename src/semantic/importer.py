@@ -160,8 +160,10 @@ def _same_name_family(slug: str, name: str, upstream: str) -> bool:
     return slug == name or slug == own or slug.startswith(f"{own}-")
 
 
-def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str]) -> bool:
-    return _same_name_family(slug, name, upstream) or (name in reserved and slug.startswith(f"{name}-"))
+def _held_by_name(slug: str, name: str, upstream: str, reserved: frozenset[str], stored_name: Optional[str]) -> bool:
+    if _same_name_family(slug, name, upstream):
+        return True
+    return name in reserved and stored_name == name and slug.startswith(f"{name}-")
 
 
 def allocate_model_slugs(
@@ -178,12 +180,17 @@ def allocate_model_slugs(
                 detached_holder.setdefault(row["slug"], upstream)
 
     reserved = reserved_model_slugs()
+    name_by_slug = {row["slug"]: _model_name(row.get("document_json")) for row in existing_rows}
     slugs: List[Optional[str]] = [None] * len(candidates)
     claimed: set[str] = set()
     for index, (name, parsed, _content_hash) in enumerate(candidates):
         upstream = _upstream_id(parsed)
         held = slug_by_upstream_id.get(upstream) if upstream is not None else None
-        if held is not None and held not in claimed and _held_by_name(held, name, upstream, reserved):
+        if (
+            held is not None
+            and held not in claimed
+            and _held_by_name(held, name, upstream, reserved, name_by_slug.get(held))
+        ):
             slugs[index] = held
             claimed.add(held)
 
@@ -226,6 +233,12 @@ def _keep_reserved_replacement_slugs(
                 claimed.add(match["slug"])
                 stored.remove(match)
                 pending.remove(index)
+        legacy = next((row for row in stored if row["slug"] == name), None)
+        if legacy is not None and pending:
+            slugs[pending[0]] = legacy["slug"]
+            claimed.add(legacy["slug"])
+            stored.remove(legacy)
+            pending.pop(0)
         if len(pending) == 1 and len(stored) == 1:
             slugs[pending[0]] = stored[0]["slug"]
             claimed.add(stored[0]["slug"])
