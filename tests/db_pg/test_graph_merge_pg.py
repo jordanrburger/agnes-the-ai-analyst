@@ -177,8 +177,25 @@ def test_undo_restores_nodes_aliases_claims_edges_and_corrections(pg_env, graph,
     graph.create_edge(src=merged, type="possible_duplicate_of", dst=canonical)
     graph.create_edge(src=third, type="possible_duplicate_of", dst=merged)
 
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO node_alias_file_sources (type, natural_key, corpus_file_id) "
+                "VALUES ('client', 'client:northwind-trading-co', 'cf_2')"
+            )
+        )
+
     snapshot = merges.merge_nodes(canonical_id=canonical, merged_id=merged, merged_by="admin1")
     assert snapshot["counts"]["proposals_dropped"] == 1
+    with pg_env.connect() as conn:
+        document_name_owner = conn.execute(
+            sa.text(
+                "SELECT a.fact_id FROM node_alias_file_sources s "
+                "JOIN node_aliases a ON a.type = s.type AND a.natural_key = s.natural_key "
+                "WHERE s.corpus_file_id = 'cf_2'"
+            )
+        ).scalar()
+    assert document_name_owner == canonical
     _assert_acl_membership_matches_claims(pg_env)
     with pg_env.connect() as conn:
         keys = conn.execute(
