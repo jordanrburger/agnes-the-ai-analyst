@@ -285,6 +285,7 @@ export function serverConfigApi(api: ApiClient) {
       const wanted = order.filter((t) => targets.includes(t))
       try {
         let servingRestarts = false
+        const cooling: string[] = []
         for (const target of wanted.length ? wanted : (['api'] as const)) {
           try {
             const created = await unwrap(
@@ -292,10 +293,17 @@ export function serverConfigApi(api: ApiClient) {
             )
             servingRestarts ||= created.affects_serving_process
           } catch (err) {
-            if (err instanceof ApiError && err.status === 429) continue
+            if (err instanceof ApiError && err.status === 429) {
+              cooling.push(target)
+              continue
+            }
             throw err
           }
         }
+        if (cooling.length)
+          throw new Error(
+            `Restart of ${cooling.join(', ')} was requested less than 2 minutes ago, before your latest save. Try again in a couple of minutes.`,
+          )
         return servingRestarts
           ? 'Restarting. Agnes is back in about a minute; this page reconnects by itself.'
           : 'Restart requested. Agnes picks up the saved changes in about a minute.'
