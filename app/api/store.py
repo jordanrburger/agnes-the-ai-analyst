@@ -81,7 +81,7 @@ from src import skill_pitch
 from src.audit_helpers import log_safe
 from src.content_systems.schema import content_kind, selection_description
 from src.db import get_system_db
-from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, truncate_utf8
+from src.filenames import NAME_MAX_BYTES, bounded_suffix, fit_filename, has_control_chars, truncate_utf8
 from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.repositories import (
     audit_repo,
@@ -6220,6 +6220,8 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
     for upload in docs:
         if upload is None or not upload.filename:
             continue
+        if has_control_chars(upload.filename):
+            raise HTTPException(status_code=400, detail="invalid_filename")
         safe_name = Path(upload.filename).name
         if not safe_name or safe_name.startswith("."):
             continue
@@ -6238,7 +6240,7 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
             # validators don't sniff body, so we don't pay any cost for them.
             with open(tmp.name, "rb") as fh:
                 head = fh.read(8)
-            check = validate_doc_file(safe_name, head)
+            check = validate_doc_file(safe_name, head, url=False)
             if not check.ok:
                 Path(tmp.name).unlink(missing_ok=True)
                 raise HTTPException(
@@ -6249,6 +6251,9 @@ async def _save_docs(docs: list[UploadFile], entity_id: str) -> list[str]:
                         "plain text (.txt)."
                     ),
                 )
+            if "?" in safe_name or "#" in safe_name:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="invalid_filename")
             shutil.move(tmp.name, str(target))
         except HTTPException:
             raise
