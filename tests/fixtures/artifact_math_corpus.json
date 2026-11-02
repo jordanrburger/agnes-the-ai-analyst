@@ -15,6 +15,11 @@
     {"name": "link_label", "source": "[$x$](https://example.com)", "inline": ["x"], "display": [], "plain": ["https://example.com"]},
     {"name": "unclosed_delimiter", "source": "open $x and no close", "inline": [], "display": [], "plain": ["open $x and no close"]},
     {"name": "angle_bracket_inside", "source": "Sizes $a<b$ hold", "inline": ["a<b"], "display": [], "plain": []},
-    {"name": "table_cell_with_mid", "source": "| m |\n| --- |\n| $a\\mid b$ |", "inline": ["a\\mid b"], "display": [], "plain": []}
+    {"name": "table_cell_with_mid", "source": "| m |\n| --- |\n| $a\\mid b$ |", "inline": ["a\\mid b"], "display": [], "plain": []},
+    {"name": "display_dollars_inside_paragraph", "source": "Intro $$x^2$$ outro", "inline": [], "display": ["x^2"], "plain": ["Intro ", " outro"]},
+    {"name": "display_brackets_inside_paragraph", "source": "Intro \\[x^2\\] outro", "inline": [], "display": ["x^2"], "plain": ["Intro ", " outro"]},
+    {"name": "multiline_bracket_display_with_list_like_lines", "source": "\\[\n- x\n\\]", "inline": [], "display": ["- x"], "plain": []},
+    {"name": "image_alt_keeps_formula_source", "source": "![formula $x$](a.png)", "inline": [], "display": [], "plain": ["alt=\"formula $x$\""]},
+    {"name": "heading_formula_slug", "source": "# $x$\n\n[Jump](#x)", "inline": ["x"], "display": [], "plain": ["id=\"x\""]}
   ]
 }

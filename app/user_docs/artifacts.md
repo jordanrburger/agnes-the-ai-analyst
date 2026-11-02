@@ -325,12 +325,14 @@ and previews typeset it; the formula source stays in the text you export or
 download. An opening dollar sign must be followed directly by the formula and a
 closing one must follow it directly, so amounts such as `$5 and $10` stay plain
 text, and a backslash before a dollar sign (`\$`) keeps it as text. A formula
-that cannot be typeset is shown as its source. Two limits to know:
+that cannot be typeset is shown as its source. Three limits to know:
 
 - Shell-like text such as `$HOME/${USER}` outside a code span can be read as a
   formula, so put it in code.
 - In a table cell a `|` inside a formula splits the cell; write `\mid` or
   `\vert` instead.
+- Text with two dollar signs such as `($millions) / cost ($millions)` is read as a
+  formula; write the dollar sign as `\$`.
 
 ### Editing the pages of an artifact
 

@@ -14,8 +14,8 @@ KATEX_STYLE = "/_static/katex.min.css"
 
 
 def _formulas(page: str, css_class: str, tag: str) -> list[str]:
-    found = re.findall(rf'<{tag} class="{css_class}">(.*?)</{tag}>', page, re.DOTALL)
-    return [html.unescape(item).strip() for item in found]
+    found = re.findall(rf'<(span|div) class="{css_class}">(.*?)</\1>', page, re.DOTALL)
+    return [html.unescape(item[1]).strip() for item in found]
 
 
 @pytest.mark.parametrize("case", CORPUS, ids=[c["name"] for c in CORPUS])
@@ -57,3 +57,24 @@ def test_slides_render_formulas_and_load_katex():
     assert KATEX_SCRIPT in page
     plain = build_from_markdown(SLIDES + "Only text\n", slides=True, math=True).html
     assert KATEX_SCRIPT not in plain
+
+
+def test_display_formula_inside_a_paragraph_is_not_a_block_in_a_paragraph():
+    page = build_from_markdown("Intro $$x^2$$ outro", math=True).html
+    assert '<p>Intro <span class="math-display">x^2</span> outro</p>' in page
+    assert "<div" not in page.split("<main>")[1].split("</main>")[0]
+
+
+def test_formula_only_in_image_alt_does_not_load_katex():
+    page = build_from_markdown("![formula $x$](a.png)", math=True).html
+    assert KATEX_SCRIPT not in page
+
+
+def test_assistant_firewall_accepts_formula_content_and_still_flags_html(monkeypatch):
+    from src.artifacts import editor_assistant_firewall as firewall
+    from src.artifacts.errors import ProposalRejected
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+    assert firewall.check_text("Sizes $a<b>c$ hold", known=set()) == "Sizes $a<b>c$ hold"
+    with pytest.raises(ProposalRejected):
+        firewall.check_text("Sizes $a<b>c$ and <b>bold</b>", known=set())
