@@ -3232,10 +3232,16 @@ switch).
   time stay the importer and now. The API and the reader host return them when
   set and the UI appends "Originally <name>, <date>" to the local author.
 - **Blobs and cleanup.** `imported_queries_key` is in the reconcile keep set,
-  the version deletion inventory and the purge outbox; the spooled upload under
-  `artifacts/{id}/import/` is kept while the import's lease is live, and the
-  reserved-version expiry skips artifacts with a live import lease. Downgrading
-  migration 0459 is refused while an import is unfinished.
+  the version deletion inventory and the purge outbox; the reconcile pass never
+  touches any object of an artifact that has `import_state` set, and the
+  reserved-version and pending-page expiry skips such artifacts, whatever the
+  lease says; only the import recovery sweep removes them, through the
+  deletion outbox. Downgrading migration 0459 locks `artifacts` and is refused
+  while an import is unfinished.
+- **Lifecycle invariant.** `import_state` is only set when an import inserts a
+  new artifact row and only cleared by its completion; an existing visible
+  artifact never becomes hidden, so a hidden artifact has no workflows,
+  approvals, watch items or chat pins.
 
 ## The reader menu
 

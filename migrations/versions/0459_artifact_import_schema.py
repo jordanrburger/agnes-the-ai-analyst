@@ -55,6 +55,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("LOCK TABLE artifacts IN ACCESS EXCLUSIVE MODE")
     pending = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM artifacts WHERE import_state IS NOT NULL")).scalar()
     if pending:
         raise RuntimeError(

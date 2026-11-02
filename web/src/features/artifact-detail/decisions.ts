@@ -119,14 +119,23 @@ const day = (value: string) => {
   return at ? shortDate(at) : ''
 }
 
-export const decisionMeta = (decision: Decision) =>
-  [
+export const decisionMeta = (decision: Decision) => {
+  const imported = Boolean(
+    decision.imported_author_name ||
+    decision.imported_created_at ||
+    decision.imported_recorder_name,
+  )
+  return [
     decision.decided_by_name,
     day(decision.decided_at),
     originallyLabel(decision),
     decision.imported_recorder_name?.trim()
       ? `Originally recorded by ${decision.imported_recorder_name.trim()}`
       : '',
+    imported && decision.recorded_by_name?.trim()
+      ? `Recorded by ${decision.recorded_by_name.trim()}`
+      : '',
   ]
     .filter(Boolean)
     .join(' · ')
+}

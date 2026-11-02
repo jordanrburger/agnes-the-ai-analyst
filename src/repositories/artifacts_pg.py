@@ -1943,7 +1943,6 @@ class ArtifactsPgRepository:
         abandoned upload's ``queries.json`` is not on the row; the reconcile
         pass collects it as an unreferenced object.
         """
-        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             rows = [
                 dict(r)
@@ -1952,9 +1951,9 @@ class ArtifactsPgRepository:
                         "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
                         "AND NOT EXISTS "
                         "(SELECT 1 FROM artifacts ia WHERE ia.id = artifact_versions.artifact_id "
-                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) RETURNING *"
+                        "AND ia.import_state IS NOT NULL) RETURNING *"
                     ),
-                    {"cutoff": older_than, "now": now},
+                    {"cutoff": older_than},
                 )
                 .mappings()
                 .all()
@@ -1964,10 +1963,10 @@ class ArtifactsPgRepository:
                     sa.text(
                         "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff "
                         "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = p.artifact_id "
-                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) "
+                        "AND ia.import_state IS NOT NULL) "
                         "RETURNING v.*, p.artifact_id"
                     ),
-                    {"cutoff": older_than, "now": now},
+                    {"cutoff": older_than},
                 )
                 .mappings()
                 .all()
@@ -1987,10 +1986,10 @@ class ArtifactsPgRepository:
                     sa.text(
                         "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
                         "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = artifact_pages.artifact_id "
-                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) "
+                        "AND ia.import_state IS NOT NULL) "
                         "FOR UPDATE SKIP LOCKED"
                     ),
-                    {"cutoff": older_than, "now": now},
+                    {"cutoff": older_than},
                 )
                 .scalars()
                 .all()
@@ -2027,21 +2026,13 @@ class ArtifactsPgRepository:
             )
         return int(result.rowcount or 0)
 
-    def live_import_prefixes(self, now: datetime) -> list[str]:
-        """Object-key prefixes the reconcile pass must leave alone: the spooled
-        upload of every import whose lease is still live."""
+    def hidden_import_artifact_ids(self) -> set[str]:
+        """Artifacts that carry an import operation, whatever its lease says.
+
+        The reconcile pass never touches an object of these: only the import
+        recovery sweep removes them, through the deletion outbox."""
         with self._engine.connect() as conn:
-            ids = (
-                conn.execute(
-                    sa.text(
-                        "SELECT id FROM artifacts WHERE import_state = 'importing' AND import_lease_until > :now"
-                    ),
-                    {"now": now},
-                )
-                .scalars()
-                .all()
-            )
-        return [f"artifacts/{artifact_id}/import/" for artifact_id in ids]
+            return set(conn.execute(sa.text("SELECT id FROM artifacts WHERE import_state IS NOT NULL")).scalars().all())
 
     def all_referenced_keys(self) -> set[str]:
         """Every object key a live row still points at — the reconcile pass's

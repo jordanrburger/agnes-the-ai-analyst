@@ -529,7 +529,7 @@ def test_deleting_a_version_queues_its_imported_queries_blob(world):
     assert key in {row["object_key"] for row in artifacts_repo().pending_blob_deletions()}
 
 
-def test_gc_leaves_the_upload_of_a_live_import_alone(world, _artifacts_env):
+def test_gc_never_touches_an_artifact_that_carries_an_import_operation(world, _artifacts_env):
     from datetime import UTC, datetime, timedelta
 
     from src.artifacts.gc import reconcile
@@ -538,20 +538,28 @@ def test_gc_leaves_the_upload_of_a_live_import_alone(world, _artifacts_env):
     c, tok = world
     live = _publish(c, tok)
     expired = _publish(c, tok)
+    failed = _publish(c, tok)
+    plain = _publish(c, tok)
     keys = {}
-    for art, lease in ((live, timedelta(minutes=10)), (expired, timedelta(minutes=-10))):
+    for art, state, lease in (
+        (live, "importing", timedelta(minutes=10)),
+        (expired, "importing", timedelta(minutes=-10)),
+        (failed, "failed", timedelta(minutes=-10)),
+        (plain, None, timedelta(minutes=-10)),
+    ):
         key = f"artifacts/{art['id']}/import/upload.zip"
         keys[art["id"]] = key
         _artifacts_env.put_bytes(key, b"zip", "x")
-        _set_state(art["id"], "importing")
+        _set_state(art["id"], state)
         with _engine().begin() as conn:
             conn.execute(
                 sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
                 {"t": datetime.now(UTC) + lease, "id": art["id"]},
             )
     reconcile(repo=artifacts_repo(), store=_artifacts_env, grace_seconds=0)
-    assert keys[live["id"]] in _artifacts_env.objects
-    assert keys[expired["id"]] not in _artifacts_env.objects
+    for art in (live, expired, failed):
+        assert keys[art["id"]] in _artifacts_env.objects
+    assert keys[plain["id"]] not in _artifacts_env.objects
 
 
 def test_hidden_notifications_are_left_out_of_the_inbox(world):
@@ -592,7 +600,7 @@ def test_related_link_to_a_hidden_artifact_cannot_be_removed(world):
     assert left == 1
 
 
-def test_reserved_expiry_spares_an_import_with_a_live_lease(world):
+def test_reserved_expiry_spares_every_artifact_with_an_import_operation(world):
     from datetime import UTC, datetime, timedelta
 
     from src.repositories import artifacts_repo
@@ -607,19 +615,23 @@ def test_reserved_expiry_spares_an_import_with_a_live_lease(world):
             ),
             {"id": art["id"], "k": f"artifacts/{art['id']}/v2/index.html"},
         )
-    _set_state(art["id"], "importing")
-    with _engine().begin() as conn:
         conn.execute(
-            sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
-            {"t": datetime.now(UTC) + timedelta(minutes=10), "id": art["id"]},
+            sa.text("INSERT INTO artifact_pages (id, artifact_id, title, position) VALUES ('pg1', :id, 'p', 0)"),
+            {"id": art["id"]},
         )
+        conn.execute(sa.text("UPDATE artifact_pages SET created_at = now() - interval '2 days' WHERE id = 'pg1'"))
     cutoff = datetime.now(UTC) - timedelta(hours=1)
-    assert artifacts_repo().claim_expired_reserved(cutoff) == []
-    with _engine().begin() as conn:
-        conn.execute(
-            sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
-            {"t": datetime.now(UTC) - timedelta(minutes=1), "id": art["id"]},
-        )
+    for state, lease in (("importing", timedelta(minutes=-1)), ("importing", timedelta(minutes=10)), ("failed", None)):
+        _set_state(art["id"], state)
+        with _engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
+                {"t": datetime.now(UTC) + lease if lease else None, "id": art["id"]},
+            )
+        assert artifacts_repo().claim_expired_reserved(cutoff) == []
+    with _engine().connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM artifact_pages WHERE id = 'pg1'")).scalar_one() == 1
+    _set_state(art["id"], None)
     assert [row["number"] for row in artifacts_repo().claim_expired_reserved(cutoff)] == [2]
 
 
@@ -689,3 +701,6 @@ def test_reader_host_payloads_carry_the_provenance(world):
     version_row = versions.json()["versions"][0]
     assert version_row["imported_author_name"] == "Alice"
     assert version_row["imported_created_at"].startswith("2026-10-03T09:30:00")
+    page = rc.get(f"/p/{art['share_id']}/versions?format=html")
+    assert page.status_code == 200, page.text
+    assert "Originally Alice" in page.text
