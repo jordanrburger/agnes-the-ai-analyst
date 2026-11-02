@@ -142,7 +142,12 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
                     Open
                   </Button>
                 )}
-                <Button type="button" variant="invisible" size="small" onClick={() => setAsking(row)}>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="small"
+                  onClick={() => setAsking(row)}
+                >
                   Discard
                 </Button>
               </span>

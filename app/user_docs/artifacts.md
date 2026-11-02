@@ -342,7 +342,7 @@ editor, not published** lists a page draft with the page title and the artifact 
 
 When the artifact is an Artifact Collection, the **Collection** tab lists the members you can
 open. **Open** goes to the member (its reader link where the reader is on). **Edit** is offered
-only where you may edit the member, and opens its home page in the editor. *Some members are
+only where you may edit the member, and opens its homepage in the editor. *Some members are
 hidden from you* means other members exist that you cannot see. An artifact that belongs to
 collections lists them under **Part of**. The editor does not change who is in a collection. If
 the collection shows a generated index as its homepage and the collection reader is on, a note

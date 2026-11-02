@@ -338,10 +338,7 @@ function PageRead({
       )}
       {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
       {openInEditor.isError && (
-        <Note
-          tone="danger"
-          action={{ label: 'Retry', onClick: () => openInEditor.mutate() }}
-        >
+        <Note tone="danger" action={{ label: 'Retry', onClick: () => openInEditor.mutate() }}>
           Could not open the editor. Try again, or edit the page as text.
         </Note>
       )}

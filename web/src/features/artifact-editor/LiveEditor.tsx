@@ -112,7 +112,11 @@ export function LiveEditor({
   const [busy, setBusy] = useState(false)
   const [switchBusy, setSwitchBusy] = useState(false)
   const [serverLock, setServerLock] = useState<{ reason: string; at: number } | null>(null)
-  const [receipt, setReceipt] = useState<{ id: string; title: string; message: string | null } | null>(null)
+  const [receipt, setReceipt] = useState<{
+    id: string
+    title: string
+    message: string | null
+  } | null>(null)
   const publishMemo = useRef<PublishMemo>({
     summary: '',
     keywords: '',
@@ -244,7 +248,8 @@ export function LiveEditor({
         try {
           saved = await api.save(copy.id, draft, expected)
         } catch (error) {
-          if (copy.page_id && isPageRefusal(error)) setServerLock({ reason: refusalReason(error), at: Date.now() })
+          if (copy.page_id && isPageRefusal(error))
+            setServerLock({ reason: refusalReason(error), at: Date.now() })
           throw error
         }
         setRevision(saved.revision)
@@ -941,9 +946,7 @@ export function LiveEditor({
           <Note
             tone="neutral"
             heading={`“${receipt.title}” was created and published`}
-            actions={[
-              { label: 'Open it again', onClick: () => void reopenCreated(receipt) },
-            ]}
+            actions={[{ label: 'Open it again', onClick: () => void reopenCreated(receipt) }]}
             onDismiss={() => setReceipt(null)}
           >
             {receipt.message
