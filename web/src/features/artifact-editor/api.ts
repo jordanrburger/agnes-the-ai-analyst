@@ -23,13 +23,26 @@ export type MessageTurn = components['schemas']['MessageTurnOut']
 export type AssistOutcome = components['schemas']['AssistOutcomeRequest']['outcome']
 export type AssistChat = components['schemas']['ChatOut']
 export type AssistChatTurn = components['schemas']['ChatTurn']
+export type PageItem = components['schemas']['PageItem']
+export type PageVersionRow = components['schemas']['PageVersion']
+export type PageChunk = components['schemas']['PageContent']
+export type CollectionItem = components['schemas']['CollectionItem']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
   copy: (id: string) => ['artifact-editor', 'copy', id] as const,
   comments: (artifactId: string) => ['artifact-editor', 'comments', artifactId] as const,
-  base: (artifactId: string, version: number) =>
-    ['artifact-editor', 'base', artifactId, version] as const,
+  base: (artifactId: string, pageId: string | null, version: number) =>
+    ['artifact-editor', 'base', artifactId, pageId ?? 'home', version] as const,
+  newest: (artifactId: string, pageId: string | null, round: number) =>
+    ['artifact-editor', 'newest', artifactId, pageId ?? 'home', round] as const,
+  behind: (artifactId: string, pageId: string | null) =>
+    ['artifact-editor', 'behind', artifactId, pageId ?? 'home'] as const,
+  pages: (artifactId: string) => ['artifact-editor', 'pages', artifactId] as const,
+  drafts: (artifactId: string) => ['artifact-editor', 'page-drafts', artifactId] as const,
+  members: (artifactId: string) => ['artifact-editor', 'members', artifactId] as const,
+  memberships: (artifactId: string) => ['artifact-editor', 'memberships', artifactId] as const,
+  homeMode: (artifactId: string) => ['artifact-editor', 'home-mode', artifactId] as const,
 }
 
 export interface Draft {
@@ -45,6 +58,8 @@ export interface ErrorBody {
   current_revision?: number
   head_version?: number
   base_deleted?: boolean
+  artifact_id?: string
+  page_id?: string
 }
 
 export function errorBody(error: unknown): ErrorBody {
@@ -75,7 +90,12 @@ const workingCopyPath = (id: string) => ({
 
 export function editorApi(api: ApiClient) {
   return {
-    create: (body: { artifact_id?: string | null; title?: string | null; mode?: EditorMode }) =>
+    create: (body: {
+      artifact_id?: string | null
+      page_id?: string | null
+      title?: string | null
+      mode?: EditorMode
+    }) =>
       unwrap(api.POST('/api/artifacts/working-copies', { body })),
     mine: (cursor?: string) =>
       unwrap(
@@ -244,6 +264,58 @@ export function editorApi(api: ApiClient) {
         representation: pages[0]?.representation ?? '',
       }
     },
+    pages: async (artifactId: string) =>
+      (
+        await unwrap(
+          api.GET('/api/artifacts/{artifact_id}/pages', {
+            params: { path: { artifact_id: artifactId }, query: { include_trashed: true } },
+          }),
+        )
+      ).data,
+    createPage: (artifactId: string, body: { title: string; markdown: string }) =>
+      unwrap(
+        api.POST('/api/artifacts/{artifact_id}/pages', {
+          params: { path: { artifact_id: artifactId } },
+          body,
+        }),
+      ),
+    pageVersions: async (artifactId: string, pageId: string) =>
+      (
+        await unwrap(
+          api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
+            params: { path: { artifact_id: artifactId, page_id: pageId } },
+          }),
+        )
+      ).data,
+    pageChunk: (artifactId: string, pageId: string, version: number, offset: number) =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/content', {
+          params: {
+            path: { artifact_id: artifactId, page_id: pageId },
+            query: { version, offset, limit: 200000, representation: 'source_markdown' },
+          },
+        }),
+      ),
+    collectionMembers: (artifactId: string) =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/collection-members', {
+          params: { path: { artifact_id: artifactId } },
+        }),
+      ),
+    collections: (artifactId: string) =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/collections', {
+          params: { path: { artifact_id: artifactId } },
+        }),
+      ),
+    homeMode: async (artifactId: string) =>
+      (
+        await unwrap(
+          api.GET('/api/artifacts/{artifact_id}/collection-curation', {
+            params: { path: { artifact_id: artifactId } },
+          }),
+        )
+      ).home_mode,
     openComments: (artifactId: string) =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/comments', {

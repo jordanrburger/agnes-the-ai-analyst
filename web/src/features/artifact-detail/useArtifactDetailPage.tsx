@@ -941,6 +941,7 @@ export function useArtifactDetailPage(
                     }
                     pageId={search.page}
                     pageVersion={search.page_version}
+                    editorEnabled={context.edit?.state === 'edit'}
                     readerEnabled={context.collection_reader_enabled}
                     readerUrl={artifact.url}
                     collectionPath={activePath}

@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useState } from 'react'
+import { ApiError } from '../../api/errors'
 import {
   AppLink,
   ConfirmAction,
@@ -188,6 +189,7 @@ function PageRead({
   page,
   pageVersion,
   canEdit,
+  editorEnabled,
   readerEnabled,
   readerHref,
   onClose,
@@ -198,6 +200,7 @@ function PageRead({
   page: SpacePage
   pageVersion?: number
   canEdit: boolean
+  editorEnabled: boolean
   readerEnabled: boolean
   readerHref: (url: string | null | undefined) => string | null | undefined
   onClose: () => void
@@ -205,6 +208,17 @@ function PageRead({
 }) {
   const [version, setVersion] = useState<number | undefined>()
   const [search, setSearch] = useState('')
+  const [editorRefused, setEditorRefused] = useState(false)
+  const openInEditor = useMutation({
+    mutationFn: () => client.openEditor(artifactId, page.id),
+    onSuccess: (copy) => {
+      window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
+    },
+    onError: (error) => {
+      if (isNotMarkdownRefusal(error)) setEditorRefused(true)
+    },
+    meta: { errorShownInline: true },
+  })
   const content = useQuery({
     queryKey: ['artifact-detail', artifactId, 'page-content', page.id, version, readerEnabled],
     enabled: canEdit || !readerEnabled,
@@ -257,6 +271,8 @@ function PageRead({
     queryFn: () => client.pageVersions(artifactId, page.id),
   })
   const htmlEditingUnavailable = !readerEnabled && content.data?.source_type === 'html'
+  const viaEditor =
+    editorEnabled && !editorRefused && page.source_type === 'markdown' && version === undefined
   const openUrl = pageVersion
     ? history.data?.find((row) => row.number === pageVersion)?.reader_url
     : page.reader_url
@@ -282,7 +298,16 @@ function PageRead({
           <Button variant="invisible" onClick={onClose}>
             Close
           </Button>
-          {canEdit && content.data && version === undefined && (
+          {canEdit && viaEditor && (
+            <Button
+              variant="secondary"
+              disabled={openInEditor.isPending}
+              onClick={() => openInEditor.mutate()}
+            >
+              {openInEditor.isPending ? 'Opening…' : 'Edit in editor'}
+            </Button>
+          )}
+          {canEdit && !viaEditor && content.data && version === undefined && (
             <Button
               variant="secondary"
               disabled={htmlEditingUnavailable}
@@ -318,6 +343,14 @@ function PageRead({
         content.data && <ProseBlock source={content.data.content} />
       )}
       {canEdit && htmlEditingUnavailable && <Note tone="neutral">{HTML_EDIT_UNAVAILABLE}</Note>}
+      {openInEditor.isError && !editorRefused && (
+        <Note tone="danger">Could not open the editor: {openInEditor.error.message}</Note>
+      )}
+      {canEdit && editorRefused && (
+        <Note tone="neutral">
+          This page cannot be edited in the editor. Use the form to edit it instead.
+        </Note>
+      )}
       {!readerEnabled && version !== undefined && (
         <Button variant="secondary" onClick={() => setVersion(undefined)}>
           Show current version
@@ -384,10 +417,21 @@ function PageRead({
   )
 }
 
+function isNotMarkdownRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  const detail = error.detail
+  return (
+    typeof detail === 'object' &&
+    detail !== null &&
+    (detail as { error?: unknown }).error === 'source_not_markdown'
+  )
+}
+
 export function PagesSection({
   client,
   artifactId,
   canEdit,
+  editorEnabled,
   pageId,
   pageVersion,
   readerEnabled,
@@ -399,6 +443,7 @@ export function PagesSection({
   client: ArtifactDetailApi
   artifactId: string
   canEdit: boolean
+  editorEnabled: boolean
   pageId?: string
   pageVersion?: number
   readerEnabled: boolean
@@ -560,6 +605,7 @@ export function PagesSection({
           page={selected}
           pageVersion={pageVersion}
           canEdit={canEdit}
+          editorEnabled={editorEnabled}
           readerEnabled={readerEnabled}
           readerHref={readerHref}
           onClose={() => onSelectPage(undefined)}

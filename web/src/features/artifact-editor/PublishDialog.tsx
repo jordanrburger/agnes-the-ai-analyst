@@ -31,6 +31,7 @@ export interface PublishMemo {
 export interface PublishTarget {
   id: string
   artifactId: string | null
+  pageId: string | null
   baseVersion: number | null
   revision: number
   publishedRevision: number | null
@@ -60,17 +61,18 @@ export function PublishDialog({
   const [summaryTouched, setSummaryTouched] = useState(memo.current.summaryTouched)
   const [keywordsTouched, setKeywordsTouched] = useState(memo.current.keywordsTouched)
   const [done, setDone] = useState<Published | null>(null)
-  const { artifactId, baseVersion } = target
+  const { artifactId, baseVersion, pageId } = target
+  const subpage = pageId !== null
 
   const base = useQuery({
-    queryKey: KEYS.base(artifactId ?? '', baseVersion ?? 0),
+    queryKey: KEYS.base(artifactId ?? '', pageId, baseVersion ?? 0),
     queryFn: () => api.baseVersion(artifactId ?? '', baseVersion ?? 0),
-    enabled: artifactId !== null && baseVersion !== null,
+    enabled: artifactId !== null && baseVersion !== null && !subpage,
   })
   const comments = useQuery({
     queryKey: KEYS.comments(artifactId ?? ''),
     queryFn: () => api.openComments(artifactId ?? ''),
-    enabled: artifactId !== null,
+    enabled: artifactId !== null && !subpage,
     staleTime: 0,
   })
 
@@ -86,10 +88,10 @@ export function PublishDialog({
         (body) => api.publish(target.id, body),
         {
           revision: target.revision,
-          ...(summaryTouched ? { summary } : {}),
-          ...(keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
+          ...(!subpage && summaryTouched ? { summary } : {}),
+          ...(!subpage && keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
         },
-        captureCover ?? (() => Promise.resolve(null)),
+        subpage ? () => Promise.resolve(null) : (captureCover ?? (() => Promise.resolve(null))),
       ),
     onSuccess: (result) => {
       setDone(result)
@@ -102,11 +104,17 @@ export function PublishDialog({
   })
 
   if (done) {
+    const opened = subpage
+      ? (done.url ??
+        `/artifacts/${encodeURIComponent(done.artifact_id)}?page=${encodeURIComponent(done.page_id ?? pageId)}`)
+      : `/artifacts/${encodeURIComponent(done.artifact_id)}`
     return (
       <DialogShell
         open
         title="Published"
-        body={`Version ${done.version} is live.`}
+        body={
+          subpage ? `Version ${done.version} of this page is live.` : `Version ${done.version} is live.`
+        }
         onDismiss={onKeepEditing}
         actions={
           <>
@@ -116,11 +124,9 @@ export function PublishDialog({
             <Button
               type="button"
               variant="primary"
-              onClick={() =>
-                window.location.assign(`/artifacts/${encodeURIComponent(done.artifact_id)}`)
-              }
+              onClick={() => window.location.assign(opened)}
             >
-              Open the artifact
+              {subpage ? 'Open the page' : 'Open the artifact'}
             </Button>
           </>
         }
@@ -143,12 +149,14 @@ export function PublishDialog({
       open
       title="Publish"
       body={
-        artifactId
+        subpage
+          ? 'This publishes a new version of this page. Readers of the artifact see it right away.'
+          : artifactId
           ? 'This publishes a new version. People with the link see it right away.'
           : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
       }
       onDismiss={onClose}
-      initialFocusId="editor-publish-summary"
+      initialFocusId={subpage ? undefined : 'editor-publish-summary'}
       error={error}
       actions={
         <>
@@ -184,7 +192,7 @@ export function PublishDialog({
       {already && (
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
       )}
-      {open.length > 0 && (
+      {!subpage && open.length > 0 && (
         <Note
           tone="neutral"
           heading={`${open.length} open ${open.length === 1 ? 'comment' : 'comments'}`}
@@ -192,32 +200,36 @@ export function PublishDialog({
           Publishing does not close them.
         </Note>
       )}
-      <FormGroup>
-        <Label htmlFor="editor-publish-summary">What changed (optional)</Label>
-        <FormGroup.Textarea
-          id="editor-publish-summary"
-          minRows={3}
-          value={summary}
-          onValueChange={(next) => {
-            setSummary(next)
-            setSummaryTouched(true)
-            memo.current = { ...memo.current, summary: next, summaryTouched: true }
-          }}
-        />
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor="editor-publish-keywords">Keywords (optional, separated by commas)</Label>
-        <FormGroup.TextInput
-          id="editor-publish-keywords"
-          value={keywords}
-          autoComplete="off"
-          onValueChange={(next) => {
-            setKeywords(next)
-            setKeywordsTouched(true)
-            memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
-          }}
-        />
-      </FormGroup>
+      {!subpage && (
+        <>
+        <FormGroup>
+          <Label htmlFor="editor-publish-summary">What changed (optional)</Label>
+          <FormGroup.Textarea
+            id="editor-publish-summary"
+            minRows={3}
+            value={summary}
+            onValueChange={(next) => {
+              setSummary(next)
+              setSummaryTouched(true)
+              memo.current = { ...memo.current, summary: next, summaryTouched: true }
+            }}
+          />
+        </FormGroup>
+        <FormGroup>
+          <Label htmlFor="editor-publish-keywords">Keywords (optional, separated by commas)</Label>
+          <FormGroup.TextInput
+            id="editor-publish-keywords"
+            value={keywords}
+            autoComplete="off"
+            onValueChange={(next) => {
+              setKeywords(next)
+              setKeywordsTouched(true)
+              memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
+            }}
+          />
+        </FormGroup>
+        </>
+      )}
     </DialogShell>
   )
 }

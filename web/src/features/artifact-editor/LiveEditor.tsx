@@ -1,8 +1,8 @@
 import { Button } from '@keboola/design'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useBlocker, useNavigate } from '@tanstack/react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useBlocker, useNavigate, useRouteContext } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Note, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
@@ -14,6 +14,12 @@ import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
+import {
+  CollectionContext,
+  hasCollectionContext,
+  showsIndexNote,
+  useCollectionContext,
+} from './CollectionContext'
 import { CommentsList } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
@@ -32,11 +38,21 @@ import { detectMode, splitFrontMatter, withMode, type EditorMode } from './front
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
+import { PageNavigator } from './PageNavigator'
+import {
+  draftPages,
+  isPageRefusal,
+  pageLock,
+  refusalReason,
+  switchDraft,
+  type SwitchResult,
+} from './pages'
 import { PreviewDialog } from './PreviewDialog'
 import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
 import { captureSnapshot } from './snapshot'
+import { newestOf, targetReader } from './target'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
@@ -70,6 +86,9 @@ export function LiveEditor({
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const readerOn =
+    useRouteContext({ from: '__root__' }).bootstrap.artifacts?.collection_reader_enabled === true
+  const pageId = copy.page_id ?? null
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement>(null)
   const height = useViewportRest(rootRef)
@@ -89,6 +108,8 @@ export function LiveEditor({
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
+  const [switchBusy, setSwitchBusy] = useState(false)
+  const [serverLock, setServerLock] = useState<string | null>(null)
   const publishMemo = useRef<PublishMemo>({
     summary: '',
     keywords: '',
@@ -116,6 +137,7 @@ export function LiveEditor({
   const saverRef = useRef<Autosaver | null>(null)
   const statusRef = useRef<SaveStatus>(status)
   const leavingRef = useRef(false)
+  const switchingRef = useRef(false)
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
@@ -214,7 +236,13 @@ export function LiveEditor({
     const saver = new Autosaver({
       read,
       save: async (draft, expected) => {
-        const saved = await api.save(copy.id, draft, expected)
+        let saved: Awaited<ReturnType<EditorApi['save']>>
+        try {
+          saved = await api.save(copy.id, draft, expected)
+        } catch (error) {
+          if (copy.page_id && isPageRefusal(error)) setServerLock(refusalReason(error))
+          throw error
+        }
         setRevision(saved.revision)
         if (saved.mode !== modeRef.current) {
           modeRef.current = saved.mode
@@ -411,7 +439,7 @@ export function LiveEditor({
     try {
       return await captureCover({ root, mode: modeRef.current, isClean: unchanged })
     } finally {
-      editor.setEditable(ready && !conflict)
+      editor.setEditable(ready && !conflict && !locked)
     }
   }
 
@@ -424,6 +452,56 @@ export function LiveEditor({
       toast.error('Your latest changes are not saved yet. Try again in a moment.')
     }
     return false
+  }
+
+  const pagesQuery = useQuery({
+    queryKey: KEYS.pages(artifactId ?? ''),
+    queryFn: () => api.pages(artifactId ?? ''),
+    enabled: artifactId !== null,
+    retry: false,
+    staleTime: 15_000,
+  })
+  const draftsQuery = useQuery({
+    queryKey: KEYS.drafts(artifactId ?? ''),
+    queryFn: () => draftPages(api, artifactId ?? ''),
+    enabled: artifactId !== null && pagesQuery.isSuccess,
+    retry: false,
+  })
+  const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess)
+  const lockReason =
+    pageLock({ pageId, pages: pagesQuery.data, error: pagesQuery.error }) ?? serverLock
+  const locked = lockReason !== null
+
+  const openDraft = async (targetArtifact: string, targetPage: string | null) => {
+    if (switchingRef.current) {
+      return {
+        ok: false,
+        message: 'Another page is still opening.',
+        handoff: null,
+      } satisfies SwitchResult
+    }
+    switchingRef.current = true
+    setSwitchBusy(true)
+    try {
+      return await switchDraft({
+        artifactId: targetArtifact,
+        pageId: targetPage,
+        settle,
+        open: (nextArtifact, nextPage) =>
+          api.create({ artifact_id: nextArtifact, ...(nextPage ? { page_id: nextPage } : {}) }),
+        go: async (workingCopyId) => {
+          void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+          void queryClient.invalidateQueries({ queryKey: KEYS.drafts(targetArtifact) })
+          await navigate({
+            to: '/artifacts/edit/$working_copy_id',
+            params: { working_copy_id: workingCopyId },
+          })
+        },
+      })
+    } finally {
+      switchingRef.current = false
+      setSwitchBusy(false)
+    }
   }
 
   const withSettled = async (next: DialogName) => {
@@ -453,15 +531,14 @@ export function LiveEditor({
   openRebaseRef.current = openRebase
 
   useEffect(() => {
-    if (!ready || !artifactId || baseVersion === null) return
+    if (!ready || !artifactId || baseVersion === null || locked) return
     let live = true
-    void api
-      .versions(artifactId)
-      .then((list) => {
+    void targetReader(api, { artifactId, pageId })
+      .liveVersions()
+      .then((rows) => {
         if (!live) return
-        const liveRows = list.data.filter((row) => row.state === 'live')
-        const newest = liveRows.reduce((top, row) => Math.max(top, row.number), 0)
-        const deleted = !liveRows.some((row) => row.number === baseVersion)
+        const newest = newestOf(rows)?.number ?? 0
+        const deleted = !rows.some((row) => row.number === baseVersion)
         if (newest > baseVersion || deleted) {
           setBehind({ deleted })
           void openRebaseRef.current('open')
@@ -471,7 +548,7 @@ export function LiveEditor({
     return () => {
       live = false
     }
-  }, [ready, artifactId, baseVersion, api])
+  }, [ready, artifactId, pageId, baseVersion, api, locked])
 
   const rebased = async (outcome: RebaseOutcome) => {
     const saver = saverRef.current
@@ -528,8 +605,8 @@ export function LiveEditor({
   }, [conflict, invalidate])
 
   useEffect(() => {
-    editor?.setEditable(ready && !conflict)
-  }, [editor, ready, conflict])
+    editor?.setEditable(ready && !conflict && !locked)
+  }, [editor, ready, conflict, locked])
 
   const keepMine = async () => {
     const saver = saverRef.current
@@ -620,8 +697,10 @@ export function LiveEditor({
   const readiness: EditorReadiness =
     recovery !== null || !ready
       ? 'recovering'
-      : conflict
-        ? 'conflict'
+      : locked
+        ? 'locked'
+        : conflict
+          ? 'conflict'
         : dialog === 'rebase' || resolving
           ? 'rebasing'
           : status.state === 'saving'
@@ -682,7 +761,7 @@ export function LiveEditor({
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 
   const commentsTab: PanelTab | null =
-    artifactId && editor
+    artifactId && editor && pageId === null
       ? {
           value: 'comments',
           label: 'Comments',
@@ -700,7 +779,45 @@ export function LiveEditor({
         }
       : null
   const assistantTab = useAssistantTab(slotContext)
-  const tabs = [commentsTab, assistantTab].filter((tab): tab is PanelTab => tab !== null)
+  const pagesTab: PanelTab | null =
+    artifactId && pagesQuery.isSuccess
+      ? {
+          value: 'pages',
+          label: 'Pages',
+          title: 'Pages',
+          body: (
+            <PageNavigator
+              api={api}
+              artifactId={artifactId}
+              currentPageId={pageId}
+              pages={pagesQuery.data}
+              drafts={draftsQuery.data}
+              locked={locked}
+              busy={switchBusy}
+              onOpen={(next) => openDraft(artifactId, next)}
+            />
+          ),
+        }
+      : null
+  const collectionTab: PanelTab | null =
+    artifactId && pagesQuery.isSuccess && hasCollectionContext(collection)
+      ? {
+          value: 'collection',
+          label: 'Collection',
+          title: 'Collection',
+          body: (
+            <CollectionContext
+              members={collection.members}
+              memberships={collection.memberships}
+              busy={switchBusy}
+              onEdit={(memberId) => openDraft(memberId, null)}
+            />
+          ),
+        }
+      : null
+  const tabs = [commentsTab, pagesTab, collectionTab, assistantTab].filter(
+    (tab): tab is PanelTab => tab !== null,
+  )
   const panelNoun = tabs.length === 1 && tabs[0]?.value === 'comments' ? 'comments' : 'side panel'
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
@@ -708,7 +825,7 @@ export function LiveEditor({
   if (refusal) {
     return <RefusedView copy={copy} reason={refusal} />
   }
-  const editable = ready && !conflict
+  const editable = ready && !conflict && !locked
 
   return (
     <div
@@ -727,7 +844,8 @@ export function LiveEditor({
         status={status}
         mode={mode}
         onMode={changeMode}
-        busy={busy || !ready}
+        busy={busy || switchBusy || !ready || locked}
+        locked={locked}
         panel={
           tabs.length > 0
             ? { label: panelNoun, open: panelOpen, onToggle: () => setPanelOpen((open) => !open) }
@@ -752,6 +870,25 @@ export function LiveEditor({
           />
         </div>
       )}
+      {lockReason && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="warn" heading="This page is read-only">
+            {lockReason}
+          </Note>
+        </div>
+      )}
+      {showsIndexNote({
+        pageId,
+        readerOn,
+        isCollection: collection.members !== null,
+        homeMode: collection.homeMode,
+      }) && (
+          <div style={{ padding: '8px 16px' }}>
+            <Note tone="neutral">
+              Readers see the generated index of this collection instead of this text.
+            </Note>
+          </div>
+        )}
       {behind && dialog !== 'rebase' && (
         <div style={{ padding: '8px 16px' }}>
           <Note
@@ -863,6 +1000,7 @@ export function LiveEditor({
           target={{
             id: copy.id,
             artifactId,
+            pageId,
             baseVersion,
             revision: saverRef.current?.revision ?? revision,
             publishedRevision,
@@ -878,6 +1016,7 @@ export function LiveEditor({
             setArtifactId(result.artifact_id)
             setBaseVersion(result.version)
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+            void queryClient.invalidateQueries({ queryKey: KEYS.pages(result.artifact_id) })
             if (assistantTab) refreshAssistantChat(slotContext)
           }}
           onKeepEditing={() => setDialog(null)}
@@ -891,6 +1030,7 @@ export function LiveEditor({
           api={api}
           copyId={copy.id}
           artifactId={artifactId}
+          pageId={pageId}
           reason={rebaseReason}
           baseDeleted={behind?.deleted ?? false}
           mine={mineSnapshot}

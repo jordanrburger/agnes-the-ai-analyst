@@ -40,6 +40,13 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll =
   return list
 }
 
+export function copyStatus(copy: WorkingCopySummary): string {
+  if (!copy.artifact_id) return 'New page, never published'
+  return copy.page_id && copy.artifact_title
+    ? `Page of ${copy.artifact_title} · Unpublished changes`
+    : 'Unpublished changes'
+}
+
 export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
   if (copy.access_lost) return false
   return copy.published_revision == null || copy.revision > copy.published_revision
@@ -125,7 +132,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
               <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 {row.access_lost
                   ? 'Only deleting is possible · last saved '
-                  : `${row.artifact_id ? 'Unpublished changes' : 'New page, never published'} · last saved `}
+                  : `${copyStatus(row)} · last saved `}
                 <Timestamp value={row.updated_at} mode="relative" />
               </span>
             </span>
