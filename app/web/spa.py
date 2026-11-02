@@ -8,8 +8,6 @@ Tested: tests/test_spa_shell.py
 
 Key responsibilities:
 - Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
-- Serve every page document from one catch-all that matches the path against the
-  route list and renders the shell (``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
   or the dev-server tags when ``AGNES_SPA_DEV_SERVER`` is set.
 
@@ -1905,8 +1903,7 @@ templates.env.globals["spa_island_tags"] = island_tags
 def literal_siblings(app_routes: Iterable[Any], template: str, listed: Iterable[str] = ()) -> list[str]:
     """Literal GET paths the server answers that `template` would also match.
 
-    The server serves them ahead of the template (every server route is registered
-    before the shell catch-all), so
+    The server serves them ahead of the template, so
     `/admin/data-packages/new` is the builder, never package "new". The client
     router has no view of the server's other routes, so the bootstrap carries
     this list for it to honour the same precedence on a client-side transition.

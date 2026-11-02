@@ -141,7 +141,6 @@ def test_the_rail_gets_the_journey_it_paints_first(chat_rail, admin_cookie, flag
 
 
 def test_an_unreadable_journey_is_unknown_not_done(chat_rail, admin_cookie, monkeypatch):
-    """A failed read is "we could not check", never "you are done"."""
     import app.web.rail_model as rail_model
 
     monkeypatch.setattr(rail_model, "journey_rail", lambda user_id: None)
