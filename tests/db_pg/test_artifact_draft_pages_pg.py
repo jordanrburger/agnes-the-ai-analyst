@@ -111,6 +111,7 @@ def test_a_draft_page_is_a_seeded_child_of_its_document_and_is_listed_with_it(en
     assert _get(env, page).json()["markdown"] == "# Methods\n"
     untitled = _add(env, root, None).json()
     assert untitled["title"] == "Untitled page" and untitled["position"] == 2
+    assert _add(env, root, "   ").status_code == 400
 
     document = _get(env, root).json()
     assert [d["id"] for d in document["draft_pages"]] == [page["id"], untitled["id"]]

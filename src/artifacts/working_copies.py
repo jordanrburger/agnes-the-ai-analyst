@@ -540,7 +540,9 @@ class WorkingCopies:
                     "pages can be added only to a document that has not been published yet",
                     hint="publish the document, then add pages to it from its page",
                 )
-            clean = self._check_title(title or "") or DEFAULT_PAGE_TITLE
+            clean = DEFAULT_PAGE_TITLE if title is None else self._check_title(title)
+            if not clean:
+                raise InvalidContent("the title of a page must not be empty", hint="leave it out for Untitled page")
             cap = self._max_draft_pages()
             if self.repo.count_children(parent_id) >= cap:
                 raise WorkingCopyLimit(
