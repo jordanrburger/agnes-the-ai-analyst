@@ -43,14 +43,15 @@ export const originallyLabel = (row: {
 }): string | null => {
   const name = row.imported_author_name?.trim()
   const at = toDate(row.imported_created_at)
-  if (!name && !at) return null
-  return `Originally ${[name || 'unknown', at ? shortDate(at) : ''].filter(Boolean).join(', ')} · imported`
+  const parts = [name, at ? shortDate(at) : ''].filter(Boolean)
+  return parts.length ? `Originally ${parts.join(', ')}` : null
 }
 
 export const commentMeta = (row: CommentThread) => {
   const replies = (row.replies ?? []).length
   return [
-    originallyLabel(row) ?? (row.author_name || 'a reader'),
+    row.author_name || 'a reader',
+    ...(originallyLabel(row) ? [originallyLabel(row) as string] : []),
     `on v${row.version_number ?? '?'}`,
     ...(replies ? [`${replies} ${replies === 1 ? 'reply' : 'replies'}`] : []),
   ].join(' · ')

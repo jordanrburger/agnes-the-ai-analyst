@@ -28,6 +28,7 @@ def _artifacts_env(monkeypatch):
     real = switches.switch_value
     on = {"artifact_knowledge_spaces", "artifact_collection_reader", "artifact_collection_map"}
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
+    return store
 
 
 @pytest.fixture
@@ -299,27 +300,32 @@ def test_provenance_round_trips_through_the_api(world):
 
 def test_plain_publish_payload_cannot_set_import_fields(world):
     c, tok = world
-    r = c.post(
-        "/api/artifacts",
-        json={
-            "html": "<h1>Hi</h1>",
-            "title": "Sneaky",
-            "import_state": "importing",
-            "imported_from": {"export_id": "x"},
-            "imported_author_name": "Mallory",
-        },
-        headers=tok,
-    )
-    assert r.status_code in (201, 422), r.text
-    if r.status_code == 201:
-        got = c.get(f"/api/artifacts/{r.json()['id']}", headers=tok)
-        assert got.status_code == 200
-        assert got.json()["imported_from"] is None
-        with _engine().connect() as conn:
-            state = conn.execute(
-                sa.text("SELECT import_state FROM artifacts WHERE id = :id"), {"id": r.json()["id"]}
-            ).scalar_one()
-        assert state is None
+    extra = {
+        "import_state": "importing",
+        "import_digest": "d",
+        "imported_from": {"export_id": "x"},
+        "imported_author_name": "Mallory",
+        "imported_created_at": "2020-01-01T00:00:00Z",
+        "imported_original_id": "o",
+    }
+    r = c.post("/api/artifacts", json={"html": "<h1>Hi</h1>", "title": "Sneaky", **extra}, headers=tok)
+    assert r.status_code == 201, r.text
+    aid = r.json()["id"]
+    v = c.post(f"/api/artifacts/{aid}/versions", json={"html": "<h1>2</h1>", "base_version": 1, **extra}, headers=tok)
+    assert v.status_code == 201, v.text
+    with _engine().connect() as conn:
+        art = conn.execute(
+            sa.text("SELECT import_state, import_digest, imported_from FROM artifacts WHERE id = :id"), {"id": aid}
+        ).one()
+        versions = conn.execute(
+            sa.text(
+                "SELECT imported_author_name, imported_created_at, imported_original_id "
+                "FROM artifact_versions WHERE artifact_id = :id"
+            ),
+            {"id": aid},
+        ).all()
+    assert tuple(art) == (None, None, None)
+    assert len(versions) == 2 and all(tuple(row) == (None, None, None) for row in versions)
 
 
 def test_digest_is_unique_per_owner_while_importing_and_free_after_failure(world):
@@ -345,3 +351,341 @@ def test_import_state_refuses_unknown_values(world):
     art = _publish(c, tok)
     with pytest.raises(IntegrityError):
         _set_state(art["id"], "half-done")
+
+
+def _plant_workflow(artifact_id: str, owner: str = "analyst1") -> None:
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO workflows (artifact_id, owner_user_id) VALUES (:id, :o)"),
+            {"id": artifact_id, "o": owner},
+        )
+
+
+def test_workflow_routes_refuse_a_hidden_artifact(world, monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_agent_workflows_enabled", lambda: True)
+    c, tok = world
+    art = _publish(c, tok)
+    _plant_workflow(art["id"])
+    assert c.get(f"/api/workflows/{art['id']}/deputies", headers=tok).status_code != 404
+    _set_state(art["id"], "importing")
+    base = f"/api/workflows/{art['id']}"
+    assert c.get(f"{base}/readiness?probe=false", headers=tok).status_code == 404
+    assert c.get(f"{base}/consents", headers=tok).status_code == 404
+    assert c.get(f"{base}/deputies", headers=tok).status_code == 404
+    assert c.post(f"{base}/pause", headers=tok).status_code == 404
+    assert c.post(f"{base}/resume", headers=tok).status_code == 404
+    assert c.delete(f"{base}/activation", headers=tok).status_code == 404
+    assert c.post(f"{base}/activation", json={}, headers=tok).status_code == 404
+    with _engine().connect() as conn:
+        paused = conn.execute(
+            sa.text("SELECT paused_at FROM workflows WHERE artifact_id = :id"), {"id": art["id"]}
+        ).scalar_one()
+    assert paused is None
+
+
+def test_operator_resolution_refuses_a_hidden_artifact(world):
+    from src.workflows import operators
+    from src.workflows.errors import WorkflowError
+
+    c, tok = world
+    art = _publish(c, tok)
+    _plant_workflow(art["id"])
+    assert operators.resolve_operator("analyst1", art["id"], "pause").role == "owner"
+    _set_state(art["id"], "failed")
+    with pytest.raises(WorkflowError):
+        operators.resolve_operator("analyst1", art["id"], "pause")
+
+
+def test_invocation_reconcile_refuses_a_hidden_artifact(world, monkeypatch):
+    from src.workflows import reconcile
+
+    c, tok = world
+    art = _publish(c, tok)
+    _plant_workflow(art["id"])
+    _set_state(art["id"], "importing")
+    run = {"id": "R", "root_run_id": "R", "artifact_id": art["id"], "initiator_user_id": "analyst1"}
+    invocation = {
+        "id": "I",
+        "root_run_id": "R",
+        "run_id": "R",
+        "state": "outcome_unknown",
+        "consent_id": None,
+        "credential_subject_user_id": None,
+    }
+
+    class Runs:
+        def get(self, run_id):
+            return run
+
+    class Dispatch:
+        def get_invocation(self, invocation_id):
+            return invocation
+
+        def latest_receipt(self, invocation_id):
+            raise AssertionError("a hidden workflow must not be reconciled")
+
+    monkeypatch.setattr("src.repositories.workflow_runs_repo", lambda: Runs())
+    monkeypatch.setattr("src.repositories.workflow_dispatch_repo", lambda: Dispatch())
+    with pytest.raises(reconcile.ReconcileRefused) as refused:
+        reconcile.reconcile_invocation(user_id="analyst1", run_id="R", invocation_id="I", outcome="not_sent", note=None)
+    assert (refused.value.status, refused.value.code) == (404, "invocation_not_found")
+
+
+def test_summarize_job_skips_a_hidden_artifact(world, monkeypatch):
+    from src.artifacts import summaries
+
+    c, tok = world
+    art = _publish(c, tok)
+    with _engine().begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_versions SET summary = NULL WHERE artifact_id = :id"), {"id": art["id"]})
+    _set_state(art["id"], "importing")
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config", lambda: {"enabled": True, "summaries_llm_enabled": True}
+    )
+
+    def refuse():
+        raise AssertionError("the model must not see a hidden artifact")
+
+    monkeypatch.setattr(summaries, "_extractor", refuse)
+    result = summaries.run_summarize_job({"artifact_id": art["id"], "number": 1})
+    assert result["status"] == "skipped"
+    with _engine().connect() as conn:
+        summary = conn.execute(
+            sa.text("SELECT summary FROM artifact_versions WHERE artifact_id = :id"), {"id": art["id"]}
+        ).scalar_one()
+    assert summary is None
+
+
+def test_code_review_job_skips_a_hidden_artifact(world):
+    from src.artifacts import code_review
+
+    c, tok = world
+    art = _publish(c, tok)
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET code_review_state = 'pending', code_review_run = 'R1' "
+                "WHERE artifact_id = :id"
+            ),
+            {"id": art["id"]},
+        )
+    _set_state(art["id"], "importing")
+    result = code_review.run_code_review_job({"artifact_id": art["id"], "number": 1, "run": "R1"})
+    assert result["status"] == "skipped"
+    with _engine().connect() as conn:
+        state = conn.execute(
+            sa.text("SELECT code_review_state FROM artifact_versions WHERE artifact_id = :id"), {"id": art["id"]}
+        ).scalar_one()
+    assert state == "pending"
+
+
+def test_explicit_version_read_refuses_a_hidden_artifact(world):
+    from src.artifacts.errors import NotFound
+    from src.artifacts.service import service
+
+    c, tok = world
+    art = _publish(c, tok)
+    assert service()._require_version(art["id"], 1)["number"] == 1
+    _set_state(art["id"], "importing")
+    with pytest.raises(NotFound):
+        service()._require_version(art["id"], 1)
+
+
+def _store_blob(artifact_id: str, key: str) -> None:
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET imported_queries_key = :k WHERE artifact_id = :id"),
+            {"k": key, "id": artifact_id},
+        )
+
+
+def test_imported_queries_blob_is_kept_by_gc_and_purged_with_the_artifact(world, _artifacts_env):
+    from src.artifacts.gc import reconcile
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    key = f"artifacts/{art['id']}/v1/imported-queries.json"
+    _artifacts_env.put_bytes(key, b"{}", "x")
+    _store_blob(art["id"], key)
+    assert key in artifacts_repo().all_referenced_keys()
+    reconcile(repo=artifacts_repo(), store=_artifacts_env, grace_seconds=0)
+    assert key in _artifacts_env.objects
+    assert key in artifacts_repo().delete(art["id"])
+
+
+def test_deleting_a_version_queues_its_imported_queries_blob(world):
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    published = c.post(
+        f"/api/artifacts/{art['id']}/versions", json={"html": "<h1>2</h1>", "base_version": 1}, headers=tok
+    )
+    assert published.status_code == 201, published.text
+    key = f"artifacts/{art['id']}/v1/imported-queries.json"
+    _store_blob(art["id"], key)
+    assert c.delete(f"/api/artifacts/{art['id']}/versions/1", headers=tok).status_code in (200, 204)
+    assert key in {row["object_key"] for row in artifacts_repo().pending_blob_deletions()}
+
+
+def test_gc_leaves_the_upload_of_a_live_import_alone(world, _artifacts_env):
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts.gc import reconcile
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    live = _publish(c, tok)
+    expired = _publish(c, tok)
+    keys = {}
+    for art, lease in ((live, timedelta(minutes=10)), (expired, timedelta(minutes=-10))):
+        key = f"artifacts/{art['id']}/import/upload.zip"
+        keys[art["id"]] = key
+        _artifacts_env.put_bytes(key, b"zip", "x")
+        _set_state(art["id"], "importing")
+        with _engine().begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
+                {"t": datetime.now(UTC) + lease, "id": art["id"]},
+            )
+    reconcile(repo=artifacts_repo(), store=_artifacts_env, grace_seconds=0)
+    assert keys[live["id"]] in _artifacts_env.objects
+    assert keys[expired["id"]] not in _artifacts_env.objects
+
+
+def test_hidden_notifications_are_left_out_of_the_inbox(world):
+    from src.repositories import notifications_inbox_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    other = _publish(c, tok)
+    with _engine().begin() as conn:
+        for aid in (art["id"], other["id"]):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO notifications (id, user_id, kind, title, target_type, target_id, event_key) "
+                    "VALUES (:n, 'analyst1', 'artifact_comment', 't', 'artifact', :a, :n)"
+                ),
+                {"n": f"n-{aid}", "a": aid},
+            )
+    inbox = notifications_inbox_repo()
+    assert {r["target_id"] for r in inbox.list_for_user("analyst1")} == {art["id"], other["id"]}
+    assert inbox.unread_count("analyst1") == 2
+    _set_state(art["id"], "importing")
+    assert {r["target_id"] for r in inbox.list_for_user("analyst1")} == {other["id"]}
+    assert inbox.unread_count("analyst1") == 1
+
+
+def test_related_link_to_a_hidden_artifact_cannot_be_removed(world):
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    visible = _publish(c, tok)
+    hidden = _publish(c, tok)
+    assert artifacts_repo().add_related_link(visible["id"], hidden["id"], "analyst1")
+    _set_state(hidden["id"], "importing")
+    r = c.delete(f"/api/artifacts/{visible['id']}/related/{hidden['id']}", headers=tok)
+    assert r.status_code == 404
+    with _engine().connect() as conn:
+        left = conn.execute(sa.text("SELECT COUNT(*) FROM artifact_links WHERE kind = 'related'")).scalar_one()
+    assert left == 1
+
+
+def test_reserved_expiry_spares_an_import_with_a_live_lease(world):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_versions (artifact_id, number, state, title, source_type, html_key, "
+                "reserved_at) VALUES (:id, 2, 'reserved', 't', 'html', :k, now() - interval '2 days')"
+            ),
+            {"id": art["id"], "k": f"artifacts/{art['id']}/v2/index.html"},
+        )
+    _set_state(art["id"], "importing")
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) + timedelta(minutes=10), "id": art["id"]},
+        )
+    cutoff = datetime.now(UTC) - timedelta(hours=1)
+    assert artifacts_repo().claim_expired_reserved(cutoff) == []
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET import_lease_until = :t WHERE id = :id"),
+            {"t": datetime.now(UTC) - timedelta(minutes=1), "id": art["id"]},
+        )
+    assert [row["number"] for row in artifacts_repo().claim_expired_reserved(cutoff)] == [2]
+
+
+def test_operation_row_cannot_grant_a_level(world):
+    from app.artifacts.access import effective_level
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    _set_state(art["id"], "importing")
+    repo = artifacts_repo()
+    with repo.engine.connect() as conn:
+        row = repo.get_in(conn, art["id"], include_import=True)
+        assert repo.get_in(conn, art["id"]) is None
+    assert row is not None and row["import_state"] == "importing"
+    assert effective_level({"id": "analyst1", "is_admin": False}, row) is None
+    assert effective_level({"id": "admin1", "is_admin": True}, row) is None
+
+
+def test_operation_is_readable_by_its_owner_after_completion(world):
+    from src.repositories import artifacts_repo
+
+    c, tok = world
+    art = _publish(c, tok)
+    repo = artifacts_repo()
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET imported_from = CAST(:f AS jsonb) WHERE id = :id"),
+            {"f": '{"export_id": "e1"}', "id": art["id"]},
+        )
+    done = repo.get_import_operation(art["id"], "analyst1")
+    assert done is not None and done["import_state"] is None and done["imported_from"]["export_id"] == "e1"
+    assert repo.get_import_operation(art["id"], "someone-else") is None
+    assert c.get(f"/api/artifacts/{art['id']}", headers=tok).status_code == 200
+
+
+def test_reader_host_payloads_carry_the_provenance(world):
+    c, tok = world
+    art = _publish(c, tok)
+    thread = c.post(
+        f"/api/artifacts/{art['id']}/comments", json={"body": "Looks right", "title": "T"}, headers=tok
+    ).json()
+    reply = c.post(
+        f"/api/artifacts/{art['id']}/comments/{thread['id']}/replies", json={"body": "Agreed"}, headers=tok
+    ).json()
+    with _engine().begin() as conn:
+        for table, row_id in (
+            ("artifact_comment_threads", thread["id"]),
+            ("artifact_comment_replies", reply["id"]),
+        ):
+            conn.execute(sa.text(f"UPDATE {table} SET imported_author_name = 'Alice' WHERE id = :id"), {"id": row_id})
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET imported_author_name = 'Alice', "
+                "imported_created_at = '2026-10-03T09:30:00+00:00' WHERE artifact_id = :id"
+            ),
+            {"id": art["id"]},
+        )
+    rc = _reader(c)
+    comments = rc.get(f"/p/{art['share_id']}/comments")
+    assert comments.status_code == 200, comments.text
+    thread_row = comments.json()["threads"][0]
+    assert thread_row["imported_author_name"] == "Alice"
+    assert thread_row["replies"][0]["imported_author_name"] == "Alice"
+    versions = rc.get(f"/p/{art['share_id']}/versions")
+    assert versions.status_code == 200, versions.text
+    version_row = versions.json()["versions"][0]
+    assert version_row["imported_author_name"] == "Alice"
+    assert version_row["imported_created_at"].startswith("2026-10-03T09:30:00")

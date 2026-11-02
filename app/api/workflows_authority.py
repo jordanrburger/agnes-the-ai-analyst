@@ -18,8 +18,23 @@ from src.workflows import handover as handover_rules
 from src.workflows import operators
 from src.workflows.operators import Operator
 
-router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_enabled)])
-safety_router = APIRouter(prefix="/api/workflows", tags=["workflows"])
+
+
+def _require_visible_artifact(artifact_id: str, user: Any = Depends(get_current_user)) -> None:
+    from src.repositories import artifacts_repo
+
+    if artifacts_repo().get(artifact_id) is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+router = APIRouter(
+    prefix="/api/workflows",
+    tags=["workflows"],
+    dependencies=[Depends(require_workflows_enabled), Depends(_require_visible_artifact)],
+)
+safety_router = APIRouter(
+    prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(_require_visible_artifact)]
+)
 
 
 class WorkflowStepRefOut(BaseModel):
@@ -340,7 +355,9 @@ def _operator(user: Any, artifact_id: str, operation: str) -> Operator:
     from src.repositories import artifacts_repo
 
     artifact = artifacts_repo().get(artifact_id)
-    if isinstance(user, PRINCIPAL_TYPES) and (artifact is None or effective_level(user, artifact) is None):
+    if artifact is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    if isinstance(user, PRINCIPAL_TYPES) and effective_level(user, artifact) is None:
         raise HTTPException(status_code=404, detail={"error": "not_found"})
     try:
         return operators.resolve_operator(human_id(user), artifact_id, operation)

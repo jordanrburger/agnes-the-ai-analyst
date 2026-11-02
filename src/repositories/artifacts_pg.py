@@ -459,25 +459,28 @@ class ArtifactsPgRepository:
         """
         lock = " FOR UPDATE" if for_update else " FOR SHARE" if for_share else ""
         barrier = "" if include_import else " AND import_state IS NULL"
+        columns = f"{_PUB_COLS}, import_state" if include_import else _PUB_COLS
         row = (
-            conn.execute(sa.text(f"SELECT {_PUB_COLS} FROM artifacts WHERE id = :v{barrier}{lock}"), {"v": artifact_id})
+            conn.execute(sa.text(f"SELECT {columns} FROM artifacts WHERE id = :v{barrier}{lock}"), {"v": artifact_id})
             .mappings()
             .first()
         )
         return _row(row)
 
     def get_import_operation(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
-        """The import operation row of an artifact still being imported (or
-        failed), for its owner only. Every other read of the artifact answers
-        as if it did not exist; a finished import (``import_state`` NULL)
-        has no operation to report."""
+        """The import operation row of an artifact imported by ``owner_user_id``
+        — still running, failed, or finished (``import_state`` NULL with
+        ``imported_from`` set, which keeps its digest and report), for its
+        owner only. Every other read of an unfinished import answers as if it
+        did not exist."""
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         f"SELECT {_PUB_COLS}, import_state, import_digest, import_lease_until, import_error, "
                         "import_progress FROM artifacts "
-                        "WHERE id = :id AND owner_user_id = :owner AND import_state IS NOT NULL"
+                        "WHERE id = :id AND owner_user_id = :owner "
+                        "AND (import_state IS NOT NULL OR imported_from IS NOT NULL)"
                     ),
                     {"id": artifact_id, "owner": owner_user_id},
                 )
@@ -1940,14 +1943,18 @@ class ArtifactsPgRepository:
         abandoned upload's ``queries.json`` is not on the row; the reconcile
         pass collects it as an unreferenced object.
         """
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             rows = [
                 dict(r)
                 for r in conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff RETURNING *"
+                        "DELETE FROM artifact_versions WHERE state = 'reserved' AND reserved_at < :cutoff "
+                        "AND NOT EXISTS "
+                        "(SELECT 1 FROM artifacts ia WHERE ia.id = artifact_versions.artifact_id "
+                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) RETURNING *"
                     ),
-                    {"cutoff": older_than},
+                    {"cutoff": older_than, "now": now},
                 )
                 .mappings()
                 .all()
@@ -1955,25 +1962,35 @@ class ArtifactsPgRepository:
             page_rows = (
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff RETURNING v.*, p.artifact_id"
+                        "DELETE FROM artifact_page_versions v USING artifact_pages p WHERE v.page_id = p.id AND v.state = 'reserved' AND v.reserved_at < :cutoff "
+                        "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = p.artifact_id "
+                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) "
+                        "RETURNING v.*, p.artifact_id"
                     ),
-                    {"cutoff": older_than},
+                    {"cutoff": older_than, "now": now},
                 )
                 .mappings()
                 .all()
             )
             rows.extend(dict(row) for row in page_rows)
             for row in rows:
-                keys = [row.get("html_key"), row.get("source_key"), row.get("queries_key")]
+                keys = [
+                    row.get("html_key"),
+                    row.get("source_key"),
+                    row.get("queries_key"),
+                    row.get("imported_queries_key"),
+                ]
                 self.enqueue_blob_deletions(conn, row["artifact_id"], [k for k in keys if k])
         with self._engine.begin() as conn:
             pending_pages = (
                 conn.execute(
                     sa.text(
                         "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
+                        "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = artifact_pages.artifact_id "
+                        "AND ia.import_state = 'importing' AND ia.import_lease_until > :now) "
                         "FOR UPDATE SKIP LOCKED"
                     ),
-                    {"cutoff": older_than},
+                    {"cutoff": older_than, "now": now},
                 )
                 .scalars()
                 .all()
@@ -2010,6 +2027,22 @@ class ArtifactsPgRepository:
             )
         return int(result.rowcount or 0)
 
+    def live_import_prefixes(self, now: datetime) -> list[str]:
+        """Object-key prefixes the reconcile pass must leave alone: the spooled
+        upload of every import whose lease is still live."""
+        with self._engine.connect() as conn:
+            ids = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id FROM artifacts WHERE import_state = 'importing' AND import_lease_until > :now"
+                    ),
+                    {"now": now},
+                )
+                .scalars()
+                .all()
+            )
+        return [f"artifacts/{artifact_id}/import/" for artifact_id in ids]
+
     def all_referenced_keys(self) -> set[str]:
         """Every object key a live row still points at — the reconcile pass's
         "keep" set, against which an orphan in the bucket is anything else."""
@@ -2028,6 +2061,7 @@ class ArtifactsPgRepository:
                     "UNION SELECT html_key AS k FROM artifact_versions "
                     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
                     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
+                    "UNION SELECT imported_queries_key AS k FROM artifact_versions WHERE imported_queries_key IS NOT NULL "
                     "UNION SELECT html_key AS k FROM artifact_page_versions "
                     "UNION SELECT source_key AS k FROM artifact_page_versions "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
@@ -3312,13 +3346,14 @@ class ArtifactsPgRepository:
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
             sa.text(
-                "SELECT html_key, source_key, queries_key, cover_key FROM artifact_versions WHERE artifact_id = :id"
+                "SELECT html_key, source_key, queries_key, cover_key, imported_queries_key "
+                "FROM artifact_versions WHERE artifact_id = :id"
             ),
             {"id": artifact_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key, queries_key, cover_key in rows:
-            for key in (html_key, source_key, queries_key, cover_key):
+        for html_key, source_key, queries_key, cover_key, imported_queries_key in rows:
+            for key in (html_key, source_key, queries_key, cover_key, imported_queries_key):
                 if key:
                     keys.append(key)
         artifact_cover = conn.execute(

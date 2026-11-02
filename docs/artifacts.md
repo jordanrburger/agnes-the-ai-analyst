@@ -3215,10 +3215,13 @@ switch).
   not found on every read path: `ArtifactsPgRepository.get`, `get_many`,
   `get_by_share_id`, `get_in`, the list, facets and search predicate
   (`_list_view_where`), the reader host, the knowledge bundle, collection
-  members and map, links, the event feed and notifications. The barrier does
+  members and map, links, the event feed, the notifications inbox, the workflow
+  authority routes, workflow run reconciliation and the summary and code-review
+  jobs. The barrier does
   not depend on the switch. Only
   `ArtifactsPgRepository.get_import_operation(artifact_id, owner_user_id)`
-  returns the row, and `effective_level` refuses any row that carries
+  returns the row (also after the import finished, while `imported_from` is set),
+  and `effective_level` refuses any row that carries
   `import_state`. A new query over `artifacts` adds `import_state IS NULL`.
 - **Provenance.** `imported_author_name`, `imported_created_at` and
   `imported_original_id` on versions, page versions, comment threads, replies
@@ -3226,8 +3229,13 @@ switch).
   `imported_recorder_name` on decisions, `imported_queries_key` on versions),
   and `imported_from` on the artifact. They are untrusted claims from the
   archive, never matched to a local user; local author, recorder and created
-  time stay the importer and now. The API returns them when set and the UI
-  shows "Originally <name>, <date> · imported".
+  time stay the importer and now. The API and the reader host return them when
+  set and the UI appends "Originally <name>, <date>" to the local author.
+- **Blobs and cleanup.** `imported_queries_key` is in the reconcile keep set,
+  the version deletion inventory and the purge outbox; the spooled upload under
+  `artifacts/{id}/import/` is kept while the import's lease is live, and the
+  reserved-version expiry skips artifacts with a live import lease. Downgrading
+  migration 0459 is refused while an import is unfinished.
 
 ## The reader menu
 

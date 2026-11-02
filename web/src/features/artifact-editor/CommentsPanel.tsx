@@ -102,7 +102,9 @@ export function CommentsList({
             }}
           >
             <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-              {originallyLabel(thread) ?? thread.author_name ?? 'Someone'}
+              {[thread.author_name ?? 'Someone', originallyLabel(thread)]
+                .filter(Boolean)
+                .join(' · ')}
               {selector ? '' : ' on the whole document'}
             </span>
             {selector && (

@@ -3680,8 +3680,8 @@ class ArtifactsService:
         return artifact
 
     def _require_version(self, artifact_id: str, number: int | None, *, servable: bool = False) -> dict:
+        artifact = self._require(artifact_id)
         if number is None:
-            artifact = self._require(artifact_id)
             number = artifact.get("head_version")
             if number is None:
                 raise NotFound("this artifact has no live version")
@@ -3706,7 +3706,13 @@ class ArtifactsService:
             row = self.repo.delete_version(conn, artifact_id, number)
             keys = [
                 k
-                for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key"), row.get("cover_key"))
+                for k in (
+                    row.get("html_key"),
+                    row.get("source_key"),
+                    row.get("queries_key"),
+                    row.get("cover_key"),
+                    row.get("imported_queries_key"),
+                )
                 if k
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)

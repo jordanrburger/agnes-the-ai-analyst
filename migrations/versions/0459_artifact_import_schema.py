@@ -55,6 +55,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    pending = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM artifacts WHERE import_state IS NOT NULL")).scalar()
+    if pending:
+        raise RuntimeError(
+            f"Refusing to downgrade 0459_artifact_import_schema: {pending} artifact(s) are still importing or "
+            "failed an import and would become visible as ordinary artifacts. Let the imports finish or delete "
+            "them first."
+        )
     op.drop_index("ix_artifacts_import_state", table_name="artifacts")
     op.drop_index("uq_artifacts_owner_import_digest", table_name="artifacts")
     op.drop_constraint("ck_artifacts_import_state", "artifacts", type_="check")
