@@ -108,6 +108,7 @@ interface PackageDetailPageProps {
   withProse?: boolean
   framedAside?: boolean
   inSideNav?: boolean
+  rememberSections?: boolean
   onEdit: () => void
   onAddTable: () => void
 }
@@ -118,11 +119,13 @@ function PackageDetailPage({
   withProse = false,
   framedAside = false,
   inSideNav = false,
+  rememberSections = false,
   onEdit,
   onAddTable,
 }: PackageDetailPageProps) {
   return (
     <DetailPage<PackageDetail>
+      rememberSections={rememberSections}
       nav={inSideNav ? <SideNav title="Package" items={SIBLINGS} current="overview" /> : undefined}
       query={query}
       header={(pkg) => ({
@@ -390,6 +393,10 @@ export const SingleColumn: Story = {
 
 export const InSideNav: Story = {
   args: { inSideNav: true },
+}
+
+export const RememberedSections: Story = {
+  args: { rememberSections: true },
 }
 
 export const Loading: Story = {
