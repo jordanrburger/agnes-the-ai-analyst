@@ -5736,8 +5736,8 @@ button.resource-chip:active {
 
 .transcript__waterfall {
   padding: 8px 10px;
-  border: 1px solid var(--ds-border-light);
   border-radius: var(--radius-md, 8px);
+  background: var(--ds-surface-dim);
   font-size: var(--fs-11, 11px);
 }
 
