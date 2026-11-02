@@ -45,7 +45,10 @@ jobs:
           mkdir -p reports
           fetch() {
             workflow=$1; artifact=$2; filter=$3
-            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --status success $filter --limit "$RUN_LOOKBACK" --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs.txt"
+            if ! gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --status success $filter --limit "$RUN_LOOKBACK" --json databaseId,headSha --jq '.[] | "\(.databaseId) \(.headSha)"' > "$RUNNER_TEMP/runs.txt"; then
+              echo "::warning title=Test maintenance inputs::could not list $workflow runs for $artifact"
+              return 0
+            fi
             while read -r run_id head_sha; do
               git merge-base --is-ancestor "$head_sha" origin/main 2>/dev/null || continue
               if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact" --dir "reports/$artifact" 2>/dev/null < /dev/null; then
