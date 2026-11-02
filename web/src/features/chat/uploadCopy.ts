@@ -40,13 +40,13 @@ export interface StoreOutcomeInput {
   stack: 'added' | 'pending' | 'failed' | 'skipped'
 }
 
-export const storeHome = (pluginsOn: boolean) =>
-  pluginsOn
-    ? { name: 'Plugins', yours: 'Plugins', the: 'Plugins' }
-    : { name: 'Library', yours: 'your Library', the: 'the Library' }
+export const storeHome = (label: string) =>
+  label === 'Library'
+    ? { name: label, yours: 'your Library', the: 'the Library' }
+    : { name: label, yours: label, the: label }
 
-export const storeSavedCopy = ({ share, stack }: StoreOutcomeInput, pluginsOn: boolean) => {
-  const home = storeHome(pluginsOn)
+export const storeSavedCopy = ({ share, stack }: StoreOutcomeInput, label: string) => {
+  const home = storeHome(label)
   const head = share
     ? `Submitted to the Store for review. It's in your ${home.name} now.`
     : `Saved to your ${home.name}, private to you.`

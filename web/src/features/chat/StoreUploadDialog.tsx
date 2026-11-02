@@ -4,8 +4,8 @@ import { DialogShell } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { uploadsApi, type StoreKind } from './uploadsApi'
 import type { ApiClient } from '../../api/client'
-import { usePluginsDestination } from '../library-classic/switch'
 import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeHome, storeSavedCopy } from './uploadCopy'
+import { useStoreHomeLabel } from './useStoreHome'
 import { UploadDropZone } from './UploadDropZone'
 
 const KINDS: readonly { kind: StoreKind; label: string; hint: string }[] = [
@@ -23,8 +23,8 @@ export const StoreUploadDialog = ({
   brand: string
   onClose: () => void
 }) => {
-  const pluginsOn = usePluginsDestination()
-  const home = storeHome(pluginsOn)
+  const homeLabel = useStoreHomeLabel()
+  const home = storeHome(homeLabel)
   const [kind, setKind] = useState<StoreKind>('skill')
   const [file, setFile] = useState<File | null>(null)
   const [stack, setStack] = useState(true)
@@ -38,7 +38,7 @@ export const StoreUploadDialog = ({
     setBusy(true)
     try {
       const saved = await uploadsApi(api).saveToStore({ file, kind, share }, stack)
-      toast.success(storeSavedCopy(saved, pluginsOn), { timeout: 6000 })
+      toast.success(storeSavedCopy(saved, homeLabel), { timeout: 6000 })
       onClose()
       setTimeout(
         () => window.open(`/library?new=${encodeURIComponent(saved.id)}`, '_blank', 'noopener'),
