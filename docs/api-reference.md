@@ -2905,7 +2905,11 @@ end-of-pass orphan sweep's rule and 15-minute grace period. Repeat until
 collection other SharePoint connections also route into, a file is pruned only
 when every one of them excludes it; a collection where another connection has
 no exclude paths can match nothing and is counted as
-`shared_collections_skipped`. `404` while the switch is off;
+`shared_collections_skipped`. An excluded file holding claims is left in place
+when a byte-identical copy in its collection is not excluded, because that
+copy's evidence sits on it and nothing would re-extract the copy; a dry run and
+the `done` call count these as `files_kept_for_copy` and
+`claims_kept_for_copy`. `404` while the switch is off;
 `409 facts_exclude_paths_empty` when the connection has no exclude paths;
 `409 facts_extraction_running` while a facts pass runs for it or another
 connection feeding a pruned collection, and `409 facts_batch_in_flight` while

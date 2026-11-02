@@ -169,40 +169,46 @@ def _excluded_where(selection: ExcludedSelection, alias: str = "f") -> tuple[str
     return f"({' OR '.join(clauses)})" if clauses else "false", params
 
 
+def _has_kept_copy(selection: ExcludedSelection) -> str:
+    kept_where, _ = _excluded_where(selection, alias="k")
+    return (
+        "EXISTS (SELECT 1 FROM corpus_file_sources own "
+        "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
+        "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
+        "JOIN corpus_files k ON k.id = copy.corpus_file_id "
+        f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE)"
+    )
+
+
+def file_sources_present(conn: Any) -> bool:
+    if not conn.execute(sa.text("SELECT to_regclass('corpus_file_sources') IS NOT NULL")).scalar():
+        return False
+    return bool(conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_file_sources)")).scalar())
+
+
 def count_excluded(conn: Any, selection: ExcludedSelection) -> dict[str, int]:
     where, params = _excluded_where(selection)
     row = conn.execute(
         sa.text(
-            "SELECT count(*) AS files, count(cc.n) AS with_claims, coalesce(sum(cc.n), 0) AS claims "
+            "SELECT count(*) FILTER (WHERE NOT kept.is_kept) AS files, "
+            "count(cc.n) FILTER (WHERE NOT kept.is_kept) AS with_claims, "
+            "coalesce(sum(cc.n) FILTER (WHERE NOT kept.is_kept), 0) AS claims, "
+            "count(cc.n) FILTER (WHERE kept.is_kept) AS files_kept, "
+            "coalesce(sum(cc.n) FILTER (WHERE kept.is_kept), 0) AS claims_kept "
             "FROM corpus_files f LEFT JOIN LATERAL "
             "(SELECT count(*) AS n FROM claims c WHERE c.corpus_file_id = f.id HAVING count(*) > 0) cc ON true "
+            f"CROSS JOIN LATERAL (SELECT cc.n IS NOT NULL AND {_has_kept_copy(selection)} AS is_kept) kept "
             f"WHERE {where}"
         ),
         params,
     ).one()
-    return {"files_excluded": int(row[0]), "files_with_claims": int(row[1]), "claims": int(row[2])}
-
-
-def count_retained_copy_evidence(conn: Any, selection: ExcludedSelection) -> dict[str, int] | None:
-    if not conn.execute(sa.text("SELECT to_regclass('corpus_file_sources') IS NOT NULL")).scalar():
-        return None
-    if not conn.execute(sa.text("SELECT EXISTS (SELECT 1 FROM corpus_file_sources)")).scalar():
-        return None
-    where, params = _excluded_where(selection)
-    kept_where, _ = _excluded_where(selection, alias="k")
-    row = conn.execute(
-        sa.text(
-            "SELECT count(*) AS files, coalesce(sum(cc.n), 0) AS claims FROM corpus_files f JOIN LATERAL "
-            "(SELECT count(*) AS n FROM claims c WHERE c.corpus_file_id = f.id HAVING count(*) > 0) cc ON true "
-            f"WHERE {where} AND EXISTS (SELECT 1 FROM corpus_file_sources own "
-            "JOIN corpus_file_sources copy ON copy.corpus_id = own.corpus_id "
-            "AND copy.source_doc_id = own.source_doc_id AND copy.corpus_file_id <> own.corpus_file_id "
-            "JOIN corpus_files k ON k.id = copy.corpus_file_id "
-            f"WHERE own.corpus_file_id = f.id AND ({kept_where}) IS NOT TRUE)"
-        ),
-        params,
-    ).one()
-    return {"files": int(row[0]), "claims": int(row[1])}
+    return {
+        "files_excluded": int(row[0]),
+        "files_with_claims": int(row[1]),
+        "claims": int(row[2]),
+        "files_kept_for_copy": int(row[3]),
+        "claims_kept_for_copy": int(row[4]),
+    }
 
 
 def excluded_path_filter(connection: dict[str, Any]) -> dict[str, Any]:
@@ -215,7 +221,8 @@ def _next_files_with_claims(conn: Any, selection: ExcludedSelection, limit: int)
     rows = conn.execute(
         sa.text(
             f"SELECT f.id FROM corpus_files f WHERE {where} "
-            "AND EXISTS (SELECT 1 FROM claims c WHERE c.corpus_file_id = f.id) ORDER BY f.id LIMIT :limit"
+            "AND EXISTS (SELECT 1 FROM claims c WHERE c.corpus_file_id = f.id) "
+            f"AND NOT {_has_kept_copy(selection)} ORDER BY f.id LIMIT :limit"
         ),
         {**params, "limit": limit},
     ).all()
@@ -309,15 +316,22 @@ def prune_excluded_chunk(
     if not more_files:
         sweep = sweep_orphans_chunk(engine, limit=sweep_limit)
     swept = sweep["edges_deleted"] + sweep["nodes_deleted"]
-    return {
+    done = not batch and not sweep["skipped"] and swept == 0
+    chunk: dict[str, Any] = {
         "files_pruned": len(batch),
         "claims_deleted": claims_deleted,
         "more_files": more_files,
         "edges_swept": sweep["edges_deleted"],
         "nodes_swept": sweep["nodes_deleted"],
         "sweep_skipped": bool(sweep["skipped"]),
-        "done": not batch and not sweep["skipped"] and swept == 0,
+        "done": done,
     }
+    if done:
+        with engine.connect() as conn:
+            counts = count_excluded(conn, selection)
+        chunk["files_kept_for_copy"] = counts["files_kept_for_copy"]
+        chunk["claims_kept_for_copy"] = counts["claims_kept_for_copy"]
+    return chunk
 
 
 def prune_excluded_evidence(

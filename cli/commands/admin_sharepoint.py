@@ -485,7 +485,8 @@ def facts_prune_excluded(
     ``exclude_paths`` (set with ``facts-config --exclude-path``), then removes
     the nodes and edges left with no evidence, in bounded requests until none
     are left; it can be stopped and run again. ``--dry-run`` only counts. In a
-    collection other connections route into, only what all exclude goes.
+    collection other connections route into, only what all exclude goes. A file
+    whose claims a kept identical copy relies on stays, as files_kept_for_copy.
 
     Needs the ``facts_exclude_paths`` switch (``404`` while it is off) and at
     least one exclude path (``409 facts_exclude_paths_empty``). Refuses while
@@ -510,6 +511,8 @@ def facts_prune_excluded(
             typer.echo(
                 f"[dry run] patterns={body.get('patterns')} files_excluded={body.get('files_excluded')} "
                 f"files_with_claims={body.get('files_with_claims')} claims={body.get('claims')} "
+                f"files_kept_for_copy={body.get('files_kept_for_copy')} "
+                f"claims_kept_for_copy={body.get('claims_kept_for_copy')} "
                 f"shared_collections_skipped={skipped}{why}"
             )
             return
@@ -529,9 +532,14 @@ def facts_prune_excluded(
             time.sleep(5)
     if not as_json:
         state = "done" if body.get("done") else "stopped after one request"
+        kept = (
+            f" files_kept_for_copy={body.get('files_kept_for_copy')} claims_kept_for_copy={body.get('claims_kept_for_copy')}"
+            if body.get("done")
+            else ""
+        )
         typer.echo(
             f"{state}: files_pruned={totals['files_pruned']} claims_deleted={totals['claims_deleted']} "
-            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}"
+            f"edges_swept={totals['edges_swept']} nodes_swept={totals['nodes_swept']}{kept}"
         )
 
 

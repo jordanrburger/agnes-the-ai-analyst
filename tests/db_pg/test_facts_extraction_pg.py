@@ -2757,6 +2757,47 @@ def test_prune_of_a_shared_collection_refuses_while_the_other_connection_is_extr
     assert _claim_files(pg_env) == ["cf_own", "cf_room"]
 
 
+def test_prune_keeps_claims_a_kept_identical_copy_relies_on(pg_env, monkeypatch):
+    _seed_collection()
+    _seed_connection()
+    _seed_ontology()
+    text = "The Northwind rollout began in March."
+    node = {
+        "id": "engagement:northwind-rollout",
+        "type": "engagement",
+        "attrs": {},
+        "evidence": [{"doc_id": "doc_same", "quote": "rollout began in March"}],
+    }
+    _seed_document(file_id="cf_a_room", doc_id="doc_same", text=text, path="Acme/Data Room/x.md", sha256="ab" * 32)
+    _seed_document(file_id="cf_z_kept", doc_id="doc_same", text=text, path="Acme/Notes/x.md", sha256="ab" * 32)
+    monkeypatch.setattr("connectors.sharepoint.facts_exclusions.exclude_paths_enabled", lambda: True)
+    assert _run(StubExtractor({"Northwind": _stream(node)}))["docs_extracted"] == 2
+    assert _claim_files(pg_env) == ["cf_a_room"]
+    _set_exclude_paths(["*/data room/*"])
+
+    from connectors.sharepoint.facts_exclusions import prune_excluded_evidence
+    from src.repositories import source_connections_repo
+
+    connection = source_connections_repo().get(CONNECTION_ID)
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (0, 0, 0)
+    assert (dry["files_kept_for_copy"], dry["claims_kept_for_copy"]) == (1, 1)
+
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert (real["files_pruned"], real["claims_deleted"]) == (0, 0)
+    assert real["done"] and (real["files_kept_for_copy"], real["claims_kept_for_copy"]) == (1, 1)
+    assert _claim_files(pg_env) == ["cf_a_room"]
+
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET path = 'Acme/Data Room/y.md' WHERE id = 'cf_z_kept'"))
+    dry = prune_excluded_evidence(connection, dry_run=True, max_files=10, sweep_limit=100)
+    assert (dry["files_excluded"], dry["files_with_claims"], dry["claims"]) == (2, 1, 1)
+    assert dry["files_kept_for_copy"] == 0
+    real = prune_excluded_evidence(connection, dry_run=False, max_files=10, sweep_limit=100)
+    assert real["claims_deleted"] == 1
+    assert _claim_files(pg_env) == []
+
+
 def test_claims_are_dated_from_the_path_first_and_the_source_modified_time_second(pg_env):
     _seed_collection()
     _seed_connection()

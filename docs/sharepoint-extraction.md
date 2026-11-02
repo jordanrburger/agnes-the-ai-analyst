@@ -1283,6 +1283,18 @@ usually means. Set the patterns on each connection first. The command refuses
 while a facts pass or a submitted batch is in progress for any connection
 feeding a collection it would prune.
 
+A prune does not always clear every claim from excluded files. Byte-identical
+copies in one collection share a document id, and their claims all sit on one
+copy: indexed first, then the lowest file id. When that copy is excluded and
+another copy is not, its claims are the kept copy's only evidence. Deleting them
+would lose that evidence for good: the kept copy's ledger entry stays `done`,
+later passes skip it, and `reset-no-claims` does not pick it up. So the prune
+leaves such a file in place on purpose and reports it as `files_kept_for_copy`
+and `claims_kept_for_copy`, in a dry run and on the final call. These facts can
+keep citing the excluded path, and a re-extraction of the kept copy after a model
+or prompt change lands on the excluded file again. Once every copy is excluded,
+or the kept copy is gone, the next prune removes the claims.
+
 **Rehearsing a prune.** `scripts/ops/facts_prune_rehearsal.py` runs the same
 selection, delete and sweep code against a scratch database restored from a
 dump, without the app or connection config, and prints wall time and counts:
@@ -1297,15 +1309,8 @@ database named `agnes`, the production default. It takes one pattern list, so
 it matches a prune exactly when every connection on the collection holds those
 patterns; with differing lists, it counts more than the real prune would.
 
-The count also reports excluded files holding claims that a kept byte-identical
-copy relies on. Byte-identical copies in one collection share a document id, and
-their claims all sit on one copy: indexed first, then the lowest file id. When
-that copy is excluded, the prune removes the kept copy's evidence too. The kept
-copy's ledger entry stays `done` with `claims_on_file_id` set, so later passes
-skip it and `reset-no-claims` does not pick it up. A model or prompt change makes
-it stale, but the new claims land on the excluded copy again, so the next prune
-removes them again. The count reads as `unavailable` when `corpus_file_sources`
-has no rows.
+Its counts include `files_kept_for_copy` and `claims_kept_for_copy`. It refuses
+when `corpus_file_sources` has no rows, because the selection depends on it.
 
 Restore the whole schema first, then the data of the tables below. A plain
 `pg_dump -t` leaves out the trigger functions, so the `claims` triggers would
@@ -1322,8 +1327,8 @@ pg_dump --data-only --disable-triggers \
   "$SOURCE_DSN" | psql "$SCRATCH_DSN"
 ```
 
-A prune writes eleven of these and reads `corpus_files` and `sp_file_bindings`;
-`corpus_file_sources` serves only the copy count. `--disable-triggers` needs a
+A prune writes eleven of these and reads `corpus_files`, `corpus_file_sources`
+and `sp_file_bindings`. `--disable-triggers` needs a
 superuser on the scratch database. Without it the restore fails: the `claims`
 trigger cannot find its helper functions under `pg_dump`'s empty search path, and
 `sp_file_bindings` references `sp_drives` and `sp_acl_sets`, which are not dumped.

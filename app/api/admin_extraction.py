@@ -2662,7 +2662,10 @@ class FactsPruneExcludedResult(BaseModel):
     run reports ``files_excluded``, ``files_with_claims`` and ``claims``; a
     real call reports what it deleted and swept and whether it is ``done``.
     ``shared_collections_skipped`` counts collections another connection
-    routes into with no exclude paths, where nothing can match."""
+    routes into with no exclude paths, where nothing can match.
+    ``files_kept_for_copy`` and ``claims_kept_for_copy``, in a dry run and on
+    the ``done`` call, count excluded files left in place because a kept
+    byte-identical copy relies on their claims."""
 
     connection_id: Optional[str] = None
     dry_run: bool
@@ -2671,6 +2674,8 @@ class FactsPruneExcludedResult(BaseModel):
     files_excluded: Optional[int] = None
     files_with_claims: Optional[int] = None
     claims: Optional[int] = None
+    files_kept_for_copy: Optional[int] = None
+    claims_kept_for_copy: Optional[int] = None
     files_pruned: Optional[int] = None
     claims_deleted: Optional[int] = None
     more_files: Optional[bool] = None
@@ -2703,7 +2708,11 @@ def prune_excluded_facts(
     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
     nothing. In a collection other SharePoint connections also route into, a
     file is pruned only when every one of them excludes it, because any other
-    connection would extract it again.
+    connection would extract it again. An excluded file holding claims is
+    also left in place when a byte-identical copy in its collection is not
+    excluded, because that copy's evidence sits on it and nothing would
+    re-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``
+    count these, in a dry run and on the ``done`` call.
 
     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
@@ -2751,6 +2760,8 @@ def prune_excluded_facts(
                 "files_excluded",
                 "files_with_claims",
                 "claims",
+                "files_kept_for_copy",
+                "claims_kept_for_copy",
                 "files_pruned",
                 "claims_deleted",
                 "edges_swept",

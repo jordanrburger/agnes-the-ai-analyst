@@ -9875,7 +9875,11 @@ export interface paths {
          *     (``files_excluded``, ``files_with_claims``, ``claims``) and writes
          *     nothing. In a collection other SharePoint connections also route into, a
          *     file is pruned only when every one of them excludes it, because any other
-         *     connection would extract it again.
+         *     connection would extract it again. An excluded file holding claims is
+         *     also left in place when a byte-identical copy in its collection is not
+         *     excluded, because that copy's evidence sits on it and nothing would
+         *     re-extract the copy; ``files_kept_for_copy`` and ``claims_kept_for_copy``
+         *     count these, in a dry run and on the ``done`` call.
          *
          *     ``404`` when the ``facts_exclude_paths`` switch is off or the connection
          *     is unknown; ``409 facts_exclude_paths_empty`` when the connection has no
@@ -51633,12 +51637,17 @@ export interface components {
          *     real call reports what it deleted and swept and whether it is ``done``.
          *     ``shared_collections_skipped`` counts collections another connection
          *     routes into with no exclude paths, where nothing can match.
+         *     ``files_kept_for_copy`` and ``claims_kept_for_copy``, in a dry run and on
+         *     the ``done`` call, count excluded files left in place because a kept
+         *     byte-identical copy relies on their claims.
          */
         FactsPruneExcludedResult: {
             /** Claims */
             claims?: number | null;
             /** Claims Deleted */
             claims_deleted?: number | null;
+            /** Claims Kept For Copy */
+            claims_kept_for_copy?: number | null;
             /** Connection Id */
             connection_id?: string | null;
             /** Done */
@@ -51649,6 +51658,8 @@ export interface components {
             edges_swept?: number | null;
             /** Files Excluded */
             files_excluded?: number | null;
+            /** Files Kept For Copy */
+            files_kept_for_copy?: number | null;
             /** Files Pruned */
             files_pruned?: number | null;
             /** Files With Claims */
