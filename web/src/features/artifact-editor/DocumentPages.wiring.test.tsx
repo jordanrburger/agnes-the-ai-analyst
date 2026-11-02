@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', () => ({
   }),
 }))
 
-vi.mock('./navigation', () => ({ hardNavigate: vi.fn() }))
+vi.mock('./navigation', () => ({ hardNavigate: vi.fn(), HANDOFF_WAIT_MS: 60 }))
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -254,6 +254,15 @@ describe('a draft page whose context changes elsewhere', () => {
     expect(
       (bold as HTMLButtonElement).disabled || bold.getAttribute('aria-disabled') === 'true',
     ).toBe(true)
+    await screen.findByText(/Still opening the published page/)
+    expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
+      'false',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledTimes(2))
+    expect(document.querySelector('[role="textbox"]')?.getAttribute('contenteditable')).toBe(
+      'false',
+    )
   })
 
   it('decides from the newest check when an older answer arrives last', async () => {

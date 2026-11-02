@@ -52,7 +52,7 @@ import {
   writePanel,
 } from './documentPages'
 import { downloadMarkdown } from './download'
-import { hardNavigate } from './navigation'
+import { HANDOFF_WAIT_MS, hardNavigate } from './navigation'
 import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
@@ -141,6 +141,7 @@ export function LiveEditor({
   const appliedSeq = useRef(0)
   const latestFresh = useRef<WorkingCopy | null>(null)
   const [handingOff, setHandingOff] = useState(false)
+  const [handoffStuck, setHandoffStuck] = useState(false)
   const cancelHandoff = useRef<(() => void) | null>(null)
   const [freshProblem, setFreshProblem] = useState<DialogName>(null)
   const [draftList, setDraftList] = useState<DraftPage[]>(copy.draft_pages ?? [])
@@ -692,15 +693,12 @@ export function LiveEditor({
         const url = `/artifacts/edit/${encodeURIComponent(copy.id)}`
         editor?.setEditable(false)
         setHandingOff(true)
+        setHandoffStuck(false)
+        cancelHandoff.current?.()
         cancelHandoff.current = startHandoff(
           () => hardNavigate(url),
-          () => {
-            setHandingOff(false)
-            toast.warning('The published page did not open.', {
-              action: { label: 'Reload', onClick: () => hardNavigate(url) },
-            })
-          },
-          10_000,
+          () => setHandoffStuck(true),
+          HANDOFF_WAIT_MS,
         )
       },
     )
@@ -1235,7 +1233,16 @@ export function LiveEditor({
       )}
       {handingOff && (
         <div style={{ padding: '8px 16px' }}>
-          <Note tone="neutral">Opening the published page…</Note>
+          {handoffStuck ? (
+            <Note
+              tone="warn"
+              action={{ label: 'Reload', onClick: () => void leaveIfIdentityChanged() }}
+            >
+              Still opening the published page. Editing stays locked until it opens.
+            </Note>
+          ) : (
+            <Note tone="neutral">Opening the published page…</Note>
+          )}
         </div>
       )}
       {freshProblem && (
