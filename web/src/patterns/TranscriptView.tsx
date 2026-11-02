@@ -112,8 +112,8 @@ function attributeFacts(card: ToolCard): Fact[] {
 
 function CopyLink({ eventKey }: { eventKey: number }) {
   const copy = () => {
-    window.history.replaceState(null, '', `#${anchorId(eventKey)}`)
-    return copyToClipboard(window.location.href).then(
+    const { origin, pathname, search } = window.location
+    return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
       () => toast.success('Link copied'),
       () => toast.error('Your browser blocked the clipboard. Copy the address bar instead.'),
     )
