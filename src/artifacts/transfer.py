@@ -1,12 +1,3 @@
-"""The artifact transfer format: one ZIP carrying a whole artifact.
-
-Shared by the exporter and every importer so both sides hold one contract:
-the manifest schema (:class:`Manifest`), a bounded writer
-(:class:`ArchiveWriter`) and a bounded reader/validator
-(:func:`validate_archive`). Checksums prove integrity, never authenticity,
-and nothing in a manifest is ever fetched or trusted as an identity.
-"""
-
 from __future__ import annotations
 
 import codecs
@@ -93,8 +84,6 @@ Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class ArchiveInvalid(ArtifactError):
-    """The archive is not a valid artifact export; ``member`` names the file at fault."""
-
     def __init__(self, message: str, *, reason: str = "invalid", member: str | None = None) -> None:
         extra: dict[str, Any] = {"reason": reason}
         if member is not None:
@@ -105,8 +94,6 @@ class ArchiveInvalid(ArtifactError):
 
 
 class ExportIncomplete(ArtifactError):
-    """The export could not be built completely; nothing partial is ever returned."""
-
     def __init__(self, message: str, *, reason: str, hint: str | None = None) -> None:
         super().__init__("export_incomplete", 409, message, hint=hint, extra={"reason": reason})
         self.reason = reason
@@ -325,8 +312,6 @@ class Manifest(_Model):
 
 
 class ExportTooLarge(ArtifactError):
-    """The metadata of the artifact alone is over the manifest budget."""
-
     def __init__(self, message: str) -> None:
         super().__init__(
             "export_too_large",
@@ -356,7 +341,6 @@ class TransferLimits:
 
 
 def check_member_path(name: str) -> str:
-    """The path if it is a safe relative archive path, else :class:`ArchiveInvalid`."""
     if not name or len(name) > MAX_PATH_CHARS:
         raise ArchiveInvalid("an entry has an empty or over-long path", reason="bad_path", member=name[:80])
     if name.startswith("/") or "\\" in name or ":" in name:
@@ -374,13 +358,6 @@ def _collision_key(name: str) -> str:
 
 
 class ArchiveWriter:
-    """Writes files into a ZIP and stops at the byte budget.
-
-    ``max_bytes`` bounds the total uncompressed bytes written, and
-    ``max_file_bytes`` any one file, so an export that would not fit fails
-    instead of filling the disk.
-    """
-
     def __init__(
         self,
         fileobj: BinaryIO,
@@ -493,12 +470,6 @@ def _corrupt(name: str, why: str = "cannot be read from the archive") -> Archive
 
 
 def _entry_chunks(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int) -> Iterator[bytes]:
-    """The entry's content, decompressed by our own bounded loop.
-
-    The compressed stream must end exactly where the central directory says
-    and produce exactly the declared size and CRC, so nothing in a header is
-    taken on trust.
-    """
     name = info.filename
     fh.seek(info.header_offset)
     head = fh.read(30)
@@ -636,11 +607,6 @@ def _count_directory_records(fh: BinaryIO, start: int, cd_size: int, limit: int)
 
 
 def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> None:
-    """Count the real central-directory records before ``ZipFile`` allocates them.
-
-    The entry counts in the end record are only a claim: the records are
-    walked with bounded reads and must agree with it.
-    """
     tail_len = min(size, 65535 + 22 + 20 + 56)
     with open(path, "rb") as fh:
         fh.seek(size - tail_len)
@@ -747,7 +713,6 @@ def _canonical_cover(ref: FileRef | None, prefix: str) -> None:
 
 
 def check_consistency(manifest: Manifest) -> None:
-    """Identities are unique, references resolve, and every file sits at its canonical path."""
     numbers = _unique("version number", [v.number for v in manifest.versions])
     art = manifest.artifact
     if art.head_version is not None and art.head_version not in numbers:
@@ -805,13 +770,6 @@ def check_consistency(manifest: Manifest) -> None:
 
 
 def validate_archive(path: str | Path, limits: TransferLimits) -> Manifest:
-    """Fully validate an artifact ZIP on disk and return its manifest.
-
-    Nothing is trusted from headers: entries are decompressed by a bounded
-    loop that must end exactly at the declared size and CRC, every declared
-    file is hashed, and the archive must hold exactly the files its manifest
-    declares at their canonical paths.
-    """
     size = os.path.getsize(path)
     if size > limits.max_transfer_bytes:
         raise TooLarge(

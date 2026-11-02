@@ -1523,7 +1523,6 @@ def _run_artifacts_summarize(payload: dict) -> dict:
 
 
 def _run_artifacts_import(payload: dict) -> dict:
-    """``artifacts-import`` — see ``src.artifacts.transfer_import.run_import``."""
     from src.artifacts.transfer_import import run_import
 
     artifact_id = payload.get("artifact_id")

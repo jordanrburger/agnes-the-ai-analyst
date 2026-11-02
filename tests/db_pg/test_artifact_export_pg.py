@@ -58,6 +58,15 @@ def _reader_token() -> str:
     return create_access_token("reader1", "reader1@test.com")
 
 
+def _route_cli(monkeypatch, tmp_path, client, headers):
+    import cli.commands.artifact as artifact_mod
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
+    monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(artifact_mod, "api_get", lambda path, **kw: client.get(path, headers=headers, **kw))
+    monkeypatch.setattr(artifact_mod, "api_get_stream", _stream_to(client, headers))
+
+
 def _stream_to(client, headers):
     import contextlib
 
@@ -120,7 +129,7 @@ def test_export_is_refused_while_the_switch_is_off(state_backend, seeded_app_bot
     _knowledge(monkeypatch, False)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# Q3"}, headers=tok).json()["id"]
-    r = c.get(f"/api/artifacts/{aid}/export", headers=tok)
+    r = c.get(f"/api/artifacts/{aid}/archive", headers=tok)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
 
 
@@ -134,8 +143,8 @@ def test_a_reader_cannot_export_but_an_admin_can(state_backend, seeded_app_both,
         f"/api/sharing/artifact/{aid}", json={"users": [{"email": "reader1@test.com", "level": "read"}]}, headers=owner
     )
     assert shared.status_code == 200, shared.text
-    assert c.get(f"/api/artifacts/{aid}/export", headers=reader).status_code in (403, 404)
-    assert c.get(f"/api/artifacts/{aid}/export", headers=_auth(seeded_app_both["admin_token"])).status_code == 200
+    assert c.get(f"/api/artifacts/{aid}/archive", headers=reader).status_code in (403, 404)
+    assert c.get(f"/api/artifacts/{aid}/archive", headers=_auth(seeded_app_both["admin_token"])).status_code == 200
 
 
 def test_export_carries_the_whole_history_and_every_byte_matches(
@@ -145,7 +154,7 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     made = _rich_artifact(c, tok, pg_engine)
-    zf, manifest = _archive(c.get(f"/api/artifacts/{made['id']}/export", headers=tok))
+    zf, manifest = _archive(c.get(f"/api/artifacts/{made['id']}/archive", headers=tok))
 
     assert [v["number"] for v in manifest["versions"]] == [1, 3]
     assert manifest["artifact"]["head_version"] == 3
@@ -210,7 +219,7 @@ def test_export_names_people_but_carries_no_ids_emails_or_secrets(state_backend,
     assert rotated.status_code == 200, rotated.text
     detail = c.get(f"/api/artifacts/{aid}", headers=tok).json()
     assert detail["share_id"] != aid
-    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
+    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     blob = zf.read("manifest.json").decode()
     for forbidden in (
         "analyst1",
@@ -245,7 +254,7 @@ def test_a_missing_blob_fails_the_export_and_leaves_no_partial_file(
         return fd, path
 
     monkeypatch.setattr("src.artifacts.transfer_export.tempfile.mkstemp", tracking)
-    r = c.get(f"/api/artifacts/{aid}/export", headers=tok)
+    r = c.get(f"/api/artifacts/{aid}/archive", headers=tok)
     assert r.status_code == 409 and r.json()["detail"]["error"] == "export_incomplete"
     assert created and not any(os.path.exists(p) for p in created)
 
@@ -259,8 +268,8 @@ def test_the_export_budget_is_per_person_not_per_artifact(state_backend, seeded_
     first = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
     second = c.post("/api/artifacts", json={"markdown": "# Two"}, headers=tok).json()["id"]
     c.post(f"/api/artifacts/{first}/versions", json={"markdown": "# One b", "base_version": 1}, headers=tok)
-    assert c.get(f"/api/artifacts/{first}/export", headers=tok).status_code == 200
-    assert c.get(f"/api/artifacts/{second}/export", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{first}/archive", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{second}/archive", headers=tok).status_code == 200
     repo = service().repo
     assert repo.read_counter("transfer", "analyst1", _utc_hour()) == 2
     assert repo.read_counter("exports", f"{first}:analyst1", _utc_hour()) == 0
@@ -271,7 +280,7 @@ def test_the_export_is_audited_once_without_content(state_backend, seeded_app_bo
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# Audited body text"}, headers=tok).json()["id"]
-    assert c.get(f"/api/artifacts/{aid}/export", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{aid}/archive", headers=tok).status_code == 200
     with pg_engine.connect() as conn:
         rows = conn.execute(
             sa.text("SELECT params FROM audit_log WHERE action = 'artifact.exported' AND resource = :id"), {"id": aid}
@@ -284,12 +293,11 @@ def test_the_export_is_audited_once_without_content(state_backend, seeded_app_bo
 def test_the_cli_writes_a_verified_zip_and_reports_its_counts(state_backend, seeded_app_both, monkeypatch, tmp_path):
     _pg(state_backend)
     _knowledge(monkeypatch)
-    import cli.commands.artifact as artifact_mod
     from cli.main import app
     from tests._cli import CliRunner
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    monkeypatch.setattr(artifact_mod, "api_get_stream", _stream_to(c, tok))
+    _route_cli(monkeypatch, tmp_path, c, tok)
     aid = c.post("/api/artifacts", json={"markdown": "# CLI"}, headers=tok).json()["id"]
     target = tmp_path / "out.zip"
     result = CliRunner().invoke(app, ["artifact", "export", aid, "-o", str(target)])
@@ -319,7 +327,7 @@ def test_a_range_request_still_gets_the_file_and_leaves_nothing_behind(state_bac
     created = _track_temp_files(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
-    r = c.get(f"/api/artifacts/{aid}/export", headers={**tok, "Range": "bytes=999999999999-"})
+    r = c.get(f"/api/artifacts/{aid}/archive", headers={**tok, "Range": "bytes=999999999999-"})
     assert r.status_code == 200 and zipfile.ZipFile(io.BytesIO(r.content)).testzip() is None
     assert created and not any(os.path.exists(p) for p in created)
 
@@ -334,7 +342,7 @@ def test_stale_temp_exports_are_swept_but_fresh_ones_stay(state_backend, seeded_
     os.utime(stale, (1, 1))
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
-    assert c.get(f"/api/artifacts/{aid}/export", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{aid}/archive", headers=tok).status_code == 200
     assert not stale.exists() and fresh.exists()
 
 
@@ -354,7 +362,7 @@ def test_a_version_published_by_an_agent_is_named_after_the_agent(
             sa.text("UPDATE artifact_versions SET author_agent_id = 'agent-r1' WHERE artifact_id = :id AND number = 2"),
             {"id": aid},
         )
-    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
+    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     assert [v["author_name"] for v in manifest["versions"]] == ["Analyst", "Researcher"]
 
 
@@ -380,7 +388,7 @@ def test_email_addresses_never_reach_a_name_field(state_backend, seeded_app_both
         headers=tok,
     )
     assert made.status_code == 201, made.text
-    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
+    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     assert manifest["comments"][0]["author_name"] == "Alice"
     assert manifest["decisions"][0]["decided_by_name"] is None
     assert "@" not in zf.read("manifest.json").decode()
@@ -417,7 +425,7 @@ def test_a_page_without_a_live_version_is_exported_and_the_gap_is_declared(
     page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Empty", "markdown": "# P"}, headers=tok).json()
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM artifact_page_versions WHERE page_id = :p"), {"p": page["id"]})
-    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
+    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     assert [(p["id"], p["versions"]) for p in manifest["pages"]] == [(page["id"], [])]
     assert manifest["complete"] is False
     assert any(o.startswith("unavailable_reference:page_head_version") for o in manifest["omissions"])
@@ -438,7 +446,7 @@ def test_the_manifest_carries_the_fields_a_byte_exact_importer_needs(state_backe
     Image.new("RGB", (1200, 630), (10, 20, 30)).save(picture, "PNG")
     image = "data:image/png;base64," + base64.b64encode(picture.getvalue()).decode()
     assert c.put(f"/api/artifacts/{aid}/cover", json={"image": image}, headers=tok).status_code == 200
-    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/export", headers=tok))
+    zf, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
     art = manifest["artifact"]
     assert art["created_at"] and art["cover_sha256"] == art["cover"]["sha256"]
     assert hashlib.sha256(zf.read(art["cover"]["path"])).hexdigest() == art["cover_sha256"]
@@ -457,7 +465,7 @@ def test_metadata_over_its_own_budget_fails_early_as_export_too_large(state_back
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
     for _ in range(3):
         assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "x" * 3000}, headers=tok).status_code == 201
-    r = c.get(f"/api/artifacts/{aid}/export", headers=tok)
+    r = c.get(f"/api/artifacts/{aid}/archive", headers=tok)
     assert r.status_code == 413 and r.json()["detail"]["error"] == "export_too_large"
 
 
@@ -495,6 +503,7 @@ def test_the_cli_leaves_no_partial_file_behind_whatever_goes_wrong(
     def stream(path, *, timeout=30.0, **kw):
         yield response
 
+    _route_cli(monkeypatch, tmp_path, seeded_app_both["client"], _auth(seeded_app_both["analyst_token"]))
     monkeypatch.setattr(artifact_mod, "api_get_stream", stream)
     download_dir = tmp_path / "downloads"
     download_dir.mkdir()
@@ -509,13 +518,12 @@ def test_the_cli_never_clobbers_a_file_that_appears_during_the_download(
 ):
     _pg(state_backend)
     _knowledge(monkeypatch)
-    import cli.commands.artifact as artifact_mod
     from cli.main import app
     from src.artifacts import transfer
     from tests._cli import CliRunner
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    monkeypatch.setattr(artifact_mod, "api_get_stream", _stream_to(c, tok))
+    _route_cli(monkeypatch, tmp_path, c, tok)
     aid = c.post("/api/artifacts", json={"markdown": "# CLI"}, headers=tok).json()["id"]
     download_dir = tmp_path / "downloads"
     download_dir.mkdir()
@@ -557,3 +565,38 @@ def test_names_and_related_links_count_against_the_metadata_budget(state_backend
     transfer_export.snapshot(service().repo, aid, manifest_budget=1 << 20, readable=lambda row: True)
     assert {"name": "Analyst"} in seen
     assert {"id": other, "title": "Other"} in seen
+
+
+def test_unexported_columns_do_not_count_against_the_metadata_budget(
+    state_backend, seeded_app_both, monkeypatch, pg_engine
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from app import instance_config
+
+    monkeypatch.setitem(instance_config._ARTIFACTS_LIMIT_DEFAULTS, "max_transfer_manifest_bytes", 4096)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    findings = json.dumps([{"note": "x" * 100_000}])
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET code_review_findings = CAST(:f AS jsonb) WHERE artifact_id = :id"),
+            {"f": findings, "id": aid},
+        )
+    assert c.get(f"/api/artifacts/{aid}/archive", headers=tok).status_code == 200
+
+
+def test_related_links_over_the_cap_are_declared_as_an_omission(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import transfer_export
+
+    monkeypatch.setattr(transfer_export, "MAX_RELATED", 1)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    for _ in range(2):
+        other = c.post("/api/artifacts", json={"markdown": "# Other"}, headers=tok).json()["id"]
+        assert c.post(f"/api/artifacts/{aid}/related", json={"target": other}, headers=tok).status_code == 201
+    _, manifest = _archive(c.get(f"/api/artifacts/{aid}/archive", headers=tok))
+    assert len(manifest["related_links"]) == 1
+    assert "related_links_truncated:1" in manifest["omissions"] and manifest["complete"] is False

@@ -11,13 +11,6 @@ CHUNK = 1 << 20
 
 
 class TempFileResponse(StreamingResponse):
-    """Streams a finished temp file and deletes it however the response ends.
-
-    Cleanup sits in a ``finally`` around the whole ASGI call, so a client
-    that disconnects, a failed send or a cancelled request still removes the
-    file; Range requests are not supported and get the whole file.
-    """
-
     def __init__(
         self, path: str, *, filename: str, size: int, lock: Any = None, media_type: str = "application/zip"
     ) -> None:

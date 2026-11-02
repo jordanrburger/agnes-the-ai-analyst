@@ -2642,7 +2642,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/event-webhook": "workflow.event_webhook.read",
     "GET /api/workflows/{artifact_id}/webhook-trigger": "workflow.webhook_trigger.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
-    "GET /api/artifacts/{artifact_id}/export": "artifact.exported",
+    "GET /api/artifacts/{artifact_id}/archive": "artifact.exported",
     "GET /api/artifacts/imports/{artifact_id}": "exempt:self",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2852,7 +2852,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
-        "GET /api/artifacts/{artifact_id}/export",
+        "GET /api/artifacts/{artifact_id}/archive",
         "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",

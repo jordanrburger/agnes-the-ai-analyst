@@ -1239,7 +1239,7 @@ def get_knowledge(
 
 
 @router.get(
-    "/{artifact_id}/export",
+    "/{artifact_id}/archive",
     response_class=TempFileResponse,
     status_code=200,
     responses={200: {"content": {"application/zip": {}}, "description": "The whole artifact as a ZIP archive."}},
@@ -1297,7 +1297,7 @@ async def import_artifact(
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> JSONResponse:
-    """Import an artifact ZIP made by `GET /api/artifacts/{id}/export` as a new artifact owned by the caller.
+    """Import an artifact ZIP made by `GET /api/artifacts/{id}/archive` as a new artifact owned by the caller.
 
     The request body is the ZIP itself (`application/zip`), streamed and capped by
     `artifacts.limits.max_transfer_bytes`. The archive is checked end to end before anything is stored; the

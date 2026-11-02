@@ -90,7 +90,7 @@ def _import_now(c, headers: dict, data: bytes, **params) -> str:
 
 
 def _export(c, headers: dict, artifact_id: str) -> bytes:
-    response = c.get(f"/api/artifacts/{artifact_id}/export", headers=headers)
+    response = c.get(f"/api/artifacts/{artifact_id}/archive", headers=headers)
     assert response.status_code == 200, response.text
     return response.content
 
