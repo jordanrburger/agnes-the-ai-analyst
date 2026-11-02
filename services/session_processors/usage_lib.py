@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from functools import cached_property
 from typing import Any
 
+from services.session_pipeline.lib import INJECTED_PROMPT_PREFIXES, LEADING_SYSTEM_REMINDERS
 from src.audit_events import names_owner_only_tool
 from src.marketplace_item_index import BareNameIndex, load_bare_name_index_from_repos, lookup_bare_name
 from src.repositories import marketplace_plugins_repo, store_entities_repo
@@ -128,28 +129,6 @@ def _user_text_parts(content: Any) -> list[str]:
     return []
 
 
-_INJECTED_PROMPT_PREFIXES = (
-    "<task-notification>",
-    "<local-command-stdout>",
-    "<local-command-stderr>",
-    "<local-command-caveat>",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "<ci-monitor-event>",
-    "<side-sessions-event>",
-    "<cross-session-message",
-    "<scheduled-task",
-    "<environment_context>",
-    "<user_instructions>",
-    "<recommended_plugins>",
-    "<turn_aborted>",
-    "# AGENTS.md instructions",
-    "[Request interrupted by user",
-    "This session is being continued from a previous conversation",
-)
-_LEADING_SYSTEM_REMINDERS = re.compile(r"^\s*(?:<system-reminder>.*?</system-reminder>\s*)+", re.DOTALL)
-
-
 def is_typed_prompt(turn: dict) -> bool:
     if turn.get("type") != "user" or turn.get("isMeta") is True or turn.get("isCompactSummary") is True:
         return False
@@ -162,8 +141,8 @@ def is_typed_prompt(turn: dict) -> bool:
     origin = turn.get("origin")
     if isinstance(origin, dict):
         return origin.get("kind", "human") == "human"
-    text = _LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
-    return not text.startswith(_INJECTED_PROMPT_PREFIXES)
+    text = LEADING_SYSTEM_REMINDERS.sub("", "\n".join(parts)).lstrip()
+    return not text.startswith(INJECTED_PROMPT_PREFIXES)
 
 
 def _counts_as_new_prompt(turn: dict, seen: set[str]) -> bool:

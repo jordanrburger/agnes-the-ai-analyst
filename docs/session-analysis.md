@@ -66,8 +66,11 @@ before anything else happens:
   message with its wrapper tags removed: it is shown to the model but is not
   the person's words, so it is never a turn and never user evidence for a
   memory signal. Anything else is dropped: task notifications and other
-  non-human origins, and harness wrappers such as `<system-reminder>` even
-  when marked human. A person's own text that starts with markup is kept.
+  non-human origins, leading `<system-reminder>` blocks, and anything that
+  starts with one of the injected-prompt prefixes in
+  `services/session_pipeline/lib.py` (`INJECTED_PROMPT_PREFIXES`, the list
+  usage counting uses), even when marked human. A person's own text that
+  starts with other markup is kept.
   Sessions the telemetry store owns are rebuilt from store events, and
   importing a transcript into the store does not keep attachments yet, so for
   those sessions queued messages are still missing. Every other line Claude Code writes

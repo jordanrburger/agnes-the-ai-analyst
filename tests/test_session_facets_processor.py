@@ -121,6 +121,7 @@ def test_record_from_turns_keeps_messages_queued_while_the_assistant_was_busy():
         queued("<task-notification>done</task-notification>", origin={"kind": "task-notification"}),
         queued("<system-reminder>note</system-reminder>", origin={"kind": "human"}),
         queued("Background task completed", origin={"kind": "task-notification"}),
+        queued("<bash-stdout>ok</bash-stdout>", origin={"kind": "human"}),
         queued("<table><tr><td>1</td></tr></table> why does this fail?", origin={"kind": "human"}),
         {
             "type": "attachment",

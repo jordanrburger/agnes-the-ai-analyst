@@ -30,7 +30,13 @@ import duckdb
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
-from services.session_pipeline.lib import CONVERSATION_TURN_TYPES, parse_jsonl, thread_id_of
+from services.session_pipeline.lib import (
+    CONVERSATION_TURN_TYPES,
+    INJECTED_PROMPT_PREFIXES,
+    LEADING_SYSTEM_REMINDERS,
+    parse_jsonl,
+    thread_id_of,
+)
 from services.session_processors.telemetry_merge import store_owns_file
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
@@ -69,9 +75,6 @@ _ATTACHMENT_TYPE = "attachment"
 _QUEUED_ATTACHMENT = "queued_command"
 _PEER_WRAPPER = re.compile(r"</?(?:cross-session-message|agent-message)\b[^>]*>")
 PEER_ROLE = "other_session"
-_HARNESS_TAG = re.compile(
-    r"<(?:system-reminder|task-notification|ci-monitor-event|command-(?:name|message|args)|local-command-[\w-]+)\b"
-)
 
 #: Upper bound on one ``extract_facets`` call's wall clock, passed as
 #: ``timeout_s``. Inside a budgeted runner tick the call gets what is LEFT of
@@ -170,7 +173,8 @@ def _queued_message(attachment: Any) -> Message | None:
     if kind == "peer" or text.startswith("<cross-session-message"):
         body = _PEER_WRAPPER.sub("", text).strip()
         return Message(role=PEER_ROLE, content=body) if body else None
-    if attachment.get("isMeta") or not text or _HARNESS_TAG.match(text):
+    text = LEADING_SYSTEM_REMINDERS.sub("", text).strip()
+    if attachment.get("isMeta") or not text or text.startswith(INJECTED_PROMPT_PREFIXES):
         return None
     if kind == "human" or (kind is None and not text.startswith("<")):
         return Message(role="user", content=text)
