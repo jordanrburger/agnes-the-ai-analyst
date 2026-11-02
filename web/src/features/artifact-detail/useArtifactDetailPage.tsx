@@ -55,6 +55,7 @@ import {
   listHref,
   metaLine,
   plural,
+  retainedSectionOpen,
   shareLinks,
   topicHref,
 } from './model'
@@ -1410,7 +1411,7 @@ export function useArtifactDetailPage(
           ...section,
           hidden: view !== activeView,
           collapsible: 'closed' as const,
-          open: sectionOpen[section.id] ?? section.id === window.location.hash.slice(1),
+          open: retainedSectionOpen(sectionOpen, section.id, window.location.hash.slice(1)),
           onOpenChange: (open: boolean) =>
             setSectionOpen((current) => ({ ...current, [section.id]: open })),
         })),

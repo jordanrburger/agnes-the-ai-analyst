@@ -1678,9 +1678,10 @@ def test_a_page_publish_takes_the_quota_counter_before_the_artifact_row_like_a_h
 
     with repo.engine.connect() as conn, conn.begin():
         repo.bump_counter(conn, "versions", key, _utc_day())
+        holder = _backend_pid(conn)
         worker = threading.Thread(target=publish)
         worker.start()
-        wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
+        wait_until(lambda: _a_backend_waits_on(repo.engine, holder), timeout=30)
         assert repo.get_in(conn, pub["id"], for_update=True) is not None
     worker.join(30)
     assert result["r"].status_code == 201, result["r"].text
@@ -1706,14 +1707,19 @@ def test_a_retried_page_publish_does_not_spend_the_daily_quota_again(env, pages_
     assert artifacts_repo().read_counter("versions", key, _utc_day()) == spent
 
 
-def _a_backend_waits_on_a_lock(engine) -> bool:
+def _backend_pid(conn) -> int:
+    return conn.execute(sa.text("SELECT pg_backend_pid()")).scalar_one()
+
+
+def _a_backend_waits_on(engine, holder_pid: int) -> bool:
     with engine.connect() as probe:
         return bool(
             probe.execute(
                 sa.text(
                     "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
-                )
+                    "WHERE wait_event_type = 'Lock' AND CAST(:holder AS integer) = ANY(pg_blocking_pids(pid))"
+                ),
+                {"holder": holder_pid},
             ).scalar_one()
         )
 
@@ -1745,9 +1751,10 @@ def test_a_save_or_rebase_revalidates_the_page_under_lock_when_it_changes_after_
     repo = artifact_pages_repo()
     with repo.engine.connect() as conn, conn.begin():
         conn.execute(sa.text("SELECT 1 FROM artifact_pages WHERE id = :p FOR UPDATE"), {"p": page["id"]})
+        holder = _backend_pid(conn)
         worker = threading.Thread(target=attempt)
         worker.start()
-        wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
+        wait_until(lambda: _a_backend_waits_on(repo.engine, holder), timeout=30)
         assert worker.is_alive()
         if change == "trash":
             conn.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = :p"), {"p": page["id"]})
@@ -1778,10 +1785,11 @@ def test_the_page_switch_is_rechecked_under_the_locks_of_the_page_finalize(env, 
             trans = conn.begin()
             repo.get_in(conn, pub["id"], for_update=True)
             held["conn"] = conn
+            holder = _backend_pid(conn)
 
             def release() -> None:
                 try:
-                    wait_until(lambda: _a_backend_waits_on_a_lock(repo.engine), timeout=30)
+                    wait_until(lambda: _a_backend_waits_on(repo.engine, holder), timeout=30)
                     pages_switch["knowledge"] = False
                 finally:
                     trans.commit()
