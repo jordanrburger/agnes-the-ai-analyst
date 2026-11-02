@@ -259,10 +259,10 @@ def test_buffering_stops_once_the_head_meta_is_seen():
     pulled = []
 
     def source():
-        for chunk in (f"<html>{HEAD}<body>".encode(), b"x", b"y"):
+        for chunk in (f"<html>{HEAD}<body>".encode() + b"x" * 5000, b"x", b"y"):
             pulled.append(chunk)
             yield chunk
 
     stream = page_links.rewrite_stream(source(), lambda t: None)
     next(stream)
-    assert len(pulled) <= 2
+    assert len(pulled) == 1
