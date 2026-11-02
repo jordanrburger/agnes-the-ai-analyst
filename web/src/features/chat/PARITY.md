@@ -109,7 +109,8 @@ mount or absorb them.
 - [x] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
 - [x] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
 - [x] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
-- [x] Silent background reconnect, exponential backoff, 3 attempts, then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [x] Silent background reconnect, exponential backoff, 3 attempts (2 minutes after a restart notice, see below), then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [x] After a `server_restarting` error frame, reconnect keeps retrying with backoff (1 s doubling to 10 s) for up to 2 minutes before the failure copy; an info notice "<brand> is restarting…" shows meanwhile and turns into a "back" notice on `ready` (no Retry: the crash-respawn path redelivers the pending question itself) — `scheduleRestartReconnect`, `RESTARTING_NOTICE_ID`
 - [x] Close 4404 / 4409: no retry, same failure copy — `wsCloseAction`, `WS_CLOSE_REJECTED`
 - [x] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
 - [x] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`

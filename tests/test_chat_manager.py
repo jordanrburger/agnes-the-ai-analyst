@@ -20,6 +20,7 @@ import pytest
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, ChatShuttingDown, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
+from app.chat.provider import RUNNER_UNREACHABLE_RC
 from app.chat.runner import turn_stopped_no_answer_message
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -1088,6 +1089,106 @@ def test_crash_respawns_with_notice(manager: ChatManager):
 
         await manager.kill(s.id, reason="test_done")
         handles[1].emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_exit_during_shutdown_is_restart_not_crash(manager: ChatManager):
+    async def _run():
+        handle = FakeHandle()
+
+        async def fake_spawn(**kw):
+            return handle
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        live = manager._live[s.id]
+        live.turn_in_flight = True
+        manager._shutting_down = True
+        handle.emit_eof()
+        handle.killed = True
+        await _wait_until(
+            lambda: any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
+        )
+        assert live.crash_count == 0
+        assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
+
+        await manager.kill(s.id, reason="test_done")
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_unreachable_respawns_as_restart_not_crash(manager: ChatManager):
+    async def _run():
+        class UnreachableHandle(FakeHandle):
+            async def wait(self) -> int:
+                await super().wait()
+                return RUNNER_UNREACHABLE_RC
+
+        handles = [UnreachableHandle(), FakeHandle()]
+        spawn_calls = iter(handles)
+
+        async def fake_spawn(**kw):
+            return next(spawn_calls)
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        live = manager._live[s.id]
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: live.handle is handles[1])
+        assert live.crash_count == 0
+        assert live.restart_count == 1
+        assert any(m.get("type") == "error" and m.get("kind") == "server_restarting" for m in ws.sent)
+        assert not any(m.get("kind") == "subprocess_crashed" for m in ws.sent)
+        assert any(m.get("type") == "ready" for m in ws.sent)
+
+        await manager.kill(s.id, reason="test_done")
+        handles[1].emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_runner_unreachable_respawn_failure_is_terminal(manager: ChatManager):
+    async def _run():
+        class UnreachableHandle(FakeHandle):
+            async def wait(self) -> int:
+                await super().wait()
+                return RUNNER_UNREACHABLE_RC
+
+        first = UnreachableHandle()
+        calls = {"n": 0}
+
+        async def fake_spawn(**kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return first
+            raise RuntimeError("runner down")
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        first.emit_eof()
+        first.killed = True
+        await _wait_until(lambda: any(m.get("kind") == "subprocess_crashed" for m in ws.sent))
+        kinds = [m.get("kind") for m in ws.sent if m.get("type") == "error"]
+        assert kinds == ["server_restarting", "subprocess_crashed"]
+
+        await manager.kill(s.id, reason="test_done")
         await attach_task
 
     asyncio.run(_run())
