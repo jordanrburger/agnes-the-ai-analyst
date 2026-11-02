@@ -195,25 +195,24 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
       comparable: false,
     }
   }
-  const base = preview.base_sample_rows
+  const base = preview.base_sample_rows.slice(0, 20)
   const pairs = new Map<number, number>()
   const claimed = new Set<number>()
-  base.forEach((row, baseIndex) => {
-    let best = -1
-    let bestScore = 0
-    policied.forEach((candidate, index) => {
-      if (claimed.has(index)) return
-      const score = visible.filter((name) => same(candidate[name], row[name])).length
-      if (score > bestScore) {
-        best = index
-        bestScore = score
-      }
-    })
-    if (best >= 0) {
-      pairs.set(baseIndex, best)
-      claimed.add(best)
-    }
-  })
+  const candidates = base
+    .flatMap((row, baseIndex) =>
+      policied.map((candidate, index) => ({
+        baseIndex,
+        index,
+        score: visible.filter((name) => same(candidate[name], row[name])).length,
+      })),
+    )
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score)
+  for (const { baseIndex, index } of candidates) {
+    if (pairs.has(baseIndex) || claimed.has(index)) continue
+    pairs.set(baseIndex, index)
+    claimed.add(index)
+  }
   const dropped = Math.max(0, base.length - policied.length)
   const unclaimed = policied.map((_, index) => index).filter((index) => !claimed.has(index))
   const unmatched = base.map((_, index) => index).filter((index) => !pairs.has(index))
@@ -225,7 +224,7 @@ export function previewTable(preview: PolicyPreview): PreviewTable {
   const hiddenColumns = new Set(preview.columns.flatMap((c, column) => (c.hidden ? [column] : [])))
   const changed = new Set<string>()
   const removedRows = new Set<number>()
-  const shown = base.slice(0, 10).map((raw, baseIndex) => {
+  const shown = base.map((raw, baseIndex) => {
     const index = pairs.get(baseIndex)
     const row = index === undefined ? undefined : policied[index]
     if (!row) removedRows.add(baseIndex)
