@@ -1,3 +1,4 @@
+import type { components } from '../../api/schema'
 import {
   errorBody,
   errorCode,
@@ -159,10 +160,7 @@ export function singleFlight<A extends unknown[], T>(
   }
 }
 
-export interface BlockedState {
-  code: string
-  message: string
-}
+export type BlockedState = components['schemas']['WorkingCopyBlocked']
 
 export type Revalidation =
   | { cleared: true }

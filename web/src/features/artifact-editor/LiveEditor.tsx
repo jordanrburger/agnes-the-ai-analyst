@@ -49,7 +49,6 @@ import {
   revalidateLock,
   shouldRevalidateLock,
   singleFlight,
-  type BlockedState,
   type ServerLock,
   switchDraft,
   type SwitchResult,
@@ -501,7 +500,7 @@ export function LiveEditor({
   const revalidate = useCallback(async () => {
     try {
       const outcome = await revalidateLock(
-        async () => (await api.get(copy.id)) as WorkingCopy & { blocked?: BlockedState | null },
+        () => api.get(copy.id),
       )
       if (outcome.cleared) setServerLock(null)
       else if (outcome.blocked)
