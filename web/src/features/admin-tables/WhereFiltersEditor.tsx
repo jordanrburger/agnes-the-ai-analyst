@@ -12,6 +12,8 @@ import {
   type Operator,
 } from './whereFilters'
 
+const OPERATOR_WIDTH = { width: 210, flexShrink: 0 }
+
 const OPERATOR_ITEMS = OPERATORS.map((value) => ({ value, label: OPERATOR_LABELS[value] }))
 
 const isOperator = (value: string): value is Operator =>
@@ -70,26 +72,32 @@ export function WhereFiltersEditor({
         <div className="tw:flex tw:flex-col tw:gap-2">
           {draft.rows.map((row, index) => (
             <div key={index} className="tw:flex tw:items-center tw:gap-2">
-              <TextInput
-                aria-label={`Filter ${index + 1} column`}
-                placeholder="column"
-                value={row.column}
-                onValueChange={(column) => setRow(index, { column })}
-              />
-              <Select
-                aria-label={`Filter ${index + 1} operator`}
-                items={OPERATOR_ITEMS}
-                value={row.operator}
-                onValueChange={(operator) => {
-                  if (isOperator(operator)) setRow(index, { operator })
-                }}
-              />
-              <TextInput
-                aria-label={`Filter ${index + 1} values`}
-                placeholder="value(s), comma-separated"
-                value={row.values}
-                onValueChange={(values) => setRow(index, { values })}
-              />
+              <div className="tw:flex-1">
+                <TextInput
+                  aria-label={`Filter ${index + 1} column`}
+                  placeholder="column"
+                  value={row.column}
+                  onValueChange={(column) => setRow(index, { column })}
+                />
+              </div>
+              <div style={OPERATOR_WIDTH}>
+                <Select
+                  aria-label={`Filter ${index + 1} operator`}
+                  items={OPERATOR_ITEMS}
+                  value={row.operator}
+                  onValueChange={(operator) => {
+                    if (isOperator(operator)) setRow(index, { operator })
+                  }}
+                />
+              </div>
+              <div className="tw:flex-1">
+                <TextInput
+                  aria-label={`Filter ${index + 1} values`}
+                  placeholder="value(s), comma-separated"
+                  value={row.values}
+                  onValueChange={(values) => setRow(index, { values })}
+                />
+              </div>
               <IconButton
                 variant="invisible"
                 size="icon"
