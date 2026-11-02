@@ -346,7 +346,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown(*, sized_images: bool = False, math: bool = False, page_links: bool = False) -> MarkdownIt:
+def make_markdown(*, sized_images: bool = False, math: bool = False, page_links: str | None = None) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -362,11 +362,11 @@ def make_markdown(*, sized_images: bool = False, math: bool = False, page_links:
     if sized_images:
         md.core.ruler.after("inline", "image_width", _image_width_rule)
     if page_links:
-        _install_page_links(md)
+        _install_page_links(md, page_links)
     return md
 
 
-def _install_page_links(md: MarkdownIt) -> None:
+def _install_page_links(md: MarkdownIt, nonce: str) -> None:
     from src.artifacts import page_links as links
 
     def mark(state: Any) -> None:
@@ -395,7 +395,8 @@ def _install_page_links(md: MarkdownIt) -> None:
     def link_open(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
         target = tokens[idx].meta.get("agnes_page")
         if target is not None:
-            return links.start_marker(target) if target else "<span>"
+            title = tokens[idx].attrGet("title")
+            return links.start_marker(target, nonce, str(title) if title else None) if target else "<span>"
         if default_open is not None:
             return default_open(tokens, idx, options, env, *args)
         return md.renderer.renderToken(tokens, idx, options, env)
@@ -403,7 +404,7 @@ def _install_page_links(md: MarkdownIt) -> None:
     def link_close(tokens: Any, idx: int, options: Any, env: Any, *args: Any) -> str:
         target = tokens[idx].meta.get("agnes_page")
         if target is not None:
-            return links.END_MARKER if target else "</span>"
+            return links.end_marker(nonce) if target else "</span>"
         if default_close is not None:
             return default_close(tokens, idx, options, env, *args)
         return md.renderer.renderToken(tokens, idx, options, env)
@@ -454,7 +455,7 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
 
 
 def _render_fragment(
-    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: bool = False
+    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: str | None = None
 ) -> tuple[str, bool]:
     md = make_markdown(sized_images=sized_images, math=math, page_links=page_links)
     env: dict[str, Any] = {}
@@ -544,7 +545,7 @@ def page_settings_of(md_text: str) -> PageSettings:
 
 
 def _render_slides_body(
-    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: bool = False
+    md_text: str, *, sized_images: bool = False, math: bool = False, page_links: str | None = None
 ) -> tuple[str, bool]:
     md = make_markdown(sized_images=sized_images, math=math, page_links=page_links)
     env: dict[str, Any] = {}
@@ -567,7 +568,13 @@ def _render_slides_body(
 
 
 def _render_page(
-    body_html: str, title: str, *, static_base: str, page_style: str = "", math: bool = False
+    body_html: str,
+    title: str,
+    *,
+    static_base: str,
+    page_style: str = "",
+    math: bool = False,
+    page_links: str | None = None,
 ) -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
     base_template = PAGE_TEMPLATE
@@ -577,6 +584,11 @@ def _render_page(
             '<link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">\n' + math_markdown.STYLE_LINK,
             1,
         ).replace("</body>", math_markdown.SCRIPT + "</body>", 1)
+    if page_links:
+        viewport = '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        base_template = base_template.replace(
+            viewport, viewport + f'<meta name="agnes-page-links" content="{page_links}">\n', 1
+        )
     template = (
         base_template.replace("</style>\n</head>", "</style>\n" + page_style + "\n</head>", 1)
         if page_style
@@ -821,17 +833,29 @@ def build_from_markdown(
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
+    nonce = None
+    if page_links:
+        from src.artifacts import page_links as links
+
+        nonce = links.new_nonce(md)
     body, found_math = (
-        _render_slides_body(md, sized_images=sized_images, math=math, page_links=page_links)
+        _render_slides_body(md, sized_images=sized_images, math=math, page_links=nonce)
         if slides and slides_mode(md)
-        else _render_fragment(md, sized_images=sized_images, math=math, page_links=page_links)
+        else _render_fragment(md, sized_images=sized_images, math=math, page_links=nonce)
     )
     page_style = ""
     if page_settings:
         page_style = page_css(page_settings_of(md), getattr(design, "fonts", None)) + (
             "\n" + design.style if design is not None and design.style else ""
         )
-    page = _render_page(body, resolved, static_base=static_base, page_style=page_style, math=found_math)
+    page = _render_page(
+        body,
+        resolved,
+        static_base=static_base,
+        page_style=page_style,
+        math=found_math,
+        page_links=nonce if nonce and f'data-agnes-n="{nonce}"' in body else None,
+    )
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
 

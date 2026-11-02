@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from src.artifacts import page_links
@@ -16,12 +18,16 @@ FOREIGN = "ap_" + "c" * 32
 DRAFT = "ap_" + "d" * 32
 SHARE = "sharE1"
 
-def _m(target, label):
-    return page_links.start_marker(target) + label + page_links.END_MARKER
+NONCE = "0123456789abcdef"
+HEAD = f'<head><meta name="agnes-page-links" content="{NONCE}"></head>'
+
+
+def _m(target, label, title=None):
+    return page_links.start_marker(target, NONCE, title) + label + page_links.end_marker(NONCE)
 
 
 DOC = (
-    "<html><body>"
+    f"<html>{HEAD}<body>"
     f"<p>{_m('home', 'Home')} {_m(PAGE, 'Live')} {_m(TRASHED, 'Gone <b>page</b>')} "
     f"{_m(FOREIGN, 'Other')} {_m(DRAFT, 'Draft')}</p>"
     "<pre><code>[x](agnes-page:home)</code></pre>"
@@ -88,13 +94,16 @@ def test_builder_marks_only_valid_targets_and_only_when_asked():
 
     md = f"[a](agnes-page:home) [b](agnes-page:{PAGE}) [c](agnes-page:home?x=1) [d](https://e.com)"
     on = build_from_markdown(md, "T", page_links=True).html
-    assert page_links.start_marker("home") + "a" + page_links.END_MARKER in on
-    assert page_links.start_marker(PAGE) + "b" + page_links.END_MARKER in on
+    nonce = re.search(r'<meta name="agnes-page-links" content="([0-9a-f]{16})">', on).group(1)
+    assert on.index("agnes-page-links") < on.index("<title>")
+    assert page_links.start_marker("home", nonce) + "a" + page_links.end_marker(nonce) in on
+    assert page_links.start_marker(PAGE, nonce) + "b" + page_links.end_marker(nonce) in on
     assert on.count("data-agnes-page") == 2
     assert 'href="https://e.com"' in on
     assert "<span>c</span>" in on and "home?x=1" not in on
     off = build_from_markdown(md, "T").html
-    assert "data-agnes-page" not in off and "/agnes-page" not in off
+    assert "data-agnes-page" not in off and "agnes-page-links" not in off
+    assert "agnes-page-links" not in build_from_markdown("plain", "T", page_links=True).html
 
 
 def test_builder_leaves_authored_html_alone():
@@ -111,7 +120,7 @@ def test_stream_resolves_degrades_and_survives_any_chunking():
     assert '<a href="https://r/p/s">Home</a>' in out
     assert f'<a href="https://r/p/s/pages/{PAGE}">Live</a>' in out
     assert "<span>Gone <b>page</b></span>" in out
-    assert "data-agnes-page" not in out and "<!--/agnes-page-->" not in out
+    assert "data-agnes-page" not in out and "<!--/agnes-page" not in out
     assert "[x](agnes-page:home)" in out
     assert '<a href="agnes-page:home">authored</a>' in out
     assert _run(DOC.encode(), resolve, size=1000) == _run(DOC.encode(), resolve, size=3)
@@ -134,8 +143,36 @@ def test_a_document_without_markers_is_identical_and_streamed():
 
 
 def test_a_stray_end_marker_is_left_alone():
-    data = b"a" + page_links.END_MARKER.encode() + b"b"
+    data = f"{HEAD}a{page_links.end_marker(NONCE)}b".encode()
     assert _run(data, lambda t: None) == data
+
+
+def test_authored_marker_look_alikes_are_never_rewritten():
+    forged = '<a href="agnes-page:home" data-agnes-page="home" data-agnes-n="ffffffffffffffff">x</a><!--/agnes-page:ffffffffffffffff-->'
+    script = f"<script>var s = '{forged}';</script>"
+    data = f"{HEAD}<body>{script}{_m('home', 'H')}</body>".encode()
+    out = _run(data, {"home": "https://r"}.get).decode()
+    assert script in out
+    assert '<a href="https://r">H</a>' in out
+
+
+def test_a_document_without_the_head_meta_is_never_touched():
+    html_artifact = f"<html><body>{page_links.start_marker('home', NONCE)}x{page_links.end_marker(NONCE)}</body></html>"
+    assert _run(html_artifact.encode(), {"home": "https://r"}.get) == html_artifact.encode()
+
+
+def test_a_marker_like_string_inside_an_attribute_does_not_break_pairing():
+    label = '<img alt="</a><!--/agnes-page-->" src="x">label'
+    data = f"{HEAD}<p>{_m('home', label)}</p>".encode()
+    out = _run(data, lambda t: None).decode()
+    assert out.endswith("<span>" + label + "</span></p>")
+
+
+def test_the_link_title_survives_escaped():
+    data = f"{HEAD}{_m('home', 'H', 'a \"q\" <b>')}{_m(PAGE, 'P', 'tip')}".encode()
+    out = _run(data, {"home": "https://r"}.get).decode()
+    assert '<a href="https://r" title="a &quot;q&quot; &lt;b&gt;">H</a>' in out
+    assert '<span title="tip">P</span>' in out
 
 
 def test_head_resolves_live_targets_and_degrades_the_rest_to_text(reader_client, linked):

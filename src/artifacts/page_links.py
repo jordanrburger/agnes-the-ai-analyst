@@ -3,8 +3,10 @@
 Stored Markdown carries ``[label](agnes-page:home)`` or
 ``[label](agnes-page:ap_<id>)``. When a Markdown document is built with the web
 editor on, the renderer turns such a link into one exact marker pair (see
-:func:`start_marker` and :data:`END_MARKER`). Nothing else is ever parsed or
-rewritten: raw HTML and HTML artifacts are delivered as stored.
+:func:`start_marker` and :func:`end_marker`) carrying a random per-build nonce that
+is announced once in the document head. Nothing else is ever parsed or rewritten:
+raw HTML, HTML artifacts and documents without that head meta are delivered as
+stored, and authored text cannot forge a marker because it cannot know the nonce.
 
 At reader delivery, after authorization, a single streaming pass over exactly
 that marker pattern resolves each marker against the current state of the same
@@ -17,7 +19,9 @@ module.
 from __future__ import annotations
 
 import html
+import itertools
 import re
+import secrets
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -25,11 +29,41 @@ HOME = "home"
 TARGET = r"home|ap_[0-9a-f]{32}"
 
 _EXACT = re.compile(r"agnes-page:(" + TARGET + ")")
-_MARKER = re.compile(
-    rb'<a href="agnes-page:(' + TARGET.encode() + rb')" data-agnes-page="\1">|</a><!--/agnes-page-->'
-)
-END_MARKER = "</a><!--/agnes-page-->"
-_HOLD_BACK = 128
+_NONCE_META = re.compile(rb'<meta name="agnes-page-links" content="([0-9a-f]{16})">')
+_HEAD_BYTES = 16384
+_MAX_TITLE = 400
+_HOLD_BACK = 1024
+
+
+def new_nonce(source: str) -> str:
+    nonce = secrets.token_hex(8)
+    while nonce in source:
+        nonce = secrets.token_hex(8)
+    return nonce
+
+
+def start_marker(target: str, nonce: str, title: str | None = None) -> str:
+    escaped = html.escape(title, quote=True) if title else ""
+    attr = f' title="{escaped}"' if escaped and len(escaped) <= _MAX_TITLE else ""
+    return f'<a href="agnes-page:{target}" data-agnes-page="{target}" data-agnes-n="{nonce}"{attr}>'
+
+
+def end_marker(nonce: str) -> str:
+    return f"</a><!--/agnes-page:{nonce}-->"
+
+
+def _marker_pattern(nonce: str) -> re.Pattern[bytes]:
+    token = re.escape(nonce.encode("ascii"))
+    return re.compile(
+        rb'<a href="agnes-page:('
+        + TARGET.encode()
+        + rb')" data-agnes-page="\1" data-agnes-n="'
+        + token
+        + rb'"(?: title="([^"<>]*)")?>|</a><!--/agnes-page:'
+        + token
+        + rb"-->"
+    )
+
 
 Resolve = Callable[[str], "str | None"]
 
@@ -39,10 +73,6 @@ def parse_target(href: str | None) -> str | None:
         return None
     match = _EXACT.fullmatch(href)
     return match.group(1) if match else None
-
-
-def start_marker(target: str) -> str:
-    return f'<a href="agnes-page:{target}" data-agnes-page="{target}">'
 
 
 class PageLinkResolver:
@@ -90,34 +120,50 @@ def resolver_for(artifact: dict | None, service: Any) -> PageLinkResolver:
 def rewrite_stream(iterator: Iterator[bytes], resolve: Resolve) -> Iterator[bytes]:
     def _gen() -> Iterator[bytes]:
         stack: list[bool] = []
-
-        def swap(match: re.Match[bytes]) -> bytes:
-            if match.group(1) is not None:
-                url = resolve(match.group(1).decode("ascii"))
-                stack.append(url is not None)
-                if url is None:
-                    return b"<span>"
-                return b'<a href="' + html.escape(url, quote=True).encode("utf-8") + b'">'
-            if not stack:
-                return match.group(0)
-            return b"</a>" if stack.pop() else b"</span>"
-
-        carry = b""
+        head: list[bytes] = []
+        size = 0
         try:
             for chunk in iterator:
+                head.append(chunk)
+                size += len(chunk)
+                if size >= _HEAD_BYTES:
+                    break
+            prefix = b"".join(head)
+            found = _NONCE_META.search(prefix[:_HEAD_BYTES])
+            if found is None:
+                if prefix:
+                    yield prefix
+                yield from iterator
+                return
+            marker = _marker_pattern(found.group(1).decode("ascii"))
+
+            def swap(match: re.Match[bytes]) -> bytes:
+                if match.group(1) is not None:
+                    url = resolve(match.group(1).decode("ascii"))
+                    stack.append(url is not None)
+                    title = b"" if match.group(2) is None else b' title="' + match.group(2) + b'"'
+                    if url is None:
+                        return b"<span" + title + b">"
+                    return b'<a href="' + html.escape(url, quote=True).encode("utf-8") + b'"' + title + b">"
+                if not stack:
+                    return match.group(0)
+                return b"</a>" if stack.pop() else b"</span>"
+
+            carry = b""
+            for chunk in itertools.chain([prefix], iterator):
                 data = carry + chunk
                 cut = data.find(b"<", max(0, len(data) - _HOLD_BACK))
                 if cut == -1:
                     cut = len(data)
-                for straddling in _MARKER.finditer(data, max(0, cut - _HOLD_BACK)):
+                for straddling in marker.finditer(data, max(0, cut - _HOLD_BACK)):
                     if straddling.start() < cut < straddling.end():
                         cut = straddling.start()
                         break
                 carry = data[cut:]
                 if cut:
-                    yield _MARKER.sub(swap, data[:cut])
+                    yield marker.sub(swap, data[:cut])
             if carry:
-                yield _MARKER.sub(swap, carry)
+                yield marker.sub(swap, carry)
         finally:
             close = getattr(iterator, "close", None)
             if callable(close):
