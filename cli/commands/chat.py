@@ -63,7 +63,12 @@ from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_
 from cli.client import api_delete as _sandbox_api_delete
 from cli.commands.agent import resolve_agent_ref
 from cli.config import conversation_link
-from cli.error_render import AGENT_NOT_FOUND_ACCESS_HINT, agent_not_found_access_hint, render_error
+from cli.error_render import (
+    AGENT_NOT_FOUND_ACCESS_HINT,
+    agent_not_found_access_hint,
+    render_error,
+    validation_errors_text,
+)
 from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
@@ -179,7 +184,11 @@ def _fail(resp) -> None:
     except Exception:
         body = {}
     detail = body.get("detail") if isinstance(body, dict) else None
-    msg = detail if isinstance(detail, str) and detail else (resp.text or f"HTTP {resp.status_code}")
+    msg = (
+        detail
+        if isinstance(detail, str) and detail
+        else validation_errors_text(detail) or resp.text or f"HTTP {resp.status_code}"
+    )
     typer.echo(f"Error ({resp.status_code}): {msg}", err=True)
     raise typer.Exit(1)
 
@@ -2474,6 +2483,9 @@ def _unwrap_chat_error(exc: V2ClientError) -> tuple[str, str, str | None]:
         return "not_found", message, None
     if isinstance(detail, str) and detail:
         return "request_failed", detail, None
+    validation = validation_errors_text(detail)
+    if validation is not None:
+        return "request_failed", validation, None
     return "request_failed", str(exc), None
 
 
@@ -2531,24 +2543,12 @@ def _conversation_path(agent: str) -> str:
     return f"/api/chat/agents/{encode_segment(agent)}/conversation"
 
 
-@chat_app.command("conversation")
-def chat_conversation(
-    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
-    as_json: bool = typer.Option(False, "--json"),
-) -> None:
-    """Your one ongoing conversation with an agent. Never creates one: 404 until your first message starts it."""
-    _mutate(
-        as_json,
-        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
-        _conversation_summary,
-    )
-
-
 def _conversation_summary(body: dict) -> str:
     session = body.get("session") or {}
     sid = session.get("id", "")
     link = conversation_link(None, sid)
-    return f"{sid}  {link}" if link else str(sid)
+    line = f"{sid}  {link}" if link else str(sid)
+    return f"{line}\nsource: server"
 
 
 @chat_app.command("conversation-runs")
@@ -2731,14 +2731,41 @@ def chat_topic_read(
     _print_read(body, as_json=as_json, what=f"topic {topic_id}")
 
 
+class _ConversationGroup(TyperGroup):
+    def parse_args(self, ctx: typer.Context, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and args[0] not in self.get_help_option_names(ctx):
+            args = ["show", *args]
+        return super().parse_args(ctx, args)
+
+
 conversation_app = typer.Typer(
+    cls=_ConversationGroup,
     help=(
-        "Your main conversation with an agent — mark what you have read. "
+        "Show your main conversation with an agent, or mark it read.\n\n"
+        "`agnes chat conversation <agent>` is short for `agnes chat conversation show <agent>`. "
         "Server-only: conversations are server app-state. Where agent conversations are off the server answers "
         "`agent_conversations_disabled`."
     ),
 )
 chat_app.add_typer(conversation_app, name="conversation")
+
+
+@conversation_app.command("show")
+def chat_conversation(
+    agent: str = typer.Argument(..., help="Agent slug or id (not the default agent)"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show your ongoing conversation with an agent.
+
+    Never creates one: 404 until your first message starts it.
+
+    Server-only: conversations are server app-state, never pulled locally, so there is no --scope.
+    """
+    _mutate(
+        as_json,
+        lambda: _for_agent(agent, lambda ref: api_get_json(_conversation_path(ref))),
+        _conversation_summary,
+    )
 
 
 def _render_read_error(exc: V2ClientError | AuthError, *, as_json: bool, hint: str) -> None:

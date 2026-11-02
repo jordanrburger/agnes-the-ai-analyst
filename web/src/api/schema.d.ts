@@ -75959,6 +75959,12 @@ export interface components {
             versions: components["schemas"]["WorkflowVersionOut"][];
             /** Versions Next Before */
             versions_next_before?: number | null;
+            /**
+             * Viewer Is Deputy
+             * @description True when the caller is an active deputy of the workflow's owner.
+             * @default false
+             */
+            viewer_is_deputy: boolean;
         };
         /** WorkflowStepChangeOut */
         WorkflowStepChangeOut: {
@@ -117977,6 +117983,9 @@ export interface operations {
             query?: {
                 owner?: string | null;
                 q?: string | null;
+                limit?: number;
+                order?: "updated" | "id";
+                after?: string | null;
             };
             header?: {
                 authorization?: string | null;

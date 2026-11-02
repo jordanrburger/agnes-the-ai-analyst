@@ -29,9 +29,14 @@ from app.web import vocabulary
 from app.web.admin_nav import IMPROVEMENT_PATH
 from src.corporate_memory.curation import memory_review_reachable
 from src.sharepoint_access import turn_marks
+from src.marketplace import STORE_MARKETPLACE_LABEL
 from src.skill_pitch import curated_plugin_pitch, store_entity_pitch
 
 logger = logging.getLogger(__name__)
+
+
+def curated_marketplace_label(name: str, marketplace_id: str) -> str:
+    return f"{name} ({marketplace_id})" if name == STORE_MARKETPLACE_LABEL else name
 
 
 def builtin_marketplace_label() -> str:
@@ -1676,6 +1681,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                     f0 = files[0]
                     turn_marks.note_files([f0.get("id")])
                     first_file = {
+                        "id": f0.get("id"),
                         "filename": f0.get("filename"),
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
@@ -1735,7 +1741,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 kind="artifact",
                 title=c.get("title") or "",
                 description=c.get("description") or "",
-                href=f"/library/{col.get('slug')}",
+                href=(
+                    f"{library_file_href(col.get('slug') or '', first_file['id'])}?from=library"
+                    if first_file and first_file.get("id")
+                    else f"/library/{col.get('slug')}"
+                ),
                 # A collection sits beside loose files in the Files table, so it
                 # wears a FOLDER glyph there — the container it actually is, and
                 # the shape that reads as "you can drop a file on me". Its own
@@ -2001,6 +2011,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 )
             )
             items[-1]["publisher_kind"] = _publisher_kind
+            items[-1]["marketplace_label"] = STORE_MARKETPLACE_LABEL
             if _etype in ("skill", "plugin"):
                 items[-1].update(store_entity_pitch(s["id"], _etype))
             _is_verified = (s.get("verification_state") or "none") == "verified"
@@ -2417,7 +2428,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         _builtin_marketplaces.add(m["id"])
                         _marketplace_names[m["id"]] = builtin_marketplace_label()
                     else:
-                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
+                        _marketplace_names[m["id"]] = curated_marketplace_label(m.get("name") or m["id"], m["id"])
             except Exception as e:
                 logger.warning("/library: could not read marketplace names: %s", e)
 

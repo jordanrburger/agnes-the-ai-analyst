@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Certified query",
     "chrome": "app",
     "guard": "metric_governance",

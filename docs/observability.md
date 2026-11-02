@@ -1285,7 +1285,11 @@ two groups of series, each its own check instance in the label:
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`).
   `path_template` is the matched route template, so a dashboard reads latency
-  and errors per endpoint. The recorded duration is the time until the
+  and errors per endpoint. A page's first document load is labelled with the
+  page's route from `web/pages/` (`/admin/users`, `/catalog/{table_id}`) even
+  when the shell catch-all serves it; only a path no page matches stays
+  `/{full_path:path}`. Navigation inside the web app makes no document load,
+  so it shows up as the `/api/...` templates of the calls each page makes. The recorded duration is the time until the
   response headers are sent (the middleware stops the clock when the route
   returns), so a streamed body is not included; `sum / count` is the exact mean
   of that, including requests longer than the histogram's largest bucket

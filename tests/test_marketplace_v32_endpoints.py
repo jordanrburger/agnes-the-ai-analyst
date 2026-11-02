@@ -57,14 +57,13 @@ def test_marketplace_api_path_signed_out_stays_json_401(seeded_app, path):
 
 
 @pytest.mark.parametrize("token_key", ["admin_token", "analyst_token"])
-def test_format_guide_page_serves_the_spa_shell_and_no_legacy_twin(seeded_app, token_key):
+def test_format_guide_page_serves_the_spa_shell(seeded_app, token_key):
     client = seeded_app["client"]
     headers = {"Authorization": f"Bearer {seeded_app[token_key]}"}
     r = client.get("/marketplace/format-guide", headers=headers)
     assert r.status_code == 200
     assert 'id="agnes-spa"' in r.text and 'id="agnes-bootstrap"' in r.text
     assert "<title>Marketplace Format Guide" in r.text
-    assert client.get("/_legacy/marketplace/format-guide", headers=headers).status_code == 404
 
 
 def test_format_guide_api_returns_title_and_markdown(seeded_app):

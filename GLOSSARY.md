@@ -282,8 +282,8 @@ _Avoid_: Group sync, directory sync, change feed
 ## Store
 
 **Store**:
-The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
-_Avoid_: Flea Market
+The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them. Where a Store Item's source marketplace is named next to curated marketplaces (the Marketplace filter on the Plugins page, an item's detail page), the Store is shown as **Flea Market**, the name its members know.
+_Avoid_: Flea Market (anywhere else)
 
 **Plugins (page)**:
 The page where a person sees and turns on what their agents can use: skills, plugins and connections, each with one button saying whether it is added, always on or needs a sign-in. Not the Store, where items are uploaded and reviewed, and not the Library, which holds data and files.
@@ -338,6 +338,10 @@ The introductory page of an Artifact or Artifact Collection. A collection can sh
 **Artifact**:
 A document with a Home Page and optional additional Artifact Pages, published at a stable link, with presentations for people and Markdown representations for agents, versions, sharing levels and comments. Its Pages share its access rules and retain their own histories. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
+
+**Reader host**:
+The second host an instance serves Artifacts from (`artifacts.<domain>`), where every reader link opens. It has its own sign-in and its own, stricter security rules, and none of the app's navigation; the app's own pages live on the main host.
+_Avoid_: Hub, artifacts domain, share host
 
 **Current version**:
 The version of an Artifact its link shows readers: the newest one, unless an Editor made an older one current. An Editor changes it with Make current version in the Version history, the list of every version.

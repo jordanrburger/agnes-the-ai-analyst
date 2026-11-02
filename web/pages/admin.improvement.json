@@ -5,7 +5,6 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "Improvement",
     "chrome": "admin",
     "guard": "corporate_memory_v2",
@@ -13,8 +12,5 @@
     "access": "memory_proposal_reviewer",
     "section_tabs": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

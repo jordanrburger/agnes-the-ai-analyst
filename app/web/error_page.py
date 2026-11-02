@@ -128,7 +128,7 @@ def error_page_payload(
     traceback_str: str | None = None,
 ) -> dict[str, Any]:
     from app.logging_config import request_id_var
-    from app.web.router import _is_debug
+    from app.web.shell_templates import _is_debug
 
     title, explain, tone = ERROR_COPY.get(code, ERROR_COPY_FALLBACK)
     detail = message if isinstance(message, str) else ""

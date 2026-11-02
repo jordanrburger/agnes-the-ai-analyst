@@ -1202,6 +1202,41 @@ def test_seeded_vscode_client_gets_the_default_scope(seeded_app, scope):
     assert tok.get("scope") == "read", tok
 
 
+@pytest.mark.parametrize("requested_scope", [None, "read"])
+def test_refresh_of_a_grant_stored_without_scope_issues_the_default_scope(seeded_app, requested_scope):
+    import asyncio
+    import time as _time
+
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from src.repositories import oauth_clients_repo
+
+    client = seeded_app["client"]
+    reg = _register_client(client, auth_method="none")
+    raw = "scopeless-refresh-" + secrets.token_urlsafe(24)
+    oauth_clients_repo().save_refresh_token(
+        token=raw,
+        client_id=reg["client_id"],
+        scopes=[],
+        subject=verify_token(seeded_app["admin_token"])["sub"],
+        expires_at=int(_time.time()) + 3600,
+    )
+
+    data = {"grant_type": "refresh_token", "refresh_token": raw, "client_id": reg["client_id"]}
+    if requested_scope is not None:
+        data["scope"] = requested_scope
+    r = client.post(f"{MCP_MOUNT}/token", data=data)
+    assert r.status_code == 200, r.text
+    tok = r.json()
+    assert tok.get("scope") == "read", tok
+    access = asyncio.run(AgnesMCPOAuthProvider().load_access_token(tok["access_token"]))
+    assert access is not None and access.scopes == ["read"]
+
+    r = _refresh(client, reg, tok["refresh_token"])
+    assert r.status_code == 200, r.text
+    assert r.json().get("scope") == "read"
+
+
 def test_registration_with_auth_method_none_issues_no_secret(seeded_app):
     """RFC 7591: a public client (token_endpoint_auth_method='none') must not
     be issued a client_secret."""

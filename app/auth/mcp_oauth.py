@@ -196,6 +196,13 @@ def _requested_or_default_scopes(client: OAuthClientInformationFull, requested: 
         raise AuthorizeError(error="invalid_scope", error_description=exc.message) from exc
 
 
+def _default_scopes_for(client: OAuthClientInformationFull) -> list[str]:
+    try:
+        return client.validate_scope(" ".join(MCP_OAUTH_DEFAULT_SCOPES)) or []
+    except InvalidScopeError:
+        return []
+
+
 def _access_token_from_pat(token: str) -> AccessToken | None:
     """Accept a plain Agnes PAT as a streamable-transport credential, or None.
 
@@ -633,7 +640,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
             # silently no-op (audit M4 / Devin #863).
             token=refresh_token,
             client_id=row["client_id"],
-            scopes=row["scopes"],
+            scopes=row["scopes"] or _default_scopes_for(client),
             expires_at=row.get("expires_at"),
             subject=row.get("subject"),
         )

@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import { listAllDesignSystems } from '../artifacts-filters/api'
 import type { DesignSystemChoice, FileGraph, FilePage, PublishBody } from './types'
 
 const designChoices = (raw: unknown): DesignSystemChoice[] => {
@@ -49,7 +50,7 @@ export const fileApi = (api: ApiClient) => ({
       }),
     ),
   designSystems: async (): Promise<DesignSystemChoice[]> =>
-    designChoices(await unwrap(api.GET('/api/design-systems'))),
+    designChoices(await listAllDesignSystems(api)),
 })
 
 export type FileClient = ReturnType<typeof fileApi>

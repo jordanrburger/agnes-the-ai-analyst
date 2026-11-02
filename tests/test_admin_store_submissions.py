@@ -3530,24 +3530,6 @@ class TestLateVerdictAfterDelete:
         assert sid in {row["id"] for row in r.json()["items"]}
 
 
-class TestStatusColumnUsesAHumanLabel:
-    """TCRD-347 item 14: the queue's Status column used to print the raw
-    review-status enum (`pending_llm`, `blocked_inline`, `review_error`)
-    instead of a human label like the rest of the page. The raw value must
-    still be reachable (for debugging), just not as the primary text."""
-
-    def test_every_valid_status_has_a_label(self):
-        """Devin review (analysis) on #2732: the label map duplicates
-        `VALID_STATUSES` and already drifted once (`unpublished` was
-        missing). Pins the two in sync so a future status added to one and
-        not the other fails here instead of shipping as a raw enum."""
-        from app.web.router import _SUBMISSION_STATUS_LABEL
-        from src.repositories.store_submissions import VALID_STATUSES
-
-        missing = VALID_STATUSES - set(_SUBMISSION_STATUS_LABEL)
-        assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
-
-
 class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
     def test_full_row_validates_against_the_typed_response_model(self, web_client):
         from app.api.admin import StoreSubmissionsListResponse

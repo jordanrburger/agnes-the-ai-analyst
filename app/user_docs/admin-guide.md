@@ -663,7 +663,11 @@ models actually used in the window, the calls, cost and failed answers, and any
 warning, such as a route that no call has used (a typo), a model whose
 context window is smaller than the largest input it was sent, or a route for a
 workload that only works with Claude whose model is not Claude, or a route
-for a call that always runs its own fixed model (both calls ignore the route).
+for a call that always runs its own fixed model, or for a purpose whose calls
+take the model of their whole workload, such as the chat title and SharePoint
+facts extraction (these calls ignore the route). The store guardrails second
+opinion shows the model it would run now, derived from the first review's
+model (never a weaker one), with the source `derived:store_guardrails/llm_review`.
 
 For a route with a cascade, the view also shows how often the stronger model
 had to step in (the escalation rate), what one completed call cost, and what it

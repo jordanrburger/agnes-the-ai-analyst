@@ -5,14 +5,10 @@
   },
   "route": {
     "spa": true,
-    "legacy": false,
     "title": "My reports",
     "chrome": "app",
     "guard": "issue_reports",
     "admin": false
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  }
+  "gate": {}
 }

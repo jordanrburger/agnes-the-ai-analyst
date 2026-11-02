@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    {% include "_theme_resolve.html" %}
+    {% for s in custom_scripts | default([]) if s.placement == 'head_start' %}
+    {{ s.html | safe }}
+    {% endfor %}
+    <link rel="icon" href="{{ instance_favicon | default(static_url('img/agnes-orb.png'), true) }}">
+    <title>{{ spa_title }} — {{ config.INSTANCE_NAME or instance_brand }}</title>
+    <link rel="stylesheet" href="{{ static_url('style-custom.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/design-tokens.css') }}">
+    {% include '_theme.html' %}
+    {% for s in custom_scripts | default([]) if s.placement == 'head_end' %}
+    {{ s.html | safe }}
+    {% endfor %}
+    {% if spa_page_error %}<meta name="agnes-page-error" content="{{ spa_page_error }}">{% endif %}
+    {% for sheet in spa_stylesheets %}<link rel="stylesheet" href="{{ static_url(sheet) }}">
+    {% endfor %}{% if spa_tokens_css %}<style id="agnes-spa-tokens">{{ spa_tokens_css }}</style>{% endif %}
+</head>
+<body>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="flash-messages" style="position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 1000; max-width: 500px;">
+        {% for category, message in messages %}
+        <div class="flash flash-{{ category }}">{{ message }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
+    <main id="main-content" tabindex="-1"><div id="agnes-spa"></div></main>
+    <div data-agnes-spa-portal class="tailwindcss-preflight"></div>
+    <script id="agnes-bootstrap" type="application/json">{{ spa_bootstrap_json }}</script>
+    {{ spa_asset_tags }}
+    {% include "_version_badge.html" %}
+    {% if request.url.path not in ('/privacy',) %}
+    <div class="pre-auth-privacy-link">
+      {% if config.PRIVACY_POLICY_URL %}
+      <a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">Privacy</a>
+      {% else %}
+      <a href="/privacy" data-open-modal="privacy-modal">Privacy</a>
+      {% endif %}
+    </div>
+    {% if not config.PRIVACY_POLICY_URL %}{% include "_privacy_modal.html" %}{% endif %}
+    {% endif %}
+    {% for s in custom_scripts | default([]) if s.placement == 'body_end' %}
+    {{ s.html | safe }}
+    {% endfor %}
+</body>
+</html>

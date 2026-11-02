@@ -371,6 +371,7 @@ export {
 } from './SidePanel'
 export { SourceCard, type SourceCardNextStep, type SourceCardProps } from './SourceCard'
 export { SplitView, type SplitViewProps } from './SplitView'
+export { useSectionSubheadingTag } from './PaneHost'
 export {
   SideNav,
   SideNavPage,

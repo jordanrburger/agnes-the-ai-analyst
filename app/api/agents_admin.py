@@ -43,7 +43,6 @@ from app.agents_model import (
     shared_via_by_agent,
     sharing_summaries,
 )
-from app.api.agent_schedules import _NAME_CONTROL_RE, _has_invisible_format
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
@@ -80,6 +79,7 @@ from src.corporate_memory.scope_moves import promote as scope_promote
 from src.corporate_memory.scope_moves import withdraw as scope_withdraw
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.plain_text import CONTROL_CHAR_RE, has_invisible_format, to_plain_text
 from src.product_events import emit as product_events
 from src.repositories import (
     RequiresPostgresBackend,
@@ -847,7 +847,7 @@ def _validate_status(value: str | None) -> None:
 def _validated_agent_name(value: Any) -> str:
     raw = value if isinstance(value, str) else ""
     name = raw.strip()
-    if not name or len(name) > AGENT_NAME_MAX or _NAME_CONTROL_RE.search(raw) or _has_invisible_format(name):
+    if not name or len(name) > AGENT_NAME_MAX or CONTROL_CHAR_RE.search(raw) or has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
@@ -857,9 +857,7 @@ def _validated_agent_name(value: Any) -> str:
 
 
 def _plain_agent_name(value: str, limit: int = AGENT_NAME_MAX) -> str:
-    text = _NAME_CONTROL_RE.sub(" ", value or "")
-    text = "".join(ch for ch in text if not _has_invisible_format(ch))
-    return text.strip()[:limit].strip()
+    return to_plain_text(value or "").strip()[:limit].strip()
 
 
 def _validate_description(value: str | None) -> None:

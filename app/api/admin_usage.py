@@ -42,13 +42,17 @@ from connectors.llm.factory import (
 )
 from connectors.llm.routing import (
     CLAUDE_ONLY_WORKLOADS,
+    DERIVED_CALL_SITES,
+    RESOLVER_PURPOSES,
     TIERS,
     call_site_defaults,
     context_window,
+    derived_route,
     follows_routes,
     resolve_route,
     resolve_target,
     resolve_tier,
+    resolver_purpose,
     route_model,
     routing_enabled,
     tier_of,
@@ -923,7 +927,7 @@ def _config_warnings(ai: dict) -> dict[str, list[str]]:
             for target in (routes.get(key), cascades.get(key))
         ):
             codes.append("claude_only_non_claude")
-        if not follows_routes(*_split_route_key(key)):
+        if not follows_routes(*_split_route_key(key)) or key in RESOLVER_PURPOSES or key in DERIVED_CALL_SITES:
             codes.append("route_not_followed")
         elif key in cascades and _split_route_key(key)[0] in CLAUDE_ONLY_WORKLOADS:
             codes.append("cascade_not_followed")
@@ -960,10 +964,11 @@ def build_llm_routes(stats: list[dict[str, Any]], ai: dict, *, enabled: bool) ->
 
     rows: list[dict[str, Any]] = []
     for (workload, purpose), row in sorted(by_target.items(), key=lambda item: (item[0][0], item[0][1] or "")):
-        legacy_model, default_tier = call_site_defaults(workload, purpose)
-        decision = resolve_route(
+        resolved_purpose = resolver_purpose(workload, purpose)
+        legacy_model, default_tier = call_site_defaults(workload, resolved_purpose)
+        decision = derived_route(workload, purpose, ai_config=ai, enabled=enabled) or resolve_route(
             workload,
-            purpose,
+            resolved_purpose,
             ai_config=ai,
             enabled=enabled and follows_routes(workload, purpose),
             legacy_model=legacy_model,

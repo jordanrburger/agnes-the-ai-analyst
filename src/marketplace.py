@@ -1335,6 +1335,7 @@ def sync_marketplaces() -> Dict[str, Any]:
 #: seeded by seed_builtin_marketplace() and is therefore excluded from the
 #: nightly git-sync path.
 BUILTIN_MARKETPLACE_SLUG = "agnes-builtin"
+STORE_MARKETPLACE_LABEL = "Flea Market"
 
 #: Path to the bundled content tree inside the wheel.
 _BUILTIN_CONTENT_DIR = Path(__file__).parent / "_builtin_marketplace"

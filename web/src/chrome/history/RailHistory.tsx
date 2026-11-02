@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouteContext, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import type { Nav } from '../../bootstrap'
+import { validationMessage } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
 import { RenameField } from '../../features/chats/RenameField'
 import { AppLink } from '../../patterns/AppLink'
@@ -369,7 +370,9 @@ export function RailHistory({
     document.dispatchEvent(new CustomEvent('agnes:chat-session-changed', { detail: change }))
 
   const failedToast = (what: string, err: unknown) =>
-    toast.error(`${what}: ${err instanceof Error ? err.message : String(err)}`)
+    toast.error(
+      `${what}: ${validationMessage(err) ?? (err instanceof Error ? err.message : String(err))}`,
+    )
 
   const setPinned = async (s: SessionRow, next: boolean) => {
     try {

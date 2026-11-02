@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { ApiClient } from '../../api/client'
+import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
 import {
   agentEntries,
@@ -388,7 +389,7 @@ export function RailAgents({
           row.agent_id,
           detail.code === 'topic_limit_reached'
             ? limitMessage(detail.limit)
-            : 'The topic could not be created. Try again.',
+            : (validationMessage(result.body) ?? 'The topic could not be created. Try again.'),
         ),
       )
       return
