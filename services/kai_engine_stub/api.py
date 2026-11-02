@@ -293,14 +293,14 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_call("call_w1", "graph_search", {"q": "AI roadmap building products", "limit": 20}),
         _tool_error(
             "call_w1",
-            "Error executing tool graph_search: 404: "
-            "{'error': 'graph_disabled', 'hint': 'Ask an administrator to enable graph.enabled.'}",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
         ),
         _tool_call("call_w2", "graph_search", {"q": "rapid AI roadmap private equity", "limit": 20}),
         _tool_error(
             "call_w2",
-            "Error executing tool graph_search: 404: "
-            "{'error': 'graph_disabled', 'hint': 'Ask an administrator to enable graph.enabled.'}",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
         ),
         _tool_call("call_w3", "knowledge_search", {"query": "AI roadmap building products", "k": 10}),
         _tool_output("call_w3", _mcp_envelope({"hits": 3})),
@@ -524,8 +524,8 @@ SCENARIOS: dict[str, list[dict]] = {
         _tool_call("call_e2", "graph_search", {"query": "infra cost owners", "k": 10}),
         _tool_error(
             "call_e2",
-            "Error executing tool graph_search: 404: "
-            "{'error': 'graph_disabled', 'hint': 'Ask an administrator to enable graph.enabled.'}",
+            "Error executing tool graph_search: 404: {'error': 'graph_disabled', "
+            "'hint': 'Ask an administrator to enable graph.enabled.'}",
         ),
         _tool_call("call_e3", "Read", {"file_path": "/workspace/notes/cost-review.md"}),
         _tool_output("call_e3", "Reviewed 2026-08-30. Owner: platform team. No open actions."),
