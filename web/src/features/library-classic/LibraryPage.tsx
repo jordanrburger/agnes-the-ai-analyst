@@ -83,6 +83,7 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from '../library/MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const HIGHLIGHT_MS = 6000
@@ -633,6 +634,11 @@ export function useLibraryPage({
     viewsModel,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>
