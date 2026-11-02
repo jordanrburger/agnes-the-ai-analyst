@@ -1,9 +1,12 @@
+import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { DocumentationList, DocumentationPage } from './types'
 
 export const SEARCH_LIMIT = 50
 export const BROWSE_LIMIT = 100
+
+const RunningVersion = z.object({ version: z.string() })
 
 export function documentationApi(api: ApiClient) {
   return {
@@ -17,5 +20,9 @@ export function documentationApi(api: ApiClient) {
       unwrap(api.GET('/api/documentation/{slug}', { params: { path: { slug } } })),
     apiReference: (): Promise<DocumentationPage> =>
       unwrap(api.GET('/api/documentation/api-reference')),
+    runningVersion: async (): Promise<string | null> => {
+      const parsed = RunningVersion.safeParse(await unwrap(api.GET('/api/version')))
+      return parsed.success ? parsed.data.version : null
+    },
   }
 }
