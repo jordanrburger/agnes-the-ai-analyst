@@ -157,6 +157,17 @@ describe('rail active state', () => {
     expect(lit('/library').has('chats')).toBe(false)
   })
 
+  it('lights the rows behind the topbar overflow trigger on their own pages only', () => {
+    const tucked = (path: string) => {
+      const on = activeRows(nav(), railPlace(path, ''))
+      return on.has('chats') || on.has('agents')
+    }
+    expect(tucked('/chats')).toBe(true)
+    expect(tucked('/agents')).toBe(true)
+    expect(tucked('/agents/schedules')).toBe(true)
+    expect(tucked('/library')).toBe(false)
+  })
+
   it('enters admin mode on admin pages but not on a builder opened from the app', () => {
     expect(isAdminMode(nav(), railPlace('/admin/users', ''))).toBe(true)
     expect(isAdminMode(nav(), railPlace('/admin/mcp-sources/new', ''))).toBe(false)
