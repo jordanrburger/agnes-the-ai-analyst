@@ -111,6 +111,29 @@ def test_discovery_metadata_uses_request_host_when_env_unset(seeded_app, monkeyp
     assert pr["resource"] == "https://agnes.example.com/api/mcp/http"
 
 
+def test_subapp_discovery_uses_request_host_when_unpinned(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+
+    from starlette.testclient import TestClient
+
+    from app.main import create_app
+
+    client = TestClient(create_app(), base_url="https://agnes.example.com")
+    r = client.get(f"{MCP_MOUNT}/.well-known/oauth-authorization-server")
+    assert r.status_code == 200, r.text
+    meta = r.json()
+    assert meta["issuer"] == "https://agnes.example.com/api/mcp/http"
+    assert meta["token_endpoint"] == "https://agnes.example.com/api/mcp/http/token"
+    assert "none" in meta["token_endpoint_auth_methods_supported"]
+
+    r = client.get(f"{MCP_MOUNT}/.well-known/oauth-protected-resource/api/mcp/http")
+    assert r.status_code == 200, r.text
+    pr = r.json()
+    assert pr["resource"] == "https://agnes.example.com/api/mcp/http"
+    assert pr["authorization_servers"] == ["https://agnes.example.com/api/mcp/http"]
+
+
 def test_unauthenticated_mcp_www_authenticate_uses_request_host(seeded_app, monkeypatch):
     monkeypatch.delenv("AGNES_BASE_URL", raising=False)
     monkeypatch.delenv("SERVER_URL", raising=False)
