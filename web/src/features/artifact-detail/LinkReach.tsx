@@ -39,8 +39,9 @@ async function saveReach(
     if (dropPassword) await client.clearPassword(id)
     return
   }
-  if (was !== 'public' || password.trim())
-    await client.setVisibility(id, 'public', password.trim() || undefined)
+  const replacement = requirePassword ? password.trim() : ''
+  if (was !== 'public' || replacement)
+    await client.setVisibility(id, 'public', replacement || undefined)
   if (dropPassword) await client.clearPassword(id)
 }
 
