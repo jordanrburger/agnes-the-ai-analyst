@@ -478,3 +478,35 @@ def test_page_markdown_under_the_rewrite_limit_is_rewritten_and_invalid_utf8_pas
 
     assert b"".join(_rewrite_within(iter([b"aa"]), 3, lambda text: "rewritten")) == b"rewritten"
     assert b"".join(_rewrite_within(iter([b"\xff"]), 3, lambda text: "rewritten")) == b"\xff"
+
+
+def test_a_download_cancelled_while_queued_closes_its_store_iterator(monkeypatch):
+    import asyncio
+
+    from app.api import artifacts_reader as reader
+
+    closed: list[bool] = []
+
+    class Store:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise StopIteration
+
+        def close(self):
+            closed.append(True)
+
+    async def scenario():
+        semaphore = asyncio.Semaphore(1)
+        await semaphore.acquire()
+        monkeypatch.setattr(reader, "_stream_semaphore", lambda: semaphore)
+        task = asyncio.ensure_future(reader._bounded(Store()).__anext__())
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        semaphore.release()
+        assert semaphore.locked() is False
+
+    asyncio.run(scenario())
+    assert closed == [True]

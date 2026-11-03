@@ -680,8 +680,10 @@ async def _bounded(iterator: Iterator[bytes]):
     connection if it is not handled.
     """
     semaphore = _stream_semaphore()
-    await semaphore.acquire()
+    acquired = False
     try:
+        await semaphore.acquire()
+        acquired = True
         while True:
             chunk = await asyncio.to_thread(next, iterator, None)
             if chunk is None:
@@ -694,7 +696,8 @@ async def _bounded(iterator: Iterator[bytes]):
                 close()
             except Exception:  # pragma: no cover - a closed generator may re-raise
                 log.debug("artifact stream iterator close failed", exc_info=True)
-        semaphore.release()
+        if acquired:
+            semaphore.release()
 
 
 #: How much of a document is read before deciding where the AI hints go.
