@@ -60,6 +60,17 @@ class AgentExchangesPgRepository:
                 .first()
             )
 
+    @staticmethod
+    def policy_on(conn: Connection, owner_user_id: str) -> dict[str, Any] | None:
+        return _row(
+            conn.execute(
+                sa.text("SELECT * FROM agent_exchange_policies WHERE owner_user_id = :o FOR SHARE"),
+                {"o": owner_user_id},
+            )
+            .mappings()
+            .first()
+        )
+
     def policy_set(
         self,
         *,

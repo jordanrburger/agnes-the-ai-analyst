@@ -32,6 +32,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
         name: True
         for name in (
             "agent_exchanges",
+            "agent_handoffs",
             "chat_channels",
             "autonomous_agent",
             "agent_conversations",
@@ -210,3 +211,158 @@ def test_a_run_that_read_what_only_its_owner_may_see_cannot_answer_alone(world):
         session_id=answering.id, caller_user_id="owner1", text="Rather not say.", sources=["rules"]
     )
     assert sent["status"] == "sent"
+
+
+def _answering_run(world, exchange_id):
+    from src.agent_exchanges import service
+    from src.agent_tasks.commands import dispatch_task
+    from src.db_pg import get_engine
+    from src.repositories import agent_tasks_pg as store
+    from src.repositories import chat_session_repo
+    from src.source_access.session_origin import AGENT_EXCHANGE_ORIGIN
+
+    exchange = service._repo().get(exchange_id)
+    with get_engine().connect() as conn:
+        task = store.get_on(conn, exchange["answer_task_id"])
+    assert dispatch_task(task) == "dispatched"
+    answering = chat_session_repo().create_session(
+        user_email="owner@test.com", surface=Surface.API, agent_id=world.owner_agent, origin=AGENT_EXCHANGE_ORIGIN
+    )
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_runs SET session_id = :s, status = 'running' WHERE id = "
+                "(SELECT run_id FROM agent_task_runs WHERE task_id = :t)"
+            ),
+            {"s": answering.id, "t": task["id"]},
+        )
+    return answering.id
+
+
+def test_switching_to_answer_alone_does_not_release_an_answer_asked_while_approval_was_required(world):
+    from src.agent_exchanges import service
+    from src.agent_tasks.commands import TaskRefusal
+
+    service.set_policy(owner_user_id="owner1", actor_user_id="owner1", agent_ref=None, agent_id=world.owner_agent)
+    headers = {"Authorization": f"Bearer {world.app['analyst_token']}"}
+    topic = world.app["client"].post(
+        f"/api/v1/agents/{world.asker_agent}/topics", json={"title": "Budget"}, headers=headers
+    )
+    asked = service.ask(
+        session_id=topic.json()["session_id"],
+        caller_user_id=ASKER_ID,
+        colleague_email="owner@test.com",
+        question="What is the Q3 budget?",
+        why="planning",
+    )
+    answering = _answering_run(world, asked["exchange_id"])
+    service.set_policy(
+        owner_user_id="owner1",
+        actor_user_id="owner1",
+        agent_ref=None,
+        agent_id=world.owner_agent,
+        approval="when_needed",
+    )
+
+    with pytest.raises(TaskRefusal) as refused:
+        service.send_direct(session_id=answering, caller_user_id="owner1", text="The budget is 2M.")
+
+    assert refused.value.code == "approval_required"
+    assert service._repo().get(asked["exchange_id"])["state"] == "asked"
+
+
+def test_a_refused_thread_wait_leaves_no_watch_that_could_resume_the_task(world):
+    from src.agent_exchanges import service
+    from src.agent_tasks import commands
+    from src.agent_tasks.commands import TaskRefusal
+    from src.db_pg import get_engine
+    from src.repositories import agent_tasks_pg as store
+
+    service.set_policy(owner_user_id="owner1", actor_user_id="owner1", agent_ref=None, agent_id=world.owner_agent)
+    headers = {"Authorization": f"Bearer {world.app['analyst_token']}"}
+    topic = world.app["client"].post(
+        f"/api/v1/agents/{world.asker_agent}/topics", json={"title": "Offsite"}, headers=headers
+    )
+    topic_id = topic.json()["session_id"]
+    asked = service.ask(
+        session_id=topic_id,
+        caller_user_id=ASKER_ID,
+        colleague_email="owner@test.com",
+        question="Can Owner join the offsite?",
+        why="seating plan",
+    )
+    with get_engine().begin() as conn:
+        task = store.create_on(
+            conn,
+            task_id="task_refused_wait",
+            agent_id=world.asker_agent,
+            owner_user_id=ASKER_ID,
+            subject_id="offsite:1",
+            subject_label="Offsite",
+            topic_session_id=topic_id,
+            origin_prompt="Plan the offsite.",
+            state="queued",
+            now=datetime.now(UTC),
+        )
+    assert commands.dispatch_task(task) == "dispatched"
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_runs SET session_id = :s, status = 'running', cancel_requested_at = now() WHERE id = "
+                "(SELECT run_id FROM agent_task_runs WHERE task_id = 'task_refused_wait')"
+            ),
+            {"s": topic_id},
+        )
+
+    with pytest.raises(TaskRefusal) as refused:
+        service.thread_wait(
+            session_id=topic_id, caller_user_id=ASKER_ID, thread_id=asked["thread_id"], until="2d", note="Waiting."
+        )
+
+    assert refused.value.code == "task_run_cancelling"
+    with get_engine().connect() as conn:
+        open_watches = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM agent_thread_watches WHERE task_id = 'task_refused_wait' AND fired_at IS NULL"
+            )
+        ).scalar_one()
+    assert open_watches == 0
+
+
+def test_a_failed_handoff_releases_the_task_it_bound_for_the_unattended_run(world, monkeypatch):
+    from src.agent_handoffs import service as handoffs
+    from src.db_pg import get_engine
+    from src.repositories import agent_runs_repo, agents_repo, chat_session_repo, users_repo
+    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
+
+    helper = str(uuid.uuid4())
+    agents_repo().create(id=helper, owner_user_id=ASKER_ID, name="Helper", slug="helper", status="ready")
+    session = chat_session_repo().create_session(
+        user_email=users_repo().get_by_id(ASKER_ID)["email"], surface=Surface.API, agent_id=world.asker_agent
+    )
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    agent_runs_repo().open_run(
+        run_id, world.asker_agent, ASKER_ID, "schedule", "Weekly report.", status="running", session_id=session.id
+    )
+
+    def _refused(*_a, **_k):
+        raise RuntimeError("handoff insert failed")
+
+    monkeypatch.setattr(AgentHandoffsPgRepository, "insert_on", staticmethod(_refused))
+    with pytest.raises(RuntimeError):
+        handoffs.hand_off(session_id=session.id, caller_user_id=ASKER_ID, agent_ref="helper", goal="Draft the report.")
+
+    with get_engine().connect() as conn:
+        bound = conn.execute(
+            sa.text("SELECT count(*) FROM agent_task_runs WHERE run_id = :r"), {"r": run_id}
+        ).scalar_one()
+        waiting = conn.execute(
+            sa.text(
+                "SELECT t.state, s.thread_closed_at IS NOT NULL FROM agent_tasks t "
+                "JOIN chat_sessions s ON s.id = t.topic_session_id "
+                "WHERE t.agent_id = :a AND t.subject_id LIKE 'handoff-wait:%'"
+            ),
+            {"a": world.asker_agent},
+        ).all()
+    assert bound == 0
+    assert [tuple(w) for w in waiting] == [("cancelled", True)]
