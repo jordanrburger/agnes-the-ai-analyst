@@ -375,9 +375,13 @@ def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
         if name in {"artifact_knowledge_spaces", "artifact_space_map", "artifact_space_reader"}
         else real(name, **kw),
     )
+    from src.repositories import artifact_spaces_repo
+
+    artifact_spaces_repo().enable(new, "analyst1")
+    share = _sql("SELECT share_id FROM artifacts WHERE id = :a", a=new)[0]["share_id"]
     ok = c.get(
         f"/api/artifacts/{new}/space-map",
-        params={"focus_path": new, "current_path": new, "current_page_id": a["page"]},
+        params={"focus_path": share, "current_path": share, "current_page_id": a["page"]},
         headers=tok,
     )
     assert ok.status_code == 200, ok.text
@@ -386,7 +390,7 @@ def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
     assert body["current_url"] and any(n.get("id") == body["current_id"] for n in current)
     gone = c.get(
         f"/api/artifacts/{new}/space-map",
-        params={"focus_path": new, "current_path": new, "current_page_id": "ap_" + "9" * 32},
+        params={"focus_path": share, "current_path": share, "current_page_id": "ap_" + "9" * 32},
         headers=tok,
     )
     assert gone.status_code == 404
@@ -463,6 +467,7 @@ def test_concurrent_alias_and_page_creation_with_the_same_id_cannot_both_commit(
     if state_backend != "pg":
         pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
     _knowledge(monkeypatch, True)
+    import time
     from concurrent.futures import ThreadPoolExecutor
 
     from src.db_pg import get_engine
@@ -483,13 +488,15 @@ def test_concurrent_alias_and_page_creation_with_the_same_id_cannot_both_commit(
         except AliasCollision:
             return "refused"
 
-    with get_engine().begin() as holder:
-        repo.add_aliases(holder, a["id"], a["page"], [clash])
-        with ThreadPoolExecutor(1) as pool:
+    pool = ThreadPoolExecutor(1)
+    try:
+        with get_engine().begin() as holder:
+            repo.add_aliases(holder, a["id"], a["page"], [clash])
             future = pool.submit(create)
-            import time
-
             time.sleep(0.5)
             assert not future.done()
-    assert future.result(timeout=20) == "refused"
+        result = future.result(timeout=20)
+    finally:
+        pool.shutdown(wait=True)
+    assert result == "refused"
     assert _aliases(a["id"]) == {clash: a["page"]}
