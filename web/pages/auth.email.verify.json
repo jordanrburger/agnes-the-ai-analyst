@@ -1,0 +1,17 @@
+{
+  "path": "/auth/email/verify",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Sign in with email link",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "private": true,
+    "guard": "email_login",
+    "redirect": "email_verify"
+  },
+  "gate": {}
+}
