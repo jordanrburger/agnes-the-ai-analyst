@@ -87,6 +87,7 @@ function datasetSuggest(client: EditClient): FieldSuggest {
     busyLabel: 'Discovering…',
     load: async () => (await client.bigqueryDatasets()).map((value) => ({ value })),
     loaded: (count) => `Loaded ${count} ${count === 1 ? 'dataset' : 'datasets'}`,
+    empty: () => 'The configured BigQuery project has no datasets. Type the dataset name instead.',
   }
 }
 
@@ -101,6 +102,9 @@ function tableSuggest(client: EditClient): FieldSuggest {
         label: t.tableType ? `${t.name} (${t.tableType})` : t.name,
       })),
     loaded: (count) => `Loaded ${count} ${count === 1 ? 'table' : 'tables'}`,
+    empty: (v) =>
+      `No tables or views in ${val(v, 'dataset').trim()}. Check the dataset name, or type the table name.`,
+    dependsOn: ['dataset'],
   }
 }
 

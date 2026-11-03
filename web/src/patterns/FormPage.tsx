@@ -133,7 +133,9 @@ export interface FieldSuggest {
   busyLabel: string
   load: (values: FormValues) => Promise<FieldSuggestion[]>
   loaded: (count: number) => string
+  empty: (values: FormValues) => string
   unavailable?: (values: FormValues) => string | null
+  dependsOn?: string[]
 }
 
 export interface SelectOption {
@@ -294,7 +296,8 @@ function isComputed(spec: FormField): boolean {
   return (
     spec.visibleWhen !== undefined ||
     typeof spec.help === 'function' ||
-    (spec.kind === 'readonly' && typeof spec.value === 'function')
+    (spec.kind === 'readonly' && typeof spec.value === 'function') ||
+    (spec.kind === 'text' && spec.suggest !== undefined)
   )
 }
 
@@ -562,7 +565,8 @@ function SuggestButton({
     try {
       const options = await suggest.load(values)
       onLoaded(options)
-      toast(suggest.loaded(options.length), 'success')
+      if (options.length === 0) toast(suggest.empty(values), 'info')
+      else toast(suggest.loaded(options.length), 'success')
     } catch (error) {
       toast(`${humanError(error)} Type the name instead.`, 'error')
     } finally {
@@ -586,11 +590,23 @@ function SuggestingText({
   children: (list: string | undefined, button: ReactNode) => ReactNode
 }) {
   const listId = useId()
-  const [options, setOptions] = useState<FieldSuggestion[]>([])
+  const basis = JSON.stringify((suggest?.dependsOn ?? []).map((name) => values[name] ?? ''))
+  const [loaded, setLoaded] = useState<{ basis: string; options: FieldSuggestion[] }>({
+    basis,
+    options: [],
+  })
   if (!suggest) return children(undefined, null)
+  const options = loaded.basis === basis ? loaded.options : []
   return (
     <>
-      {children(listId, <SuggestButton suggest={suggest} values={values} onLoaded={setOptions} />)}
+      {children(
+        listId,
+        <SuggestButton
+          suggest={suggest}
+          values={values}
+          onLoaded={(next) => setLoaded({ basis, options: next })}
+        />,
+      )}
       <datalist id={listId}>
         {options.map((option) => (
           <option key={option.value} value={option.value} label={option.label} />

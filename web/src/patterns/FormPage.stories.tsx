@@ -661,6 +661,7 @@ function SuggestionsPage() {
                 busyLabel: 'Discovering…',
                 load: async () => DATASETS.map((value) => ({ value })),
                 loaded: (count) => `Loaded ${count} datasets`,
+                empty: () => 'No datasets. Type the dataset name instead.',
               },
             },
             {
@@ -679,6 +680,8 @@ function SuggestionsPage() {
                     label: `${value} (TABLE)`,
                   })),
                 loaded: (count) => `Loaded ${count} tables`,
+                empty: (v) => `No tables in ${String(v.dataset)}. Type the table name.`,
+                dependsOn: ['dataset'],
               },
             },
           ],

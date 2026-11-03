@@ -861,6 +861,8 @@ describe('FormPage — text suggestions', () => {
                   busyLabel: 'Listing…',
                   load,
                   loaded: (count) => `Loaded ${count} tables`,
+                  empty: () => 'No tables.',
+                  dependsOn: ['dataset'],
                 },
               },
             ],
@@ -881,5 +883,7 @@ describe('FormPage — text suggestions', () => {
         'orders_v',
       ]),
     )
+    await user.type(screen.getByLabelText('Dataset'), 'x')
+    expect(list?.querySelectorAll('option')).toHaveLength(0)
   })
 })
