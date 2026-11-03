@@ -349,3 +349,12 @@ def test_no_job_can_mint_an_identity_token():
     assert "id-token" not in (workflow.get("permissions") or {})
     for key, job in workflow["jobs"].items():
         assert "id-token" not in (job.get("permissions") or {}), key
+
+
+def test_the_baseline_must_not_run_the_candidate_and_its_tests_come_from_its_build():
+    steps = _steps("readiness")
+    prev = next(step for step in steps if step.get("id") == "prev")
+    assert '"${build_tag}" == "${CANDIDATE_TAG}"' in prev["run"]
+    assert "gh run view" in prev["run"]
+    previous = next(step for step in steps if step.get("id") == "previous_checkout")
+    assert previous["with"]["ref"] == "${{ steps.prev.outputs.ref }}"
