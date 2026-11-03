@@ -1,0 +1,91 @@
+"""An error from a query names no table the caller cannot read (TEAG-1206).
+
+DuckDB draws its `Did you mean` suggestion from the whole catalog, and the
+caller steers the guess through the name it asks for.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.api.query import _query_error_for_caller
+from src.orchestrator import SyncOrchestrator
+from src.query_error_hints import without_catalog_suggestion
+from tests.conftest import grant_table_via_package
+
+HIDDEN_VIEW = "payroll_secret_2026"
+NOT_READY_TABLE = "payroll_secret_2025"
+HIDDEN_MATERIALIZED_TABLE = "hidden_materialized_export"
+
+
+@pytest.fixture
+def catalog(seeded_app, mock_extract_factory):
+    from src.db import get_system_db
+    from src.repositories.table_registry import TableRegistryRepository
+
+    env = seeded_app["env"]
+    mock_extract_factory("keboola", [{"name": HIDDEN_VIEW, "data": [{"id": "1"}]}])
+    SyncOrchestrator(analytics_db_path=env["analytics_db"]).rebuild()
+    sys_conn = get_system_db()
+    try:
+        repo = TableRegistryRepository(sys_conn)
+        repo.register(id=HIDDEN_VIEW, name=HIDDEN_VIEW, source_type="keboola", query_mode="local")
+        repo.register(id=NOT_READY_TABLE, name=NOT_READY_TABLE, source_type="keboola", query_mode="local")
+        repo.register(
+            id=HIDDEN_MATERIALIZED_TABLE,
+            name=HIDDEN_MATERIALIZED_TABLE,
+            source_type="bigquery",
+            query_mode="materialized",
+            source_query='SELECT 1 FROM bq."secret_ds"."secret_export"',
+            bucket="secret_ds",
+            source_table="secret_export",
+        )
+        grant_table_via_package(sys_conn, NOT_READY_TABLE, "analyst1", group_name="fresh_table_readers")
+    finally:
+        sys_conn.close()
+    return seeded_app
+
+
+def _query_detail(app, token: str, sql: str, **body) -> str:
+    response = app["client"].post("/api/query", json={"sql": sql, **body}, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 400, response.text
+    return str(response.json()["detail"])
+
+
+@pytest.mark.parametrize("body", [{}, {"dry_run": True}], ids=["run", "dry_run"])
+def test_a_readable_table_not_yet_in_the_views_answers_not_ready(catalog, body):
+    detail = _query_detail(catalog, catalog["analyst_token"], f"SELECT count(*) FROM {NOT_READY_TABLE}", **body)
+    assert "not ready to query yet" in detail
+    assert HIDDEN_VIEW not in detail
+    assert "Catalog Error" not in detail
+
+
+def test_a_hidden_materialized_table_named_in_the_statement_is_not_described(catalog):
+    sql = f"SELECT '{HIDDEN_MATERIALIZED_TABLE}' FROM {NOT_READY_TABLE}"
+    detail = _query_detail(catalog, catalog["analyst_token"], sql)
+    assert "not ready to query yet" in detail
+    assert "secret_ds" not in detail
+
+
+def test_an_admin_keeps_the_full_suggestion():
+    error = f'Catalog Error: Table with name zz does not exist!\nDid you mean "{HIDDEN_VIEW}"?'
+    assert _query_error_for_caller(error, None) == error
+    assert _query_error_for_caller(error, []) == without_catalog_suggestion(error)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        'Catalog Error: Table with name zz does not exist!\nDid you mean "secret.hidden"?\n\nLINE 1: from zz',
+        'Catalog Error: Schema with name zz does not exist!\nDid you mean "hidden"?',
+        'Invalid Input Error: wrapped\nDid you mean "hidden"?',
+        'Catalog Error: unrecognized configuration parameter "zz"\n\nDid you mean: "hidden"',
+    ],
+)
+def test_every_catalog_suggestion_shape_is_removed(error):
+    assert "hidden" not in without_catalog_suggestion(error)
+
+
+def test_a_function_suggestion_stays():
+    error = 'Catalog Error: Scalar Function with name sumx does not exist!\nDid you mean "sum"?'
+    assert without_catalog_suggestion(error) == error

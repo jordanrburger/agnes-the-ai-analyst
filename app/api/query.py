@@ -71,7 +71,12 @@ from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
-from src.query_error_hints import column_not_found_hint, unregistered_table_hint
+from src.query_error_hints import (
+    column_not_found_hint,
+    missing_table_name,
+    unregistered_table_hint,
+    without_catalog_suggestion,
+)
 from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
@@ -1008,7 +1013,8 @@ def _execute_internal_statement(
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        raise _refused("duckdb_error", f"DuckDB error: {exc}")
+        shown = str(exc) if is_admin else without_catalog_suggestion(str(exc))
+        raise _refused("duckdb_error", f"DuckDB error: {shown}")
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
@@ -3105,7 +3111,8 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
+        helpful = _materialized_hint_for_query_error(conn, request.sql, msg, allowed)
+        msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
             # agent debugging its own SQL still needs the raw diagnostic
@@ -3270,18 +3277,23 @@ def _materialized_hint_for_query_error(
     conn: duckdb.DuckDBPyConnection,
     sql: str,
     error_msg: str,
+    allowed,
 ) -> str | None:
-    """Return a materialize-aware error message if the failed query
-    references a registry row whose `query_mode='materialized'` and which
-    has no master view in analytics.duckdb yet, OR ``None`` to fall back
-    to DuckDB's raw error.
+    """Return a not-ready message if the failed query references a registry
+    row the caller can read and which has no master view in analytics.duckdb
+    yet, OR ``None`` to fall back to DuckDB's error.
 
-    The detection scans each materialized row's id/name against the SQL
-    text; a hit means the operator picked a name that exists in the
-    registry but isn't queryable in this instance. The hint is the same
-    in both arms of the OR — it tells them what the table needs and what
-    they can do today (`agnes pull` or query `bq."dataset"."table"`
-    directly using the bucket/source_table from the registry row).
+    A `query_mode='materialized'` row is detected by scanning its id/name
+    against the SQL text; a hit means the operator picked a name that exists
+    in the registry but isn't queryable in this instance. The hint is the
+    same in both arms of the OR — it tells them what the table needs and what
+    they can do today (`agnes pull` or query `bq."dataset"."table"` directly
+    using the bucket/source_table from the registry row). Any other row is
+    matched against the table DuckDB reports as missing, which is how a table
+    still ingesting after an upload looks.
+
+    A row outside ``allowed`` never answers here, so a table the caller cannot
+    read fails exactly as a name nobody registered does.
     """
     # Cheap fast-path — only inspect the registry when DuckDB's error
     # actually mentions a missing table. Avoids registry round-trip on
@@ -3296,6 +3308,9 @@ def _materialized_hint_for_query_error(
         # Registry read failed for whatever reason — don't compound the
         # error response by hiding the original DuckDB message.
         return None
+    if allowed is not None:
+        allowed_ids = set(allowed)
+        rows = [r for r in rows if r.get("id") in allowed_ids]
     sql_l = sql.lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
@@ -3311,7 +3326,29 @@ def _materialized_hint_for_query_error(
             # hint path (the operator is referring to the same table).
             if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
                 return _build_materialized_hint(r)
+    missing = (missing_table_name(error_msg) or "").lower()
+    for r in rows:
+        if missing and missing in _registry_row_names(r):
+            return _table_not_ready_message(r)
     return None
+
+
+def _registry_row_names(row: dict) -> set[str]:
+    names = {row.get("id"), row.get("name")}
+    if row.get("name"):
+        names.add(view_name_for_registry_row(row))
+    return {str(name).lower() for name in names if name}
+
+
+def _table_not_ready_message(row: dict) -> str:
+    return (
+        f"Table {row.get('id')!r} is registered but not ready to query yet: its data is still being prepared. "
+        "Try again shortly."
+    )
+
+
+def _query_error_for_caller(error_msg: str, allowed) -> str:
+    return error_msg if allowed is None else without_catalog_suggestion(error_msg)
 
 
 def _build_materialized_hint(row: dict) -> str:
@@ -6838,7 +6875,7 @@ def run_remote_select_to_arrow(
                         status_code=400,
                         detail={
                             "reason": "duckdb_execution_error",
-                            "message": str(exc),
+                            "message": _query_error_for_caller(str(exc), allowed),
                         },
                     ) from exc
 
