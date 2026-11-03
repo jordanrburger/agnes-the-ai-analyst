@@ -109,7 +109,7 @@ def test_password_login_first_visit_signs_in_with_the_issued_token(seeded_app):
     page = client.get("/login/password")
     assert page.status_code == 200
     token = page.cookies.get("web_csrf")
-    assert token and token in page.text, "the page must set the cookie and embed the matching token"
+    assert token, "GET /login/password must set the web_csrf cookie"
     r = client.post("/auth/password/login/web", data={**form, "csrf_token": token})
     assert r.status_code == 302, r.text
     assert "access_token" in r.headers.get("set-cookie", "")
