@@ -65,6 +65,20 @@ summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
 
+Where the instance ranks search by meaning (the answer says
+`search_mode: "semantic"`), ask in the user's own words, in any language:
+the whole question works as well as a few keywords, and synonyms or another
+language still find the document. Each row then carries `best_section`
+(`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
+`page_id`/`page_title` when the match is on a Page). Treat the first five
+rows as candidates, pick by `best_section`, then open the chosen one with
+`artifact_knowledge` and read the section whose outline heading matches
+`best_section.heading` with `artifact_read(offset=...)`. `search_mode:
+"degraded"` means the meaning ranking was unavailable and the rows match
+words only: rephrase with the document's likely words or narrow with
+filters. `partial: true` means a stage was cut for time; the rows are still
+valid. `reranked: false` means the final re-ordering was skipped.
+
 **Start with a bounded map.** When `artifact_knowledge` is available, call
 `artifact_knowledge(artifact_id=ID, max_chars=30000)` first. Inspect
 `pages.data`, `space.members`, `outline`, `links` and `omitted` before
