@@ -3299,7 +3299,8 @@ def _materialized_hint_for_query_error(
     except Exception:
         return None
     rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
-    sql_l = sql.lower()
+    missing = (missing_table_name(error_msg) or "").lower()
+    searched_text = missing or sql.lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
             continue
@@ -3312,9 +3313,8 @@ def _materialized_hint_for_query_error(
             # Word-boundary-ish check — `\b` doesn't match `.` so
             # `bq.dataset.cand` would still hit, which is fine for the
             # hint path (the operator is referring to the same table).
-            if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
+            if re.search(r"\b" + re.escape(cand_l) + r"\b", searched_text):
                 return _build_materialized_hint(r)
-    missing = (missing_table_name(error_msg) or "").lower()
     for r in rows:
         if missing and missing in _registry_row_names(r):
             return _table_not_ready_message(r)

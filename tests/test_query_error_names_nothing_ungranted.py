@@ -78,9 +78,9 @@ def test_a_view_that_exists_is_not_called_not_ready(catalog):
         )
         literal_hint = _materialized_hint_for_query_error(
             analytics,
-            f"SELECT '{READY_MATERIALIZED_TABLE}' FROM {NOT_READY_TABLE}",
+            f"SELECT '{READY_MATERIALIZED_TABLE}', '{HIDDEN_MATERIALIZED_TABLE}' FROM {NOT_READY_TABLE}",
             f"Catalog Error: Table with name {NOT_READY_TABLE} does not exist!",
-            [READY_MATERIALIZED_TABLE, NOT_READY_TABLE],
+            [READY_MATERIALIZED_TABLE, HIDDEN_MATERIALIZED_TABLE, NOT_READY_TABLE],
         )
     finally:
         analytics.close()
