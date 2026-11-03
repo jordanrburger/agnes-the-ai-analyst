@@ -23,15 +23,35 @@ def role_event_key(domain_id: str, group_id: str) -> str:
     return f"{ROLE_KIND}:{domain_id}:{group_id}"
 
 
-def _payload(domain_id: str, name: str, tally: DomainTally) -> dict[str, Any]:
-    parts = [f"{tally.ready} ready to decide"] if tally.ready else []
-    parts.append(f"{tally.waiting} waiting")
+KNOWLEDGE_REVIEW_URL = "/knowledge/memory"
+
+
+def _in_knowledge(user_id: str) -> bool:
+    from app.instance_config import get_knowledge_enabled
+
+    if not get_knowledge_enabled():
+        return False
+    from src.corporate_memory.curation import metric_owner_scope
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(user_id)
+    return user is not None and not metric_owner_scope(user)
+
+
+def _payload(domain_id: str, name: str, tally: DomainTally, in_knowledge: bool = False) -> dict[str, Any]:
+    if in_knowledge:
+        parts = [f"{tally.waiting} {'proposal' if tally.waiting == 1 else 'proposals'} to review"]
+        if tally.ready:
+            parts.append(f"{tally.ready} checked and ready")
+    else:
+        parts = [f"{tally.ready} ready to decide"] if tally.ready else []
+        parts.append(f"{tally.waiting} waiting")
     return {
         "kind": KIND,
         "event_key": event_key(domain_id),
         "title": f"{name} memory review"[:200],
         "body": " · ".join(parts),
-        "url": review_url(name),
+        "url": KNOWLEDGE_REVIEW_URL if in_knowledge else review_url(name),
         "target_type": TARGET_TYPE,
         "target_id": domain_id,
     }
@@ -58,8 +78,10 @@ def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
     from src.corporate_memory.who_decides import curated_domains_by_person
     from src.repositories import notifications_inbox_repo
 
+    from app.instance_config import get_knowledge_enabled
+
     open_items = notifications_inbox_repo().open_target_pairs(KIND, TARGET_TYPE)
-    if not (curator_tools_on() and delivery_enabled()):
+    if not ((curator_tools_on() or get_knowledge_enabled()) and delivery_enabled()):
         for user_id, domain_id in open_items:
             _close(user_id, domain_id, SWITCHED_OFF)
         return {"status": "off", "closed": len(open_items)}
@@ -70,23 +92,25 @@ def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
     proposals = open_memory_proposals()
     names = _domain_names()
     announced = 0
+    in_knowledge: dict[str, bool] = {}
     for user_id, curated in curators.items():
         for domain_id, tally in tally_by_domain(proposals, curated).items():
             if domain_id not in names or (tally.waiting == 0 and (user_id, domain_id) not in open_items):
                 continue
-            payload = _payload(domain_id, names[domain_id], tally)
+            payload = _payload(domain_id, names[domain_id], tally, in_knowledge.setdefault(user_id, _in_knowledge(user_id)))
             if announce_count(user_id, payload, tally.waiting, resolution=NOTHING_LEFT, armed_by=tally.ready):
                 announced += 1
     return {"status": "ok", "curators": len(curators), "announced": announced}
 
 
-def _role_payload(domain_id: str, name: str, group_id: str) -> dict[str, Any]:
+def _role_payload(domain_id: str, name: str, group_id: str, in_knowledge: bool = False) -> dict[str, Any]:
     return {
         "kind": ROLE_KIND,
         "event_key": role_event_key(domain_id, group_id),
         "title": f"You now curate {name}"[:200],
-        "body": f"Proposals for {name} will wait for you in Improvement → Review.",
-        "url": review_url(name),
+        "body": f"Proposals for {name} will wait for you in "
+        + ("Knowledge → Memory." if in_knowledge else "Improvement → Review."),
+        "url": KNOWLEDGE_REVIEW_URL if in_knowledge else review_url(name),
         "target_type": TARGET_TYPE,
         "target_id": domain_id,
     }
@@ -103,10 +127,10 @@ def notify_new_curators(domain_id: str, group_id: str) -> int:
     domain = memory_domains_repo().get(domain_id)
     if domain is None:
         return 0
-    payload = _role_payload(domain_id, str(domain["name"]), group_id)
     told = 0
     for member in user_group_members_repo().list_members_for_group(group_id):
         if member.get("active") is not False and is_person(member):
+            payload = _role_payload(domain_id, str(domain["name"]), group_id, _in_knowledge(str(member["id"])))
             publish_notification(str(member["id"]), payload)
             told += 1
     return told

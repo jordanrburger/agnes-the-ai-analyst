@@ -23,3 +23,7 @@
   the same review dialogs as Improvement, and new items waiting for review are listed at the top of Memory. For a
   curator who is not an admin and owns no metrics, Improvement leaves the menu and its lists open Knowledge ›
   Memory; a proposal's full review page stays one click away. Admins and metric owners keep Improvement.
+- **Curators hear about waiting proposals in Inbox.** With the `knowledge` switch on, each curator gets one Needs-you
+  item per area they curate, for example "Data memory review · 2 proposals to review", that opens Knowledge ›
+  Memory, and newly appointed curators are pointed there too. These items now run whenever Knowledge is on, not
+  only with `features.memory_curator_tools`. Metric owners and instances without Knowledge keep the Improvement link.
