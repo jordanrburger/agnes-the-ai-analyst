@@ -85,7 +85,8 @@ def _signature(md: Any, markdown: str) -> list[tuple]:
     def visit(token: Any) -> None:
         attrs = tuple(sorted((k, str(v)) for k, v in (token.attrs or {}).items() if k != "href"))
         href = str(token.attrGet("href") or "") if token.type == "link_open" else None
-        out.append((token.type, token.content, token.markup, attrs, href))
+        content = "" if token.type == "inline" else token.content
+        out.append((token.type, content, token.markup, attrs, href))
         for child in token.children or ():
             visit(child)
 

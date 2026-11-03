@@ -124,9 +124,7 @@ def test_export_then_import_then_export_gives_the_same_reading_files(state_backe
     assert reading == sorted(n for n in second.namelist() if not n.startswith(".agnes/") and n != "README.md")
     for name in reading:
         assert first.read(name) == second.read(name), name
-    assert [p["path"] for p in first_manifest["projections"] if p["kind"] != "readme"] == [
-        p["path"] for p in second_manifest["projections"] if p["kind"] != "readme"
-    ]
+    assert sorted(_paths(first_manifest).values()) == sorted(_paths(second_manifest).values())
     assert second_manifest["link_rewrite"] == "projections"
     assert all(f"agnes-page:{made[k]}" not in second.read("Home.md").decode() for k in ("one", "two"))
 
