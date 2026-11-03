@@ -21,6 +21,7 @@ def vector_literal(values: Sequence[float]) -> str:
 
 
 _ARTIFACT_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"
+_PARENT_LOCK = "SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"
 _SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:schema'))"
 _EMBEDDING_TYPE = (
     "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
@@ -61,6 +62,13 @@ class ArtifactSearchSectionsPgRepository:
             )
         return True
 
+    @staticmethod
+    def _lock(conn: sa.Connection, artifact_id: str) -> bool:
+        if conn.execute(sa.text(_PARENT_LOCK), {"id": artifact_id}).first() is None:
+            return False
+        conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+        return True
+
     def next_generation(self) -> int:
         with self._engine.connect() as conn:
             return int(
@@ -86,7 +94,8 @@ class ArtifactSearchSectionsPgRepository:
         current_fingerprint: Callable[[], str | None],
     ) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+            if not self._lock(conn, artifact_id):
+                return False
             if self._newer_than(conn, artifact_id, generation - 1):
                 return False
             head = conn.execute(
@@ -130,22 +139,19 @@ class ArtifactSearchSectionsPgRepository:
 
     def delete(self, artifact_id: str, *, generation: int) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+            if not self._lock(conn, artifact_id):
+                return True
             if self._newer_than(conn, artifact_id, generation):
                 return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
-            live = conn.execute(
-                sa.text("SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"), {"id": artifact_id}
-            ).first()
-            if live is not None:
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
-                        "heading_path, text, embedding, model_fingerprint, generation, indexed_at) "
-                        "VALUES (:id, '', 0, 0, '', '', NULL, '', :gen, now())"
-                    ),
-                    {"id": artifact_id, "gen": generation},
-                )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                    "heading_path, text, embedding, model_fingerprint, generation, indexed_at) "
+                    "VALUES (:id, '', 0, 0, '', '', NULL, '', :gen, now())"
+                ),
+                {"id": artifact_id, "gen": generation},
+            )
         return True
 
     def stale_ids(self, fingerprint: str, limit: int, exclude: Collection[str] = ()) -> list[str]:
