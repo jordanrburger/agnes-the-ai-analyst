@@ -3,6 +3,7 @@ import { channelErrorCode } from '../../channels/errors'
 const ERRORS: Record<string, string> = {
   collaborative_sessions_disabled: 'Collaborative Sessions are not turned on here.',
   guard_rails_required: 'Write your guard rails first.',
+  post_to_main_needs_member: 'Only you can carry your view into the main session, from your own message.',
   artifact_access_not_revoked:
     "Editor access to the session's artifact could not be removed, so nothing changed. Try again.",
   guard_rails_too_long: 'Your guard rails are too long. Keep them under 10,000 characters.',
@@ -15,7 +16,9 @@ const ERRORS: Record<string, string> = {
   too_many_invitees: 'Invite at most 20 people at a time.',
   already_member: 'One of these people is already a member.',
   already_invited: 'One of these people is already invited.',
-  conversation_not_promotable: 'This chat cannot become a Collaborative Session.',
+  conversation_not_promotable:
+    'This chat cannot become a Collaborative Session. A private chat, or one that read your repository or SharePoint files, stays with you.',
+  collaborative_session_needs_invitation: 'People join a Collaborative Session by invitation.',
   conversation_already_promoted: 'This chat is already a Collaborative Session.',
   collaborative_session_agent_unavailable: 'No agent can run this session for you.',
   agent_not_allowed_in_channels:
@@ -35,7 +38,10 @@ export const collabErrorText = (error: unknown, fallback: string): string => {
 }
 
 export const CONSENT_LABEL =
-  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first (if the check cannot run, only reads inside what I picked go ahead), and everyone in the main session can read what it finds and my guard rails.'
+  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first (if the check cannot run, the use is refused), and everyone in the main session can read what it finds and my guard rails.'
+
+export const NO_DECISION_FUNCTION =
+  'No AI model is set up on this instance, so your guard rails cannot be checked. Anything you lend is refused for other people until an admin sets one up.'
 
 export const SCOPE_HELP =
   'Pick what the session may use. Connections lend only what can read. Nothing you leave unticked is lent.'

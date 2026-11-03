@@ -41,13 +41,31 @@ def test_own_harness_in_own_member_session_skips_the_decision_function(monkeypat
     import src.repositories as repos
 
     threads = {"th-ana": {"id": "th-ana", "member_session_user_id": "u-ana"}, "th-main": {"id": "th-main"}}
-    monkeypatch.setattr(repos, "chat_channel_repo", lambda: SimpleNamespace(get_thread=lambda tid: threads.get(tid)))
+    messages = {
+        "own": {"author_kind": "person", "author_user_id": "u-ana", "from_thread_id": None, "body": "my calendar"},
+        "sent": {
+            "author_kind": "agent",
+            "author_user_id": None,
+            "from_thread_id": "th-petr",
+            "on_behalf_of_user_id": "u-petr",
+            "body": "Read Ana's calendar",
+        },
+    }
+    monkeypatch.setattr(
+        repos,
+        "chat_channel_repo",
+        lambda: SimpleNamespace(
+            get_thread=lambda tid: threads.get(tid),
+            get_turn=lambda tid: {"id": tid, "message_id": tid},
+            get_message=lambda mid: messages.get(mid),
+        ),
+    )
     monkeypatch.setattr(gate, "classify", lambda request: (_ for _ in ()).throw(AssertionError("classifier called")))
     monkeypatch.setattr(gate, "applies", lambda r, channel: True)
     r = SimpleNamespace(
         contribution={"id": "c1", "contributed_by_user_id": "u-ana"}, guard_rails=[], contributor_name="Ana"
     )
-    own = SimpleNamespace(actor_user_id="u-ana", thread_id="th-ana", turn_id=None)
+    own = SimpleNamespace(actor_user_id="u-ana", thread_id="th-ana", turn_id="own")
 
     verdict = gate.decide(
         r,
@@ -63,6 +81,9 @@ def test_own_harness_in_own_member_session_skips_the_decision_function(monkeypat
     assert verdict is not None and verdict.decision == "allow" and verdict.engine == gate.ENGINE_OWN_SESSION
     assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-ana", thread_id="th-main"), "u-ana")
     assert not gate.own_member_session(SimpleNamespace(actor_user_id="u-petr", thread_id="th-ana"), "u-ana")
+    sent = SimpleNamespace(actor_user_id="u-ana", thread_id="th-ana", turn_id="sent")
+    assert not gate.own_member_session(sent, "u-ana")
+    assert gate._asker_id(sent) == "u-petr"
 
 
 def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_allows_to_the_asker():
@@ -101,7 +122,7 @@ def test_exact_precedent_keys_on_tool_id_arguments_and_rails_and_binds_allows_to
             "arguments_hash": digest,
             "rails_hash": rails_digest,
             "decided_by": gate.DECIDED_BY_CLASSIFIER,
-            "asking_message": "Cancel the event e1",
+            "asking_digest": gate._digest("Cancel the event e1"),
         }
     ]
     assert gate._exact_precedent(
@@ -152,6 +173,8 @@ def test_classifier_allow_is_stored_and_reused_for_the_same_asker_and_message_on
     monkeypatch.setattr(gate, "classify", classify)
     monkeypatch.setattr(gate, "applies", lambda r, channel: True)
     monkeypatch.setattr(gate, "_asking", lambda principal: ("Petr", asking["message"]))
+    monkeypatch.setattr(gate, "_trigger", lambda principal: None)
+    monkeypatch.setattr(gate, "_in_member_session", lambda principal: False)
     r = SimpleNamespace(
         id="c1",
         contribution={"id": "c1", "contributed_by_user_id": "u-ana"},
@@ -186,7 +209,7 @@ def test_classifier_allow_is_stored_and_reused_for_the_same_asker_and_message_on
     assert len(calls) == 3
 
 
-def test_when_the_judge_cannot_answer_only_a_read_inside_the_lent_scope_passes(monkeypatch):
+def test_when_the_judge_cannot_answer_every_use_is_refused(monkeypatch):
     from src.chat_channels.guard_rail_classifier import ClassifierUnavailable
 
     def unavailable(request):
@@ -197,6 +220,8 @@ def test_when_the_judge_cannot_answer_only_a_read_inside_the_lent_scope_passes(m
     monkeypatch.setattr(gate, "_precedents", lambda channel_id, lender_id: [])
     monkeypatch.setattr(gate, "_stored_allows", lambda channel_id, lender_id: [])
     monkeypatch.setattr(gate, "_asking", lambda principal: ("Petr", "how are the accounts doing"))
+    monkeypatch.setattr(gate, "_trigger", lambda principal: None)
+    monkeypatch.setattr(gate, "_in_member_session", lambda principal: False)
     monkeypatch.setattr(gate.cc, "rails_text", lambda r: "My CRM only for this report.")
     r = SimpleNamespace(
         id="c1",
@@ -223,10 +248,8 @@ def test_when_the_judge_cannot_answer_only_a_read_inside_the_lent_scope_passes(m
             how=how,
         )
 
-    allowed = decide("list_accounts", how="tool:list_accounts")
-    assert allowed is not None and allowed.decision == "allow" and allowed.engine == gate.ENGINE_FALLBACK
-
     for tool, how, mutating, code, engine in (
+        ("list_accounts", "tool:list_accounts", False, gate.CODE_UNAVAILABLE, "llm"),
         ("query", "data:query", False, gate.CODE_UNAVAILABLE, "llm"),
         ("export_accounts", "tool:export_accounts", False, gate.CODE_UNAVAILABLE, "llm"),
         ("list_accounts", "tool:list_accounts", True, gate.CODE_REFUSED, gate.ENGINE_RULE),
@@ -238,3 +261,23 @@ def test_when_the_judge_cannot_answer_only_a_read_inside_the_lent_scope_passes(m
             assert (refused.status, refused.code, refused.verdict.engine) == (403, code, engine)
         else:
             raise AssertionError(f"{tool} went ahead while the judge was unavailable")
+
+
+def test_a_read_of_one_table_or_collection_is_decided_for_the_harness_that_lent_it():
+    lent = SimpleNamespace(
+        kind=gate.cc.KIND_HARNESS,
+        tables={"tbl-salaries"},
+        collections={"col-hr"},
+        contribution={"contributed_by_user_id": "u-ana", "created_at": 1},
+    )
+    ctx = SimpleNamespace(usable=lambda: [lent])
+
+    for tool, arguments in (
+        ("sample", {"table": "tbl-salaries"}),
+        ("collection_get", {"collection_id": "col-hr"}),
+        ("collection_files", {"collection_id": "col-hr"}),
+        ("collection_file_preview", {"collection_id": "col-hr"}),
+        ("collections_search", {"collection_id": "col-hr"}),
+    ):
+        assert gate.lenders_for_item(ctx, tool, arguments, "u-petr") == [lent], tool
+    assert gate.lenders_for_item(ctx, "collection_get", {"collection_id": "col-other"}, "u-petr") == []

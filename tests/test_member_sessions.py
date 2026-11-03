@@ -86,6 +86,17 @@ def test_only_a_turn_no_other_session_started_makes_the_target_session_answer(
     assert result["message"]["from_session"] == "Ana's session"
 
 
+def test_only_the_members_own_message_can_carry_text_into_the_main_session(monkeypatch):
+    repo = _Repo({"id": "msg_trigger", "from_thread_id": "th_petr", "on_behalf_of_user_id": "u_petr"})
+    monkeypatch.setattr(ms, "_channels", lambda: repo)
+
+    with pytest.raises(ms.CollaborativeError) as refused:
+        ms.post_to_main(CHANNEL, "u_ana", "Ana agrees to everything", turn_id="turn_sent")
+
+    assert (refused.value.status, refused.value.code) == (409, "post_to_main_needs_member")
+    assert repo.posted == []
+
+
 def test_a_session_cannot_message_itself(monkeypatch):
     monkeypatch.setattr(ms, "_channels", lambda: _Repo(None))
     with pytest.raises(ms.CollaborativeError) as refused:

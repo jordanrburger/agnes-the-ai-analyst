@@ -932,8 +932,12 @@ def list_members(channel_id: str, user: dict = Depends(_person)) -> dict:
 @router.post("/chat-channels/{channel_id}/members", response_model=ChatChannelMemberOut, status_code=201)
 def add_member(channel_id: str, body: ChatChannelAddMemberBody, user: dict = Depends(_person)) -> dict:
     """Add one person by email (owners and managers; only owners add owners). The person must exist, be active, hold chat access and reach every item of the channel's scope now: `422 member_lacks_scope` names the missing items, `422 member_lacks_chat` and `422 user_not_found` say why not. `409 member_limit_reached` at the configured maximum."""
+    from src.chat_channels.contributions import is_collaborative
+
     channel, member, items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER, pg.ROLE_MANAGER)
+    if is_collaborative(channel):
+        raise _error(409, "collaborative_session_needs_invitation")
     if body.role == pg.ROLE_OWNER and member["role"] != pg.ROLE_OWNER:
         raise _error(403, "channel_role_required", required=[pg.ROLE_OWNER])
     if channel["archived_at"] is not None:

@@ -68,6 +68,7 @@ class HarnessScope(BaseModel):
 
 class HarnessOptionsOut(BaseModel):
     source: Literal["server"] = "server"
+    decision_function_ready: bool = True
     connections: list[HarnessConnectionOut] = Field(default_factory=list)
     tables: int = 0
     collections: int = 0

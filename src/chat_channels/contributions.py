@@ -420,9 +420,12 @@ def _harness_assets(contributor: dict, scope: dict) -> dict:
 
 
 def harness_options(user: dict) -> dict:
+    from src.chat_channels.guard_rail_classifier import model_configured
+
     a = _harness_assets(user, FULL_SCOPE)
     sources = a["sources"]
     return {
+        "decision_function_ready": model_configured(),
         "connections": [
             {
                 "id": sid,
@@ -1292,29 +1295,27 @@ def _table_name(table_id: str) -> str:
     return str(row.get("name") or table_id)
 
 
-def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
+def uses_item(r: Resolved, tool_name: str, arguments: dict) -> bool:
     if not isinstance(arguments, dict):
-        return []
-    used: list[Resolved] = []
-    for r in ctx.usable():
-        if r.kind not in DATA_KINDS:
-            continue
-        if tool_name in DATA_TOOL_TABLE_ARGS:
-            wanted = str(arguments.get(DATA_TOOL_TABLE_ARGS[tool_name]) or "").lower()
-            if wanted and any(wanted in (t.lower(), _table_name(t).lower()) for t in r.tables):
-                used.append(r)
-        elif tool_name == "query":
-            sql = str(arguments.get("sql") or "").lower()
-            for t in r.tables:
-                names = {t.lower(), _table_name(t).lower()}
-                if any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])", sql) for n in names if n):
-                    used.append(r)
-                    break
-        elif tool_name in DATA_TOOL_COLLECTION_ARGS:
-            wanted = str(arguments.get(DATA_TOOL_COLLECTION_ARGS[tool_name]) or "")
-            if wanted and wanted in r.collections:
-                used.append(r)
-    return used
+        return False
+    if tool_name in DATA_TOOL_TABLE_ARGS:
+        wanted = str(arguments.get(DATA_TOOL_TABLE_ARGS[tool_name]) or "").lower()
+        return bool(wanted) and any(wanted in (t.lower(), _table_name(t).lower()) for t in r.tables)
+    if tool_name == "query":
+        sql = str(arguments.get("sql") or "").lower()
+        for t in r.tables:
+            names = {t.lower(), _table_name(t).lower()}
+            if any(re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])", sql) for n in names if n):
+                return True
+        return False
+    if tool_name in DATA_TOOL_COLLECTION_ARGS:
+        wanted = str(arguments.get(DATA_TOOL_COLLECTION_ARGS[tool_name]) or "")
+        return bool(wanted) and wanted in r.collections
+    return False
+
+
+def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
+    return [r for r in ctx.usable() if r.kind in DATA_KINDS and uses_item(r, tool_name, arguments)]
 
 
 def data_provenance_note(ctx: ChannelContext) -> str:

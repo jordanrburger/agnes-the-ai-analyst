@@ -25,7 +25,7 @@ Pick a conversation of yours and give the session:
 - your **own guard rails**, because you lend your harness too;
 - optionally one artifact the conversation wrote, to work on together.
 
-You confirm the consent below. The session's main session starts with the messages of your conversation, and you become its owner.
+You confirm the consent below. The session's main session starts with the messages of your conversation, and you become its owner. A private chat, or one that read your Personal Knowledge Repository or SharePoint files, cannot be promoted, because everyone you invite would read it.
 
 ## When you are invited
 
@@ -33,18 +33,18 @@ The invitation arrives in your inbox, and by Slack or Telegram where you linked 
 
 ## Guard rails
 
-Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session: nobody can make the agent use your harness against them. In your own member session your own harness is yours, as in your own chat: no guard rails and no questions, since nobody else reads that session.
+Your guard rails are **one Markdown document per person and session**: plain words such as "my Linear only for issues of the platform team" or "no salary data". You can change them at any time; the change applies from the next use of your harness. They bind every use of your harness for the other members and everything the agent does in the main session. In your own member session your own harness is yours only when you asked: a turn you started with your own message has no guard rails and no questions. A turn another session started there, by sending a message or a request, is checked against your guard rails like anyone else's use, as that sender's use. Your guard rails are read by a model, so treat them as a strong check, not a guarantee; what you must not share, don't lend.
 
 Never put a password, token or key in your guard rails; text that looks like one is refused.
 
-Before the guard rails are read, fixed rules refuse any call that would change something and any tool named for deleting, granting, sending or administering. Then a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question in your inbox and in `agnes collab questions`, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. Allowing a use covers only the person who asked; the same use for someone else comes back to you. Refusing covers everyone. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness. When the decision function cannot answer at all, a read inside what you picked goes ahead and everything else is refused.
+Before the guard rails are read, fixed rules refuse any call that would change something and any tool named for deleting, granting, sending or administering. Then a decision function reads your guard rails and answers allow, refuse or **ask**. When it asks, you get a question in your inbox and in `agnes collab questions`, with the use, who asked and the answer it proposes; your answer is kept, so the same use is not asked again, and the agent goes on by itself. Allowing a use covers only the person who asked; the same use for someone else comes back to you. Refusing covers everyone. When it refuses, the refusal is final for the agent, but not for you: the refused use is in your questions too, and you can **allow it anyway** — you take the responsibility, your answer goes into the main session in your name, and the agent retries. Nobody else can overturn a refusal on your harness. When the decision function cannot answer at all, including when no AI model is set up on the instance, the use is refused.
 
 **Uses of what you lend.** In the session, **Uses of what you lend** lists every use of your things, newest first: the call, who asked, and the decision with its reason (`agnes collab uses <session id>`). **Your guard rails** changes what you lend and your rules (`agnes collab scope`, `agnes collab guard-rails`).
 
 ## The main session and member sessions
 
 - The **main session** is where the agent does the shared work. Only agents write there: a message you post into it is refused and you are pointed to your own member session. What you agree on in your member session, your agent carries into the main session.
-- Every member also gets their own **member session** beside the main session. It is private: only that member reads and writes in it. Nobody else sees it, not the other members and not the main session's agent; only what you agree to send, through your agent, reaches the others.
+- Every member also gets their own **member session** beside the main session. It is private: only that member reads and writes in it. The other members and the main session's agent don't read it; only what you agree to send, through your agent, reaches the others. One exception: when the agent there uses another member's harness, that member sees the call, its arguments, and the reason for the decision, which can reflect what you asked. They don't see your message.
 
 The agent says whose harness it relies on, so you can see which person's access an answer came from.
 
@@ -78,7 +78,7 @@ When the work is done, the owner or a manager can archive the session with `agne
 
 When you promote a conversation or accept an invitation, you confirm this:
 
-> Accepting lends what you pick to this session: the connections you tick (only their tools that read), the data you can read if you tick it, and your Store skills if you tick them. Every use runs as you, with your own access, and is checked against your guard rails first; if that check cannot run, only reads inside what you picked go ahead. Everyone who is or later becomes a member reads the main session, so what the session's agent gets through your harness can appear there, and every member can read your guard rails. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
+> Accepting lends what you pick to this session: the connections you tick (only their tools that read), the data you can read if you tick it, and your Store skills if you tick them. Every use runs as you, with your own access, and is checked against your guard rails first; if that check cannot run, the use is refused. Everyone who is or later becomes a member reads the main session, so what the session's agent gets through your harness can appear there, and every member can read your guard rails. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
 
 ## From the command line
 

@@ -961,10 +961,11 @@ Fixed rules run first: a lent harness only reads, and a call that would
 change something, or a tool named for deleting, granting, sending or
 administering, is refused before the model is asked. When the model is not
 configured, errors, times out (10 seconds) or gives an answer that cannot be
-read, only a read inside what the lender chose to lend goes ahead (decision
-engine `fallback_in_scope`); anything else is refused with
-`403 guard_rail_classifier_unavailable` and a `reason`: `llm_not_configured`,
-`llm_failed` or `unparseable`.
+read, the use is refused with `403 guard_rail_classifier_unavailable` and a
+`reason`: `llm_not_configured`, `llm_failed` or `unparseable`. With no model
+configured, nothing lent can be used by other members;
+`GET /api/v1/me/harness-options` reports it as `decision_function_ready: false`
+and the lending form says so.
 
 `python scripts/dev/guard_rail_eval.py`, run in the app container, sends a
 fixed set of cases through the decision function and reports its answers, so

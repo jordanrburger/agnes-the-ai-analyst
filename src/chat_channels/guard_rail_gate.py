@@ -47,7 +47,6 @@ class Verdict:
 
 ENGINE_RULE = "rule"
 ENGINE_OWN_SESSION = "own_session"
-ENGINE_FALLBACK = "fallback_in_scope"
 DENIED_TOOL_WORDS = re.compile(
     r"(?:^|[_\-.])(delete|drop|destroy|remove|revoke|grant|admin|purge|wipe|truncate|transfer|send)(?:$|[_\-.])"
 )
@@ -83,20 +82,51 @@ def _rails_document(r: cc.Resolved) -> str:
     return cc.rails_text(r)
 
 
-def _asking(principal: Any) -> tuple[str, str]:
-    from src.repositories import chat_channel_repo, users_repo
+def _trigger(principal: Any) -> dict | None:
+    from src.repositories import chat_channel_repo
 
-    asker = memoized(("gate_user", principal.actor_user_id), lambda: users_repo().get_by_id(principal.actor_user_id))
-    name = cc.display_name(asker)
+    turn_id = getattr(principal, "turn_id", None)
 
-    def message() -> str:
-        turn = chat_channel_repo().get_turn(principal.turn_id) if principal.turn_id else None
+    def read() -> dict | None:
+        turn = chat_channel_repo().get_turn(turn_id) if turn_id else None
         if not turn or not turn.get("message_id"):
-            return ""
-        row = chat_channel_repo().get_message(turn["message_id"])
-        return cc._clean(str((row or {}).get("body") or ""))[:MESSAGE_MAX_CHARS]
+            return None
+        return chat_channel_repo().get_message(turn["message_id"])
 
-    return name, memoized(("gate_message", principal.turn_id), message)
+    return memoized(("gate_trigger", turn_id), read)
+
+
+def _asker_id(principal: Any) -> str | None:
+    trigger = _trigger(principal)
+    if trigger and trigger.get("from_thread_id"):
+        return trigger.get("on_behalf_of_user_id")
+    return principal.actor_user_id
+
+
+def _asking(principal: Any) -> tuple[str, str]:
+    from src.repositories import users_repo
+
+    asker_id = _asker_id(principal)
+    if asker_id is None:
+        name = "The main session"
+    else:
+        name = cc.display_name(memoized(("gate_user", asker_id), lambda: users_repo().get_by_id(asker_id)))
+    trigger = _trigger(principal) or {}
+    return name, cc._clean(str(trigger.get("body") or ""))[:MESSAGE_MAX_CHARS]
+
+
+def _in_member_session(principal: Any) -> bool:
+    from src.repositories import chat_channel_repo
+
+    thread_id = getattr(principal, "thread_id", None)
+    if not thread_id:
+        return False
+    thread = memoized(("gate_thread", thread_id), lambda: chat_channel_repo().get_thread(thread_id))
+    return bool(thread and thread.get("member_session_user_id"))
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _canonical(arguments: dict | None) -> str:
@@ -156,7 +186,7 @@ def _stored_allows(channel_id: str, lender_id: str) -> list[dict]:
             "arguments_hash": (row.get("request") or {}).get("arguments_hash"),
             "rails_hash": (row.get("request") or {}).get("rails_hash"),
             "decided_by": DECIDED_BY_STORED_ALLOW,
-            "asking_message": (row.get("request") or {}).get("asking_message"),
+            "asking_digest": (row.get("request") or {}).get("asking_digest"),
             "asker_user_id": row.get("asker_user_id"),
         }
         for row in rows
@@ -188,7 +218,7 @@ def _precedents(channel_id: str, lender_id: str) -> list[dict]:
                 "arguments_hash": request.get("arguments_hash"),
                 "rails_hash": request.get("rails_hash"),
                 "decided_by": request.get("decided_by") if decided else None,
-                "asking_message": request.get("asking_message"),
+                "asking_digest": request.get("asking_digest"),
                 "asker_user_id": row.get("asker_user_id"),
             }
         )
@@ -210,9 +240,8 @@ def _exact_precedent(
         if p["decision"] == DECISION_ALLOW and p.get("asker_user_id") != asker_user_id:
             continue
         decided_by = p.get("decided_by")
-        if (
-            decided_by in (DECIDED_BY_CLASSIFIER, DECIDED_BY_STORED_ALLOW)
-            and (p.get("asking_message") or "") != asking_message[:SUMMARY_MAX_CHARS]
+        if decided_by in (DECIDED_BY_CLASSIFIER, DECIDED_BY_STORED_ALLOW) and p.get("asking_digest") != _digest(
+            asking_message
         ):
             continue
         return p
@@ -230,6 +259,7 @@ def _request_record(
     how: str,
     asker_name: str,
     asking_message: str,
+    private: bool = False,
     decided_by: str | None = None,
     precedent_key: str | None = None,
 ) -> dict:
@@ -243,7 +273,8 @@ def _request_record(
         "mutating": mutating,
         "how": how,
         "asker_name": asker_name,
-        "asking_message": asking_message[:SUMMARY_MAX_CHARS],
+        "asking_message": "" if private else asking_message[:SUMMARY_MAX_CHARS],
+        "asking_digest": _digest(asking_message),
     }
     if decided_by:
         record["decided_by"] = decided_by
@@ -294,17 +325,6 @@ def fixed_rule(tool: str, mutating: bool) -> str | None:
     return None
 
 
-def in_lent_scope(r: cc.Resolved, how: str, tool: str, mutating: bool) -> bool:
-    if mutating:
-        return False
-    scope = cc.harness_scope(r.contribution.get("options"))
-    if how.startswith("data:"):
-        return scope["data"]
-    if how.startswith("tool:"):
-        return any(tool in (t.get("exposed_name"), t.get("original_name"), t.get("tool_id")) for t in r.tools)
-    return how == "read"
-
-
 def own_member_session(principal: Any, lender_id: str) -> bool:
     from src.repositories import chat_channel_repo
 
@@ -313,7 +333,14 @@ def own_member_session(principal: Any, lender_id: str) -> bool:
     if not actor or actor != lender_id or not thread_id:
         return False
     thread = memoized(("gate_thread", thread_id), lambda: chat_channel_repo().get_thread(thread_id))
-    return bool(thread) and str(thread.get("member_session_user_id") or "") == actor
+    if not thread or str(thread.get("member_session_user_id") or "") != actor:
+        return False
+    trigger = _trigger(principal) or {}
+    return (
+        trigger.get("author_kind") == "person"
+        and str(trigger.get("author_user_id") or "") == actor
+        and not trigger.get("from_thread_id")
+    )
 
 
 def decide(
@@ -356,7 +383,7 @@ def decide(
         key,
         args_digest,
         rails_digest,
-        asker_user_id=principal.actor_user_id,
+        asker_user_id=_asker_id(principal),
         asking_message=asking_message,
     )
     if match is not None:
@@ -402,18 +429,11 @@ def decide(
         arguments=model_arguments,
         precedents=[{"request": p["request"], "decision": p["decision"], "note": p.get("note")} for p in precedents],
         channel_id=channel["id"],
-        asker_user_id=principal.actor_user_id,
+        asker_user_id=_asker_id(principal),
     )
     try:
         decision = classify(request)
     except ClassifierUnavailable as exc:
-        if in_lent_scope(r, how, tool, mutating):
-            return Verdict(
-                DECISION_ALLOW,
-                f"The guard-rail judge was unavailable ({exc.code}); this read is inside what "
-                f"{r.contributor_name} chose to lend.",
-                engine=ENGINE_FALLBACK,
-            )
         verdict = Verdict(DECISION_REFUSE, f"The decision could not be made ({exc.code}).", engine=exc.engine)
         raise GateRefused(
             403, CODE_UNAVAILABLE, verdict, tool=tool, reason=exc.code, contributed_by=r.contributor_name
@@ -424,7 +444,7 @@ def decide(
             cc._repo().create_question(
                 channel_id=channel["id"],
                 lender_user_id=lender_id,
-                asker_user_id=principal.actor_user_id,
+                asker_user_id=_asker_id(principal),
                 contribution_id=r.id,
                 turn_id=principal.turn_id,
                 thread_id=getattr(principal, "thread_id", None),
@@ -438,6 +458,7 @@ def decide(
                     how=how,
                     asker_name=asker_name,
                     asking_message=asking_message,
+                    private=_in_member_session(principal),
                     decided_by=DECIDED_BY_STORED_ALLOW,
                     precedent_key=key,
                 ),
@@ -454,7 +475,7 @@ def decide(
             recorded = cc._repo().create_question(
                 channel_id=channel["id"],
                 lender_user_id=lender_id,
-                asker_user_id=principal.actor_user_id,
+                asker_user_id=_asker_id(principal),
                 contribution_id=r.id,
                 turn_id=principal.turn_id,
                 thread_id=getattr(principal, "thread_id", None),
@@ -468,6 +489,7 @@ def decide(
                     how=how,
                     asker_name=asker_name,
                     asking_message=asking_message,
+                    private=_in_member_session(principal),
                     decided_by=DECIDED_BY_CLASSIFIER,
                     precedent_key=key,
                 ),
@@ -492,7 +514,7 @@ def decide(
     question = cc._repo().create_question(
         channel_id=channel["id"],
         lender_user_id=lender_id,
-        asker_user_id=principal.actor_user_id,
+        asker_user_id=_asker_id(principal),
         contribution_id=r.id,
         turn_id=principal.turn_id,
         thread_id=getattr(principal, "thread_id", None),
@@ -506,6 +528,7 @@ def decide(
             how=how,
             asker_name=asker_name,
             asking_message=asking_message,
+            private=_in_member_session(principal),
             precedent_key=key,
         ),
         reason=reason,
@@ -544,7 +567,7 @@ def relation_names(sql: str) -> set[str] | None:
 
 
 def lenders_for_item(ctx: cc.ChannelContext, tool: str, arguments: dict, asker_user_id: str) -> list[cc.Resolved]:
-    harnesses = [r for r in cc.data_uses(ctx, tool, arguments) if r.kind == cc.KIND_HARNESS]
+    harnesses = [r for r in ctx.usable() if r.kind == cc.KIND_HARNESS and cc.uses_item(r, tool, arguments)]
     harnesses.sort(
         key=lambda r: (
             str(r.contribution["contributed_by_user_id"]) != asker_user_id,
@@ -567,7 +590,7 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
         return
     ctx = cc.cached_context(channel)
     if tool == "query":
-        lenders = lenders_for_query(ctx, str(arguments.get("sql") or ""), user.actor_user_id)
+        lenders = lenders_for_query(ctx, str(arguments.get("sql") or ""), _asker_id(user) or "")
         if lenders is None:
             raise HTTPException(
                 status_code=403,
@@ -579,7 +602,7 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
     elif tool == "collections_search" and not arguments.get("collection_id"):
         lenders = [r for r in ctx.usable() if r.kind == cc.KIND_HARNESS and r.collections]
     else:
-        lenders = lenders_for_item(ctx, tool, arguments, user.actor_user_id)
+        lenders = lenders_for_item(ctx, tool, arguments, _asker_id(user) or "")
 
     def run(r: cc.Resolved) -> Verdict | GateRefused | None:
         try:
@@ -610,7 +633,7 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
                     r,
                     channel_id=channel["id"],
                     turn_id=user.turn_id,
-                    actor_user_id=user.actor_user_id,
+                    actor_user_id=_asker_id(user),
                     tool=tool,
                     arguments=arguments,
                     status="done",
@@ -623,7 +646,7 @@ def gate_data_tool(user: Any, tool: str, arguments: dict, *, description: str) -
             r,
             channel_id=channel["id"],
             turn_id=user.turn_id,
-            actor_user_id=user.actor_user_id,
+            actor_user_id=_asker_id(user),
             tool=tool,
             arguments=arguments,
             status=call_status(exc),

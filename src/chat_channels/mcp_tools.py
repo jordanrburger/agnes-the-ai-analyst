@@ -427,8 +427,8 @@ COLLABORATIVE_TOOLS: tuple[ChannelTool, ...] = (
     ChannelTool(
         "post_to_main",
         "Post a text into the main session as a message from this member session, which starts a main-session "
-        "turn. Only from a member session, and only a text the member agreed to: show it first and post on their "
-        "yes.",
+        "turn. Only from a member session, in a turn the member's own message started, and only a text the member "
+        "agreed to: show it first and post on their yes.",
         _schema({"text": _TEXT}, ["text"]),
         _build_post_to_main,
     ),

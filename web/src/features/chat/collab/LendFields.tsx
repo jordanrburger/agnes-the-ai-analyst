@@ -2,7 +2,7 @@ import { Checkbox, Label, Textarea } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { Note, StateView } from '../../../patterns'
 import { collabKeys, type CollabClient, type HarnessScope } from './collabApi'
-import { SCOPE_HELP, collabErrorText } from './collabCopy'
+import { NO_DECISION_FUNCTION, SCOPE_HELP, collabErrorText } from './collabCopy'
 
 const GUARD_RAILS_MAX = 10000
 
@@ -57,6 +57,9 @@ export const ScopePicker = ({
     <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
       <legend className="tw:mb-1 tw:text-sm tw:font-semibold">What you lend</legend>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{SCOPE_HELP}</p>
+      {options.data?.decision_function_ready === false && (
+        <Note tone="warn">{NO_DECISION_FUNCTION}</Note>
+      )}
       {options.isPending ? (
         <StateView state="loading" message="Loading what you can lend" />
       ) : options.isError ? (

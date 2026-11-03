@@ -151,3 +151,49 @@ def test_another_members_tool_results_stay_with_the_member_who_lent_the_tool(mon
     assert lender_view["arguments"] == {"name": "Acme"} and lender_view["result_summary"] == "Acme: renewal at risk"
     assert member_view["arguments"] == {} and member_view["result_summary"] is None
     assert member_view["tool"] == "list_accounts" and member_view["status"] == "done"
+
+
+def test_a_private_conversation_is_never_promoted(monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.chat_channels import collaborative as cs
+
+    monkeypatch.setattr(cs, "_holds_sharepoint_content", lambda conversation_id: False)
+    touched = datetime(2026, 11, 3, tzinfo=UTC)
+    assert cs._not_promotable(SimpleNamespace(id="c1", private_since=touched)) == "private"
+    assert cs._not_promotable(SimpleNamespace(id="c1", knowledge_repository_touched_at=touched)) == "private"
+    assert cs._not_promotable(SimpleNamespace(id="c1")) is None
+    monkeypatch.setattr(cs, "_holds_sharepoint_content", lambda conversation_id: True)
+    assert cs._not_promotable(SimpleNamespace(id="c1")) == "sharepoint_content"
+
+
+def test_a_lender_never_gets_the_askers_private_message_or_thread():
+    from src.chat_channels import collaborative as cs
+    from src.chat_channels import guard_rail_gate as gate
+
+    request = gate._request_record(
+        tool="list_accounts",
+        arguments={},
+        args_digest="a",
+        rails_digest="r",
+        description="",
+        mutating=False,
+        how="tool:list_accounts",
+        asker_name="Petr",
+        asking_message="what I told my own session",
+        private=True,
+    )
+    row = {
+        "id": "q1",
+        "channel_id": "ch-1",
+        "lender_user_id": "u-lender",
+        "asker_user_id": "u-asker",
+        "thread_id": "th-asker",
+        "request": request,
+        "status": "open",
+        "created_at": "2026-11-03",
+    }
+    info = {"u-lender": {}, "u-asker": {}}
+    assert "what I told" not in str(request)
+    assert cs.question_view(row, info, viewer_id="u-lender")["thread_id"] is None
+    assert cs.question_view(row, info, viewer_id="u-asker")["thread_id"] == "th-asker"

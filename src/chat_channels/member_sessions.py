@@ -474,9 +474,9 @@ def post_to_main(
     if own is None:
         raise CollaborativeError(409, "member_session_not_found", user_id=member_user_id)
     body = _clean_text(text, channel_config.message_max_chars())
-    trigger = _cross_trigger(turn_id)
-    reply_to = trigger["id"] if trigger is not None and trigger.get("from_thread_id") == main["id"] else None
-    message = _post(channel, main["id"], body, from_thread_id=own["id"], on_behalf_of=member_user_id, reply_to=reply_to)
+    if _cross_trigger(turn_id) is not None:
+        raise CollaborativeError(409, "post_to_main_needs_member")
+    message = _post(channel, main["id"], body, from_thread_id=own["id"], on_behalf_of=member_user_id, reply_to=None)
     turn, reason = _admit(channel, main["id"], member_user_id, message)
     names = _names(set(members))
     view = message_view(message, names, _labels(channel, members, names))

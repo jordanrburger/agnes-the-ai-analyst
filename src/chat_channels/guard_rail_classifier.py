@@ -229,6 +229,17 @@ def parse_answer(raw: Any, *, engine: str = ENGINE_LLM) -> tuple[str, str, str |
     return decision, reason, proposal
 
 
+def model_configured() -> bool:
+    try:
+        _extractor()
+    except ValueError:
+        return False
+    except Exception:
+        logger.warning("guard rail classifier: the model could not be read", exc_info=True)
+        return False
+    return True
+
+
 def _classify_llm(request: UseRequest) -> tuple[str, str, str | None]:
     from connectors.llm.exceptions import LLMError
     from src.observability import llm_context

@@ -32,7 +32,7 @@ CONSENT_TEXT = (
     "Accepting lends what you pick to this session: the connections you tick (only their tools that read), the "
     "data you can read if you tick it, and your Store skills if you tick them. "
     "Every use runs as you, with your own access, and is checked against your guard rails first; if that check "
-    "cannot run, only reads inside what you picked go ahead. Everyone who is or later becomes a member reads the "
+    "cannot run, the use is refused. Everyone who is or later becomes a member reads the "
     "main session, so what the session's agent gets through your harness can appear there, and every member can read "
     "your guard rails. You can change your guard rails at any time and leave at any "
     "time: your harness stops at once, what was already said stays."
@@ -130,6 +130,19 @@ def resolve_invitees(refs: list[str], *, caller: dict) -> list[dict]:
     return out
 
 
+def _holds_sharepoint_content(conversation_id: str) -> bool:
+    from src.sharepoint_access.dependencies import session_files
+
+    if not conversation_id:
+        return False
+    try:
+        files = session_files([conversation_id])
+    except Exception:
+        logger.warning("promotion: SharePoint reads of %s could not be checked", conversation_id, exc_info=True)
+        return True
+    return bool(files.files) or bool(files.unknown)
+
+
 def _not_promotable(conversation: Any) -> str | None:
     if getattr(conversation, "is_co_session", False):
         return "co_session"
@@ -141,6 +154,10 @@ def _not_promotable(conversation: Any) -> str | None:
         return "delegated"
     if getattr(conversation, "ephemeral", False):
         return "ephemeral"
+    if getattr(conversation, "private_since", None) or getattr(conversation, "knowledge_repository_touched_at", None):
+        return "private"
+    if _holds_sharepoint_content(str(getattr(conversation, "id", "") or "")):
+        return "sharepoint_content"
     return None
 
 
@@ -981,8 +998,9 @@ def list_view(user: dict, *, conversation_id: str | None) -> dict:
     }
 
 
-def question_view(row: dict, info: dict) -> dict:
+def question_view(row: dict, info: dict, *, viewer_id: str) -> dict:
     request = row.get("request") or {}
+    asked_by_viewer = row.get("asker_user_id") == viewer_id
     return {
         "id": row["id"],
         "session_id": row["channel_id"],
@@ -990,7 +1008,7 @@ def question_view(row: dict, info: dict) -> dict:
         "asker": _person_view(row["asker_user_id"], info) if row.get("asker_user_id") else None,
         "contribution_id": row.get("contribution_id"),
         "turn_id": row.get("turn_id"),
-        "thread_id": row.get("thread_id"),
+        "thread_id": row.get("thread_id") if asked_by_viewer else None,
         "tool": request.get("tool"),
         "arguments": request.get("arguments") or {},
         "description": request.get("description"),
@@ -1017,7 +1035,7 @@ def list_questions(channel: dict, user: dict, *, status: str | None, mine_only: 
     rows = [r for r in rows if user["id"] in (r["lender_user_id"], r.get("asker_user_id"))]
     ids = {r["lender_user_id"] for r in rows} | {r["asker_user_id"] for r in rows if r.get("asker_user_id")}
     info = users_repo().get_info_by_ids(sorted(ids)) if ids else {}
-    return [question_view(r, info) for r in rows]
+    return [question_view(r, info, viewer_id=user["id"]) for r in rows]
 
 
 def answer_question(channel: dict, user: dict, question_id: str, *, decision: str, note: str | None) -> dict:
@@ -1048,7 +1066,7 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
         ids = {overturned["lender_user_id"]} | (
             {overturned["asker_user_id"]} if overturned.get("asker_user_id") else set()
         )
-        return question_view(overturned, users_repo().get_info_by_ids(sorted(ids)))
+        return question_view(overturned, users_repo().get_info_by_ids(sorted(ids)), viewer_id=user["id"])
     status = QUESTION_ALLOWED if decision == "allow" else QUESTION_REFUSED
     answered = repo.answer_question_and_close_calls(
         question_id,
@@ -1061,7 +1079,7 @@ def answer_question(channel: dict, user: dict, question_id: str, *, decision: st
         raise CollaborativeError(409, "question_not_open", question_status=_question_status_now(question))
     ids = {answered["lender_user_id"]} | ({answered["asker_user_id"]} if answered.get("asker_user_id") else set())
     info = users_repo().get_info_by_ids(sorted(ids))
-    return question_view(answered, info)
+    return question_view(answered, info, viewer_id=user["id"])
 
 
 def _question_status_now(question: dict) -> str:
