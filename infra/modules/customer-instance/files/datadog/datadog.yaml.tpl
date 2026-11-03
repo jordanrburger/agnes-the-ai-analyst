@@ -20,16 +20,10 @@
 # that sends them off the host. Its compensating controls are therefore about
 # CONTENT, not access, and they are:
 #
-#   * Agnes never logs prompts or completions, only their sizes
-#     (docs/observability.md). The OTLP path's span-content capture is
-#     separately opt-in and defaults off, for the same reason.
 #   * container_env_as_tags stays {} — this stack passes secrets through the
 #     environment, and a tag is not maskable.
 #   * logs_config.processing_rules below mask the credential shapes that can
 #     still reach a line through an error string.
-#
-# None of that can mask what nobody anticipated. Every log line added from here
-# on is a line that leaves the host.
 api_key: "@@DD_API_KEY@@"
 site: ${site}
 env: ${env}
@@ -120,13 +114,6 @@ config_providers:
     polling: true
 
 logs_config:
-  # Every container, not an allowlist. An allowlist is precisely how
-  # docker-compose.gcp-logging.yml lost extraction-worker, apps-runner,
-  # egress-proxy and kai-agent-stub for months (see its header): a per-service
-  # list drifts from the compose file, and the drift is invisible until an
-  # operator goes looking for logs that were never shipped. Default-on makes a
-  # new service loud instead of silent. Volume is controlled where it is
-  # actually billed — an exclusion filter on the caller's log index.
   container_collect_all: true
 
   # Read through the Docker API, not /var/lib/docker/containers/<id>/*-json.log.
@@ -190,8 +177,6 @@ logs_config:
       pattern: 'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{8,}'
       replace_placeholder: '***'
 
-# The oneshot containers are excluded from METRICS above. Stated here as an
-# explicit empty list so the two filters can never drift into one another: a
-# failed migration must still reach the log pipeline.
-container_exclude_logs: []
+container_exclude_logs:
+  - "name:^agnes-chatsbx-"
 %{ endif ~}
