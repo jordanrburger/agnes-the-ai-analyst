@@ -3991,6 +3991,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "vertex_background_model"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
@@ -4335,6 +4336,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "vertex_background_model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
+                "(session titles and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
+                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
+                "session starts, so a save applies to the next session without a restart."
+            ),
+        },
         "max_message_chars": {
             "kind": "int",
             "default": 100000,
