@@ -18931,10 +18931,12 @@ def configure_instance(
     )
     with _bigquery_project_lease(leased), _overlay_write_lock:
         projects_before = resolved_bigquery_projects()
+        from app import instance_config as runtime_config_keys
+
         overlay: dict = {}
         if config_path.exists():
             try:
-                overlay = yaml.safe_load(config_path.read_text()) or {}
+                overlay = runtime_config_keys.normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
             except Exception as e:
                 logger.exception("configure: refusing to overwrite corrupt overlay at %s", config_path)
                 raise HTTPException(

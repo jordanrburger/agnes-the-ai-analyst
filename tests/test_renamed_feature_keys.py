@@ -68,3 +68,20 @@ def test_apply_with_an_old_key_persists_the_new_key(seeded_app, tmp_path):
     stored = yaml.safe_load(overlay_path().read_text())["features"]
     assert stored["artifact_space_reader"] is True
     assert "artifact_collection_reader" not in stored
+
+
+def test_configure_rewrites_an_old_overlay_key_as_the_new_name(seeded_app):
+    from app.instance_overlay import overlay_path
+
+    path = overlay_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.dump({"features": {"artifact_collection_reader": True}}))
+    resp = seeded_app["client"].post(
+        "/api/admin/configure",
+        json={"data_source": "local"},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert resp.status_code == 200, resp.text
+    stored = yaml.safe_load(path.read_text())["features"]
+    assert stored["artifact_space_reader"] is True
+    assert "artifact_collection_reader" not in stored
