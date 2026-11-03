@@ -469,3 +469,11 @@ class TestLocate:
         page = '<p data-note="x > bravo">bravo</p>'
         assert visible_text_of_html(page) == "bravo"
         assert locate(Selector(exact="bravo"), visible_text_of_html(page)) == "found"
+
+    def test_a_head_without_a_body_tag_ends_at_the_first_body_content(self):
+        from src.artifacts.selectors import visible_text_of_html
+
+        assert visible_text_of_html("<html><head><title>Report</title><p>Revenue grew</p></html>") == "Revenue grew"
+        assert visible_text_of_html("<html><head><title>Report</title></head>Revenue grew") == "Revenue grew"
+        assert visible_text_of_html("<title>Report</title><p>Revenue grew</p>") == "Revenue grew"
+        assert visible_text_of_html("Revenue <b>grew</b>") == "Revenue grew"

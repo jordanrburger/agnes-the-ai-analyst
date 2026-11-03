@@ -433,28 +433,39 @@ def anchorable_text_of_html(html: str) -> str:
     return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
-_VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "head", "title"})
+_VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"})
+_HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
 
 
 class _VisibleText(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
-        self.depth = {name: 0 for name in _VISIBLE_SKIPPED}
+        self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
+        self.in_head = False
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag == "head":
+            self.in_head = True
+        elif self.in_head and tag not in _HEAD_TAGS:
+            self.in_head = False
         if tag in self.depth:
             self.depth[tag] += 1
-        elif tag == "body":
-            self.depth["head"] = 0
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "head":
+            self.in_head = False
         if tag in self.depth and self.depth[tag]:
             self.depth[tag] -= 1
 
     def handle_data(self, data: str) -> None:
-        if not any(self.depth.values()):
-            self.parts.append(data)
+        if any(self.depth.values()):
+            return
+        if self.in_head:
+            if not data.strip():
+                return
+            self.in_head = False
+        self.parts.append(data)
 
 
 def visible_text_of_html(html: str) -> str:
