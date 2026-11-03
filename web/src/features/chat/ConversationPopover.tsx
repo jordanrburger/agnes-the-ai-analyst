@@ -1,14 +1,16 @@
-import { Badge, Button, Popover } from '@keboola/design'
+import { Badge, Button, Popover, TextInput } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import { GroupHeading } from '../../patterns/GroupHeading'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import type { ChatApi, SessionFile } from './api'
+import { rowTitle } from './artifactStrip'
 import { ConversationArtifactRow } from './ConversationArtifactRow'
 import type { ConversationArtifact } from './model'
 import { PublishFileDialog } from './PublishFileDialog'
-import { SessionFileRow } from './SessionFileRow'
+import { ConversationFileRow } from './ConversationFileRow'
 import { deliverablesFirst, fileErrorMessage, type FileRef } from './sessionFiles'
 import type { LibrarySaves } from './useLibrarySaves'
 import type { SessionFilesState } from './useSessionFiles'
@@ -45,6 +47,7 @@ export const ConversationPopover = ({
   onPreview: (file: FileRef) => void
 }) => {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const [publishing, setPublishing] = useState<SessionFile | null>(null)
   const count = files.count + artifacts.length
   const listing = files.data
@@ -52,13 +55,28 @@ export const ConversationPopover = ({
     !files.isPending &&
     !files.isError &&
     (listing?.supported === false || listing?.files.length === 0)
+  const filterable = artifacts.length + (listing?.files.length ?? 0) > QUICK_FILTER_THRESHOLD
+  const term = filterable ? query : ''
+  const shownArtifacts = artifacts.filter((item) => matchesAllTerms(rowTitle(item), term))
+  const shownFiles = deliverablesFirst(listing?.files ?? []).filter((file) =>
+    matchesAllTerms([file.name, file.path], term),
+  )
+  const filtering = term.trim() !== ''
+  const filesComplete =
+    !files.isPending && !files.isError && listing?.supported === true && !listing.truncated
+  const hideFiles = noFiles || (filtering && filesComplete && shownFiles.length === 0)
+  const nothingMatches = filtering && shownArtifacts.length === 0 && hideFiles
+  const toggle = (next: boolean) => {
+    setOpen(next)
+    if (!next) setQuery('')
+  }
   const pick = (then: () => void) => () => {
-    setOpen(false)
+    toggle(false)
     then()
   }
   return (
     <>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={toggle}>
         <Popover.Trigger asChild>
           <Button
             id={FILES_BUTTON_ID}
@@ -78,6 +96,7 @@ export const ConversationPopover = ({
           className="conversation-contents"
           tabIndex={-1}
           onOpenAutoFocus={(event) => {
+            if (filterable) return
             event.preventDefault()
             if (event.currentTarget instanceof HTMLElement)
               event.currentTarget.focus({ preventScroll: true })
@@ -87,31 +106,45 @@ export const ConversationPopover = ({
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{NOTHING}</p>
           ) : (
             <>
-              {artifacts.length > 0 && (
+              {filterable && (
+                <TextInput
+                  aria-label="Filter artifacts and files"
+                  placeholder="Filter artifacts and files"
+                  autoComplete="off"
+                  value={query}
+                  onValueChange={setQuery}
+                />
+              )}
+              {nothingMatches && (
+                <p className="tw:m-0 tw:pt-3 tw:text-sm tw:text-muted-foreground">
+                  Nothing matches “{query.trim()}”.
+                </p>
+              )}
+              {shownArtifacts.length > 0 && (
                 <section aria-labelledby="chat-contents-artifacts">
                   <GroupHeading
                     id="chat-contents-artifacts"
                     level="h3"
                     label="Artifacts"
-                    count={artifacts.length}
+                    count={shownArtifacts.length}
                   />
-                  {artifacts.map((item) => (
+                  {shownArtifacts.map((item) => (
                     <ConversationArtifactRow
                       key={`${item.artifact_id}-${item.share_id ?? ''}`}
                       item={item}
-                      onPick={() => setOpen(false)}
+                      onPick={() => toggle(false)}
                       onShowBeside={dock?.can(item) ? pick(() => dock.show(item)) : null}
                     />
                   ))}
                 </section>
               )}
-              {!noFiles && (
+              {!hideFiles && (
                 <section aria-labelledby="chat-contents-files">
                   <GroupHeading
                     id="chat-contents-files"
                     level="h3"
                     label="Files"
-                    count={listing?.files.length}
+                    count={listing ? shownFiles.length : undefined}
                   />
                   {files.isPending ? (
                     <StateView state="loading" message="Loading files…" />
@@ -129,7 +162,9 @@ export const ConversationPopover = ({
                     <>
                       {listing.truncated && (
                         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-                          Showing the most recent files only.
+                          {term.trim()
+                            ? 'Searching the most recent files only.'
+                            : 'Showing the most recent files only.'}
                         </p>
                       )}
                       {saves.error && (
@@ -137,8 +172,13 @@ export const ConversationPopover = ({
                           {saves.error}
                         </p>
                       )}
-                      {deliverablesFirst(listing.files).map((file) => (
-                        <SessionFileRow
+                      {filtering && shownFiles.length === 0 && (
+                        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                          No recent files match “{query.trim()}”.
+                        </p>
+                      )}
+                      {shownFiles.map((file) => (
+                        <ConversationFileRow
                           key={file.path}
                           chatId={chatId}
                           file={file}

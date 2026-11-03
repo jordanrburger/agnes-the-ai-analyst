@@ -31,6 +31,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import shutil
 import threading
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -188,6 +189,71 @@ def _atomic_swap_db(tmp_path: str, target_path: str) -> None:
     tmp_wal = Path(str(tmp) + ".wal")
     if tmp_wal.exists():
         tmp_wal.unlink()
+
+
+def drop_extract_tables(db_file: Path, table_names: Iterable[str]) -> None:
+    if Path(f"{db_file}.wal").exists():
+        raise RuntimeError(f"{db_file} has an unreplayed WAL")
+    edited = Path(f"{db_file}.edit")
+    Path(f"{edited}.wal").unlink(missing_ok=True)
+    shutil.copy2(db_file, edited)
+    try:
+        conn = _open_duckdb(str(edited))
+        try:
+            for name in table_names:
+                conn.execute(f"DROP VIEW IF EXISTS {quote_ident(name)}")
+                conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
+        finally:
+            conn.close()
+        os.replace(edited, db_file)
+    finally:
+        edited.unlink(missing_ok=True)
+        Path(f"{edited}.wal").unlink(missing_ok=True)
+
+
+def _collection_is_gone(source_dir: Path) -> bool:
+    from src.repositories import file_corpora_repo
+
+    corpus_id = source_dir.name.removeprefix("collection_")
+    collection = file_corpora_repo().get(corpus_id, include_deleted=True)
+    return collection is None or collection.get("deleted_at") is not None
+
+
+def _sweep_collection_extract(source_dir: Path) -> None:
+    db_file = source_dir / "extract.duckdb"
+    data_dir = source_dir / "data"
+    conn = _open_duckdb(str(db_file), read_only=True)
+    try:
+        rows = conn.execute("SELECT table_name, query_mode FROM _meta").fetchall()
+    finally:
+        conn.close()
+    stale = [
+        name
+        for name, query_mode in rows
+        if query_mode != "remote" and not (data_dir / f"{name}.parquet").exists() and not (data_dir / name).exists()
+    ]
+    if stale:
+        drop_extract_tables(db_file, stale)
+        logger.info("Removed %d stale table(s) from %s", len(stale), source_dir.name)
+    if (
+        len(stale) == len(rows)
+        and not (data_dir.exists() and any(data_dir.iterdir()))
+        and _collection_is_gone(source_dir)
+    ):
+        shutil.rmtree(source_dir)
+        logger.info("Removed emptied collection extract %s", source_dir.name)
+
+
+def _sweep_collection_extracts(extracts_dir: Path, only_source: str | None = None) -> None:
+    for source_dir in sorted(extracts_dir.glob("collection_*")):
+        if only_source is not None and source_dir.name != only_source:
+            continue
+        if not (source_dir / "extract.duckdb").exists():
+            continue
+        try:
+            _sweep_collection_extract(source_dir)
+        except Exception as e:
+            logger.warning("Could not sweep collection extract %s: %s", source_dir.name, e)
 
 
 def _passthrough_view_names() -> set[tuple[str, str]] | None:
@@ -692,6 +758,8 @@ class SyncOrchestrator:
             logger.warning("Extracts directory %s does not exist", extracts_dir)
             return {}
 
+        _sweep_collection_extracts(extracts_dir)
+
         try:
             self._sync_bq_remote_attach_with_overlay(extracts_dir)
         except Exception as e:
@@ -883,6 +951,8 @@ class SyncOrchestrator:
         if not extracts_dir.exists():
             logger.warning("Extracts directory %s does not exist", extracts_dir)
             return {}
+
+        _sweep_collection_extracts(extracts_dir, only_source)
 
         # Same BQ _remote_attach drift pre-pass as the legacy rebuild —
         # see _sync_bq_remote_attach_with_overlay's docstring (issue #343).

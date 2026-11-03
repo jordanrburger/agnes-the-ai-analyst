@@ -1525,6 +1525,38 @@ def test_delete_collection_purges_all_derived_table_registry_rows(seeded_app):
     assert rows_after == [], "All derived table_registry rows must be purged on collection delete"
 
 
+def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
+    import io
+    from pathlib import Path
+
+    import duckdb
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections",
+        json={"name": "Attached During Delete"},
+        headers=_auth(seeded_app["analyst_token"]),
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+    up = c.post(
+        f"/api/collections/{corpus_id}/files",
+        files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+        headers=_auth(seeded_app["analyst_token"]),
+    )
+    assert up.status_code == 201, up.text
+
+    source_dir = Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}"
+    reader = duckdb.connect(":memory:")
+    reader.execute(f"ATTACH '{source_dir / 'extract.duckdb'}' AS held (READ_ONLY)")
+    try:
+        resp = c.delete(f"/api/collections/{corpus_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 204, resp.text
+    finally:
+        reader.close()
+
+    assert not source_dir.exists()
+
+
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
     """needs_review file + fixed content -> reingest -> indexed."""
     from src.repositories import corpus_files_repo, file_corpora_repo

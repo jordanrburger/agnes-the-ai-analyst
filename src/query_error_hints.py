@@ -9,14 +9,6 @@ column named "X"`, never the underlying table) or silent about which
 relation to check at all (`Referenced column "X" not found in FROM
 clause!`). Neither tells the caller to run `schema <table>` first.
 
-Every function here returns ONLY the hint to append -- never a copy or
-replacement of the original DuckDB text. The caller (`app/api/query.py`'s
-`execute_query`, and `cli/query_hints.py`'s re-export for any CLI-side
-caller that hits the same DuckDB shapes against a local database) keeps
-the original error and appends the hint, so an agent debugging its own
-SQL still gets the full DuckDB diagnostic (including a `Candidate
-bindings:` list, when DuckDB provides one) alongside the next step.
-
 Deliberately stdlib-only (`re`). This module is reachable from the
 server (`app/api/query.py`) AND from `cli/query_hints.py`, which ships
 in the CLI-only wheel an analyst `uv tool install`s -- that install never
@@ -233,6 +225,10 @@ def _table_not_exist_name(error_text: str) -> str | None:
     return None
 
 
+def missing_table_name(error_text: str) -> str | None:
+    return _table_not_exist_name(error_text)
+
+
 def _looks_like_source_system_path(name: str) -> bool:
     """True when ``name`` looks like a source-system path (a Keboola
     bucket.table id, a BigQuery dataset.table, ...) rather than a
@@ -255,6 +251,26 @@ def unregistered_table_hint(error_text: str) -> str | None:
     if name is None:
         return None
     return unregistered_table_name_hint(name)
+
+
+_CATALOG_SUGGESTION_MARKERS = ('Did you mean "', "Did you mean: ")
+_FUNCTION_ERROR_PREFIXES = tuple(
+    f"Catalog Error: {kind} with name "
+    for kind in ("Scalar Function", "Table Function", "Aggregate Function", "Pragma Function", "Macro Function")
+)
+
+
+def without_catalog_suggestion(error_text: str) -> str:
+    if error_text.startswith(_FUNCTION_ERROR_PREFIXES):
+        return error_text
+    kept = []
+    for line in error_text.split("\n"):
+        cuts = [at for at in (line.find(marker) for marker in _CATALOG_SUGGESTION_MARKERS) if at != -1]
+        if not cuts:
+            kept.append(line)
+        elif line[: min(cuts)].strip():
+            kept.append(line[: min(cuts)].rstrip())
+    return "\n".join(kept)
 
 
 def source_system_path_hint(name: str) -> str | None:

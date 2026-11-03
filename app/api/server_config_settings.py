@@ -199,6 +199,7 @@ def _env_reason(env_var: str) -> str:
 
 
 def _load_static_config() -> dict:
+    from app.instance_config import normalize_renamed_feature_keys
     from config.loader import CONFIG_DIR
 
     for path in (CONFIG_DIR / "instance.yaml", Path("./config/instance.yaml")):
@@ -208,7 +209,7 @@ def _load_static_config() -> dict:
             loaded = yaml.safe_load(path.read_text())
         except (OSError, yaml.YAMLError):
             return {}
-        return loaded if isinstance(loaded, dict) else {}
+        return normalize_renamed_feature_keys(loaded) if isinstance(loaded, dict) else {}
     return {}
 
 

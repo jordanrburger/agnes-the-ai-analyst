@@ -378,8 +378,8 @@ You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
 After you send, the conversation shows the file as a chip with your question,
-and the file appears in the **Artifacts and files** list straight away, even if the list is
-already open. **Show original text** under the message reveals what was sent
+and the file appears in the **Files** panel (in the new look, the **Artifacts and
+files** list) straight away, even if it is already open. **Show original text** under the message reveals what was sent
 to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
@@ -398,7 +398,8 @@ artifact.
 Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
-  is listed under `uploads/` in that conversation's **Artifacts and files** list. To use
+  is listed under `uploads/` in that conversation's **Files** panel (in the new
+  look, the **Artifacts and files** list). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - A file you attach before sending your first message stays on the message
@@ -464,12 +465,15 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   document do not get a chip, and {{ brand }} asks the assistant to save
   deliverables directly in `outputs/`: a file in a subfolder of it is not listed
   and cannot be restored once the session has ended. Every file of the conversation, scripts
-  included, is in the **Files** section of the **Artifacts and files** list,
-  opened with the stacked-layers button with a count at the top of the
-  conversation. Click a file's name to preview it. Its **⋮** menu has
-  **Preview**, **Download**, **Save to Library** (**Open in
+  included, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation. On a phone, tap the "N files" link under the
+  conversation title, or **Session files** in the ⋮ menu. Click a file's name
+  to preview it. Each file has a **Download** button, and its **⋮** menu shows
+  the full name with **Preview**, **Download**, **Save to Library** (**Open in
   Library** once saved) and, for HTML and Markdown files, **Publish as
-  artifact**.
+  artifact**. In the new look the same files, with the same ⋮ menu, are in the
+  **Files** section of the **Artifacts and files** list at the top of the
+  conversation; there is no separate **Download** button on a row.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -484,7 +488,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
-  HTML or Markdown file in the Files panel also has a **Publish** action that
+  HTML or Markdown file in the Files panel (or the **Artifacts and files** list)
+  also has a **Publish** action that
   turns it into a page with its own link. See
   [Artifacts](/documentation/artifacts).
 
@@ -516,20 +521,31 @@ in two places:
   all, not even its id. If your instance has no reader host for
   artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
   instead of a link.
-- **Artifacts in this conversation.** The **Artifacts and files** button at
-  the top of the conversation counts every artifact this conversation has
-  touched, together with its files, and opens a list whose **Artifacts**
-  section shows them — one row per artifact, with the latest version
-  involved and what happened: **Published vN** (the chat published it),
-  **Commented**, **Discussed** (the conversation was started from it) or
-  **Read** (its text or its live data). Writes come first. Click a row to
-  open the artifact in a new tab; its **⋮** menu also has **Open comments**
-  for a commented artifact and, in a conversation opened from an artifact,
-  **Show beside chat**. The list covers the most recent 500 messages of the
-  conversation and updates as each answer completes, and it looks the same
-  after you reload. An artifact drops off once those recent messages no
-  longer touch it, except in a conversation opened from an artifact, which
-  always keeps that artifact as **Discussed**.
+- **The "Artifacts in this conversation" strip.** At the head of the
+  conversation, above the messages (below the *Discussing:* line when the
+  chat was opened from an artifact), a strip lists every artifact this
+  conversation has touched — one
+  row per artifact, with its title as a link, the latest version involved,
+  and what happened: **new version vN** (the chat published it),
+  **commented** (click it to open the artifact's comments page, where the
+  comment is), **discussed** (the conversation was started from it) or
+  **read** (its text or its live data).
+  Writes come first. Past two artifacts the strip folds into an **N
+  artifacts** button; click it to see them all. The strip covers the most
+  recent 500 messages of the conversation and updates as each answer
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
+- **In the new look**, there is no strip and no Files side panel. The
+  **Artifacts and files** button at the top of the conversation counts both
+  and opens one list: artifacts first, writes on top, each saying what
+  happened (**Published vN**, **Commented on vN**, **Discussed** or
+  **Read vN**), then the conversation's files. Click an artifact to open it
+  in a new tab, or a file to preview it beside the chat. The ⋮ menu has
+  **Open comments**, **Show beside chat** where available, and the file
+  actions (**Preview**, **Download**, **Save to Library**, **Publish as
+  artifact**). Past six entries a filter appears at the top.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read

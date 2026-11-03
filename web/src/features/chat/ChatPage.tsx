@@ -28,6 +28,7 @@ import { CitationPanel } from './CitationPanel'
 import { DeckPane } from './DeckPane'
 import { EarlierConversationBar } from './EarlierConversationBar'
 import { FilePreviewDialog } from './FilePreviewDialog'
+import { FilesButton } from './FilesButton'
 import {
   asPreviewTarget,
   isDeck,
@@ -62,6 +63,8 @@ import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
 import { FILE_PREVIEW } from '../../islands/deck-preview/events'
+import { useLookNext } from '../../patterns/look'
+import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
 import { homeDashboardApi } from '../dashboard/api'
 import { DiscussSubject } from './DiscussSubject'
@@ -94,6 +97,7 @@ import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationPopover } from './ConversationPopover'
+import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
 import { designerStarters } from './designerStarters'
@@ -511,6 +515,7 @@ export const ChatPage = ({
     item.kind === 'message' && item.message.role === 'assistant' ? [item.message.id] : [],
   )
   lastAssistant.current = assistantIds[assistantIds.length - 1] ?? null
+  const lookNext = useLookNext()
   const files = useSessionFiles({
     client,
     chatId,
@@ -1070,6 +1075,7 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
+                (!lookNext && sidePane.isOpen('files')) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1083,6 +1089,19 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
+              {chatId && !lookNext && (
+                <SessionFilesPanel
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  files={files}
+                  saves={saves}
+                  publicLinks={publicLinks}
+                  open={sidePane.isOpen('files')}
+                  onOpenChange={(next) => sidePane.set('files', next)}
+                  onPreview={openPreview}
+                />
+              )}
               {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
               {sidePane.isOpen('citation') && (
                 <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
@@ -1146,24 +1165,32 @@ export const ChatPage = ({
                       )}
                       {chatId && (
                         <>
-                          <ConversationPopover
-                            api={api}
-                            client={client}
-                            chatId={chatId}
-                            artifacts={session.state.artifacts}
-                            dock={
-                              discuss.dockAvailable
-                                ? {
-                                    can: (item) => targetFrom(item, readerOrigin) !== null,
-                                    show: discuss.showBeside,
-                                  }
-                                : null
-                            }
-                            files={files}
-                            saves={saves}
-                            publicLinks={publicLinks}
-                            onPreview={openPreview}
-                          />
+                          {lookNext ? (
+                            <ConversationPopover
+                              api={api}
+                              client={client}
+                              chatId={chatId}
+                              artifacts={session.state.artifacts}
+                              dock={
+                                discuss.dockAvailable
+                                  ? {
+                                      can: (item) => targetFrom(item, readerOrigin) !== null,
+                                      show: discuss.showBeside,
+                                    }
+                                  : null
+                              }
+                              files={files}
+                              saves={saves}
+                              publicLinks={publicLinks}
+                              onPreview={openPreview}
+                            />
+                          ) : (
+                            <FilesButton
+                              count={files.count}
+                              open={sidePane.isOpen('files')}
+                              onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                            />
+                          )}
                           <Button
                             variant="invisible"
                             size="small"
@@ -1239,6 +1266,19 @@ export const ChatPage = ({
                     draft.setValue(text)
                     textareaRef.current?.focus()
                   }}
+                />
+              )}
+              {!lookNext && session.state.artifacts.length > 0 && (
+                <ArtifactsStrip
+                  items={session.state.artifacts}
+                  dock={
+                    discuss.dockAvailable
+                      ? {
+                          can: (item) => targetFrom(item, readerOrigin) !== null,
+                          show: discuss.showBeside,
+                        }
+                      : null
+                  }
                 />
               )}
               {session.state.companionClosed !== null && (
