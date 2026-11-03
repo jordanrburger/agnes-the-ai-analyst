@@ -29,6 +29,7 @@ import { Glyphs, UiIcon } from './railIcons'
 import { useRailMenu } from './useRailMenu'
 import { useRailTab } from './useRailTab'
 import { useRailUnread } from './useRailUnread'
+import { pluralWord } from '../patterns/pluralize'
 
 const COLLAPSED_KEY = 'agnes.rail.collapsed'
 const LAST_APP_URL_KEY = 'agnes.rail.lastAppUrl'
@@ -64,10 +65,6 @@ function editable(target: EventTarget | null): boolean {
 
 function count(n: number, cap: number) {
   return n < cap ? String(n) : `${cap - 1}+`
-}
-
-function plural(n: number, one: string, many: string) {
-  return n === 1 ? one : many
 }
 
 interface RowProps {
@@ -145,7 +142,7 @@ export function AppRail({ nav }: { nav: Nav }) {
   const sectioned = can.home_dashboard === true
   const review = nav.memory_review ?? null
   const reviewHint = review
-    ? `${review.ready} ${plural(review.ready, 'proposal', 'proposals')} ready to decide`
+    ? `${review.ready} ${pluralWord(review.ready, 'proposal', 'proposals')} ready to decide`
     : ''
   const holderOn = holderActiveHref(nav.holders, pathname)
   const history = can.can_chat === true && !named
@@ -326,7 +323,7 @@ export function AppRail({ nav }: { nav: Nav }) {
     .join(' ')
 
   const agentsHint = nav.agent_attention
-    ? `${nav.agent_attention} ${plural(nav.agent_attention, 'schedule needs', 'schedules need')} you`
+    ? `${nav.agent_attention} ${pluralWord(nav.agent_attention, 'schedule needs', 'schedules need')} you`
     : ''
   const workflowsRow = can.can_workflows ? (
     <Row
@@ -428,7 +425,7 @@ export function AppRail({ nav }: { nav: Nav }) {
             .join(' ')}
           data-rail-badge="notifications"
           aria-hidden="true"
-          title={`${bell.needs_you} ${plural(bell.needs_you, 'item needs', 'items need')} you`}
+          title={`${bell.needs_you} ${pluralWord(bell.needs_you, 'item needs', 'items need')} you`}
         >
           {count(bell.needs_you, 100)}
         </span>

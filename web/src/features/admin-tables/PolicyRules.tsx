@@ -24,6 +24,7 @@ import {
   type RuleValues,
 } from './policyModel'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface AppliedRules {
   rules: RuleValues[]
@@ -325,11 +326,7 @@ export function PolicyRules({
         />
       </SidePanelSection>
       {invalid > 0 ? (
-        <Note tone="warn">
-          {invalid === 1
-            ? 'Fix 1 field before building.'
-            : `Fix ${invalid} fields before building.`}
-        </Note>
+        <Note tone="warn">{`Fix ${pluralize(invalid, 'field')} before building.`}</Note>
       ) : null}
       {buildError ? <Note tone="danger">{buildError}</Note> : null}
       <div>

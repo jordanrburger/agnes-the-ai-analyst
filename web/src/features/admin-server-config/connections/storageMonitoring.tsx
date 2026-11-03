@@ -6,6 +6,7 @@ import type { ConnectionKey, ConnectionTone } from '../../../patterns/Connection
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
 import { Timestamp, parseTimestamp } from '../../../patterns'
 import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { pluralize } from '../../../patterns/pluralize'
 
 const STORE_KEY = ['server-config', 'storage', 'store-credentials'] as const
 const STORE_HEALTH_KEY = ['server-config', 'storage', 'store-health'] as const
@@ -432,7 +433,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
         s.paused && 'Delivery stopped after repeated failures. A passing test resumes it.',
         s.last_error && `Last problem: ${s.last_error}`,
         s.rejected_records > 0 &&
-          `The collector turned down ${s.rejected_records} record${s.rejected_records === 1 ? '' : 's'}.`,
+          `The collector turned down ${pluralize(s.rejected_records, 'record')}.`,
       ])}
       facts={facts}
       keyField={{

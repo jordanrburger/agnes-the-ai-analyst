@@ -36,7 +36,7 @@ import {
   useLookNext,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
-import { plural } from '../../features/admin-users/format'
+import { pluralize } from '../../patterns/pluralize'
 
 const KEY = ['user-memory'] as const
 
@@ -220,7 +220,7 @@ function UserMemoriesRoute() {
       <SectionCard
         id="notes"
         title="Notes"
-        meta={active.length > 0 ? plural(active.length, 'note', 'notes') : undefined}
+        meta={active.length > 0 ? pluralize(active.length, 'note', 'notes') : undefined}
       >
         <div className="tw:flex tw:flex-col tw:gap-6">
           <AddNoteForm adding={add.isPending} onAdd={(content) => add.mutateAsync(content)} />
@@ -246,7 +246,7 @@ function UserMemoriesRoute() {
         <SectionCard
           id="removed"
           title="Removed"
-          meta={plural(archived.length, 'note', 'notes')}
+          meta={pluralize(archived.length, 'note', 'notes')}
           collapsible="closed"
         >
           <IndexSection

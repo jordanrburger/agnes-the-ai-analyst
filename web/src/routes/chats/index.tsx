@@ -38,6 +38,7 @@ import {
 } from '../../features/chats/parts'
 import { RenameField } from '../../features/chats/RenameField'
 import type { ChatRow, ChatView } from '../../features/chats/types'
+import { pluralWord } from '../../patterns/pluralize'
 
 type ChatsSearch = {
   view?: Exclude<ChatView, 'active'>
@@ -100,7 +101,7 @@ function writeLayout(layout: DisplayLayout) {
 }
 
 function noun(count: number): string {
-  return count === 1 ? 'conversation' : 'conversations'
+  return pluralWord(count, 'conversation')
 }
 
 function ChatsRoute() {

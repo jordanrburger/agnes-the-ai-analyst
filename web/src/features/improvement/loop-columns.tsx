@@ -17,6 +17,7 @@ import type {
   Stage,
   UnbackedProposal,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const WINDOWS = [7, 14, 30] as const
 
@@ -131,7 +132,7 @@ export function signalCounts(record: Record<string, number>): Count[] {
 }
 
 function conversations(n: number): string {
-  return n === 1 ? '1 conversation' : `${n} conversations`
+  return pluralize(n, 'conversation')
 }
 
 export function captureCounts(captures: CaptureHealth): Count[] {

@@ -6,6 +6,7 @@ import { metricName } from './filter'
 import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
 import { StatusMark } from '../../patterns/StatusMark'
 import { useLookNext } from '../../patterns/look'
+import { pluralize } from '../../patterns/pluralize'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -31,16 +32,14 @@ export function LayerSortControl({
   )
 }
 
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
-
 function modelCounts(m: LayerModel): string {
   const c = m.counts
   return [
-    c.datasets ? plural(c.datasets, 'dataset') : null,
-    c.metrics ? plural(c.metrics, 'metric') : null,
-    c.constraints ? plural(c.constraints, 'constraint') : null,
-    c.relationships ? plural(c.relationships, 'relationship') : null,
-    c.glossary ? plural(c.glossary, 'glossary term') : null,
+    c.datasets ? pluralize(c.datasets, 'dataset') : null,
+    c.metrics ? pluralize(c.metrics, 'metric') : null,
+    c.constraints ? pluralize(c.constraints, 'constraint') : null,
+    c.relationships ? pluralize(c.relationships, 'relationship') : null,
+    c.glossary ? pluralize(c.glossary, 'glossary term') : null,
   ]
     .filter(Boolean)
     .join(' · ')

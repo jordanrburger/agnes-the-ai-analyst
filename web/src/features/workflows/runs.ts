@@ -17,6 +17,7 @@ import type {
   RunStep,
   WorkflowRun,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const OPEN = new Set(['queued', 'running', 'waiting_for_approval', 'blocked', 'outcome_unknown'])
 const SETTLED = new Set(['rejected', 'failed', 'cancelled', 'succeeded'])
@@ -316,8 +317,7 @@ export function scheduleNote(schedule: NextSchedule | null | undefined): string 
 }
 
 export function progressText(progress: RunConsole['progress'], elapsed: string): string {
-  const finished =
-    progress.finished === 1 ? '1 step finished' : `${progress.finished} steps finished`
+  const finished = pluralize(progress.finished, 'step finished', 'steps finished')
   const now =
     progress.current.length > 0
       ? `, now: ${progress.current.map((name) => name.replace(/_/g, ' ')).join(', ')}`

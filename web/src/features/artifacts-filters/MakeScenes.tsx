@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type SceneKey = 'report' | 'deck' | 'living' | 'dashboard' | 'tool' | 'form'
 
@@ -84,7 +85,7 @@ function DeckScene() {
           <span className="make-kicker">Board review · Q3</span>
           <span className="make-slide__headline">Where the quarter landed</span>
         </div>
-        <div className={step === 1 ? 'make-slide__page is-on' : 'make-slide__page'}>
+        <div className={pluralWord(step, 'make-slide__page is-on', 'make-slide__page')}>
           <span className="make-kicker">Closing ARR</span>
           <span className="make-slide__number">$20.9M</span>
           <span className="make-slide__bars">
@@ -154,7 +155,9 @@ function LivingScene() {
             <span className="make-bar" style={{ width: '60%' }} />
           </span>
           <p className="make-changes">
-            {step === 0 ? 'First version' : step === 1 ? '2 changes since v1' : '1 change since v2'}
+            {step === 0
+              ? 'First version'
+              : pluralWord(step, '2 changes since v1', '1 change since v2')}
           </p>
         </div>
       </div>
@@ -264,7 +267,7 @@ function BentoToolScene() {
           {BENTO_TOOL_ROWS.map((name, index) => (
             <span
               key={name}
-              className={index === 1 ? 'make-bento__row is-picked' : 'make-bento__row'}
+              className={pluralWord(index, 'make-bento__row is-picked', 'make-bento__row')}
             >
               <i />
               <b style={{ width: `${70 - index * 9}%` }} />

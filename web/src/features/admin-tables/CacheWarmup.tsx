@@ -14,7 +14,7 @@ import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
 import { cacheApi, warmupInProgress, type WarmupRow, type WarmupState } from './cacheApi'
-import { plural } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const KEY = ['admin-tables', 'cache-warmup']
 
@@ -29,7 +29,7 @@ export function warmupSummary(state: WarmupState | undefined): string {
   if (!state || state.state === 'never_run')
     return 'No cache warmup yet — click Re-warm all to start.'
   if (warmupInProgress(state)) return `${state.completed} / ${state.total} fresh — running…`
-  return `Last run: ${state.completed} ok, ${plural(state.failed, 'error', 'errors')}`
+  return `Last run: ${state.completed} ok, ${pluralize(state.failed, 'error', 'errors')}`
 }
 
 function LogRows({ rows }: { rows: WarmupRow[] }) {
@@ -103,7 +103,7 @@ export function useCacheWarmup(api: ApiClient): {
     item = {
       id: 'cache-failed',
       tone: 'warn',
-      title: `The cache warmup failed for ${plural(status.data.failed, 'table', 'tables')}.`,
+      title: `The cache warmup failed for ${pluralize(status.data.failed, 'table', 'tables')}.`,
       detail: 'Queries on those tables read straight from the source until the next warmup.',
       action: { label: 'Show log', onClick: () => setLogOpen(true) },
     }

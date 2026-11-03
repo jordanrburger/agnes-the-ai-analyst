@@ -166,8 +166,60 @@ const noLoadingText = {
   },
 }
 
+const PLURAL_WORD_NAME = /^(one|many|other|singular|plural|noun|word)s?$/i
+const COUNTED_ONE = /(^|[^\w.])1 [A-Za-z]/
+const COMPARISONS = new Set(['===', '==', '!==', '!='])
+
+function isOne(node) {
+  return node.type === 'Literal' && node.value === 1
+}
+
+function pluralWordName(node) {
+  if (node.type === 'Identifier') return PLURAL_WORD_NAME.test(node.name)
+  if (node.type === 'MemberExpression' && !node.computed)
+    return PLURAL_WORD_NAME.test(node.property.name)
+  return false
+}
+
+function templateText(node) {
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node.type === 'TemplateLiteral') return node.quasis.map((q) => q.value.cooked).join(' ')
+  return null
+}
+
+function picksPluralWords(a, b) {
+  const plain = (n) => (n.type === 'Literal' && typeof n.value === 'string') || pluralWordName(n)
+  if (plain(a) && plain(b)) return true
+  if (a.type === 'TemplateLiteral' && a.expressions.length === 0 && plain(b)) return true
+  if (b.type === 'TemplateLiteral' && b.expressions.length === 0 && plain(a)) return true
+  const [ta, tb] = [templateText(a), templateText(b)]
+  return ta !== null && tb !== null && (COUNTED_ONE.test(ta) || COUNTED_ONE.test(tb))
+}
+
+const noManualPlural = {
+  meta: {
+    type: 'problem',
+    messages: {
+      plural:
+        'A count and its word go through pluralize(count, one, other?) or pluralWord(count, one, other?) from web/src/patterns/pluralize, not a `=== 1 ?` ternary (docs/ux-principles/plurals.md).',
+    },
+  },
+  create(context) {
+    return {
+      ConditionalExpression(node) {
+        const test = node.test
+        if (test.type !== 'BinaryExpression' || !COMPARISONS.has(test.operator)) return
+        if (!isOne(test.left) && !isOne(test.right)) return
+        if (picksPluralWords(node.consequent, node.alternate))
+          context.report({ node, messageId: 'plural' })
+      },
+    }
+  },
+}
+
 const agnes = {
   rules: {
+    'no-manual-plural': noManualPlural,
     'no-low-contrast-badge': noLowContrastBadge,
     'no-loading-text': noLoadingText,
     'button-variant': buttonVariant,
@@ -201,6 +253,11 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 }))
 
 const nativeElementFiles = Object.keys(baseline.native_elements)
+
+const uxExemptions = JSON.parse(
+  readFileSync(join(import.meta.dirname, 'ux-exemptions.json'), 'utf8'),
+)
+const pluralExemptFiles = Object.keys(uxExemptions.plurals ?? {}).map((file) => `src/${file}`)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
@@ -363,6 +420,12 @@ export default defineConfig([
   {
     files: nativeElementFiles,
     rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.{ts,tsx}', '**/*.stories.tsx', ...pluralExemptFiles],
+    plugins: { agnes },
+    rules: { 'agnes/no-manual-plural': 'error' },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

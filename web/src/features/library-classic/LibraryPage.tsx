@@ -84,6 +84,7 @@ import {
   type LibraryDisplay,
 } from './views'
 import { MissingMemoryNote } from '../library/MissingMemoryNote'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const HIGHLIGHT_MS = 6000
@@ -131,11 +132,10 @@ const DESTINATION_VIEW: Partial<Record<LibraryDestinationKey, ViewId>> = {
 }
 
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
-    defs.model_count ? plural(defs.model_count, 'semantic model') : null,
-    plural(defs.metric_count ?? 0, 'metric'),
-    `${defs.glossary_count_label || defs.glossary_count || 0} glossary term${defs.glossary_count === 1 ? '' : 's'}`,
+    defs.model_count ? pluralize(defs.model_count, 'semantic model') : null,
+    pluralize(defs.metric_count ?? 0, 'metric'),
+    `${defs.glossary_count_label || defs.glossary_count || 0} glossary ${pluralWord(defs.glossary_count, 'term')}`,
   ].filter(Boolean)
   return parts.join(' · ')
 }

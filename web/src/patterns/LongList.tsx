@@ -1,5 +1,6 @@
 import { ButtonInline, SearchInput } from '@keboola/design'
 import { useRef, useState, type ReactNode } from 'react'
+import { pluralWord } from './pluralize'
 
 export interface ListSearchProps {
   count: number
@@ -11,7 +12,7 @@ export interface ListSearchProps {
 }
 
 export function ListSearch({ count, noun, value, onChange, placeholder, id }: ListSearchProps) {
-  const plural = count === 1 ? noun.one : noun.other
+  const plural = pluralWord(count, noun.one, noun.other)
   return (
     <SearchInput
       id={id}
@@ -65,7 +66,7 @@ export function LongList<T>({
   const found = searching ? rows.filter((row) => matches(row, term.trim())) : rows
   const capped = !showAll && !searching && found.length > initialCount
   const visible = capped ? found.slice(0, initialCount) : found
-  const plural = rows.length === 1 ? noun.one : noun.other
+  const plural = pluralWord(rows.length, noun.one, noun.other)
   return (
     <div className="long-list" ref={top}>
       {searching && controlled && (

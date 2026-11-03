@@ -35,6 +35,7 @@ import {
   WAITING_FACET_VALUE,
 } from '../../../features/admin-agents/columns'
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
+import { pluralWord, pluralize } from '../../../patterns/pluralize'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -73,7 +74,7 @@ export const Route = createFileRoute('/admin/agents/')({
 type Pending = { kind: 'revoke' | 'delete'; row: AdminAgentRow }
 
 function tokenPhrase(n: number): string {
-  return `${n} live agent token${n === 1 ? '' : 's'}`
+  return `${n} live agent ${pluralWord(n, 'token')}`
 }
 
 function confirmCopy(p: Pending) {
@@ -86,7 +87,7 @@ function confirmCopy(p: Pending) {
     }
   }
   const tokens = live
-    ? `, its ${live} live token${live === 1 ? '' : 's'} stop${live === 1 ? 's' : ''} working`
+    ? `, its ${live} live ${pluralWord(live, 'token')} ${pluralWord(live, 'stops', 'stop')} working`
     : ''
   return {
     title: `Delete “${p.row.name}”?`,
@@ -158,10 +159,7 @@ function AdminAgentsRoute() {
     onSettled: (_result, _error, row: AdminAgentRow) => settle(row),
     mutationFn: (row: AdminAgentRow) => client.revokeTokens(row.id),
     onSuccess: (result, row: AdminAgentRow) => {
-      toast(
-        `Revoked ${result.revoked} token${result.revoked === 1 ? '' : 's'} of “${row.name}”.`,
-        'success',
-      )
+      toast(`Revoked ${pluralize(result.revoked, 'token')} of “${row.name}”.`, 'success')
       return invalidate()
     },
     onError: (e: Error) => toast('Could not revoke the tokens: ' + e.message, 'error'),

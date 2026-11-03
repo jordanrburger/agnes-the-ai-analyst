@@ -2,6 +2,7 @@ import { Button, Checkbox } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns'
 import type { AdminAppRow } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export function DeleteAppDialog({
   app,
@@ -39,8 +40,8 @@ export function DeleteAppDialog({
     >
       {app.tables > 0 && (
         <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-          Also delete the {app.tables} {app.tables === 1 ? 'table' : 'tables'} this app collected.
-          Left unchecked, they stay in the catalog.
+          Also delete the {pluralize(app.tables, 'table')} this app collected. Left unchecked, they
+          stay in the catalog.
         </Checkbox>
       )}
     </DialogShell>

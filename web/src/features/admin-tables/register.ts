@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import type { AdminTablesClient } from './api'
 import { filtersProblem } from './whereFilters'
+import { pluralWord } from '../../patterns/pluralize'
 
 type RegisterRequest = components['schemas']['RegisterTableRequest']
 
@@ -447,12 +448,12 @@ export function registerMessage({ source, tables, failed, syncError, synced }: R
     const what = done === 1 ? `“${tables[0]?.table ?? ''}”` : `${done} tables`
     if (syncError)
       return {
-        text: `Registered ${what}, but the first sync could not start: ${errorText(syncError)} Select ${done === 1 ? 'it' : 'them'} and choose Sync now.`,
+        text: `Registered ${what}, but the first sync could not start: ${errorText(syncError)} Select ${pluralWord(done, 'it', 'them')} and choose Sync now.`,
         tone: 'error',
       }
     return {
       text: synced
-        ? `Registered ${what}. ${done === 1 ? 'Its' : 'Their'} first sync has started.`
+        ? `Registered ${what}. ${pluralWord(done, 'Its', 'Their')} first sync has started.`
         : `Registered ${what}.`,
       tone: 'success',
     }

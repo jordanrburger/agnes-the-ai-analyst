@@ -1,6 +1,7 @@
 import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
 export type SpRunDetail = components['schemas']['ExtractionRunDetailOut']
@@ -348,7 +349,7 @@ export function runSummary(run: SpRun): string {
   if (r.mode === 'sharded' && num(r.shards_total) !== null)
     parts.push(`${num(r.shards_done) ?? 0}/${num(r.shards_total)} shards`)
   const errors = num(r.errors)
-  if (errors) parts.push(`${count(errors)} ${errors === 1 ? 'error' : 'errors'}`)
+  if (errors) parts.push(`${count(errors)} ${pluralWord(errors, 'error')}`)
   const skips = num(r.skips_total)
   if (skips) parts.push(`${count(skips)} skipped`)
   const reason = str(r.interrupted_reason)
@@ -436,7 +437,7 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
     const eta = factsEta(status.facts_eta_seconds)
     if (eta) parts.push(`ETA ${eta}`)
     lines.push({
-      text: `${n.toLocaleString()} ${n === 1 ? 'document' : 'documents'} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
+      text: `${n.toLocaleString()} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
       warn: !status.facts_pass_running,
     })
   } else if (!job) {

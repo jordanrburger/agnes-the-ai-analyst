@@ -1,4 +1,5 @@
 import type { SessionKpis, SessionRow, SessionSearch, SessionsFilters } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export const WINDOWS = [
   { value: '1440', label: 'Last 24h' },
@@ -36,10 +37,6 @@ export function fmtCost(usd: number | null | undefined): string {
   if (usd < 0.01) return `$${usd.toFixed(4)}`
   if (usd < 100) return `$${usd.toFixed(2)}`
   return `$${Math.round(usd).toLocaleString()}`
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${fmtN(n)} ${n === 1 ? one : many}`
 }
 
 const FILTER_LABELS: [keyof SessionsFilters, string][] = [
@@ -84,8 +81,8 @@ export function narrative(k: SessionKpis, f: SessionsFilters, searching: boolean
   if (k.sessions_total === 0) return `No sessions in ${win}${suffix}.`
   return (
     [
-      `${plural(k.sessions_total, 'session', 'sessions')} in ${win}`,
-      plural(k.distinct_users, 'user', 'users'),
+      `${pluralize(k.sessions_total, 'session', 'sessions')} in ${win}`,
+      pluralize(k.distinct_users, 'user', 'users'),
       `${fmtN(k.error_sessions)} with errors`,
       `tool error rate ${(k.tool_error_rate * 100).toFixed(2)}%`,
       costPhrase(k),
@@ -103,7 +100,7 @@ const STOP_REASONS: Record<string, string> = {
 export function searchNote(data: SessionSearch): string {
   const s = data.search
   const parts = [
-    `${fmtN(s.matched)} ${s.matched === 1 ? 'session matches' : 'sessions match'} “${s.q}”`,
+    `${fmtN(s.matched)} ${pluralWord(s.matched, 'session matches', 'sessions match')} “${s.q}”`,
   ]
   if (s.complete) {
     parts.push(`every session in this window was searched (${fmtN(s.candidates)})`)
@@ -112,14 +109,14 @@ export function searchNote(data: SessionSearch): string {
       ? s.stopped.map((r) => STOP_REASONS[r] ?? r).join(', ')
       : 'the search stopped early'
     parts.push(
-      `${fmtN(s.unsearched)} of ${plural(s.candidates, 'session was', 'sessions were')} NOT searched — ${reasons}. Narrow the window or the filters to search the rest`,
+      `${fmtN(s.unsearched)} of ${pluralize(s.candidates, 'session was', 'sessions were')} NOT searched — ${reasons}. Narrow the window or the filters to search the rest`,
     )
   }
   if (s.unreadable > 0)
     parts.push(
-      `${plural(s.unreadable, 'transcript', 'transcripts')} could not be read — those sessions are unanswered, not empty`,
+      `${pluralize(s.unreadable, 'transcript', 'transcripts')} could not be read — those sessions are unanswered, not empty`,
     )
-  parts.push(`${plural(s.scanned, 'transcript', 'transcripts')} read`)
+  parts.push(`${pluralize(s.scanned, 'transcript', 'transcripts')} read`)
   if (s.matched > data.rows.length)
     parts.push(
       `only the first ${fmtN(data.rows.length)} are listed — narrow the filters to see the rest`,

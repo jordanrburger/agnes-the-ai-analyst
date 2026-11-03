@@ -35,6 +35,7 @@ import {
   startSessionStatus,
   useStatusVersion,
 } from './sessionStatus'
+import { pluralize } from '../../patterns/pluralize'
 
 export const RAIL_SESSIONS_KEY = ['chat', 'sessions'] as const
 const CHATS_OVERVIEW_KEY = ['chats', 'overview'] as const
@@ -507,7 +508,7 @@ export function RailHistory({
                   data-attention={attentionAttr}
                   aria-label={
                     attentionCount > 0
-                      ? `Chats, ${attentionCount}${attentionCount === 1 ? ' needs' : ' need'} you`
+                      ? `Chats, ${pluralize(attentionCount, 'needs', 'need')} you`
                       : undefined
                   }
                   onClick={() => {

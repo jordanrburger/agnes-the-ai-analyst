@@ -7,6 +7,7 @@ import {
 } from './decide'
 import { approvedText } from './effects'
 import type { DecisionBody } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type Verdict = DecisionBody['decision']
 
@@ -23,7 +24,7 @@ const FAILURE_REASONS: Record<string, string> = {
 const PAST: Record<Verdict, string> = { approve: 'approved', reject: 'rejected' }
 
 function plural(count: number): string {
-  return count === 1 ? 'proposal' : 'proposals'
+  return pluralWord(count, 'proposal')
 }
 
 export function failureReason(code: string): string {

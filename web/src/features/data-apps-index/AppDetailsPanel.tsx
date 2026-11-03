@@ -21,6 +21,7 @@ import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const ICON = 16
 
@@ -34,7 +35,7 @@ const SECTION_STYLE = {
 
 function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
   const parts = [row.data_identity === 'viewer' ? "Each viewer's own grants" : "The owner's grants"]
-  if (fileCount !== undefined) parts.push(fileCount === 1 ? '1 file' : `${fileCount} files`)
+  if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }
 
@@ -238,7 +239,7 @@ export function AppDetailsPanel({
             )}
             {opens && (
               <Property label="Opens">
-                {opens.total} · {opens.people} {opens.people === 1 ? 'person' : 'people'}
+                {opens.total} · {pluralize(opens.people, 'person', 'people')}
               </Property>
             )}
             <Property label="Edited">

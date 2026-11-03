@@ -8,6 +8,7 @@ import { docCard } from '../../features/documentation/columns'
 import { groupBySection } from '../../features/documentation/sections'
 import { handoff } from '../__root'
 import type { DocumentationEntry } from '../../features/documentation/types'
+import { pluralize } from '../../patterns/pluralize'
 
 type DocumentationSearch = { q?: string }
 
@@ -23,7 +24,7 @@ export const Route = createFileRoute('/documentation/')({
 const rowKey = (page: DocumentationEntry) => page.slug
 
 function resultsTitle(count: number, term: string): string {
-  return `${count} result${count === 1 ? '' : 's'} for “${term}”`
+  return `${pluralize(count, 'result')} for “${term}”`
 }
 
 function openPage(page: DocumentationEntry) {

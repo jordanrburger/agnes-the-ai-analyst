@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
+import { pluralize } from '../../patterns/pluralize'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -252,9 +253,7 @@ export function waitsForApproval(code: string | undefined): boolean {
 }
 
 export function waitingTitle(count: number): string {
-  return count === 1
-    ? '1 number is waiting for approval'
-    : `${count} numbers are waiting for approval`
+  return pluralize(count, 'number is waiting for approval', 'numbers are waiting for approval')
 }
 
 export function reviewHref(artifactIds: string[]): string {

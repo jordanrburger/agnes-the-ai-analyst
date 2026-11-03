@@ -8,6 +8,7 @@ import { KindGlyph, type KindGlyphName } from './KindGlyph'
 import { ListSearch, LongList } from './LongList'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { StateView } from './StateView'
+import { pluralize } from './pluralize'
 
 export interface PickerItem {
   id: string
@@ -393,5 +394,5 @@ export function ResourcePicker({
 }
 
 function count(n: number, noun: { one: string; other: string }) {
-  return `${n} ${n === 1 ? noun.one : noun.other}`
+  return pluralize(n, noun.one, noun.other)
 }

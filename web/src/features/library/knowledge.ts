@@ -6,6 +6,7 @@ import {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
 } from '../../patterns'
+import { pluralWord } from '../../patterns/pluralize'
 
 interface GraphAttr {
   value?: unknown
@@ -458,7 +459,7 @@ export function entitySummary(
   if (title) sentences.push(org ? `${title} at ${org}` : title)
   for (const group of groups.slice(0, SUMMARY_GROUPS)) sentences.push(groupClause(group))
   const rest = groups.slice(SUMMARY_GROUPS).reduce((sum, g) => sum + g.connections.length, 0)
-  if (rest > 0) sentences.push(`Plus ${rest} more ${rest === 1 ? 'connection' : 'connections'}`)
+  if (rest > 0) sentences.push(`Plus ${rest} more ${pluralWord(rest, 'connection')}`)
   if (documentCount !== null && documentCount > 0) {
     sentences.push(
       `Mentioned in ${moreDocuments ? 'at least ' : ''}${documentCount} ${documentCount === 1 && !moreDocuments ? 'document' : 'documents'} you can read`,

@@ -45,6 +45,7 @@ import {
   type TranscriptEvent,
   type TranscriptTurn,
 } from './transcript'
+import { pluralWord, pluralize } from './pluralize'
 
 export type { TranscriptEvent } from './transcript'
 
@@ -213,7 +214,7 @@ const segmentLabel = (turn: TranscriptTurn) =>
   [
     turnTitle(turn),
     turn.wallMs > 0 ? formatDuration(turn.wallMs) : null,
-    turn.errorCount ? `${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}` : null,
+    turn.errorCount ? pluralize(turn.errorCount, 'error') : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -395,7 +396,7 @@ function ToolRun({ cards, errors, reveal }: { cards: ToolCard[]; errors: number;
     if (reveal > 0) setOpen(true)
   }, [reveal])
   const names = [...new Set(cards.map(toolLabel))].join(', ')
-  const label = `${cards.length} tool ${cards.length === 1 ? 'call' : 'calls'}${
+  const label = `${cards.length} tool ${pluralWord(cards.length, 'call')}${
     errors ? `, ${errors} failed` : ''
   }: ${names}`
   return (
@@ -466,15 +467,10 @@ function TurnChips({ turn, cost }: { turn: TranscriptTurn; cost: number | null |
   return (
     <span className="transcript__chips">
       {turn.toolCount > 0 && (
-        <Badge color="gray-inverse">
-          {turn.toolCount} {turn.toolCount === 1 ? 'tool' : 'tools'}
-        </Badge>
+        <Badge color="gray-inverse">{pluralize(turn.toolCount, 'tool')}</Badge>
       )}
       {turn.errorCount > 0 && (
-        <StatusMark
-          tone="failed"
-          label={`${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}`}
-        />
+        <StatusMark tone="failed" label={pluralize(turn.errorCount, 'error')} />
       )}
       {turn.tokens !== null && (
         <Badge color="gray-inverse">{formatTokens(turn.tokens)} tokens</Badge>

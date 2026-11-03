@@ -28,6 +28,7 @@ import type {
   UpdateMarketplaceRequest,
 } from '../../features/marketplaces/types'
 import { ApiError } from '../../api/errors'
+import { pluralize } from '../../patterns/pluralize'
 
 const QUERY_KEY = ['marketplaces'] as const
 const pluginsQueryKey = (id: string) => ['marketplaces', id, 'plugins'] as const
@@ -163,7 +164,7 @@ function MarketplacesRoute() {
       const message = p.admin_disabled
         ? `Enabled ${p.name}`
         : revoked
-          ? `Disabled ${p.name} — revoked ${revoked} grant${revoked === 1 ? '' : 's'}`
+          ? `Disabled ${p.name} — revoked ${pluralize(revoked, 'grant')}`
           : `Disabled ${p.name}`
       toast(message, 'success')
       setPluginToggle(null)

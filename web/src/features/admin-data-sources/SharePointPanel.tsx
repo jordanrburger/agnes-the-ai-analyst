@@ -48,6 +48,7 @@ import {
 } from './sharepoint'
 import { ConnectionSaveError } from './snowflake'
 import type { SpScope, SpTreeItem } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type SharePointEntry = { kind: 'new' } | { kind: 'scope' | 'share'; connectionId: string }
 
@@ -522,7 +523,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     await refreshScopes()
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
     if (failed > 0)
-      return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
+      return `${pluralize(failed, 'scope')} could not be shared. The rest were applied — try again for the rest.`
     if (relist && widened.length > 0) {
       const relistError = await client
         .spExtract(connectionId, { resync: true })
@@ -705,7 +706,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
               checked={relist}
               onCheckedChange={(on) => setRelist(on === true)}
             >
-              {`List ${widened.length === 1 ? 'this folder' : 'these folders'} again now so older documents are picked up (${widened.join(', ')})`}
+              {`List ${pluralWord(widened.length, 'this folder', 'these folders')} again now so older documents are picked up (${widened.join(', ')})`}
             </Checkbox>
           )}
           {scopeList.map((scope) => {
@@ -783,7 +784,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
         body:
           shared !== null ? (
             <Note tone="neutral">
-              {`Sharing saved for ${shared} ${shared === 1 ? 'scope' : 'scopes'}. The next crawl indexes them into their collections.`}
+              {`Sharing saved for ${pluralize(shared, 'scope')}. The next crawl indexes them into their collections.`}
             </Note>
           ) : (
             <Note tone="neutral">Nothing to share yet.</Note>

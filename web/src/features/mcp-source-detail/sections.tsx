@@ -49,6 +49,7 @@ import type {
   MySecretStatus,
   PerUserSecretCoverage,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function Muted({ children }: { children: ReactNode }) {
   return <p className="tw:text-sm tw:text-muted-foreground">{children}</p>
@@ -219,7 +220,7 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'per-user-coverage',
     title: 'Per-user secret coverage',
-    meta: `${count} user${count === 1 ? '' : 's'}`,
+    meta: pluralize(count, 'user'),
     body: (
       <IndexBody
         columns={COVERAGE_COLUMNS}

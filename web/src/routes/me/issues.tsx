@@ -20,6 +20,7 @@ import {
 import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
+import { pluralize } from '../../patterns/pluralize'
 
 declare global {
   interface Window {
@@ -166,7 +167,7 @@ function MyIssuesRoute() {
       const left = done.left_out.length
       const original = done.duplicate_of.number
       const tail =
-        left > 0 ? ` ${left} ${left === 1 ? 'person' : 'people'} could not join #${original}.` : ''
+        left > 0 ? ` ${pluralize(left, 'person', 'people')} could not join #${original}.` : ''
       toast(`Marked #${done.number} a duplicate of #${original}.${tail}`, 'success')
       return refresh()
     },

@@ -45,6 +45,7 @@ import {
 } from './editForm'
 import { errorText } from './register'
 import type { RegistryRow } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface EditPanelProps {
   row: RegistryRow
@@ -530,7 +531,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
         title="Widen BigQuery access?"
         body={
           pending
-            ? `${pending.tables.length} BigQuery table${pending.tables.length === 1 ? '' : 's'} would stop reading as each person and read with the connection's service identity instead. People may then see rows and columns BigQuery denies them.${pending.tables.length > 0 ? ` Tables: ${pending.tables.join(', ')}.` : ''}`
+            ? `${pending.tables.length} BigQuery ${pluralWord(pending.tables.length, 'table')} would stop reading as each person and read with the connection's service identity instead. People may then see rows and columns BigQuery denies them.${pending.tables.length > 0 ? ` Tables: ${pending.tables.join(', ')}.` : ''}`
             : undefined
         }
         confirmLabel="Yes, widen access"

@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { TablePackage } from './editForm'
+import { pluralize } from '../../patterns/pluralize'
 
 type Schemas = components['schemas']
 
@@ -66,7 +67,7 @@ export function updateErrorText(error: unknown): string {
 function testText(body: unknown, ok: boolean): string {
   const data = (body ?? {}) as Record<string, unknown>
   if (ok && typeof data.bucket_count === 'number')
-    return `${data.bucket_count} bucket${data.bucket_count === 1 ? '' : 's'} visible (${String(data.elapsed_ms)} ms)`
+    return `${pluralize(data.bucket_count, 'bucket')} visible (${String(data.elapsed_ms)} ms)`
   if (ok)
     return typeof data.project_name === 'string'
       ? `Connected to ${data.project_name}.`

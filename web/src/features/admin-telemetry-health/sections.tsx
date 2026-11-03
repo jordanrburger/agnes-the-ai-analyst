@@ -25,7 +25,8 @@ import {
   type TelemetryHealth,
   type UnassignedIdentity,
 } from './api'
-import { OUTCOME_WORDS, count, duration, percent, plural, seconds } from './format'
+import { OUTCOME_WORDS, count, duration, percent, seconds } from './format'
+import { pluralize } from '../../patterns/pluralize'
 
 const WINDOW_LABELS: Record<HealthWindow, { label: string; title: string }> = {
   '1h': { label: '1h', title: 'Last hour' },
@@ -241,7 +242,7 @@ function freshnessTiles(report: TelemetryHealth): KpiTile[] {
       label: 'Reports include everything until',
       value: <Timestamp value={f.reports_current_until} />,
       footnote: f.sessions_behind
-        ? `${plural(f.sessions_behind, 'session')} received but not yet in the reports`
+        ? `${pluralize(f.sessions_behind, 'session')} received but not yet in the reports`
         : 'every session received is in the reports',
     },
     {
