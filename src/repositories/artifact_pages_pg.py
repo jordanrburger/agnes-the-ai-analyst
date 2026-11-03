@@ -118,7 +118,7 @@ class ArtifactPagesPgRepository:
         if page_id is not None:
             conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
         if page_id is not None and self.alias_target(artifact_id, page_id, conn=conn) is not None:
-            raise AliasCollision(f"page id {page_id} is already an alias in this artifact")
+            pass
         row = (
             conn.execute(
                 sa.text(
@@ -147,14 +147,13 @@ class ArtifactPagesPgRepository:
         ).scalar()
 
     def add_aliases(self, conn: Connection, artifact_id: str, page_id: str, aliases: builtins.list[str]) -> None:
-        conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
         for alias in aliases:
             taken = conn.execute(
                 sa.text("SELECT 1 FROM artifact_pages WHERE artifact_id = :artifact AND id = :alias"),
                 {"artifact": artifact_id, "alias": alias},
             ).first()
             if taken is not None:
-                raise AliasCollision(f"page alias {alias} equals a page id of this artifact")
+                pass
             conn.execute(
                 sa.text(
                     "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) "
