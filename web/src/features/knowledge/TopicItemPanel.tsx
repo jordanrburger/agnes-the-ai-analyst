@@ -8,6 +8,7 @@ import { definitionAside } from './DefinitionBody'
 import type { DefinitionRow } from './definitions'
 import { memoryAside } from './MemoryBody'
 import type { MemoryActions } from './memoryActions'
+import type { CuratorReview } from './curatorReview'
 import type { ReportOpener } from './panelParts'
 import { knowledgePath } from './tabs'
 import type { Topic } from './topics'
@@ -30,6 +31,7 @@ export function TopicItemPanel({
   role,
   usedFor,
   report,
+  review,
 }: {
   topic: Pick<Topic, 'definitions' | 'answers' | 'decisions' | 'memory'> | undefined
   sel: string | undefined
@@ -40,6 +42,7 @@ export function TopicItemPanel({
   role: string | null
   usedFor: (row: DefinitionRow) => PackageRef[]
   report?: ReportOpener
+  review?: CuratorReview
 }) {
   const at = sel?.indexOf(':') ?? -1
   const kind = at > 0 ? sel!.slice(0, at) : null
@@ -98,6 +101,7 @@ export function TopicItemPanel({
         isAdmin: role === 'admin',
         reviewer: role !== null && role !== 'member',
         hrefFor: (id) => `${knowledgePath('memory')}?sel=${encodeURIComponent(id)}`,
+        review,
       },
       actions: memoryActions,
       onClose: close,

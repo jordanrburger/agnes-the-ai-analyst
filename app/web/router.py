@@ -714,6 +714,13 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
+def _curator_work_in_knowledge(user: dict) -> bool:
+    from app.instance_config import get_knowledge_enabled
+    from src.corporate_memory.curation import metric_owner_scope
+
+    return get_knowledge_enabled() and not metric_owner_scope(user)
+
+
 def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
     if not user:
         return None
@@ -731,6 +738,8 @@ def _memory_review_main_nav(user: dict | None) -> dict[str, int] | None:
         if not curator_tools_on() or is_admin_session(user):
             return None
         if memory_review_reachable(user):
+            if _curator_work_in_knowledge(user):
+                return None
             curated = frozenset(explicit_curated_domain_ids(user))
             count = cached_count(f"curator_ready:{user['id']}", lambda: ready_count(open_memory_proposals(), curated))
             return {"ready": count or 0}

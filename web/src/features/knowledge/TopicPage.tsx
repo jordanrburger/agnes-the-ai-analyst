@@ -12,6 +12,7 @@ import {
   type DetailSection,
 } from '../../patterns'
 import { askAgnes } from '../../patterns/askHandoff'
+import type { CuratorReview } from './curatorReview'
 import type { KnowledgeDecisionRow } from './decisionGroups'
 import { decisionReportTarget } from './DecisionBody'
 import { definitionReportTarget } from './DefinitionBody'
@@ -96,12 +97,14 @@ function DisagreementCard({
   decisions,
   actions,
   base,
+  review,
 }: {
   base: string
   d: Disagreement
   memory: readonly KnowledgeMemoryRow[]
   decisions: readonly KnowledgeDecisionRow[]
   actions: MemoryActions
+  review?: CuratorReview
 }) {
   const memoryOf = (side: TopicSide) =>
     side.kind === 'memory' ? memory.find((m) => m.item.id === side.id) : undefined
@@ -110,7 +113,22 @@ function DisagreementCard({
   const a = memoryOf(d.a)
   const b = memoryOf(d.b)
   const settled = d.why === 'settled'
+  const proposal =
+    review?.decidable(b?.item.review_proposal_id) ?? review?.decidable(a?.item.review_proposal_id)
   const actionFor = (side: TopicSide): ReactNode => {
+    if (proposal && settled)
+      return side.kind === 'memory' ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          onClick={() => review!.approve(proposal)}
+          disabled={review!.busy}
+        >
+          Retire it
+        </Button>
+      ) : null
+    if (proposal) return null
     if (settled) {
       if (side.kind === 'decision')
         return decisionOf(side)?.decision?.can_manage ? (
@@ -145,7 +163,8 @@ function DisagreementCard({
     )
   }
   const sides = [d.a, d.b]
-  const anyAction = sides.some((side) => actionFor(side) !== null)
+  const conflictReview = proposal && !settled
+  const anyAction = conflictReview || sides.some((side) => actionFor(side) !== null)
   return (
     <div className="topic-conflict">
       <p className="topic-conflict__lead">
@@ -177,11 +196,33 @@ function DisagreementCard({
           )
         })}
       </div>
+      {conflictReview ? (
+        <div className="topic-conflict__acts">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => review!.approve(proposal)}
+            disabled={review!.busy}
+          >
+            Review the proposed fix
+          </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            onClick={() => review!.reject(proposal)}
+            disabled={review!.busy}
+          >
+            Reject
+          </Button>
+        </div>
+      ) : null}
       {anyAction ? (
         <p className="topic-conflict__note">
           {settled
             ? 'You can settle this. Retiring the learned item stops agents from seeing it.'
-            : 'You can settle this. Keeping one retires the other, so agents stop using it.'}
+            : conflictReview
+              ? `You can settle this. Agnes proposes keeping “${proposal!.title}”; you can edit it before saving, or reject it.`
+              : 'You can settle this. Keeping one retires the other, so agents stop using it.'}
         </p>
       ) : null}
     </div>
@@ -295,6 +336,7 @@ export function topicSections(
     actions: MemoryActions
     report?: ReportOpener
     usedFor: (row: DefinitionRow) => PackageRef[]
+    review?: CuratorReview
   },
 ): DetailSection[] {
   const base = topicHref(t.id)
@@ -353,6 +395,7 @@ export function topicSections(
               decisions={t.decisions}
               actions={ctx.actions}
               base={base}
+              review={ctx.review}
             />
           ))}
         </div>

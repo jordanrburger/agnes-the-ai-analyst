@@ -130,6 +130,27 @@ beforeEach(() => {
       world.retired.push({ id: retire[1]!, body: await asked.json() })
       return json({ id: retire[1] })
     }
+    if (url.pathname === '/api/memory/proposals')
+      return json({
+        proposals:
+          world.role === 'curator'
+            ? [
+                {
+                  id: 'p9',
+                  title: 'Revenue is net',
+                  statement: 'Revenue is net of tax.',
+                  action: 'resolve_conflict',
+                  target_kind: 'memory',
+                  target_id: 'm3',
+                  conflict_item_ids: ['m3'],
+                  can_decide: true,
+                },
+              ]
+            : [],
+        next: null,
+      })
+    if (url.pathname === '/api/memory/domains') return json({ domains: [] })
+    if (url.pathname === '/api/sharing/groups') return json([])
     if (url.pathname === '/api/knowledge/reports/route') {
       return json({
         recipients: [{ user_id: 'u9', name: 'Pavel Curator', role: 'Finance curator' }],
@@ -355,7 +376,7 @@ describe('Knowledge memory panel', () => {
     )
   })
 
-  it('gives a curator the review link, retire and the full page', async () => {
+  it('lets a curator resolve the conflict in place, with the full review, retire and the full page in More', async () => {
     world.role = 'curator'
     world.items[2] = memoryItem('m3', REVENUE_A, {
       disputed: true,
@@ -374,14 +395,17 @@ describe('Knowledge memory panel', () => {
     })
     mount('/knowledge/memory?sel=m3')
     const panel = await screen.findByRole('dialog', { name: REVENUE_A })
-    expect(within(panel).getByRole('link', { name: 'Resolve conflict' })).toHaveAttribute(
-      'href',
-      '/admin/improvement/proposals/p9',
-    )
+    expect(
+      await within(panel).findByRole('button', { name: 'Resolve conflict' }),
+    ).toBeInTheDocument()
     expect(
       within(panel).getByRole('link', { name: 'Waiting for review: Revenue is net' }),
     ).toBeInTheDocument()
     await userEvent.click(within(panel).getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Open the full review' })).toHaveAttribute(
+      'href',
+      '/admin/improvement/proposals/p9',
+    )
     expect(await screen.findByRole('menuitem', { name: 'Open full page' })).toHaveAttribute(
       'href',
       '/admin/improvement/items/m3',

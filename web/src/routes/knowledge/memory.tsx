@@ -27,6 +27,7 @@ import {
   memoryReportTarget,
 } from '../../features/knowledge/MemoryBody'
 import { NothingFoundIn } from '../../features/knowledge/NothingFoundIn'
+import { NewToReview, useCuratorReview } from '../../features/knowledge/curatorReview'
 import { useTopicOf, withTopic } from '../../features/knowledge/topicParts'
 import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
@@ -118,6 +119,7 @@ function KnowledgeMemoryRoute() {
   const list = useQuery({ queryKey: MEMORY_QUERY_KEY, queryFn: () => client.list() })
   const role = list.data?.role ?? 'member'
   const reviewer = role !== 'member'
+  const review = useCuratorReview(api, reviewer)
   const isAdmin = role === 'admin'
   const rows = useMemo(() => list.data?.items.map(fromMemoryItem), [list.data])
 
@@ -164,9 +166,14 @@ function KnowledgeMemoryRoute() {
       viewsModel={knowledgeViews}
       chrome="full"
       notice={
-        list.data?.truncated ? (
-          <p>Showing the newest 1,000 items. Older items aren&apos;t listed here.</p>
-        ) : undefined
+        <>
+          {reviewer ? (
+            <NewToReview review={review} itemIds={new Set((rows ?? []).map((r) => r.item.id))} />
+          ) : null}
+          {list.data?.truncated ? (
+            <p>Showing the newest 1,000 items. Older items aren&apos;t listed here.</p>
+          ) : null}
+        </>
       }
       search={{
         label: 'Search memory',
@@ -202,7 +209,7 @@ function KnowledgeMemoryRoute() {
       aside={withTopic(
         memoryAside({
           row: selected,
-          ctx: { api, rows: rows ?? [], isAdmin, reviewer, hrefFor: panelHref },
+          ctx: { api, rows: rows ?? [], isAdmin, reviewer, hrefFor: panelHref, review },
           actions,
           onClose: () => select(undefined),
           report: report.open,
@@ -260,6 +267,7 @@ function KnowledgeMemoryRoute() {
       }}
     >
       {actions.dialog}
+      {review.dialogs}
       {report.dialog}
     </IndexPage>
   )

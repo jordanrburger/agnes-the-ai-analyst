@@ -19,6 +19,7 @@ import {
 import { KIND_SINGULAR } from '../../features/knowledge/definitionGroups'
 import { kindInfo } from '../../features/knowledge/definitions'
 import { useMemoryActions } from '../../features/knowledge/memoryActions'
+import { useCuratorReview } from '../../features/knowledge/curatorReview'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
 import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
@@ -154,6 +155,7 @@ function AllRoute() {
   const [selection, setSelection] = useState<FacetSelection>({})
   const report = useReportOrAsk(api)
   const memoryActions = useMemoryActions(api)
+  const review = useCuratorReview(api, data.role !== null && data.role !== 'member')
   const panelSet = useMemo(
     () => ({
       definitions: data.definitionRows.filter((d) => d.kind !== 'query'),
@@ -231,7 +233,9 @@ function AllRoute() {
         role={data.role}
         usedFor={data.usedFor}
         report={report.open}
+        review={review}
       />
+      {review.dialogs}
       {report.dialog}
       {memoryActions.dialog}
     </IndexPage>

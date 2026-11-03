@@ -525,6 +525,15 @@ def _memory_into_knowledge_redirect(request: Request, _user: dict[str, Any] | No
     return _named_destination_redirect("/library?section=memory_domain")(request, _user)
 
 
+def _improvement_into_knowledge_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import is_admin_session
+    from app.web.router import _curator_work_in_knowledge
+
+    if not user or is_admin_session(user) or not _curator_work_in_knowledge(user):
+        return None
+    return knowledge_tab_target("memory", {})
+
+
 def _definitions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     if not get_knowledge_enabled():
         return _semantic_layer_redirect(request, _user)
@@ -676,6 +685,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "chat_conversation": _chat_conversation_redirect,
     "decisions_into_knowledge": _decisions_into_knowledge_redirect,
     "memory_named": _memory_into_knowledge_redirect,
+    "improvement_into_knowledge": _improvement_into_knowledge_redirect,
     "semantic_layer_tabs": _definitions_into_knowledge_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,

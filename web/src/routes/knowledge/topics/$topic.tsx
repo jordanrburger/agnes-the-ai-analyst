@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useCuratorReview } from '../../../features/knowledge/curatorReview'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { TopicItemPanel } from '../../../features/knowledge/TopicItemPanel'
 import {
@@ -25,11 +26,12 @@ function TopicRoute() {
   const navigate = Route.useNavigate()
   const { query, usedFor, actions, role, topics } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)
+  const review = useCuratorReview(api, role !== null && role !== 'member')
   return (
     <DetailPage<Topic>
       query={query}
       header={(t) => topicHeader(t, report.open)}
-      sections={(t) => topicSections(t, { actions, report: report.open, usedFor })}
+      sections={(t) => topicSections(t, { actions, report: report.open, usedFor, review })}
       aside={(t) => topicAside(t, topics)}
       loading="Gathering this topic"
       failed={TOPIC_FAILED}
@@ -51,7 +53,9 @@ function TopicRoute() {
         role={role}
         usedFor={usedFor}
         report={report.open}
+        review={review}
       />
+      {review.dialogs}
       {report.dialog}
       {actions.dialog}
     </DetailPage>

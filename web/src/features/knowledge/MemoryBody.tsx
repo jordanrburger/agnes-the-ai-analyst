@@ -1,3 +1,4 @@
+import type { CuratorReview } from './curatorReview'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -35,6 +36,7 @@ import type { ReportTarget } from './report'
 const day = (value: string) => formatAbsolute(value, { dateOnly: true })
 
 export interface MemoryPanelContext {
+  review?: CuratorReview
   api?: ApiClient
   rows: readonly KnowledgeMemoryRow[]
   isAdmin: boolean
@@ -156,17 +158,30 @@ function bar(
   report?: ReportOpener,
 ): NonNullable<IndexAside['bar']> {
   const { item } = row
-  const review: ReactNode = item.review_proposal_id ? (
-    <Button asChild variant="primary" size="small">
-      <AppLink href={proposalPath(item.review_proposal_id)}>
-        {item.disputed ? 'Resolve conflict' : 'Review in Improvement'}
-      </AppLink>
+  const proposal = ctx.review?.decidable(item.review_proposal_id)
+  const review: ReactNode = proposal ? (
+    <Button
+      type="button"
+      variant="primary"
+      size="small"
+      disabled={ctx.review!.busy}
+      onClick={() => ctx.review!.approve(proposal)}
+    >
+      {item.disputed ? 'Resolve conflict' : 'Approve'}
     </Button>
   ) : null
   return {
     ...composeBar({
       primary: review,
-      menu: memoryMenu(row, actions),
+      menu: [
+        ...(proposal
+          ? [
+              { label: 'Reject…', onSelect: () => ctx.review!.reject(proposal) },
+              { label: 'Open the full review', href: proposalPath(proposal.id) },
+            ]
+          : []),
+        ...memoryMenu(row, actions),
+      ],
       onAsk: () => askAboutMemory(row),
       report: item.state === 'active' ? report : undefined,
       target: memoryReportTarget(row),
