@@ -98,6 +98,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
     "chat_owner": ["chat_id"],
+    "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],
