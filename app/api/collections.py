@@ -1405,6 +1405,8 @@ def _upsert_corpus_file_serialized(
 ) -> tuple[dict, bool, int]:
     storage_path = fields.get("storage_path")
     with _corpus_file_write_lock:
+        if file_corpora_repo().get(collection_id) is None:
+            raise HTTPException(status_code=404, detail="collection_not_found")
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
@@ -2276,8 +2278,19 @@ def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
     )
 
 
+def _move_conflict(actual_corpus_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "move_conflict",
+            "message": "The file was moved by someone else while this move was in progress.",
+            "collection_id": actual_corpus_id,
+        },
+    )
+
+
 @router.post("/{collection_id}/files/{file_id}/move")
-async def move_file(
+def move_file(
     collection_id: str,
     file_id: str,
     payload: MoveFileBody,
@@ -2310,12 +2323,24 @@ async def move_file(
     if target_id == collection_id:
         raise HTTPException(status_code=400, detail="same_collection")
 
-    cf_repo = corpus_files_repo()
-    fc_repo = file_corpora_repo()
-    row = cf_repo.get(file_id)
+    row = corpus_files_repo().get(file_id)
     if not row or row.get("corpus_id") != collection_id:
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
+    with _corpus_file_write_lock:
+        return _move_file_serialized(collection_id, file_id, target_id, user)
+
+
+def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user) -> dict:
+    cf_repo = corpus_files_repo()
+    fc_repo = file_corpora_repo()
+    row = cf_repo.get(file_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="file_not_found")
+    if row.get("corpus_id") != collection_id:
+        raise _move_conflict(row["corpus_id"])
+    if fc_repo.get(collection_id) is None:
+        raise HTTPException(status_code=404, detail="file_not_found")
 
     target = fc_repo.get(target_id)
     if not target:
@@ -2416,14 +2441,7 @@ async def move_file(
             target_id,
             current["corpus_id"],
         )
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "move_conflict",
-                "message": "The file was moved by someone else while this move was in progress.",
-                "collection_id": current["corpus_id"],
-            },
-        )
+        raise _move_conflict(current["corpus_id"])
 
     source_emptied = False
     try:
