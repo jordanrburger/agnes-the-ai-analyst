@@ -104,8 +104,10 @@ crawl's own rules; see
 - **Size:** up to 100 MB per uploaded file, 20 MB for a file attached in a
   chat.
 - **Scanned PDFs:** an uploaded PDF that contains only page images has no
-  text to search and is rejected. Run it through OCR first (most scanners
-  and PDF tools can add a text layer).
+  text to search. When an admin has turned on scan OCR for uploads, an AI
+  model reads the pages and the file is indexed; if reading fails, the file
+  shows **Needs review** with the reason. Otherwise the file is rejected: run
+  it through OCR first (most scanners and PDF tools can add a text layer).
 
 ## What to index and what to leave out
 

@@ -667,6 +667,11 @@ works while the connection's crawl is running, queued or hung.
 | Scan OCR | `extraction.scan_ocr.enabled` | text from image-only PDFs | ~$0.006 / page (triaged — see below) |
 | Facts extraction | `extraction.facts.enabled` (+ `graph.enabled`) | knowledge-graph facts with verbatim evidence | ~$0.05 / doc (Haiku), measured live — see `config/instance.yaml.example`'s `facts` block |
 
+Scan OCR also reads an image-only PDF uploaded to a collection when the
+rollout switch `library_upload_scan_ocr` is on as well, with the same
+settings, triage and cost. For an upload the path patterns below match the
+file name, as an upload has no folder path.
+
 **Scan OCR triages a document before paying to transcribe all of it**
 (`extraction.scan_ocr.triage`, on by default once `scan_ocr.enabled` is —
 `triage.enabled: false` restores the old all-or-nothing behaviour, byte for
