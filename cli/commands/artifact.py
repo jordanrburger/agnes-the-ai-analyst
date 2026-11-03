@@ -795,7 +795,9 @@ def list_artifacts(
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
     if body.get("search_mode") == "degraded":
-        typer.echo("search: word matching only (semantic search unavailable)")
+        typer.echo("search: word matching (degraded; semantic search unavailable)")
+    elif body.get("search_mode") == "semantic":
+        typer.echo("search: semantic (re-ranked)" if body.get("reranked") else "search: semantic")
     if body.get("partial"):
         typer.echo("search: partial (the search deadline skipped or cut a stage)")
     typer.echo("source: server")

@@ -3802,7 +3802,7 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT si.artifact_id, ts_headline('simple', si.body, {tsq}, "
+                    f"SELECT si.artifact_id, ts_headline('simple', regexp_replace(si.body, '<!--.*?-->', '', 'g'), {tsq}, "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
                     "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
                     "FROM artifact_search_index si "

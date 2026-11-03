@@ -1500,7 +1500,9 @@ the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
 searched too: when the best match is on a Page, the result names that Page (in
 `agnes artifact list`, as `page:`). A search ranked this way
 shows at most 200 results. If the search model is not reachable, the search
-falls back to matching words and still answers.
+falls back to matching words and still answers. `agnes artifact list` says which
+way the search ran in a `search:` line above `source: server`, and `--json --envelope`
+carries it as `search_mode`, `reranked` and `partial`.
 
 Artifacts can point at each other. The **Knowledge map** card on an artifact's
 page shows those relations two ways, switched with the **Map | List** control

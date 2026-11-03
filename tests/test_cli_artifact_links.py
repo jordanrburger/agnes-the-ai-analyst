@@ -70,3 +70,14 @@ def test_list_json_without_envelope_stays_the_bare_array(monkeypatch):
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == LIST_PAGE["data"]
     assert "include_trashed" not in seen[0]
+
+
+def test_list_shows_search_mode_in_footer_and_envelope(monkeypatch):
+    page = {**LIST_PAGE, "search_mode": "semantic", "reranked": True, "partial": False}
+    monkeypatch.setattr("cli.commands.artifact.api_get", lambda path, **kw: _resp(200, page))
+    table = CliRunner().invoke(app, ["artifact", "list", "plan"])
+    assert "search: semantic (re-ranked)" in table.output
+    assert table.output.index("search: semantic") < table.output.index("source: server")
+    envelope = CliRunner().invoke(app, ["artifact", "list", "plan", "--json", "--envelope"])
+    payload = json.loads(envelope.output)
+    assert payload["search_mode"] == "semantic" and payload["reranked"] is True and payload["partial"] is False
