@@ -23,7 +23,7 @@ PROMPT_TEMPLATES = ("none", "qwen3")
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 MODEL_CALL_SLOTS = 8
-IDLE_WORKERS = 2
+IDLE_WORKERS = MODEL_CALL_SLOTS
 
 _CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
 _SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
@@ -95,6 +95,11 @@ def _spawn() -> _Worker:
         raise SearchModelError("search model worker could not start") from None
 
 
+def _replenish() -> None:
+    with contextlib.suppress(SearchModelError):
+        _give_back(_spawn(), coldest=True)
+
+
 def _take() -> _Worker:
     worker = None
     with _POOL_LOCK:
@@ -109,16 +114,15 @@ def _take() -> _Worker:
     if worker is None:
         worker = _spawn()
     if spare:
-        with contextlib.suppress(SearchModelError):
-            _give_back(_spawn())
+        threading.Thread(target=_replenish, daemon=True, name="search-model-spare").start()
     return worker
 
 
-def _give_back(worker: _Worker) -> None:
+def _give_back(worker: _Worker, *, coldest: bool = False) -> None:
     with _POOL_LOCK:
         _own_pool()
         if worker.alive() and len(_IDLE) < IDLE_WORKERS:
-            _IDLE.append(worker)
+            _IDLE.insert(0 if coldest else len(_IDLE), worker)
             return
     worker.kill()
 

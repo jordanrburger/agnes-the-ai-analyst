@@ -86,3 +86,40 @@ def test_a_model_that_never_finishes_its_headers_leaves_no_slot_taken_after_the_
         time.sleep(0.005)
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
     assert search_models._post(echo_url, {"input": ["after"]}, time.monotonic() + 10)["input"] == ["after"]
+
+
+class _KeepAlive(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self) -> None:
+        json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        out = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_sequential_calls_reuse_one_connection_to_the_model(monkeypatch):
+    monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
+    monkeypatch.setattr(search_models, "_api_key", lambda: None)
+    accepted: list[int] = []
+
+    class Counting(http.server.ThreadingHTTPServer):
+        def get_request(self):
+            accepted.append(1)
+            return super().get_request()
+
+    server = Counting(("127.0.0.1", 0), _KeepAlive)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/v1/embeddings"
+    try:
+        for _ in range(3):
+            assert search_models._post(url, {"input": ["q"]}, time.monotonic() + 10) == {"ok": True}
+        assert len(accepted) == 1
+    finally:
+        server.shutdown()
+        search_models._shutdown()
