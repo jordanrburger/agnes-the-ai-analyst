@@ -17,7 +17,7 @@ _ANSWER_CHAIN_MAX_DEPTH = 16
 _EXCHANGE_COLUMNS = (
     "id, channel_id, thread_id, question_message_id, asker_agent_id, asker_user_id, answerer_agent_id, "
     "answerer_user_id, question, why, state, answer_task_id, draft, reasoning, consulted, approval_question_id, "
-    "reply_message_id, asker_session_id, checkin_at, checkins, options, created_at, updated_at"
+    "reply_message_id, asker_session_id, checkin_at, checkins, options, approval, created_at, updated_at"
 )
 _WATCH_COLUMNS = "id, thread_id, agent_id, owner_user_id, task_id, after_seq, created_at, expires_at, fired_at"
 _EXCHANGE_UPDATABLE = {
@@ -59,6 +59,17 @@ class AgentExchangesPgRepository:
                 .mappings()
                 .first()
             )
+
+    @staticmethod
+    def policy_on(conn: Connection, owner_user_id: str) -> dict[str, Any] | None:
+        return _row(
+            conn.execute(
+                sa.text("SELECT * FROM agent_exchange_policies WHERE owner_user_id = :o FOR SHARE"),
+                {"o": owner_user_id},
+            )
+            .mappings()
+            .first()
+        )
 
     def policy_set(
         self,
@@ -153,15 +164,17 @@ class AgentExchangesPgRepository:
     def insert_exchange(self, **fields: Any) -> dict[str, Any]:
         exchange_id = f"ax_{uuid.uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            policy = self.policy_on(conn, fields["answerer_user_id"])
             row = (
                 conn.execute(
                     sa.text(
                         "INSERT INTO agent_exchanges (id, channel_id, thread_id, question_message_id, asker_agent_id, "
                         "asker_user_id, answerer_agent_id, answerer_user_id, question, why, state, asker_session_id, "
-                        "checkin_at) VALUES (:id, :c, :t, :m, :aa, :au, :ba, :bu, :q, :w, 'asked', :s, :k) "
-                        f"RETURNING {_EXCHANGE_COLUMNS}"
+                        "checkin_at, approval) VALUES (:id, :c, :t, :m, :aa, :au, :ba, :bu, :q, :w, 'asked', :s, :k, "
+                        f":ap) RETURNING {_EXCHANGE_COLUMNS}"
                     ),
                     {
+                        "ap": (policy or {}).get("approval") or "always",
                         "id": exchange_id,
                         "c": fields["channel_id"],
                         "t": fields["thread_id"],
