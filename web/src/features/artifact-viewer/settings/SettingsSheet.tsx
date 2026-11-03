@@ -223,7 +223,7 @@ export function SettingsSheet({
     items.push({
       id: 'general',
       label: 'General',
-      hint: a.status === 'final' ? 'Final' : a.status === 'trashed' ? 'In trash' : 'Draft',
+      hint: a.status === 'final' ? 'Final' : a.status === 'trashed' ? 'In trash' : undefined,
       body: (
         <>
           {ctx && (
@@ -260,7 +260,7 @@ export function SettingsSheet({
             ? 'A space'
             : appears > 0
               ? `In ${appears} ${appears === 1 ? 'space' : 'spaces'}`
-              : 'Not a space',
+              : undefined,
           body: (
             <div id="sheet-pd-space">
               <SpaceSettings
@@ -277,7 +277,7 @@ export function SettingsSheet({
         items.push({
           id: 'pages',
           label: 'Pages',
-          hint: spaces.has_pages ? 'Pages in this document' : 'No pages yet',
+          hint: undefined,
           body: (
             <div id="sheet-pd-pages">
               <PagesSection
@@ -300,7 +300,7 @@ export function SettingsSheet({
       items.push({
         id: 'details',
         label: 'Details',
-        hint: 'Summary, related, labels',
+        hint: undefined,
         body: (
           <>
             <div id="sheet-pd-summary">
@@ -323,7 +323,9 @@ export function SettingsSheet({
         hint:
           versions.head === null
             ? 'None published'
-            : `${versions.count} ${versions.count === 1 ? 'version' : 'versions'}`,
+            : versions.count > 1
+              ? `${versions.count} versions`
+              : undefined,
         body: (
           <div id="sheet-pd-versions">
             <VersionsBody ctx={versions.ctx} />
@@ -333,7 +335,7 @@ export function SettingsSheet({
     items.push({
       id: 'comments',
       label: 'Comments',
-      hint: a.comments_open ? 'Anyone who can open it' : 'Commenters and Editors',
+      hint: a.comments_open ? undefined : 'Commenters and Editors only',
       body: (
         <div id="sheet-pd-access">
           <CommentRulesSection api={api} id={id} a={a} editable={editable} />
@@ -344,7 +346,7 @@ export function SettingsSheet({
       items.push({
         id: 'readers',
         label: 'Reader view',
-        hint: a.reader_menu === false ? 'No document menu' : 'Document menu on',
+        hint: a.reader_menu === false ? 'No document menu' : undefined,
         body: (
           <>
             <div id="sheet-pd-readers">
@@ -359,7 +361,7 @@ export function SettingsSheet({
       items.push({
         id: 'data',
         label: 'Live data',
-        hint: (a.data_mode ?? 'none') === 'none' ? 'Off' : 'On',
+        hint: (a.data_mode ?? 'none') === 'none' ? undefined : 'On',
         body: (
           <div id="sheet-pd-data">
             {dataSettings.isError ? (
@@ -383,7 +385,7 @@ export function SettingsSheet({
       items.push({
         id: 'activity',
         label: 'Activity',
-        hint: a.readership_enabled ? 'Recording opens' : 'Not recorded',
+        hint: a.readership_enabled ? 'Recording opens' : undefined,
         body: (
           <div id="sheet-pd-analytics">
             <AnalyticsSection api={api} id={id} enabled={a.readership_enabled === true} />
@@ -394,7 +396,7 @@ export function SettingsSheet({
       items.push({
         id: 'automations',
         label: 'Automations',
-        hint: 'Webhooks and watches',
+        hint: undefined,
         body: (
           <div id="sheet-pd-notifications">
             <NotificationsSection

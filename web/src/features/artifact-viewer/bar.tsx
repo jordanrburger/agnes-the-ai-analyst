@@ -31,17 +31,20 @@ export function Marks({
   sharing,
   publicLinks,
   instanceName,
+  reader = false,
 }: {
   artifact: ArtifactView
   sharing: boolean
   publicLinks: boolean
   instanceName: string
+  /** Someone who can't change the artifact: they see only the marks that tell them something. */
+  reader?: boolean
 }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
   return (
     <>
-      {artifact.status === 'draft' && <StatusMark tone="draft" />}
+      {artifact.status === 'draft' && !reader && <StatusMark tone="draft" />}
       {artifact.status === 'final' && <StatusMark tone="ready" label="Final" />}
       {live && (
         <TooltipProvider>
@@ -58,7 +61,7 @@ export function Marks({
           </Tooltip>
         </TooltipProvider>
       )}
-      {sharing && (
+      {sharing && !(reader && sharingOf(artifact, publicLinks).level === 'everyone') && (
         <SharingMark artifact={artifact} publicLinks={publicLinks} instanceName={instanceName} />
       )}
     </>

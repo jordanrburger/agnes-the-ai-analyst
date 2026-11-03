@@ -91,3 +91,6 @@
   leaves Markdown to ⋯. The bar's path uses chevrons, and on a phone Comments and Share are icons so the title
   fits. Opening the sheet from a link no longer puts a focus ring on its first button.
   `GET /api/artifacts/{id}/space-index` items add `cover_source` and `updated_at`.
+  Readers no longer see Draft or the instance-wide audience in the viewer's bar; Final, Live data and any
+  narrower audience still show. The settings index names a section's state only when it isn't the default
+  (Final, On, Recording opens, In 2 spaces, 3 versions); other sections show their name alone.

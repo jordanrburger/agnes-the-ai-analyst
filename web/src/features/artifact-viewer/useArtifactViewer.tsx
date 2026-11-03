@@ -577,6 +577,7 @@ export function useArtifactViewer(
           <Marks
             artifact={a}
             sharing={!at(a.viewer?.level, 'owner') || trashed}
+            reader={!at(a.viewer?.level, 'manage')}
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
           />
