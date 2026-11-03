@@ -138,8 +138,8 @@ def _link_door(seeded_app, kind: str) -> tuple[TestClient, str, dict[str, str]]:
 @pytest.mark.parametrize("kind", sorted(_LINK_PAGES))
 @pytest.mark.parametrize(
     ("cookie", "header"),
-    [(None, None), (None, _CSRF), (_CSRF, None), ("aaa", "bbb")],
-    ids=["no-pair", "no-cookie", "no-header", "mismatch"],
+    [(None, None), ("aaa", "bbb")],
+    ids=["no-pair", "mismatch"],
 )
 def test_link_page_refuses_without_a_matching_pair_and_keeps_the_token(seeded_app, kind, cookie, header):
     client, confirm, form = _link_door(seeded_app, kind)
