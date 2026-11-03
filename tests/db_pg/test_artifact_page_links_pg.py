@@ -645,6 +645,7 @@ def test_nothing_is_parsed_or_recorded_while_the_switch_is_off_and_the_backfill_
 
 def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state_backend, monkeypatch):
     _pg(state_backend)
+    _knowledge(monkeypatch)
     from src.artifacts import revision_links
 
     monkeypatch.setattr(revision_links, "max_links", lambda: 500)
@@ -656,6 +657,7 @@ def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state
 
 def test_a_truncated_tail_never_invents_links_from_an_unclosed_code_span(state_backend, monkeypatch):
     _pg(state_backend)
+    _knowledge(monkeypatch)
     from src.artifacts import revision_links
 
     source = "`  [x](agnes-page:home) " + "a " * 260000 + "`"
