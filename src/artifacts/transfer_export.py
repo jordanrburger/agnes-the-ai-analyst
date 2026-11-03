@@ -487,9 +487,11 @@ class _Projector:
         self.live: dict[str, str] = {}
         self.titles: dict[str, str] = {}
         self.extras: list[tuple[str, str]] = []
+        self.unpublished: set[str] = set()
 
     def plan(self, page_id: str, title: str, row: dict[str, Any] | None, *, trashed: bool, targets: list[str]) -> None:
         if row is None:
+            self.unpublished.update(targets)
             return
         if row.get("source_key"):
             extension, key = ".md", row["source_key"]
@@ -505,7 +507,7 @@ class _Projector:
 
     def write(self) -> dict[str, FileRef]:
         live: dict[str, str] = {}
-        known: set[str] = set()
+        known = set(self.unpublished)
         for item in self.planned:
             known.update(item.targets)
             if not item.trashed:
@@ -568,15 +570,19 @@ class _Projector:
 
         resolver = link if self.rewrite else None
         data = render_comments(pages=[(p.id, p.title, p.trashed) for p in pages], comments=comments, link=resolver)
-        if data is not None:
-            ref = self.builder.writer.add_bytes(COMMENTS_NAME, data)
-            self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="comments"))
-            self.extras.append((COMMENTS_NAME, "lists the comments and replies by page and revision (generated)."))
+        self._report(COMMENTS_NAME, "comments", data, "lists the comments and replies by page and revision (generated).")
         data = render_decisions(pages={p.id: p.title for p in pages}, decisions=decisions, comments=comments, link=resolver)
-        if data is not None:
-            ref = self.builder.writer.add_bytes(DECISIONS_NAME, data)
-            self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="decisions"))
-            self.extras.append((DECISIONS_NAME, "is the register of decisions (generated)."))
+        self._report(DECISIONS_NAME, "decisions", data, "is the register of decisions (generated).")
+
+    def _report(self, name: str, kind: Literal["comments", "decisions"], data: bytes | None, line: str) -> None:
+        if data is None:
+            return
+        if len(data) > self.builder.writer.max_file_bytes:
+            self.extras.append((name, "was left out because it is too large; the records stay in `.agnes/`."))
+            return
+        ref = self.builder.writer.add_bytes(name, data)
+        self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind))
+        self.extras.append((name, line))
 
     def readme(
         self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str

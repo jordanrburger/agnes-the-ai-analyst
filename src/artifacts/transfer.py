@@ -469,6 +469,10 @@ class ArchiveWriter:
                 out.write(chunk)
         return FileRef(path=path, sha256=digest.hexdigest(), size=size)
 
+    @property
+    def max_file_bytes(self) -> int:
+        return self._max_file_bytes
+
     def add_bytes(self, path: str, data: bytes, *, compress: bool = True, file_cap: int | None = None) -> FileRef:
         return self.add_stream(path, (data,), compress=compress, file_cap=file_cap)
 

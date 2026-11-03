@@ -2742,6 +2742,21 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
 
 
 @router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
+def _rewrite_within(stream: Iterator[bytes], limit: int, rewrite: Callable[[str], str]) -> Iterator[bytes]:
+    head: list[bytes] = []
+    size = 0
+    for chunk in stream:
+        head.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            return _Primed(b"".join(head), stream)
+    raw = b"".join(head)
+    try:
+        return iter([rewrite(raw.decode("utf-8")).encode("utf-8")])
+    except UnicodeDecodeError:
+        return iter([raw])
+
+
 @_content_route
 def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
@@ -2762,17 +2777,15 @@ def reader_page_markdown(
     _, row = _reader_page(ctx, page_id, version)
     client_key = str((ctx.actor or {}).get("id") or trusted_client_ip(request) or "anonymous")
     _service().charge_export(ctx.artifact_id, client_key, once_per=f"page:{page_id}:{row['number']}:markdown")
+    from app.instance_config import artifacts_limits
     from src.artifacts import page_links
 
     stream = _page_stream(ctx, row, markdown=True)
-    raw = b"".join(stream)
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        text = None
-    if text is not None:
-        raw = page_links.rewrite_for_reader(text, ctx.artifact, _service()).encode("utf-8")
-    stream = iter([raw])
+    stream = _rewrite_within(
+        stream,
+        int(artifacts_limits()["max_link_rewrite_bytes"]),
+        lambda text: page_links.rewrite_for_reader(text, ctx.artifact, _service()),
+    )
     response = _document_response(stream, request=request)
     response.headers["content-type"] = "text/markdown; charset=utf-8"
     response.headers["content-disposition"] = f'attachment; filename="page-v{row["number"]}.md"'
