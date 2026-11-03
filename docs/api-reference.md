@@ -10273,7 +10273,8 @@ query that enters the shared query cache's single flight) and the audit row reco
 the remaining deadline and retain their shorter engine limits. BigQuery
 extension interruption is best effort, with its job timeout as a backstop.
 The limit covers statement execution, not the preparation of catalog routing,
-BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
+BigQuery dry runs. On Postgres an internal-table copy has its own timer of the
+same length. It does not cap concurrent queries.
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path

@@ -255,6 +255,7 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
 
     import connectors.internal.access as access
     from src.db_pg import get_engine
+    from src.duckdb_conn import _open_duckdb
 
     source = """
         SELECT * FROM (VALUES
@@ -271,7 +272,7 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
         return [column[:2] for column in columns], conn.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
 
     with get_engine().connect() as pg:
-        reference = access.duckdb.connect()
+        reference = _open_duckdb(":memory:")
         rows = pg.exec_driver_sql(source).mappings().all()
         reference.register("frame", pd.DataFrame(list(rows)))
         reference.execute("CREATE TABLE copied AS SELECT * FROM frame")
@@ -281,7 +282,7 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
         for batch_rows, batch_bytes in ((2, 10**9), (1, 10**9), (1000, 1), (1000, 10**9)):
             monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
             monkeypatch.setattr(access, "_PG_COPY_BATCH_BYTES", batch_bytes)
-            batched = access.duckdb.connect()
+            batched = _open_duckdb(":memory:")
             access._copy_rows_from_pg(pg, batched, table, source)
             assert snapshot(batched, local) == snapshot(reference, "copied"), (batch_rows, batch_bytes)
 

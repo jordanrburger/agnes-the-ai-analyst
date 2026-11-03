@@ -1572,7 +1572,10 @@ def _positive_query_setting(key: str, default, kind):
     from app.instance_config import get_value
 
     try:
-        value = kind(get_value("query", key, default=default))
+        raw = get_value("query", key, default=default)
+        if isinstance(raw, bool):
+            return default
+        value = kind(raw)
         return value if math.isfinite(value) and value > 0 else default
     except (TypeError, ValueError, OverflowError):
         return default
