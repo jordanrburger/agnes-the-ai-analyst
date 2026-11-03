@@ -162,6 +162,11 @@ the document is published anyway and the dialog lists those pages with the reaso
 way to try again. Discarding the document also discards its draft pages.
 Links between the pages of one artifact keep working when the share link changes. A link to
 a page that was deleted or is not published yet shows as plain text.
+To see which pages of an artifact link to a page, and which pages it links to, run
+`agnes artifact page links <artifact> <page>` or ask your assistant. The answer follows what
+readers see now: a trashed or unpublished page is left out for readers (editors see it marked
+as trashed), and a link to a page published later appears without any rebuild. After an
+upgrade the answer can say it is not complete yet while {{ brand }} indexes older revisions.
 While {{ brand }} is updating or restarting, the editor does not give up. Your text stays
 in the editor, the header says {{ brand }} is updating (or that it cannot be reached), and
 the editor tries again by itself, waiting as long as the server asks. Your changes are saved
