@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
-  AppLink,
   EditableRows,
   FactList,
   IndexBody,
@@ -582,21 +581,18 @@ function linkedAppsSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'linked-apps',
     title: 'Apps this server lists',
-    body: (
-      <>
-        <Muted>
-          This server lists apps. Read its list, choose the apps and the groups that get them on
-          Publish apps.
-        </Muted>
-        <div>
-          <Button asChild variant="secondary">
-            <AppLink href={`/admin/linked-apps?source=${encodeURIComponent(source.id)}`}>
-              Publish its apps
-            </AppLink>
-          </Button>
-        </div>
-      </>
+    description: 'Read its list and choose the apps and the groups that get them on Publish apps.',
+    actions: (
+      <RowActions
+        actions={[
+          {
+            label: 'Publish its apps',
+            href: `/admin/linked-apps?source=${encodeURIComponent(source.id)}`,
+          },
+        ]}
+      />
     ),
+    body: null,
   }
 }
 
