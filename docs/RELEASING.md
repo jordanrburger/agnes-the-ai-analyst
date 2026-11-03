@@ -1333,68 +1333,98 @@ run reads it. Run it now with
 `gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
-### RC acceptance suite: `rc-acceptance.yml`
+### Release regression: `rc-regression.yml`
 
-The deterministic acceptance test of a release candidate. It has no
-schedule: the `agnes-release` skill in keboola/agnes-fleet dispatches it once
-the fleet has deployed the candidate to rc-qa, after
-`rc-acceptance-baseline.yml` has passed on qa-baseline (the instance that runs
-the release customers run now).
+The deterministic regression of a release candidate. It has no schedule: the
+`agnes-release` skill in keboola/agnes-fleet dispatches it once the fleet has
+deployed the candidate to rc-qa. One dispatch runs everything, including the
+comparison with qa-baseline (the instance that runs the release customers run
+now); there is no separate baseline run to start first. The only Slack output
+is one verdict message per candidate, posted at the end.
 
-- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`. The
-  run refuses to start unless rc-qa's `/api/version` names that build tag;
-  the digest is recorded with the results as handed over, not checked
-  against the instance.
-- **What it runs.** `tests/remote` from the candidate's commit, against
-  rc-qa, as an admin, marker `remote and not codex`. The suite covers REST,
-  MCP, CLI, the RBAC matrix, the route and flag sweeps, the content corpus,
-  chat, and UI pages in Chromium, Firefox and WebKit at 768 and 1440 px.
-  Phone widths are out of scope until the mobile interface is supported.
-  Afterwards the run removes what it created, best effort: resolved issue
-  reports cannot be deleted and stay, and a failed cleanup only warns in the
-  run's log.
-- **Verdict.** The semaphore compares the run with the newest successful
-  baseline run on `main` from the last 24 hours:
-  - **RED**: the suite did not finish, or a test fails on the candidate,
-    passes on the baseline, and its test file and the shared test code are
-    the same in both test commits. A known issue that passes on the baseline
-    counts here too, and so does a known test that fails outside its
-    `match` while the baseline failed it only the known way (unless
-    `known_issues.yaml` itself differs between the two test commits).
-  - **AMBER**: otherwise, when any other test fails (it fails on the baseline
-    too, its test file or the shared test code differs, the baseline skipped
-    or lacks it), when a known issue now passes, or when there is no usable
-    baseline, even if nothing fails.
-  - **GREEN**: none of the above: the suite finished, was compared with a
-    baseline, nothing fails outside the known issues and no known issue
-    passes.
+- **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
+  One run at a time owns rc-qa and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+  serialise the shards of one run). A running run is never cancelled, but GitHub
+  keeps one queued run per group: a second dispatch while one is running and
+  another is queued replaces the queued one.
+- **Stages.** Progress of each stage is in the run's step summary, not in Slack.
+  - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
+    name the candidate's build tag (the digest is recorded as handed over, not
+    checked against the instance), reads qa-baseline's version to learn the
+    previous release `<prev>` (refusing a qa-baseline that runs the candidate),
+    and lists the test ids of qa-baseline's build into `prev_release_nodes.txt`
+    so a test that did not exist there is "new coverage". The build is the
+    commit of the Release run named by the last field of the version's local
+    segment, or the `v<prev>` tag when the version names no build. It takes `tests/remote/shards.yaml` from the candidate's tree and
+    checks that every test file of the candidate is in exactly one shard; a
+    mismatch is "no verdict (S0)". It also fetches the newest `l2-culprits` artifact, when one exists.
+  - **S1 align.** Removes what earlier attempts of the run left, applies
+    `tests/remote/profiles/regression.yaml` to both instances
+    (`apply_profile.py --apply --check`), fingerprints them and compares the
+    fingerprints. Instances that differ stop the run with no verdict: the
+    comparison would be meaningless. So does a profile that was applied but
+    needs a restart (`apply_profile.py` exit 3): the record says "restart
+    pending on <instance>" and nothing is restarted.
+  - **S2 upgrade.** Not part of the run yet: it is tracked in
+    [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
+    called with `--no-upgrade-check`, so a missing upgrade record is not "no
+    verdict" and the summary says the upgrade check is not enabled.
+  - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
+    split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
+    `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
+    then the exclusive shards (`instance`: anything that changes server
+    configuration or concurrency) alone on each instance after the parallel
+    ones. Every shard has its own run id
+    `gh-<run>-<attempt>-<cand|base>-<shard>`, purges what it seeded even when it
+    failed and redacts its report before it is uploaded (deleting it when the
+    redaction cannot clear it).
+  - **S4 rerun.** Every test that failed on the candidate is run twice more on
+    both instances.
+  - **S6 semaphore.** Reads every stage's artifact (`rc-regression-s0` …
+    `rc-regression-s4-*`) and posts the verdict.
+- **Scope.** `remote and not sadpath and not disposable`, with `AGNES_RC_LLM=1`
+  and `AGNES_RC_VOLUME=heavy` (the `heavy` tests), plus `codex and not llm`
+  (a fake model). `sadpath` stays out: it is an unconfirmed hypothesis.
+  `disposable` tests run only on the ephemeral stack (S2), never on rc-qa or
+  qa-baseline. Phone widths are out of scope until the mobile interface is
+  supported. UI pages run in Chromium, Firefox and WebKit at 768 and 1440 px.
+  Resolved issue reports cannot be deleted and stay.
+- **Classes of a failure**, in the order they are tried: `flaky` (failed, then
+  passed on the re-run: listed, no effect on the colour), `known` (matches
+  `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
+  qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
+  failed UI page variant of one test is one finding.
+- **Verdict.**
+  - **RED**: any `regression` or `upgrade`.
+  - **AMBER**: any `pre-existing`, `new coverage`, or a known issue that now
+    passes (remove it from `known_issues.yaml`).
+  - **GREEN**: none of the above.
+  - **No verdict**, naming the stage: a stage did not finish (a missing or
+    unreadable artifact, a failed install, a shard that timed out, an
+    unredactable report, instances whose fingerprints differ). It is never RED:
+    a run that did not finish says nothing about the candidate.
 
-  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails and are
-  listed separately with the failure each one hit. Every entry names its open
-  tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`) and a `note`, and
-  usually a `match` regular expression: a failure of that test that the
-  expression does not find is reported as an ordinary failure. PR CI checks
-  the format (`tests/test_rc_known_issues.py`); whether the tracker is still
-  open is checked when an entry is added, and an XPASS turning the night AMBER
-  shows when a fix landed.
+  Entries in `tests/remote/known_issues.yaml` run as non-strict xfails. Every
+  entry names its open tracker in `issue` (`TEAG-<n>` or `<owner>/<repo>#<n>`)
+  and a `note`, and usually a `match` regular expression: a failure that the
+  expression does not find is an ordinary failure. PR CI checks the format
+  (`tests/test_rc_known_issues.py`).
 - **Where it goes.** Slack #agnes-release-semafor (secret
   `RC_SEMAPHORE_SLACK_WEBHOOK`), the run's step summary, the
-  `rc-acceptance-semaphore` artifact, and test telemetry
-  (`service:agnes-rc-regression`, `suite:rc-acceptance`). keboola/agnes-fleet
-  draws the telemetry on a Datadog dashboard.
-- **It never blocks a release.** It is input for the release owner. The
-  exploratory half of release testing is the `agnes-rc-regression` skill,
-  which reuses this run's results.
+  `rc-regression-semaphore` artifact, `rc-last-green` on GREEN, and test
+  telemetry (`service:agnes-rc-regression`, `suite:rc-regression`).
+  keboola/agnes-fleet draws the telemetry on a Datadog dashboard.
+- **It never blocks a release.** The verdict is input for the person who
+  starts the release: no required check, no gate, no waiver. The exploratory
+  half of release testing is the `agnes-rc-regression` skill; it starts after
+  the semaphore has posted and reads this run's `rc-regression-*` artifacts.
 
-Dispatch by hand only when the release skill is not driving the release.
-Start the baseline, find its run with `gh run list --workflow
-rc-acceptance-baseline.yml`, wait with `gh run watch --exit-status <run id>`
-until it has succeeded, and only then start the acceptance run; a run started earlier compares with an older baseline or with
-none:
+Dispatch by hand only when the release skill is not driving the release:
 
 ```bash
-gh workflow run rc-acceptance-baseline.yml --ref main
-gh workflow run rc-acceptance.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
+gh workflow run rc-regression.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
 #### Adding a test to the suite
