@@ -30,7 +30,7 @@ describe('where-filter builder model', () => {
       { column: 'status', operator: 'ne', values: [] },
       { column: '', operator: 'ge', values: ['{{today}}'] },
     ])
-    expect(filtersProblem(json)).toBe('Every row filter needs a column and at least one value.')
+    expect(filtersProblem(json)).toBe('Every filter needs a column and at least one value.')
     expect(filtersProblem('[{"column":"country","operator":"eq","values":["CZ"]}]')).toBeNull()
     expect(filtersProblem('')).toBeNull()
   })
