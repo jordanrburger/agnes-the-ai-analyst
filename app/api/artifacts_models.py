@@ -1179,6 +1179,7 @@ class ArtifactKnowledgeDecision(_Out):
     statement_truncated: bool
     decided_by_name: str | None = None
     decided_at: Stamp | None = None
+    page_id: str | None = None
     version_number: int | None = None
 
 
@@ -1193,6 +1194,7 @@ class ArtifactKnowledgeComment(_Out):
     kind: str | None = None
     origin: str | None = None
     author_name: str | None = None
+    page_id: str | None = None
     version_number: int | None = None
     addressed_in_version: int | None = None
     quote: str | None = None

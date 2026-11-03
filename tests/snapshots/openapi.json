@@ -13543,6 +13543,17 @@
             ],
             "title": "Origin"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "quote": {
             "anyOf": [
               {
@@ -13699,6 +13710,17 @@
               }
             ],
             "title": "Outcome"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "statement": {
             "anyOf": [

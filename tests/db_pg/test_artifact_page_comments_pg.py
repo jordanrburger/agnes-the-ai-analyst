@@ -281,7 +281,7 @@ def test_a_comment_cannot_land_on_a_revision_deleted_after_its_check(state_backe
     real = svc.comments.create_thread
 
     def deleted_first(**kwargs):
-        svc.delete_version(actor=OWNER, artifact_id=aid, number=2)
+        svc.delete_live_version(actor=OWNER, artifact_id=aid, number=2)
         return real(**kwargs)
 
     monkeypatch.setattr(svc.comments, "create_thread", deleted_first)
@@ -311,7 +311,7 @@ def test_a_version_cannot_be_deleted_under_a_comment_created_after_its_check(
 
     monkeypatch.setattr(svc.comments, "count_threads_referencing", blind_first)
     with pytest.raises(InvalidState):
-        svc.delete_version(actor=OWNER, artifact_id=aid, number=2)
+        svc.delete_live_version(actor=OWNER, artifact_id=aid, number=2)
     assert calls["n"] == 2
     assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id AND number = 2", id=aid) == 1
     assert svc.comments.get_thread(thread["id"]) is not None
@@ -389,9 +389,7 @@ def test_page_comments_and_decisions_survive_an_export_and_import(state_backend,
     assert _one("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id AND page_id IS NULL", id=again) == 1
 
 
-def test_an_archive_comment_and_decision_on_a_page_are_imported(
-    state_backend, seeded_app_both, monkeypatch
-):
+def test_an_archive_comment_and_decision_on_a_page_are_imported(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])

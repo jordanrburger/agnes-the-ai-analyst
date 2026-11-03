@@ -40680,6 +40680,8 @@ export interface components {
             kind?: string | null;
             /** Origin */
             origin?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Quote */
             quote?: string | null;
             /** Reply Count */
@@ -40716,6 +40718,8 @@ export interface components {
             id: string;
             /** Outcome */
             outcome?: string | null;
+            /** Page Id */
+            page_id?: string | null;
             /** Statement */
             statement?: string | null;
             /** Statement Truncated */

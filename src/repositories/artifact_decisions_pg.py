@@ -67,11 +67,11 @@ class ArtifactDecisionsPgRepository:
         decided_by_user_id: str | None,
         decided_by_name: str | None,
         decided_at: datetime,
-        page_id: str | None,
         version_number: int | None,
         source_thread_ids: list[str],
         supersedes_id: str | None,
         recorded_by: str | None,
+        page_id: str | None = None,
         before_write: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         decision_id = prefixed("adc")
@@ -123,13 +123,13 @@ class ArtifactDecisionsPgRepository:
         outcome: str,
         decided_by_name: str | None,
         decided_at: datetime,
-        page_id: str | None,
         version_number: int | None,
         source_thread_ids: list[str],
         supersedes_id: str | None,
         imported_created_at: datetime | None,
         imported_original_id: str,
         imported_recorder_name: str | None,
+        page_id: str | None = None,
     ) -> str:
         if ctx.artifact_id != artifact_id:
             raise ValueError("the import context belongs to another artifact")
