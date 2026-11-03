@@ -44,6 +44,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    InternalQueryBusy,
     SHARED_USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
@@ -949,7 +950,9 @@ def _execute_internal_statement(
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
 
-    def _refused(refusal: str, detail: str, *, error: str | None = None) -> HTTPException:
+    def _refused(
+        refusal: str, detail: str, *, error: str | None = None, status_code: int = 400, headers: dict | None = None
+    ) -> HTTPException:
         params: dict[str, object] = {
             "internal_tables": internal_refs,
             "is_admin": is_admin,
@@ -971,10 +974,10 @@ def _execute_internal_statement(
             action=_audit_action(plan_only, "query.internal"),
             resource=resource[:256],
             params=params,
-            result="error.400",
+            result=f"error.{status_code}",
             client_kind=client_kind_from_user(user),
         )
-        return HTTPException(status_code=400, detail=detail)
+        return HTTPException(status_code=status_code, detail=detail, headers=headers)
 
     try:
         columns, rows, truncated = execute_internal_query(
@@ -994,6 +997,13 @@ def _execute_internal_statement(
         )
     except InternalAccessError as exc:
         raise _refused("internal_access", f"Internal query rejected: {exc}")
+    except InternalQueryBusy as exc:
+        raise _refused(
+            "internal_busy",
+            f"Internal query rejected: {exc}",
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after_s)},
+        ) from exc
     except duckdb.InterruptException as exc:
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc

@@ -10257,6 +10257,13 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 `null`). The shared-session and agent row filters continue to return no
 internal rows; audit attribution does not grant the owner's access.
 
+On Postgres at most `query.internal_max_concurrent` statements over built-in
+tables hold a copy of their rows at once. Others wait up to
+`query.internal_queue_timeout_s`, and beyond that, or beyond
+`query.internal_max_queued` waiting statements, answer `429` with `Retry-After`
+and `detail: "Internal query rejected: too many queries over built-in tables are
+running; retry shortly"`. See [`CONFIGURATION.md`](CONFIGURATION.md#queries-over-built-in-tables).
+
 Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
 `detail: "Query error: query timed out"`. When the client disconnects, the
@@ -10266,7 +10273,8 @@ query that enters the shared query cache's single flight) and the audit row reco
 the remaining deadline and retain their shorter engine limits. BigQuery
 extension interruption is best effort, with its job timeout as a backstop.
 The limit covers statement execution, not the preparation of catalog routing,
-BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
+BigQuery dry runs. On Postgres an internal-table copy has its own timer of the
+same length. It does not cap concurrent queries.
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path

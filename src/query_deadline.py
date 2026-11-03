@@ -129,6 +129,11 @@ def cancelled_by(cancellation: QueryCancellation) -> Iterator[None]:
         _current_cancellation.reset(token)
 
 
+def query_cancelled() -> bool:
+    cancellation = _current_cancellation.get()
+    return cancellation is not None and cancellation.cancelled
+
+
 def interrupted_reason() -> str:
     cancellation = _current_cancellation.get()
     if cancellation is not None and cancellation.cancelled:
