@@ -322,7 +322,7 @@ class Manifest(_Model):
     exported_at: AwareDatetime
     source: SourceInfo
     required_capabilities: list[str] = Field(default_factory=list)
-    link_rewrite: Literal["none"] = "none"
+    link_rewrite: Literal["none", "projections"] = "none"
     complete: bool = True
     omissions: list[str] = Field(default_factory=list)
     artifact: ArtifactEntry

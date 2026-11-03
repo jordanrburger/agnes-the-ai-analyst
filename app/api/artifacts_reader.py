@@ -2754,7 +2754,19 @@ def reader_page_markdown(
     _, row = _reader_page(ctx, page_id, version)
     client_key = str((ctx.actor or {}).get("id") or trusted_client_ip(request) or "anonymous")
     _service().charge_export(ctx.artifact_id, client_key, once_per=f"page:{page_id}:{row['number']}:markdown")
-    response = _document_response(_page_stream(ctx, row, markdown=True), request=request)
+    from src.artifacts import page_links
+
+    stream = _page_stream(ctx, row, markdown=True)
+    raw = b"".join(stream)
+    if b"agnes-page:" in raw:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is not None:
+            raw = page_links.rewrite_for_reader(text, ctx.artifact, _service()).encode("utf-8")
+    stream = iter([raw])
+    response = _document_response(stream, request=request)
     response.headers["content-type"] = "text/markdown; charset=utf-8"
     response.headers["content-disposition"] = f'attachment; filename="page-v{row["number"]}.md"'
     return response
@@ -3287,6 +3299,10 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
     filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
+    if kind == "original":
+        from src.artifacts import page_links
+
+        body = page_links.rewrite_for_reader(body, ctx.artifact, _service())
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
     response.headers["x-artifact-markdown-source"] = kind

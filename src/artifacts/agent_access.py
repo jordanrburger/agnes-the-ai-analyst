@@ -179,6 +179,17 @@ def agent_text(svc: Any, artifact_id: str, number: int) -> tuple[str, str]:
     return text_of_html(svc.read_html_text(artifact_id, number)), "converted_text"
 
 
+def page_link_fields(svc: Any, artifact: dict, text: str, representation: str) -> dict[str, Any]:
+    from app.artifacts.knowledge import enabled
+
+    if not enabled() or representation == "source_html" or "agnes-page:" not in text:
+        return {}
+    from src.artifacts.page_links import describe_links
+
+    links = describe_links(artifact, svc, text)
+    return {"links": links} if links else {}
+
+
 def read_content(
     svc: Any,
     artifact: dict,
@@ -251,9 +262,11 @@ def read_content(
     content = text[offset : offset + limit]
     truncated = offset + limit < total_chars
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    extra = page_link_fields(svc, artifact, text, representation_name)
     return {
         "artifact_id": artifact_id,
         **artifact_identity(artifact),
+        **extra,
         "version": number,
         "representation": representation_name,
         "sha256": sha256,

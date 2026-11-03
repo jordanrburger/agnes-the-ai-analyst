@@ -299,3 +299,31 @@ def test_extraction_uses_the_editor_switch_when_math_is_not_given(monkeypatch, o
     )
     md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
     assert page_links.extract_targets(md) == ([PAGE] if on else ["home", PAGE])
+
+
+def _dest(mapping):
+    return lambda target: mapping.get(target)
+
+
+def test_rewrite_markdown_touches_only_real_destinations():
+    source = (
+        "[a](agnes-page:home) [b][r] [c](agnes-page:%s \"T\")\n\n"
+        "`[x](agnes-page:home)` and agnes-page:home in text\n\n"
+        "    [y](agnes-page:home)\n\n"
+        "```\n[z](agnes-page:home)\n```\n\n"
+        "[r]: agnes-page:%s\n"
+    ) % (PAGE, PAGE)
+    out, done = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "My%20Page.md"}), math=False)
+    assert "[a](Home.md) [b][r] [c](My%20Page.md \"T\")" in out
+    assert "`[x](agnes-page:home)` and agnes-page:home in text" in out
+    assert "    [y](agnes-page:home)" in out and "```\n[z](agnes-page:home)\n```" in out
+    assert "[r]: My%20Page.md\n" in out and done == sorted(["home", PAGE])
+
+
+def test_rewrite_markdown_leaves_math_and_unresolved_targets_alone():
+    source = f"$[m](agnes-page:home)$ and [k](agnes-page:{PAGE}) and [u](agnes-page:{TRASHED})\n"
+    out, done = page_links.rewrite_markdown(source, _dest({PAGE: "k.md"}), math=True)
+    assert out == f"$[m](agnes-page:home)$ and [k](k.md) and [u](agnes-page:{TRASHED})\n"
+    assert done == [PAGE]
+    same, none = page_links.rewrite_markdown(source, _dest({}), math=True)
+    assert same == source and none == []

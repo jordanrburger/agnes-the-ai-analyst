@@ -86,6 +86,8 @@ def render_readme(
     artifact_id: str,
     pages: list[ReadmeLine],
     trashed: list[ReadmeLine],
+    link_rewrite: str = "none",
+    unresolved: list[tuple[str, str, str]] | None = None,
 ) -> bytes:
     scope_text = (
         "every retained revision of every page, trashed pages included, and every comment and decision"
@@ -103,7 +105,12 @@ def render_readme(
         f"- Export schema: {SCHEMA_VERSION} (`agnes-artifact-export`)",
         f"- Scope: `{scope}` - {scope_text}",
         f"- Exported: {exported_at.strftime('%Y-%m-%d %H:%M UTC')} from {_plain(base_url)} (artifact {_plain(artifact_id)})",
-        "- Links inside the pages are not rewritten (`link_rewrite: none`); they keep pointing where they pointed.",
+        (
+            "- Links between pages in the reading files point at the sibling files (`link_rewrite: projections`); "
+            "the history under `.agnes/` keeps them as they were written."
+            if link_rewrite == "projections"
+            else "- Links inside the pages are not rewritten (`link_rewrite: none`); they keep pointing where they pointed."
+        ),
         "",
         "## What is in here",
         "",
@@ -145,5 +152,11 @@ def render_readme(
         lines += ["", "## Trashed pages (history scope)", ""]
         for line in trashed:
             lines.append(f"- {_plain(line.path)}: {_plain(line.title)}")
+    if unresolved:
+        lines += ["", "## Links left as written", ""]
+        for path, target, reason in unresolved[:200]:
+            lines.append(f"- {_plain(path)}: agnes-page:{_plain(target)} ({reason})")
+        if len(unresolved) > 200:
+            lines.append(f"- ... and {len(unresolved) - 200} more")
     lines.append("")
     return "\n".join(lines).encode("utf-8")

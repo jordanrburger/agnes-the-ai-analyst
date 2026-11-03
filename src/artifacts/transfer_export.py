@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import tempfile
 import time
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import sqlalchemy as sa
 
@@ -446,38 +448,96 @@ def _revision(
     )
 
 
+@dataclass
+class _Planned:
+    page_id: str
+    title: str
+    row: dict[str, Any]
+    trashed: bool
+    path: str
+    extension: str
+    key: str
+    targets: list[str]
+
+
 class _Projector:
-    def __init__(self, builder: _Builder) -> None:
+    def __init__(self, builder: _Builder, *, rewrite: bool) -> None:
         self.builder = builder
+        self.rewrite = rewrite
         self.root_names = NameAllocator((HOME_STEM, README_STEM))
         self.trash_names = NameAllocator()
         self.entries: list[ProjectionEntry] = []
         self.lines: list[ReadmeLine] = []
         self.trash_lines: list[ReadmeLine] = []
+        self.planned: list[_Planned] = []
+        self.unresolved: list[tuple[str, str, str]] = []
 
-    def project(self, page_id: str, title: str, row: dict[str, Any] | None, *, trashed: bool) -> FileRef | None:
+    def plan(self, page_id: str, title: str, row: dict[str, Any] | None, *, trashed: bool, targets: list[str]) -> None:
         if row is None:
-            return None
+            return
         if row.get("source_key"):
             extension, key = ".md", row["source_key"]
         else:
             extension, key = ".html", row["html_key"]
-        kind: Literal["page", "trash"] = "trash" if trashed else "page"
         if trashed:
             path = f"{TRASH_ROOT}/{self.trash_names.allocate(title, extension)}"
         elif page_id == HOME_PAGE_ID:
             path = f"{HOME_STEM}{extension}"
         else:
             path = self.root_names.allocate(title, extension)
-        ref = self.builder.put(path, key)
-        self.entries.append(
-            ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=page_id)
-        )
-        line = ReadmeLine(path=path, title=title, revision=row["number"], html_only=extension == ".html")
-        (self.trash_lines if trashed else self.lines).append(line)
-        return ref
+        self.planned.append(_Planned(page_id, title, row, trashed, path, extension, key, targets))
 
-    def readme(self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo) -> None:
+    def write(self) -> dict[str, FileRef]:
+        live: dict[str, str] = {}
+        known: set[str] = set()
+        for item in self.planned:
+            known.update(item.targets)
+            if not item.trashed:
+                for target in item.targets:
+                    live[target] = item.path
+        refs: dict[str, FileRef] = {}
+        for item in self.planned:
+            ref = self._put(item, live, known)
+            refs[item.page_id] = ref
+            kind: Literal["page", "trash"] = "trash" if item.trashed else "page"
+            self.entries.append(
+                ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind=kind, page_id=item.page_id)
+            )
+            line = ReadmeLine(
+                path=item.path, title=item.title, revision=item.row["number"], html_only=item.extension == ".html"
+            )
+            (self.trash_lines if item.trashed else self.lines).append(line)
+        return refs
+
+    def _put(self, item: _Planned, live: dict[str, str], known: set[str]) -> FileRef:
+        if not (self.rewrite and item.extension == ".md"):
+            return self.builder.put(item.path, item.key)
+        data = b"".join(_chunks(self.builder.store, item.key, item.path))
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return self.builder.writer.add_bytes(item.path, data)
+        if "agnes-page:" not in text:
+            return self.builder.writer.add_bytes(item.path, data)
+        from src.artifacts import page_links
+
+        here = posixpath.dirname(item.path) or "."
+
+        def destination(target: str) -> str | None:
+            path = live.get(target)
+            if path is None:
+                return None
+            return quote(posixpath.relpath(path, here), safe="/")
+
+        rewritten, done = page_links.rewrite_markdown(text, destination)
+        for target in page_links.extract_targets(text):
+            if target not in done:
+                self.unresolved.append((item.path, target, "trashed or unpublished" if target in known else "unknown"))
+        return self.builder.writer.add_bytes(item.path, rewritten.encode("utf-8"))
+
+    def readme(
+        self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str
+    ) -> None:
         data = render_readme(
             title=title,
             scope=scope,
@@ -486,6 +546,8 @@ class _Projector:
             artifact_id=source.artifact_id,
             pages=self.lines,
             trashed=self.trash_lines,
+            link_rewrite=link_rewrite,
+            unresolved=self.unresolved,
         )
         ref = self.builder.writer.add_bytes(README_NAME, data)
         self.entries.append(ProjectionEntry(path=ref.path, sha256=ref.sha256, size=ref.size, kind="readme"))
@@ -513,7 +575,10 @@ def _build_manifest(
     if snap["related_truncated"]:
         res.omissions.append(f"related_links_truncated:{MAX_RELATED}")
 
-    projector = _Projector(builder)
+    from app.artifacts.knowledge import enabled as knowledge_enabled
+
+    link_rewrite: Literal["none", "projections"] = "projections" if knowledge_enabled() else "none"
+    projector = _Projector(builder, rewrite=link_rewrite == "projections")
     revisions: list[RevisionEntry] = []
     for row in snap["versions"]:
         revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
@@ -565,10 +630,19 @@ def _build_manifest(
             )
         )
 
-    pages[0].projection = projector.project(HOME_PAGE_ID, home_title, head_row, trashed=False)
+    projector.plan(
+        HOME_PAGE_ID,
+        home_title,
+        head_row,
+        trashed=False,
+        targets=[HOME_PAGE_ID, home_canonical, *aliases.get(home_canonical, [])],
+    )
     for entry, row, trashed in page_slots:
-        entry.projection = projector.project(entry.id, entry.title, row, trashed=trashed)
+        projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
         pages.append(entry)
+    written = projector.write()
+    for entry in pages:
+        entry.projection = written.get(entry.id)
 
     cover = (
         builder.put(
@@ -580,7 +654,9 @@ def _build_manifest(
         if art.get("cover_key")
         else None
     )
-    projector.readme(title=art["title"], scope=scope, exported_at=exported_at, source=source)
+    projector.readme(
+        title=art["title"], scope=scope, exported_at=exported_at, source=source, link_rewrite=link_rewrite
+    )
 
     thread_ids = {t["id"] for t in snap["threads"]}
     page_numbers: dict[str, set[int]] = {}
@@ -695,6 +771,7 @@ def _build_manifest(
         export_id=export_id,
         exported_at=exported_at,
         source=source,
+        link_rewrite=link_rewrite,
         complete=scope == "history" and not res.omissions,
         omissions=res.omissions,
         artifact=ArtifactEntry(
