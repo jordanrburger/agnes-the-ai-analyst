@@ -4,7 +4,14 @@ import { useEffect, useId, useState } from 'react'
 import { ChoiceList, Note } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetail, type ArtifactDetailApi } from './api'
-import { passwordProblem, reachChoices, reachOf, type Reach } from './access'
+import {
+  MIN_LINK_PASSWORD_LENGTH,
+  passwordProblem,
+  reachChoices,
+  reachOf,
+  serverMessage,
+  type Reach,
+} from './access'
 
 export interface LinkReachProps {
   client: ArtifactDetailApi
@@ -56,7 +63,7 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
       setPassword('')
       void queryClient.invalidateQueries({ queryKey: KEYS.detail(artifact.id), exact: true })
     },
-    onError: (error) => setProblem(`Could not save who can open the link: ${error.message}`),
+    onError: (error) => setProblem(`Could not save who can open the link: ${serverMessage(error)}`),
   })
   const submit = () => {
     const refused = passwordProblem(
@@ -106,7 +113,7 @@ export function LinkReach({ client, artifact, brand, publicLinks, onDirtyChange 
                       placeholder={
                         artifact.has_password
                           ? 'Password is set; type a new one to change it'
-                          : 'Enter a password'
+                          : `Enter at least ${MIN_LINK_PASSWORD_LENGTH} characters`
                       }
                       onValueChange={setPassword}
                     />
