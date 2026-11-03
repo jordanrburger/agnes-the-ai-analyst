@@ -99,6 +99,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_broker_tickets": ["token"],
     "chat_owner": ["chat_id"],
     "artifact_search_sections": ["artifact_id", "page_id", "ordinal"],
+    "artifact_page_aliases": ["artifact_id", "alias"],
     "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "client_session_projections": ["session_id"],
