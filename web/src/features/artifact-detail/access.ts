@@ -107,7 +107,7 @@ export function passwordProblem(
   const password = typed.trim()
   if (!password) return stored ? null : 'Enter a password, or untick Require a password.'
   return password.length < MIN_LINK_PASSWORD_LENGTH
-    ? `A password must be at least ${MIN_LINK_PASSWORD_LENGTH} characters.`
+    ? `The password needs at least ${MIN_LINK_PASSWORD_LENGTH} characters.`
     : null
 }
 
