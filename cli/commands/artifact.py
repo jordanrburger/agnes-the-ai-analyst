@@ -743,6 +743,8 @@ def list_artifacts(
         }
         if body.get("search_mode"):
             payload["search_mode"] = body["search_mode"]
+        if "reranked" in body:
+            payload["reranked"] = body["reranked"]
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:

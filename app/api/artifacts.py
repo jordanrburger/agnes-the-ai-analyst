@@ -575,7 +575,8 @@ def list_artifacts(
     a search ranked by relevance, the response adds ``search_mode``:
     ``semantic`` when the configured embedding model ranked the results by
     meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
-    and paging covers at most 200 results), ``degraded`` when it fell back to
+    paging covers at most 200 results and ``reranked`` says whether the
+    re-ranking model reordered them), ``degraded`` when it fell back to
     word matching; ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
@@ -622,8 +623,9 @@ def list_artifacts(
         **filters,
     }
     search_mode = None
+    reranked = False
     if semantic_search.applies(q, sort):
-        rows, total, search_mode = semantic_search.search(
+        rows, total, search_mode, reranked = semantic_search.search(
             svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs
         )
     else:
@@ -667,6 +669,8 @@ def list_artifacts(
     }
     if search_mode is not None:
         response["search_mode"] = search_mode
+    if search_mode == semantic_search.SEMANTIC:
+        response["reranked"] = reranked
     return response
 
 

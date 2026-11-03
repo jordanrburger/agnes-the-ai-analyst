@@ -12718,7 +12718,8 @@ def register_foundation_tools(
                     carries ``search_snippet`` (an HTML-escaped excerpt with
                     the matches in ``<mark>``). Where better search is on,
                     the answer adds ``search_mode`` (``semantic`` = ranked by
-                    meaning, ``degraded`` = word matching only) and a
+                    meaning, then ``reranked`` says whether the re-ranking
+                    model reordered it; ``degraded`` = word matching only) and a
                     semantic row may carry ``best_section``
                     ``{heading, snippet}``: the part of the document that
                     matched best.

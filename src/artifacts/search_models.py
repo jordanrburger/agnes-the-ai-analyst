@@ -1,14 +1,21 @@
 from __future__ import annotations
 
+import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 SECTION = "search"
 SECRET_NAME = "search/api_key"
 PROMPT_TEMPLATES = ("none", "qwen3")
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+_CALLS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="search-model")
 
 _QWEN3_QUERY_PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct "
@@ -29,10 +36,17 @@ class EmbeddingsConfig:
     dimensions: int
     timeout_ms: int
     batch: int
+    revision: str = ""
 
     @property
     def fingerprint(self) -> str:
-        return f"{self.model}|{self.dimensions}"
+        return "|".join((self.model, str(self.dimensions), normalized_url(self.url), self.revision))
+
+
+def normalized_url(url: str) -> str:
+    parts = urlsplit(url.strip())
+    query = f"?{parts.query}" if parts.query else ""
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}{query}"
 
 
 @dataclass(frozen=True)
@@ -73,6 +87,7 @@ def embeddings_config() -> EmbeddingsConfig | None:
         dimensions=_positive_int(1024, "embeddings", "dimensions"),
         timeout_ms=_positive_int(300, "embeddings", "timeout_ms"),
         batch=_positive_int(32, "embeddings", "batch"),
+        revision=_text("embeddings", "model_revision"),
     )
 
 
@@ -109,32 +124,58 @@ def _require_allowed(url: str) -> None:
         raise SearchModelError("search model host is not allowlisted")
 
 
-def _post(url: str, body: dict[str, Any], timeout_s: float) -> Any:
-    if timeout_s <= 0:
+def _receive(url: str, body: dict[str, Any], headers: dict[str, str], deadline: float) -> Any:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise SearchModelError("search deadline exhausted")
+    received = bytearray()
+    try:
+        with httpx.stream(
+            "POST", url, json=body, headers=headers, timeout=remaining, follow_redirects=False
+        ) as response:
+            if response.status_code != 200:
+                raise SearchModelError(f"search model answered {response.status_code}")
+            for chunk in response.iter_bytes():
+                received.extend(chunk)
+                if len(received) > MAX_RESPONSE_BYTES:
+                    raise SearchModelError("search model answer is too large")
+                if time.monotonic() > deadline:
+                    raise SearchModelError("search deadline exhausted")
+    except httpx.HTTPError as exc:
+        raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
+    try:
+        return json.loads(bytes(received))
+    except ValueError:
+        raise SearchModelError("search model answered with invalid JSON") from None
+
+
+def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
+    if deadline - time.monotonic() <= 0:
         raise SearchModelError("search deadline exhausted")
     _require_allowed(url)
     headers = {"Content-Type": "application/json"}
     key = _api_key()
     if key:
         headers["Authorization"] = f"Bearer {key}"
+    future = _CALLS.submit(_receive, url, body, headers, deadline)
     try:
-        response = httpx.post(url, json=body, headers=headers, timeout=timeout_s, follow_redirects=False)
-    except httpx.HTTPError as exc:
-        raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
-    if response.status_code != 200:
-        raise SearchModelError(f"search model answered {response.status_code}")
-    try:
-        return response.json()
-    except ValueError:
-        raise SearchModelError("search model answered with invalid JSON") from None
+        return future.result(timeout=max(0.0, deadline - time.monotonic()))
+    except FutureTimeout:
+        future.cancel()
+        raise SearchModelError("search deadline exhausted") from None
 
 
-def embed(config: EmbeddingsConfig, texts: list[str], *, timeout_s: float | None = None) -> list[list[float]]:
+def embed(
+    config: EmbeddingsConfig, texts: list[str], *, timeout_s: float | None = None, deadline: float | None = None
+) -> list[list[float]]:
     out: list[list[float]] = []
     budget = config.timeout_ms / 1000 if timeout_s is None else timeout_s
     for start in range(0, len(texts), config.batch):
         batch = texts[start : start + config.batch]
-        payload = _post(config.url, {"model": config.model, "input": batch}, budget)
+        end = time.monotonic() + budget
+        payload = _post(
+            config.url, {"model": config.model, "input": batch}, end if deadline is None else min(end, deadline)
+        )
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list) or len(data) != len(batch):
             raise SearchModelError("embeddings answer does not match the request")
@@ -150,8 +191,7 @@ def embed(config: EmbeddingsConfig, texts: list[str], *, timeout_s: float | None
 
 
 def embed_with_deadline(config: EmbeddingsConfig, texts: list[str], deadline: float) -> list[list[float]]:
-    remaining = deadline - time.monotonic()
-    return embed(config, texts, timeout_s=min(config.timeout_ms / 1000, remaining))
+    return embed(config, texts, deadline=deadline)
 
 
 def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: float) -> list[float]:
@@ -160,16 +200,15 @@ def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: f
     if config.prompt_template == "qwen3":
         query = _QWEN3_QUERY_PREFIX + query + "\n"
         documents = ["<Document>: " + d + _QWEN3_DOCUMENT_SUFFIX for d in documents]
-    remaining = deadline - time.monotonic()
     payload = _post(
         config.url,
         {"model": config.model, "query": query, "documents": documents},
-        min(config.timeout_ms / 1000, remaining),
+        min(deadline, time.monotonic() + config.timeout_ms / 1000),
     )
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, list):
         raise SearchModelError("rerank answer is malformed")
-    scores: list[float | None] = [None] * len(documents)
+    scores: dict[int, float] = {}
     try:
         for item in results:
             index = int(item["index"])
@@ -177,6 +216,6 @@ def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: f
                 scores[index] = float(item["relevance_score"])
     except (KeyError, TypeError, ValueError):
         raise SearchModelError("rerank answer is malformed") from None
-    if any(score is None for score in scores):
+    if len(scores) != len(documents):
         raise SearchModelError("rerank answer is missing documents")
-    return [float(s) for s in scores]  # type: ignore[arg-type]
+    return [scores[i] for i in range(len(documents))]

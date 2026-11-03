@@ -273,6 +273,14 @@ class ArtifactListResponse(_Out):
             "ranked by meaning, degraded when the instance fell back to word matching."
         ),
     )
+    reranked: bool | None = Field(
+        default=None,
+        description=(
+            "Only with search_mode semantic: true when the re-ranking model reordered the best results, false when "
+            "it is not configured, failed or ran out of time and the results keep the order of the meaning and word "
+            "ranking combined."
+        ),
+    )
 
 
 class ArtifactFacetStatus(_Out):

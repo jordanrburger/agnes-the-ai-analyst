@@ -1120,7 +1120,6 @@ class ArtifactsPgRepository:
         fingerprint: str,
         limit: int = 100,
         include_ids: Collection[str] = (),
-        timeout_ms: int = 1000,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         scope: dict[str, Any] = {
@@ -1140,7 +1139,7 @@ class ArtifactsPgRepository:
         where, params, _personal = self._list_view_where(user_id, q=None, **scope)
         sql = f"""
             WITH scored AS (
-              SELECT s.artifact_id, p.title, s.heading_path, s.text, s.ordinal,
+              SELECT s.artifact_id, p.title, s.heading_path, s.text, s.ordinal, s.version_number,
                      1 - (s.embedding <=> CAST(:qv AS vector)) AS sim
                 FROM artifact_search_sections s
                 JOIN artifacts p ON p.id = s.artifact_id
@@ -1157,7 +1156,7 @@ class ArtifactsPgRepository:
             ), top AS (
               SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
             )
-            SELECT r.artifact_id, r.title, r.heading_path, r.text, r.sim
+            SELECT r.artifact_id, r.title, r.heading_path, r.text, r.version_number, r.sim
               FROM ranked r
              WHERE r.rn <= 2
                AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
@@ -1171,14 +1170,19 @@ class ArtifactsPgRepository:
                 "include_ids": list(include_ids),
             }
         )
-        with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {max(1, int(timeout_ms))}"))
+        with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         by_id: dict[str, dict[str, Any]] = {}
         for r in rows:
             entry = by_id.setdefault(
                 r["artifact_id"],
-                {"id": r["artifact_id"], "title": r["title"] or "", "similarity": float(r["sim"]), "sections": []},
+                {
+                    "id": r["artifact_id"],
+                    "title": r["title"] or "",
+                    "version_number": int(r["version_number"]),
+                    "similarity": float(r["sim"]),
+                    "sections": [],
+                },
             )
             entry["sections"].append(
                 {"heading": r["heading_path"] or "", "text": r["text"], "similarity": float(r["sim"])}
