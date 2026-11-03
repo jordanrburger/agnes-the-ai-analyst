@@ -30,6 +30,9 @@ class PageItem(BaseModel):
     latest_version: int | None = None
     position: int = 0
     trashed_at: datetime | None = None
+    summary: str | None = None
+    keywords: list[str] = Field(default_factory=list)
+    summary_source: str | None = None
 
 
 class PageList(BaseModel):
@@ -41,6 +44,8 @@ class PageCreate(BaseModel):
     markdown: str | None = Field(default=None, min_length=1)
     html: str | None = Field(default=None, min_length=1)
     markdown_source: str | None = Field(default=None, min_length=1)
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
 
 
 class PagePublish(BaseModel):
@@ -50,6 +55,8 @@ class PagePublish(BaseModel):
     base_version: int = Field(ge=1)
     title: str | None = Field(default=None, min_length=1, max_length=500)
     note: str | None = None
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
 
 
 class PageContent(BaseModel):
@@ -185,6 +192,9 @@ class PageVersion(BaseModel):
     imported_author_name: str | None = None
     imported_created_at: datetime | None = None
     imported_original_id: str | None = None
+    summary: str | None = None
+    keywords: list[str] = Field(default_factory=list)
+    summary_source: str | None = None
 
 
 class PageVersions(BaseModel):
