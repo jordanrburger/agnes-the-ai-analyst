@@ -19,6 +19,7 @@ import type {
 } from './types'
 import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { submissionStatus } from '../store-submissions/columns'
+import { pluralWord } from '../../patterns/pluralize'
 
 interface ManifestCheck {
   status?: string
@@ -656,7 +657,7 @@ function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection |
     title: 'Other attempts',
     body: (
       <a href={`/admin/store/submissions?submitter=${encodeURIComponent(d.sub.submitter_id)}`}>
-        View {d.other_count} other submission{d.other_count === 1 ? '' : 's'} by{' '}
+        View {d.other_count} other {pluralWord(d.other_count, 'submission')} by{' '}
         {d.sub.submitter_email || d.sub.submitter_id} →
       </a>
     ),

@@ -1,5 +1,6 @@
 import type { DataPackageBuilderApi, Grant, PackageFields } from './api'
 import { questionList, type PackageDraft } from './draft'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface CreateOutcome {
   id: string
@@ -79,10 +80,10 @@ export function createFailureText(outcome: CreateOutcome): string | null {
   if (!outcome.failedGroups && !outcome.failedTables) return null
   const parts = [
     outcome.failedGroups
-      ? `${outcome.failedGroups} group${outcome.failedGroups === 1 ? ' was' : 's were'} not granted`
+      ? `${pluralize(outcome.failedGroups, 'group was', 'groups were')} not granted`
       : '',
     outcome.failedTables
-      ? `${outcome.failedTables} table${outcome.failedTables === 1 ? ' was' : 's were'} not added`
+      ? `${pluralize(outcome.failedTables, 'table was', 'tables were')} not added`
       : '',
   ].filter(Boolean)
   return `“${outcome.name}” was created, but ${parts.join(' and ')}. Fix that on the package's page — creating it again would only make a duplicate.`
@@ -90,5 +91,5 @@ export function createFailureText(outcome: CreateOutcome): string | null {
 
 export function updateFailureText(failed: number): string | null {
   if (!failed) return null
-  return `${failed} change${failed === 1 ? '' : 's'} (tables or sharing) could not be applied. The other details were saved.`
+  return `${pluralize(failed, 'change')} (tables or sharing) could not be applied. The other details were saved.`
 }

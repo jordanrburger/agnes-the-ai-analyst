@@ -37,6 +37,7 @@ import type {
   Lens,
   SyncSummary,
 } from '../../features/admin-semantic-layer/types'
+import { humanError } from '../../api/errorMessages'
 
 const KEY = ['admin-semantic-layer'] as const
 const LENSES: readonly Lens[] = ['coverage', 'health', 'mute', 'feedback']
@@ -155,7 +156,7 @@ function AdminSemanticLayerRoute() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: KEY })
   const onError = (error: unknown) =>
-    toast(error instanceof Error ? error.message : 'Request failed.', 'error')
+    toast(error instanceof Error ? humanError(error) : 'Request failed.', 'error')
 
   const refresh = useMutation({
     mutationFn: client.refresh,

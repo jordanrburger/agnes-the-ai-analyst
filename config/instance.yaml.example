@@ -227,12 +227,8 @@ auth:
   # providers: [google, email, password, keboola, microsoft]
   #                                 # Which login methods this instance offers.
   #                                 # Unset = every configured provider EXCEPT
-  #                                 # `email` (default) — the magic link's
-  #                                 # single-use verify link can be silently
-  #                                 # burned by a corporate mail scanner
-  #                                 # before the human clicks, so it is
-  #                                 # opt-in only: list `email` explicitly to
-  #                                 # offer it. Explicit empty list is
+  #                                 # `email` (default).
+  #                                 # Explicit empty list is
   #                                 # rejected. Excluded providers' endpoints
   #                                 # return 404. Env override:
   #                                 # AGNES_AUTH_PROVIDERS (comma-sep).

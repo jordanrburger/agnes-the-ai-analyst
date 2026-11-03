@@ -1125,8 +1125,8 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -
     """List your own issue reports.
 
     status: active (not resolved, the default) | open | awaiting_customer |
-    resolved | all. ``awaiting_customer`` is set by the support tracker and
-    means the reporter is the one being waited on.
+    resolved | all. ``awaiting_customer`` is set by the support tracker or
+    staff and means the reporter is the one being waited on.
 
     Same tool as the server's `list_my_issues`.
     """

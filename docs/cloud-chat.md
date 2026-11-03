@@ -2191,6 +2191,12 @@ How it works:
   (renaming where its spelling differs), logs what it drops, and omits the
   header when nothing survives — an unknown future beta degrades one
   optional feature instead of 400-ing every turn.
+- **No session-title call:** the runner starts the CLI with a session name
+  (`--name`), so the CLI never asks a model for a session title of its own;
+  Agnes titles chats itself. Without a name, the CLI makes that call on its
+  background model, which on Vertex is `claude-sonnet-4-5@20250929` unless
+  `chat.vertex_background_model` names another, and a project that has not
+  enabled that model refuses it twice on every turn.
 
 Operator prerequisites:
 

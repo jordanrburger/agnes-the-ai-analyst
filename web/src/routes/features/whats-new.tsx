@@ -32,6 +32,7 @@ import {
   type TimelineSearch,
 } from '../../features/agnes-features/timeline'
 import type { FeatureNews, FeatureNewsEntry } from '../../features/agnes-features/types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const Route = createFileRoute('/features/whats-new')({
   validateSearch: validateTimelineSearch,
@@ -59,7 +60,7 @@ function selectionOf(search: TimelineSearch): FacetSelection {
 }
 
 function pluralChanges(count: number): string {
-  return `${count} ${count === 1 ? 'change' : 'changes'}`
+  return pluralize(count, 'change')
 }
 
 function WhatsNewTimelineRoute() {

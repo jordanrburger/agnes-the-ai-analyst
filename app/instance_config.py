@@ -1292,6 +1292,12 @@ def get_data_app_discuss_chat_enabled() -> bool:
     return bool(switch_value("data_app_discuss_chat"))
 
 
+def get_unsaved_changes_guard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("unsaved_changes_guard"))
+
+
 def get_plugins_destination_enabled() -> bool:
     from app.switches import switch_value
 

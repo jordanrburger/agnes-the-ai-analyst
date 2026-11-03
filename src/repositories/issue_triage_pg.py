@@ -50,6 +50,15 @@ KEY_NOT_RELEASED_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id AND k.external_key = r.external_key)"
 )
 
+TRACKER_HOLDS_SQL = (
+    f"((r.external_key IS NOT NULL AND {KEY_NOT_RELEASED_SQL}) "
+    "OR EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id AND l.answered_at IS NULL AND l.error IS NULL) "
+    "OR EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id "
+    "AND (t.responder_kind = 'support_tracker' OR t.state = 'waiting')) "
+    "OR (CAST(:bound_after AS timestamptz) IS NOT NULL AND r.external_key IS NULL AND r.external_error IS NULL "
+    f"AND r.created_at >= CAST(:bound_after AS timestamptz) AND {NOT_HELD_FROM_TRACKER_SQL}))"
+)
+
 
 def insert_move(
     conn: Connection,
@@ -489,6 +498,14 @@ class IssueTriagePgRepository:
             retries = relink is not None and responder.kind == "support_tracker"
             if current["responder_id"] == responder.id and not retries:
                 raise ReassignRefused(REFUSED_SAME)
+            if responder.kind == "support_tracker" and report["status"] == "awaiting_customer":
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_reports SET status = 'open', updated_at = current_timestamp "
+                        "WHERE id = :id AND status = 'awaiting_customer'"
+                    ),
+                    {"id": issue_id},
+                )
             source = releases[0] if releases else relink
             if responder.kind == "support_tracker" and source is not None:
                 if not allow_relink:

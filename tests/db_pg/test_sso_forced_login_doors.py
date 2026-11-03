@@ -501,12 +501,27 @@ def test_verify_get_redirects_forced_domain_to_sso_without_cookie(email_env):
     assert "access_token" not in r.headers.get("set-cookie", "")
 
 
-def test_verify_get_still_works_outside_forced_domains(email_env):
+def _confirm_link(client, body: dict):
+    client.cookies.set("web_csrf", "forced-csrf")
+    return client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": "forced-csrf"})
+
+
+def test_verify_confirm_redirects_forced_domain_to_sso_without_cookie(email_env):
+    client, _ = email_env
+    _set_config([OTHER_DOMAIN])
+    tok = _mint_reset_token("forced1")
+    _set_config([FORCED_DOMAIN])
+
+    r = _confirm_link(client, {"email": FORCED_EMAIL, "token": tok, "next": "/catalog"})
+    assert r.status_code == 200
+    assert r.json()["redirect"] == "/auth/sso/login?next=%2Fcatalog"
+    assert "access_token" not in r.headers.get("set-cookie", "")
+    assert _row("forced1").get("reset_token") == hash_token(tok)
+
+
+def test_verify_confirm_still_works_outside_forced_domains(email_env):
     client, _ = email_env
     tok = _mint_reset_token("free1")
-    r = client.get(
-        f"/auth/email/verify?email={FREE_EMAIL}&token={tok}",
-        follow_redirects=False,
-    )
-    assert r.status_code == 302
+    r = _confirm_link(client, {"email": FREE_EMAIL, "token": tok})
+    assert r.status_code == 200
     assert "access_token" in r.headers.get("set-cookie", "")

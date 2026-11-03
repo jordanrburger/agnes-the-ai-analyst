@@ -13,12 +13,12 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { LandingArrangeBar, LandingArrangeMenu } from '../../patterns/LandingArrange'
 import { LandingToggles } from '../../patterns/LandingPage'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
-import { ALL_FEATURES, type HomeFeatures } from './api'
+import { ALL_FEATURES, type HomeFeatures, type homeDashboardApi } from './api'
 import {
   layoutPresets,
   presetOf,
@@ -34,6 +34,7 @@ import {
   type HomeSection,
   type LayoutPreset,
 } from './homeLayout'
+import { AddTileDialog } from './Tiles'
 
 const SECTION_ICON: Record<HomeSection, ReactNode> = {
   numbers: <ChartLine size={16} />,
@@ -88,19 +89,29 @@ export function TodaySources({
   )
 }
 
+export interface AddNumberEntry {
+  client: ReturnType<typeof homeDashboardApi>
+  brand: string
+  onTrack?: (text: string) => void
+}
+
 export function HomeArrangeBar({
   layout,
   onLayout,
   onReset,
   onDone,
   features = ALL_FEATURES,
+  numbers,
 }: {
   layout: HomeLayout
   onLayout: (layout: HomeLayout, message?: string) => void
   onReset: () => void
   onDone: () => void
   features?: HomeFeatures
+  numbers?: AddNumberEntry
 }) {
+  const [adding, setAdding] = useState(false)
+  const canAddNumber = numbers && sectionAvailable(features, 'numbers')
   const hidden = sectionOrder(layout).filter(
     (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
   )
@@ -148,6 +159,17 @@ export function HomeArrangeBar({
           )
         }
       />
+      {canAddNumber && (
+        <Button
+          variant="invisible"
+          size="small"
+          aria-label="Add a number"
+          onClick={() => setAdding(true)}
+        >
+          <ChartLine size={14} aria-hidden />
+          <span className="landing-arrange-bar__label">Add a number</span>
+        </Button>
+      )}
       <Button variant="invisible" size="small" aria-label="Reset layout" onClick={onReset}>
         <RotateCcw size={14} aria-hidden />
         <span className="landing-arrange-bar__label">Reset</span>
@@ -156,6 +178,16 @@ export function HomeArrangeBar({
         <Check size={14} aria-hidden />
         Done
       </Button>
+      {canAddNumber && (
+        <AddTileDialog
+          open={adding}
+          client={numbers.client}
+          full={false}
+          onClose={() => setAdding(false)}
+          brand={numbers.brand}
+          onTrack={numbers.onTrack}
+        />
+      )}
     </LandingArrangeBar>
   )
 }

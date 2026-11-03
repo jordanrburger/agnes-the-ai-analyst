@@ -9,6 +9,7 @@ import {
   type FlatOrdering,
 } from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 function NameCell({
   href,
@@ -232,12 +233,8 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
         <span className="adp-num">
           {e.contents}{' '}
           {e.kind === 'Data package'
-            ? e.contents === 1
-              ? 'table'
-              : 'tables'
-            : e.contents === 1
-              ? 'item'
-              : 'items'}
+            ? pluralWord(e.contents, 'table')
+            : pluralWord(e.contents, 'item')}
         </span>
       ),
   },

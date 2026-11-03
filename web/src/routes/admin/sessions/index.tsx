@@ -31,6 +31,7 @@ import {
 } from '../../../features/admin-sessions/dialogs'
 import { describeView, fmtN } from '../../../features/admin-sessions/format'
 import { SessionsIntro } from '../../../features/admin-sessions/intro'
+import { humanError } from '../../../api/errorMessages'
 
 type Search = Partial<SessionsFilters> & { page?: number }
 
@@ -130,7 +131,8 @@ function SessionsRoute() {
   const onAnnotationError = (error: unknown) => {
     const next = conflictOf(error)
     if (next) setConflict(next)
-    else toast(error instanceof Error ? error.message : 'Could not save the annotation.', 'error')
+    else
+      toast(error instanceof Error ? humanError(error) : 'Could not save the annotation.', 'error')
   }
   const refreshRows = () => queryClient.invalidateQueries({ queryKey: ['admin-sessions'] })
 
@@ -156,7 +158,7 @@ function SessionsRoute() {
       setSavingView(false)
       void queryClient.invalidateQueries({ queryKey: ['admin-sessions', 'views'] })
     },
-    onError: (error) => toast(error.message, 'error'),
+    onError: (error) => toast(humanError(error), 'error'),
   })
   const deleteView = useMutation({
     mutationFn: (id: string) => client.deleteView(id),
@@ -164,7 +166,7 @@ function SessionsRoute() {
       setDeleting(null)
       void queryClient.invalidateQueries({ queryKey: ['admin-sessions', 'views'] })
     },
-    onError: (error) => toast(error.message, 'error'),
+    onError: (error) => toast(humanError(error), 'error'),
   })
 
   const result = rows.data

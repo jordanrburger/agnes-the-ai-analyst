@@ -79,6 +79,7 @@ import {
   type DataAppPatchResult,
   type DataAppTable,
 } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -116,10 +117,10 @@ const IDLE_TIMEOUT_CUSTOM = 'custom'
 function formatIdleTimeout(seconds: number): string {
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600
-    return hours === 1 ? '1 hour' : `${hours} hours`
+    return pluralize(hours, 'hour')
   }
   const minutes = seconds / 60
-  return minutes === 1 ? '1 minute' : `${minutes} minutes`
+  return pluralize(minutes, 'minute')
 }
 
 const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [

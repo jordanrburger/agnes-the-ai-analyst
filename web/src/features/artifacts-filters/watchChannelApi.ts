@@ -164,11 +164,8 @@ export function watchErrorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) {
     const d = error.detail
     if (d && typeof d === 'object' && !Array.isArray(d)) {
-      const o = d as { message?: unknown; error?: unknown; hint?: unknown }
-      const head =
-        (typeof o.message === 'string' && o.message) ||
-        (typeof o.error === 'string' && o.error) ||
-        fallback
+      const o = d as { message?: unknown; hint?: unknown }
+      const head = (typeof o.message === 'string' && o.message) || fallback
       return typeof o.hint === 'string' && o.hint ? `${head} (${o.hint})` : head
     }
     if (typeof d === 'string' && d) return d

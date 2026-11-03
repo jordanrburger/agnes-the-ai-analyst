@@ -1,5 +1,6 @@
 import { ApiError } from '../../api/errors'
 import type { NoticeTone } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const say = (brand: string) => ({
   restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
@@ -90,7 +91,7 @@ const rateLimitedCopy = (
 ) => {
   if (typeof retryAfterSeconds === 'number' && retryAfterSeconds >= 1) {
     const seconds = Math.ceil(retryAfterSeconds)
-    return `You're sending messages too quickly. Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'} and try again.`
+    return `You're sending messages too quickly. Wait ${pluralize(seconds, 'second')} and try again.`
   }
   return sentence || fallback
 }

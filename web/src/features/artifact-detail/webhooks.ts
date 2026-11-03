@@ -1,5 +1,6 @@
 import { authHeaderFrom } from '../artifacts-filters/watchChannelApi'
 import type { Webhook, WebhookCreate } from './api'
+import { pluralWord } from '../../patterns/pluralize'
 
 export const WEBHOOK_EVENTS = [
   { value: 'version', title: 'New version', description: 'A new version was published.' },
@@ -50,5 +51,5 @@ export function webhookBody(form: WebhookForm): WebhookCreate {
 export function failureText(webhook: Webhook): string | null {
   const failures = webhook.failures ?? 0
   if (failures <= 0) return null
-  return `${failures} failed ${failures === 1 ? 'delivery' : 'deliveries'} in a row`
+  return `${failures} failed ${pluralWord(failures, 'delivery', 'deliveries')} in a row`
 }

@@ -30,6 +30,11 @@ If your reports go to a support team, you also get a notification in your
 [Inbox](/inbox) when support replies, resolves your report, waits for your
 answer or closes it to replies.
 
+A report marked **Waiting for your reply** needs an answer from you. You get a
+notification with the same words. Support can ask this, and so, if your admin
+has turned this on, can the team that answers it inside {{ brand }}; when that
+team asked, your reply sets the report back to Open.
+
 You can attach up to five files to a comment, each up to 50 MB (3.5 MB on an
 instance without a public https address). If your reports go to a support
 team, a file over 3.5 MB reaches them as a download link that works for 30
@@ -56,6 +61,11 @@ reports has an **Assigned to my teams** tab. Open a report to reply, resolve
 it, or reassign it to another team with a short reason. The reporter doesn't
 see who had it or why it moved. You get a notification in your Inbox when a
 report is assigned to your team.
+
+If your admin has turned this on, **Mark waiting on reporter** beside
+**Resolve** says you need an answer from the reporter: they get a notification,
+and their reply, or **Back to open**, sets the report back to Open. It is not
+offered for a report a support team handles, because support sets its status.
 
 If your admin has turned on duplicates, use **Mark as duplicate** on a report
 about the same problem as another one. It is resolved, points to the original,

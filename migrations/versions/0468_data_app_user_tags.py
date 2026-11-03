@@ -1,6 +1,6 @@
 """data apps — personal labels (private per-user labels on apps).
 
-Revision ID: 0467_data_app_user_tags
+Revision ID: 0468_data_app_user_tags
 Revises: 0466_artifact_space_rename
 Create Date: 2026-10-30
 """
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0467_data_app_user_tags"
-down_revision: str | Sequence[str] | None = "0466_artifact_space_rename"
+revision: str = "0468_data_app_user_tags"
+down_revision: str | Sequence[str] | None = "0467_home_pin_kind"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

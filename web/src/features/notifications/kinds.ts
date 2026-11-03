@@ -1,4 +1,5 @@
 import type { KindGlyphName } from '../../patterns/KindGlyph'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type KindTone = 'library' | 'plugin' | 'memory' | 'agent' | 'neutral'
 export type InboxGlyph = KindGlyphName | 'wallet'
@@ -122,7 +123,7 @@ const QUEUE_NOUNS: Record<string, [string, string]> = {
 export function olderLabel(queue: string, count: number | null): string {
   const [one, many] = QUEUE_NOUNS[queue] ?? ['item', 'items']
   if (count === null) return `Older ${many}`
-  return `${count} older ${count === 1 ? one : many}`
+  return `${count} older ${pluralWord(count, one, many)}`
 }
 
 export function isQueueKey(key: string): boolean {

@@ -280,6 +280,9 @@ describe('SemanticSourcesPage', () => {
   it('shows the failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/semantic-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    await toastShown('Failed to load sources: boom', 'error')
+    await toastShown(
+      'Failed to load sources: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })

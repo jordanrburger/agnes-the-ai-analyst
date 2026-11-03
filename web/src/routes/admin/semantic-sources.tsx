@@ -12,6 +12,7 @@ import {
   semanticSourceRowActions,
 } from '../../features/semantic-sources/columns'
 import type { SemanticSource } from '../../features/semantic-sources/types'
+import { humanError } from '../../api/errorMessages'
 
 const SUBTITLE = (
   <>
@@ -54,7 +55,7 @@ function SemanticSourcesRoute() {
   const sources = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
 
   useEffect(() => {
-    if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
+    if (sources.error) toast('Failed to load sources: ' + humanError(sources.error), 'error')
   }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -66,7 +67,7 @@ function SemanticSourcesRoute() {
       setCreating(false)
       return invalidate()
     },
-    onError: (e: Error) => toast('Add failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Add failed: ' + humanError(e), 'error'),
   })
 
   const toggle = useMutation({
@@ -77,7 +78,7 @@ function SemanticSourcesRoute() {
       toast(s.enabled !== false ? 'Source disabled' : 'Source enabled', 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const sync = useMutation({
@@ -94,7 +95,7 @@ function SemanticSourcesRoute() {
       return invalidate()
     },
     onError: (e: Error) => {
-      toast('Sync failed: ' + e.message, 'error')
+      toast('Sync failed: ' + humanError(e), 'error')
       return invalidate()
     },
   })
@@ -108,7 +109,7 @@ function SemanticSourcesRoute() {
       setDeleting((current) => (current?.id === id ? null : current))
       return invalidate()
     },
-    onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setDeleting(null), [])

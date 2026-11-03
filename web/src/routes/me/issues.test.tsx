@@ -248,7 +248,7 @@ describe('MyIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     const row = rowOf('Export button does nothing')
-    expect(within(row).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(row).getByText('Waiting for your reply')).toBeInTheDocument()
     expect(within(row).queryByText('Waiting on reporter')).toBeNull()
   })
 
@@ -366,7 +366,10 @@ describe('MyIssuesPage', () => {
   it('reports a load failure through the shared toast', async () => {
     const view = mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
     await within(view.container).findByText(/Failed to load/)
-    await toastShown('Failed to load: boom', 'error')
+    await toastShown(
+      'Failed to load: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })
 

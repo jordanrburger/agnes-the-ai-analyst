@@ -4,6 +4,7 @@ import type { TreeNode } from '../../patterns/TreePicker'
 import { MODE_LABELS } from '../admin-tables/model'
 import { refusalText, widenTables } from './bigquery'
 import type { RegisterTableBody, SourceConnection, SourceTablesListing } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SfAuth = 'password' | 'key_pair'
 export type SfMode = 'remote' | 'materialized'
@@ -123,7 +124,7 @@ export function connectionRefusal(error: unknown, source: string): SfRefusal | n
     : []
   const sample = Array.isArray(detail.sample_tables) ? detail.sample_tables.map(String) : []
   const parts = [
-    `${n === 1 ? '1 registered table resolves' : `${n} registered tables resolve`} against the current ${source} connection.`,
+    `${pluralize(n, 'registered table resolves', 'registered tables resolve')} against the current ${source} connection.`,
     changes.length > 0 ? `Changing ${changes.join('; ')}.` : '',
     sample.length > 0 ? `For example: ${sample.join(', ')}${sample.length < n ? ', …' : ''}.` : '',
     'They keep naming the old database or schema and stop resolving after this change: re-register them, or make sure the new upstream carries the same names.',
@@ -276,12 +277,12 @@ export async function connectSemantic(
     if (invalid > 0)
       return {
         tone: 'warn',
-        text: `Semantic layer: synced with ${invalid} document${invalid === 1 ? '' : 's'} skipped — see Semantic sources.`,
+        text: `Semantic layer: synced with ${pluralize(invalid, 'document')} skipped — see Semantic sources.`,
       }
     const written = report.models_written ?? 0
     return {
       tone: 'neutral',
-      text: `Semantic layer enabled — ${written} model${written === 1 ? '' : 's'} imported.`,
+      text: `Semantic layer enabled — ${pluralize(written, 'model')} imported.`,
     }
   } catch (error) {
     return {
@@ -306,7 +307,7 @@ export interface SfPick {
   mode: SfMode
 }
 
-const tablesText = (n: number) => `${n} ${n === 1 ? 'table' : 'tables'}`
+const tablesText = (n: number) => pluralize(n, 'table')
 
 export function schemaNodes(listing: SourceTablesListing): TreeNode[] {
   return listing.schemas.map((s) => ({

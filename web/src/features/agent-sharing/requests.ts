@@ -2,6 +2,7 @@ import type { components } from '../../api/schema'
 import { formatTimestamp } from '../../patterns/timeFormat'
 import { firstName, ownerLabel } from '../admin-agents/PendingBlock'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
+import { pluralize } from '../../patterns/pluralize'
 
 /** One waiting share request, with the agent it is about. */
 export interface ShareRequest {
@@ -127,11 +128,11 @@ export function peopleCount(
 ): string {
   const n = request.member_count
   if (n === null || n === undefined) return ''
-  if (request.is_everyone) return `${n} ${n === 1 ? 'person' : 'people'}`
+  if (request.is_everyone) return pluralize(n, 'person', 'people')
   const owner = firstName(ownerName)
   return n === 0
     ? `No one besides ${owner}`
-    : `${n} ${n === 1 ? 'person' : 'people'} besides ${owner}`
+    : `${pluralize(n, 'person', 'people')} besides ${owner}`
 }
 
 /** Who asked, by name where we have one. */

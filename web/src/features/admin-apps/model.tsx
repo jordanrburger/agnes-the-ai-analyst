@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import { StatusMark, TitleCell, Timestamp, type Column, type IndexOrdering } from '../../patterns'
 import type { AdminAppRow } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export const ORDERINGS: IndexOrdering<AdminAppRow>[] = [
   {
@@ -44,7 +45,7 @@ function StateCell({ row }: { row: AdminAppRow }) {
 
 function idleText(days: number | null | undefined): string | null {
   if (days === null || days === undefined) return null
-  return days === 1 ? 'unused for 1 day' : `unused for ${days} days`
+  return `unused for ${pluralize(days, 'day')}`
 }
 
 function LastUsedCell({ row }: { row: AdminAppRow }) {

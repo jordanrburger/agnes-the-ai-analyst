@@ -10,6 +10,7 @@ import {
   type Holder,
   type ResourceRow,
 } from './model'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const SYNC_LABEL: Record<string, string> = {
   'system:google-sync': 'Synced from Google',
@@ -224,9 +225,9 @@ export function memberTotal(group: OverviewGroup, accountTotal: number): number 
 
 export function membersText(group: OverviewGroup, accountTotal: number): string {
   const n = memberTotal(group, accountTotal)
-  return `${n} ${n === 1 ? 'member' : 'members'}`
+  return pluralize(n, 'member')
 }
 
 export function loses(n: number): string {
-  return n === 1 ? 'loses' : 'lose'
+  return pluralWord(n, 'loses', 'lose')
 }

@@ -37,12 +37,6 @@ def issue_ref(report: Mapping[str, Any], *, prefix: str = "#") -> str:
 
 
 ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "other")
-#: ``awaiting_customer`` is written by ONE caller, the inbound tracker push
-#: (``apply_external_change``): support moved the ticket to a state that says
-#: the ball is the reporter's. Nothing in Agnes sets it, and a reporter cannot
-#: reach it by commenting. It is deliberately vendor-neutral rather than the
-#: tracker's own workflow name, or every rename over there becomes a migration
-#: here.
 ISSUE_STATUSES: tuple[str, ...] = ("open", "awaiting_customer", "resolved")
 IGNORED_CHANGE_REASONS: tuple[str, ...] = ("other_ticket", "resolved_unlinked", "released")
 #: A LIST FILTER, never a stored value: no row ever holds it. The list filter
