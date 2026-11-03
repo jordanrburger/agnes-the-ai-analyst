@@ -7,6 +7,7 @@ import { useKnowledgeMatches } from './needsYou'
 import { knowledgeTabHref, knowledgeTabs, type KnowledgeTabId } from './tabs'
 
 const NAMES: Record<KnowledgeTabId, string> = {
+  topics: 'Topics',
   definitions: 'Definitions',
   decisions: 'Decisions',
   memory: 'Memory',

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
+import { TopicItemPanel } from '../../../features/knowledge/TopicItemPanel'
 import {
   TOPIC_FAILED,
   TOPIC_NOT_FOUND,
@@ -12,13 +13,17 @@ import type { Topic } from '../../../features/knowledge/topics'
 import { DetailPage } from '../../../patterns'
 
 export const Route = createFileRoute('/knowledge/topics/$topic')({
+  validateSearch: (raw: Record<string, unknown>): { sel?: string } =>
+    typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {},
   component: TopicRoute,
 })
 
 function TopicRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const { topic } = Route.useParams()
-  const { query, usedFor, actions } = useTopicPage(api, bootstrap, topic)
+  const { sel } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const { query, usedFor, actions, role } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)
   return (
     <DetailPage<Topic>
@@ -30,6 +35,23 @@ function TopicRoute() {
       failed={TOPIC_FAILED}
       notFound={TOPIC_NOT_FOUND}
     >
+      <TopicItemPanel
+        topic={query.data}
+        sel={sel}
+        onSelect={(next) =>
+          void navigate({
+            search: next ? { sel: next } : {},
+            replace: next === undefined,
+            resetScroll: false,
+          })
+        }
+        api={api}
+        bootstrap={bootstrap}
+        memoryActions={actions}
+        role={role}
+        usedFor={usedFor}
+        report={report.open}
+      />
       {report.dialog}
       {actions.dialog}
     </DetailPage>

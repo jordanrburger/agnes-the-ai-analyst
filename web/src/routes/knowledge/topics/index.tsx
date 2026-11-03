@@ -1,0 +1,102 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import { IndexPage, ResourceName, foldText, type Column } from '../../../patterns'
+import { HIDE_BELOW, StackedStatus, WIDTH, statusColumn, textColumn } from '../../../features/knowledge/columns'
+import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
+import { topicMark } from '../../../features/knowledge/topicParts'
+import { topicHref, type Topic } from '../../../features/knowledge/topics'
+import { useTopics } from '../../../features/knowledge/useTopics'
+
+interface TopicsSearch {
+  q?: string
+}
+
+export const Route = createFileRoute('/knowledge/topics/')({
+  validateSearch: (raw: Record<string, unknown>): TopicsSearch =>
+    typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {},
+  component: TopicsRoute,
+})
+
+function itemsLine(t: Topic): string {
+  const n = t.definitions.length + t.decisions.length + t.memory.length + t.answers.length
+  return n === 1 ? '1 item' : `${n} items`
+}
+
+function lead(t: Topic): string {
+  return (
+    t.agentsUse?.text ??
+    t.definitions[0]?.glossary?.text ??
+    t.definitions[0]?.summary ??
+    t.decisions[0]?.summary ??
+    t.memory[0]?.statement ??
+    ''
+  )
+}
+
+const COLUMNS: Column<Topic>[] = [
+  {
+    id: 'name',
+    header: 'Topic',
+    className: 'tw:w-full',
+    cell: (t) => {
+      const text = lead(t)
+      return (
+        <ResourceName
+          kind="library"
+          tone="library"
+          title={t.name}
+          href={topicHref(t.id)}
+          meta={text ? <span title={text}>{text}</span> : undefined}
+          detail={<StackedStatus mark={topicMark(t)} />}
+        />
+      )
+    },
+  },
+  textColumn('area', 'Area', (t: Topic) => t.area ?? 'Organization-wide', WIDTH.kind, HIDE_BELOW.kind),
+  statusColumn((t: Topic) => topicMark(t), null),
+  textColumn('items', 'Gathers', itemsLine, WIDTH.updated, HIDE_BELOW.updated),
+]
+
+function TopicsRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const views = useKnowledgeViews('topics')
+  const { topics, pending, failed } = useTopics(api, bootstrap)
+  const rows = useMemo(() => [...topics].sort((a, b) => a.name.localeCompare(b.name)), [topics])
+  return (
+    <IndexPage
+      header={KNOWLEDGE_HEADER}
+      viewsModel={views}
+      chrome="full"
+      search={{
+        label: 'Search topics',
+        placeholder: 'Search topics',
+        value: search.q ?? '',
+        onChange: (q) =>
+          void navigate({
+            search: q.trim() === '' ? {} : { q },
+            replace: true,
+            resetScroll: false,
+          }),
+        searchText: (t: Topic) =>
+          [t.name, ...t.aliases, t.area ?? '', lead(t)].map(foldText),
+      }}
+      query={{ data: pending ? undefined : rows, isPending: pending, isError: failed, error: null }}
+      body={{
+        columns: COLUMNS,
+        rowKey: (t: Topic) => t.id,
+        onRowActivate: (t: Topic) => void navigate({ href: topicHref(t.id) }),
+        sharedCells: true,
+        messages: {
+          loading: 'Gathering topics',
+          empty: {
+            title: 'No topics yet',
+            message: 'Topics appear as you agree on definitions and decisions.',
+          },
+          failed: 'Topics could not load. Reload the page to try again.',
+        },
+      }}
+    />
+  )
+}

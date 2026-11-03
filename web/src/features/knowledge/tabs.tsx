@@ -3,7 +3,7 @@ import type { IndexViewsModel } from '../../patterns'
 import type { Bootstrap } from '../../bootstrap'
 import { useKnowledgeMatches, useKnowledgeNeeds } from './needsYou'
 
-export type KnowledgeTabId = 'definitions' | 'decisions' | 'memory'
+export type KnowledgeTabId = 'topics' | 'definitions' | 'decisions' | 'memory'
 
 export const KNOWLEDGE_PATH = '/knowledge'
 
@@ -11,11 +11,12 @@ export const knowledgePath = (tab: KnowledgeTabId) => `${KNOWLEDGE_PATH}/${tab}`
 
 export const KNOWLEDGE_HEADER = {
   title: 'Everything in Knowledge',
-  subtitle: 'Every definition, decision and memory item, by kind.',
+  subtitle: 'Every topic, definition, decision and memory item, by kind.',
   back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
 } as const
 
 const TABS: readonly { id: KnowledgeTabId; label: string }[] = [
+  { id: 'topics', label: 'Topics' },
   { id: 'definitions', label: 'Definitions' },
   { id: 'decisions', label: 'Decisions' },
   { id: 'memory', label: 'Memory' },

@@ -166,7 +166,9 @@
 .knowledge-home__topic-foot {
   margin-top: auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
   align-items: center;
   gap: 4px 10px;
   font-size: 12px;
@@ -180,20 +182,9 @@
   color: var(--ds-text-secondary);
 }
 
-.knowledge-home__index {
-  margin: 14px 0 0;
-  font-size: 13px;
-  line-height: 1.9;
-  color: var(--ds-text-muted);
-}
-
-.knowledge-home__index > span:first-child {
-  margin-right: 6px;
-}
-
 .knowledge-home__sources {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -401,4 +392,16 @@
   margin: -16px 0 0;
   font-size: 13px;
   color: var(--ds-text-muted);
+}
+
+.knowledge-home__elsewhere {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ds-text-muted);
+}
+
+@media (max-width: 1100px) {
+  .knowledge-home__sources {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

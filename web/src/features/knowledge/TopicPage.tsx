@@ -22,9 +22,10 @@ import type { KnowledgeMemoryRow } from './memoryGroups'
 import { useMemoryActions, type MemoryActions } from './memoryActions'
 import { pageActions, ReportFooter, type ReportOpener } from './panelParts'
 import type { ReportTarget } from './report'
-import { KNOWLEDGE_PATH, knowledgePath } from './tabs'
+import { KNOWLEDGE_PATH } from './tabs'
 import { topicMark } from './topicParts'
-import type { Disagreement, Topic, TopicSide } from './topics'
+import { topicHref, type Disagreement, type Topic, type TopicSide } from './topics'
+import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
 
@@ -48,6 +49,7 @@ export function useTopicPage(
     },
     usedFor: data.usedFor,
     actions,
+    role: data.role,
   }
 }
 
@@ -76,10 +78,13 @@ export function topicHeader(t: Topic, report?: ReportOpener): DetailHeader {
   }
 }
 
-function sideHref(side: TopicSide): string {
-  return side.kind === 'memory'
-    ? `${knowledgePath('memory')}?sel=${encodeURIComponent(side.id)}`
-    : `${knowledgePath('decisions')}?sel=${encodeURIComponent(`decision:${side.id}`)}`
+const selHref = (base: string, sel: string) => `${base}?sel=${encodeURIComponent(sel)}`
+
+function sideHref(base: string, side: TopicSide): string {
+  return selHref(
+    base,
+    side.kind === 'memory' ? topicItemKey.memory(side.id) : topicItemKey.decision(side.id),
+  )
 }
 
 function DisagreementCard({
@@ -87,7 +92,9 @@ function DisagreementCard({
   memory,
   actions,
   shown,
+  base,
 }: {
+  base: string
   d: Disagreement
   memory: readonly KnowledgeMemoryRow[]
   actions: MemoryActions
@@ -143,7 +150,7 @@ function DisagreementCard({
       </p>
       <div className="topic-conflict__pair">
         {[d.a, d.b].map((side) => (
-          <AppLink key={side.id} href={sideHref(side)} className="topic-conflict__side">
+          <AppLink key={side.id} href={sideHref(base, side)} className="topic-conflict__side">
             <span className="topic-conflict__head">
               <span className="topic-conflict__kind">{side.label}</span>
               {markOf(side.mark)}
@@ -191,13 +198,13 @@ const markOf = (
   m: { tone: Parameters<typeof StatusMark>[0]['tone']; label: string } | null | undefined,
 ) => (m ? <StatusMark {...knowledgeStatus(m)} /> : null)
 
-function definitionRows(defs: readonly DefinitionRow[]) {
+function definitionRows(base: string, defs: readonly DefinitionRow[]) {
   return (
     <ul className="topic-rows">
       {defs.map((d) => (
         <Row
           key={d.key}
-          href={d.href}
+          href={selHref(base, topicItemKey.definition(d.key))}
           title={d.name}
           detail={[d.kind === 'metric' ? 'Metric' : 'Term', d.glossary?.text || d.summary]
             .filter(Boolean)
@@ -209,12 +216,12 @@ function definitionRows(defs: readonly DefinitionRow[]) {
   )
 }
 
-const decisionRows = (rows: readonly KnowledgeDecisionRow[]) => (
+const decisionRows = (base: string, rows: readonly KnowledgeDecisionRow[]) => (
   <ul className="topic-rows">
     {rows.map((r) => (
       <Row
         key={r.key}
-        href={r.href}
+        href={selHref(base, topicItemKey.decision(r.decision?.id ?? r.key))}
         title={r.title}
         detail={[r.area ?? 'Organization-wide', r.summary].join(' · ')}
         mark={markOf(r.mark)}
@@ -223,12 +230,12 @@ const decisionRows = (rows: readonly KnowledgeDecisionRow[]) => (
   </ul>
 )
 
-const memoryRows = (rows: readonly KnowledgeMemoryRow[]) => (
+const memoryRows = (base: string, rows: readonly KnowledgeMemoryRow[]) => (
   <ul className="topic-rows">
     {rows.map((r) => (
       <Row
         key={r.key}
-        href={`${knowledgePath('memory')}?sel=${encodeURIComponent(r.item.id)}`}
+        href={selHref(base, topicItemKey.memory(r.item.id))}
         title={r.title}
         detail={r.statement}
         mark={markOf(r.mark)}
@@ -237,11 +244,11 @@ const memoryRows = (rows: readonly KnowledgeMemoryRow[]) => (
   </ul>
 )
 
-const answerRows = (rows: readonly DefinitionRow[]) => (
+const answerRows = (base: string, rows: readonly DefinitionRow[]) => (
   <ul className="topic-rows">
     {rows.map((r) => (
       <li key={r.key} className="topic-row">
-        <AppLink href={r.href} className="topic-row__main">
+        <AppLink href={selHref(base, topicItemKey.definition(r.key))} className="topic-row__main">
           <span className="topic-row__title">{r.name}</span>
           {r.summary ? <span className="topic-row__detail">{r.summary}</span> : null}
         </AppLink>
@@ -268,6 +275,7 @@ export function topicSections(
     usedFor: (row: DefinitionRow) => PackageRef[]
   },
 ): DetailSection[] {
+  const base = topicHref(t.id)
   const target = topicTarget(t)
   const sections: DetailSection[] = []
   sections.push({
@@ -305,6 +313,7 @@ export function topicSections(
               memory={t.memory}
               actions={ctx.actions}
               shown={t.agentsUse?.text ?? null}
+              base={base}
             />
           ))}
         </div>
@@ -314,14 +323,14 @@ export function topicSections(
     sections.push({
       id: 'definitions',
       title: t.definitions.length === 1 ? 'Definition' : 'Definitions',
-      body: definitionRows(t.definitions),
+      body: definitionRows(base, t.definitions),
     })
   if (t.decisions.length)
-    sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(t.decisions) })
+    sections.push({ id: 'decisions', title: 'Decisions', body: decisionRows(base, t.decisions) })
   if (t.memory.length)
-    sections.push({ id: 'learned', title: 'What Agnes learned', body: memoryRows(t.memory) })
+    sections.push({ id: 'learned', title: 'What Agnes learned', body: memoryRows(base, t.memory) })
   if (t.answers.length)
-    sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(t.answers) })
+    sections.push({ id: 'answers', title: 'Ready answers', body: answerRows(base, t.answers) })
   const packages = [...new Map(t.definitions.flatMap(ctx.usedFor).map((p) => [p.slug, p])).values()]
   if (packages.length)
     sections.push({

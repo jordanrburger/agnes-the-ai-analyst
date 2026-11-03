@@ -1,6 +1,6 @@
 import { Button, SearchInput } from '@keboola/design'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
@@ -10,6 +10,7 @@ import {
   StatusMark,
   foldText,
   matchesAllTerms,
+  useNarrow,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
   type KnowledgeMapNode,
@@ -90,17 +91,6 @@ function useMapData(topics: readonly Topic[], usedFor: ReturnType<typeof useTopi
   }, [topics, usedFor])
 }
 
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 640px)').matches)
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 640px)')
-    const update = () => setNarrow(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-  return narrow
-}
-
 export function KnowledgeHome({
   api,
   bootstrap,
@@ -124,7 +114,6 @@ export function KnowledgeHome({
     [topics, terms],
   )
   const featured = terms ? shown : shown.filter((t) => t.state !== 'conflict').slice(0, FEATURED)
-  const rest = terms ? [] : shown.filter((t) => !featured.includes(t) && t.state !== 'conflict')
 
   if (failed)
     return (
@@ -223,9 +212,11 @@ export function KnowledgeHome({
               ? `${shown.length} found`
               : 'Everything Agnes knows about one concept, in one place'}
           </span>
-          <AppLink href={knowledgePath('definitions')} className="knowledge-home__more">
-            All definitions, decisions and memory
-          </AppLink>
+          {terms ? null : (
+            <AppLink href={knowledgePath('topics')} className="knowledge-home__more">
+              See all {topics.length} topics
+            </AppLink>
+          )}
         </div>
         {pending ? (
           <StateView state="loading" message="Gathering topics" />
@@ -261,15 +252,15 @@ export function KnowledgeHome({
             })}
           </ul>
         )}
-        {rest.length > 0 ? (
-          <p className="knowledge-home__index">
-            <span>Also:</span>
-            {rest.map((t, i) => (
-              <span key={t.id}>
-                <AppLink href={topicHref(t.id)}>{t.name}</AppLink>
-                {i < rest.length - 1 ? <span aria-hidden="true"> · </span> : null}
-              </span>
-            ))}
+        {terms ? (
+          <p className="knowledge-home__elsewhere">
+            Also look in{' '}
+            <AppLink href={`/library?q=${encodeURIComponent(terms)}`}>data and documents</AppLink>{' '}
+            or{' '}
+            <AppLink href={`${knowledgePath('definitions')}?q=${encodeURIComponent(terms)}`}>
+              every definition, decision and memory item
+            </AppLink>
+            .
           </p>
         ) : null}
       </section>
@@ -297,6 +288,12 @@ export function KnowledgeHome({
               <AppLink href="/library?map=open" className="knowledge-home__source">
                 <span className="knowledge-home__source-name">People and projects</span>
                 <span>Clients, people and projects found in your documents</span>
+              </AppLink>
+            </li>
+            <li>
+              <AppLink href={knowledgePath('definitions')} className="knowledge-home__source">
+                <span className="knowledge-home__source-name">Everything</span>
+                <span>Every definition, decision and memory item</span>
               </AppLink>
             </li>
           </ul>
