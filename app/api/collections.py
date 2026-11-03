@@ -42,6 +42,7 @@ from typing import Annotated, Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
@@ -727,9 +728,7 @@ def get_collection(
 def _purge_derived_tabular_rows(corpus_id: str) -> None:
     """Remove derived table_registry rows + parquet files for a corpus.
 
-    Runs on a worker thread or a job, never on the event loop: the rebuild takes
-    as long as every source's parquet hashing. After removing
-    registry rows we call ``orchestrator.rebuild_source`` so the master views
+    After removing registry rows we call ``orchestrator.rebuild_source`` so the master views
     in ``analytics.duckdb`` no longer expose the deleted table(s). Best-effort:
     a rebuild failure is logged but not raised — the durable artifacts (registry
     + parquet) are already gone.
@@ -1392,13 +1391,19 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
     )
 
 
-def _upsert_corpus_file_serialized(collection_id: str, upload: UploadFile, **fields: Any) -> tuple[str, bool, int]:
+def _upsert_corpus_file_serialized(
+    collection_id: str, upload: UploadFile, *, rejected_detail: dict | None = None, **fields: Any
+) -> tuple[dict, bool, int]:
     storage_path = fields.get("storage_path")
     with _corpus_file_write_lock:
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
-        return _upsert_corpus_file(collection_id, **fields)
+        file_id, needs_processing, claims_purged = _upsert_corpus_file(collection_id, **fields)
+        cf_repo = corpus_files_repo()
+        if rejected_detail is not None:
+            cf_repo.set_status(file_id, status="rejected", detail=rejected_detail)
+        return cf_repo.get(file_id), needs_processing, claims_purged
 
 
 def _upsert_corpus_file(
@@ -2023,10 +2028,11 @@ async def upload_files(
             # path/source anchor.
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
-            file_id, _, claims_purged = await asyncio.to_thread(
+            row, _, claims_purged = await run_in_threadpool(
                 _upsert_corpus_file_serialized,
                 collection_id,
                 upload,
+                rejected_detail={"reason": "unsupported_type", "filename": fname},
                 path=effective_path,
                 stable_id=effective_stable_id,
                 source_doc_id=source_doc_id,
@@ -2038,12 +2044,6 @@ async def upload_files(
                 storage_path=storage_path,
                 sources_repo=sources_repo,
             )
-            cf_repo.set_status(
-                file_id,
-                status="rejected",
-                detail={"reason": "unsupported_type", "filename": fname},
-            )
-            row = cf_repo.get(file_id)
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             any_rejected = True
 
@@ -2075,7 +2075,7 @@ async def upload_files(
             # Match-then-insert-or-update-in-place. `needs_processing` is
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
-            file_id, needs_processing, claims_purged = await asyncio.to_thread(
+            row, needs_processing, claims_purged = await run_in_threadpool(
                 _upsert_corpus_file_serialized,
                 collection_id,
                 upload,
@@ -2091,7 +2091,7 @@ async def upload_files(
                 sources_repo=sources_repo,
                 defer_row_purge=_defer_purge_to_ordered_job,
             )
-            row = cf_repo.get(file_id)
+            file_id = row["id"]
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
                 _to_ingest.append(file_id)
@@ -2533,8 +2533,12 @@ def reingest_file(
 
     if role_enabled(Role.WORKER):
         with _corpus_file_write_lock:
+            row = cf_repo.get(file_id)
+            if not row or row.get("corpus_id") != collection_id:
+                raise HTTPException(status_code=404, detail="file_not_found")
             _purge_derived_tabular_row_for_file(collection_id, file_id)
             mark_reingest_requested(file_id, row.get("processing_detail"))
+            current = cf_repo.get(file_id)
 
         from src.ingest.runner import ingest_file
 
@@ -2556,8 +2560,11 @@ def reingest_file(
                     file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
                 )
             raise
+        current = cf_repo.get(file_id)
 
-    return _files_out([cf_repo.get(file_id)], read_scope_for_request(user))[0]
+    if current is None:
+        raise HTTPException(status_code=404, detail="file_not_found")
+    return _files_out([current], read_scope_for_request(user))[0]
 
 
 # ---------------------------------------------------------------------------
