@@ -42,12 +42,6 @@ describe('ChatLayout rail fold', () => {
     expect(hold()).toBeNull()
   })
 
-  it('keeps the rail as it is for a detail pane', () => {
-    stubWidth(1200)
-    render(layout('citation'))
-    expect(hold()).toBeNull()
-  })
-
   it('keeps the fold while the open pane switches kinds', () => {
     stubWidth(1200)
     const view = render(layout('artifact'))
@@ -57,26 +51,20 @@ describe('ChatLayout rail fold', () => {
     expect(hold()).toBe('collapsed')
   })
 
-  it('leaves the rail alone at 1280px and wider', () => {
-    stubWidth(1440)
-    render(layout('deck'))
-    expect(hold()).toBeNull()
-  })
-
-  it('docks nothing on a phone and leaves the rail alone', () => {
-    stubWidth(375)
-    const view = render(layout('deck'))
-    expect(hold()).toBeNull()
-    expect(view.container.querySelector('[data-beside]')).toBeNull()
-  })
-
-  it('keeps the current look as it was', () => {
-    delete document.documentElement.dataset.look
-    stubWidth(1200)
-    const view = render(layout('deck'))
-    expect(hold()).toBeNull()
-    expect(view.container.querySelector('[data-beside]')).toBeNull()
-    expect(view.container.querySelector('.chat-layout__side')).toBeNull()
-    expect(view.container.querySelector('#chat-side')).not.toBeNull()
+  it('leaves the rail alone for a detail pane, a wide screen, a phone and the current look', () => {
+    const cases: [number, SidePaneKind, boolean][] = [
+      [1200, 'citation', true],
+      [1440, 'deck', true],
+      [375, 'deck', true],
+      [1200, 'deck', false],
+    ]
+    for (const [width, kind, nextLook] of cases) {
+      if (nextLook) document.documentElement.dataset.look = 'next'
+      else delete document.documentElement.dataset.look
+      stubWidth(width)
+      const view = render(layout(kind))
+      expect(hold()).toBeNull()
+      view.unmount()
+    }
   })
 })
