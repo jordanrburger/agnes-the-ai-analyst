@@ -44,7 +44,9 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import UserDefinedType
 
 from src.db_pg import Base
 
@@ -903,6 +905,26 @@ class ArtifactSearchIndex(Base):
     __table_args__ = (Index("ix_artifact_search_index_tsv", "tsv", postgresql_using="gin"),)
 
 
+class SectionEmbedding(UserDefinedType):
+    """A section's embedding: pgvector's ``vector`` where the extension exists, ``real[]`` where it does not."""
+
+    cache_ok = True
+
+    def __init__(self, *_args: Any) -> None:
+        super().__init__()
+
+    def get_col_spec(self, **_kw: Any) -> str:
+        return "real[]"
+
+    def matches_backend(self, backend_type: Any) -> bool:
+        if isinstance(backend_type, SectionEmbedding):
+            return True
+        return isinstance(backend_type, ARRAY) and isinstance(backend_type.item_type, REAL)
+
+
+ischema_names.setdefault("vector", SectionEmbedding)
+
+
 class ArtifactSearchSection(Base):
     __tablename__ = "artifact_search_sections"
 
@@ -912,7 +934,7 @@ class ArtifactSearchSection(Base):
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     section_text: Mapped[str] = mapped_column("text", Text, nullable=False)
-    embedding: Mapped[Any] = mapped_column(ARRAY(REAL()), nullable=True)
+    embedding: Mapped[Any] = mapped_column(SectionEmbedding(), nullable=True)
     model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
     generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))

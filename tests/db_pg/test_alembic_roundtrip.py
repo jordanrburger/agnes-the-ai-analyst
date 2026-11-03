@@ -187,7 +187,7 @@ def test_no_model_migration_drift(pg_engine):
     command.upgrade(cfg, "head")
 
     try:
-        from src.db_pg import Base
+        from src.db_pg import Base, compare_column_type
     except ImportError:
         pytest.skip("src.db_pg not present yet; drift test waits for Phase D")
         return
@@ -196,7 +196,7 @@ def test_no_model_migration_drift(pg_engine):
         mc = MigrationContext.configure(
             conn,
             opts={
-                "compare_type": True,
+                "compare_type": compare_column_type,
                 "compare_server_default": True,
                 "include_schemas": False,
             },

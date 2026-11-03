@@ -45,6 +45,20 @@ class Base(DeclarativeBase):
     """
 
 
+def compare_column_type(
+    _context: object,
+    _inspected_column: object,
+    _metadata_column: object,
+    inspected_type: object,
+    metadata_type: object,
+) -> bool | None:
+    """Alembic ``compare_type`` hook: a model type that accepts more than one backend type says so itself."""
+    matches = getattr(metadata_type, "matches_backend", None)
+    if matches is None:
+        return None
+    return not matches(inspected_type)
+
+
 _engine: Optional[sa.Engine] = None
 _session_factory: Optional[sessionmaker] = None
 _lock = threading.Lock()
