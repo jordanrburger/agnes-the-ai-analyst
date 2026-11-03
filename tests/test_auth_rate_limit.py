@@ -13,6 +13,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -183,6 +184,7 @@ def test_reset_confirm_rate_limited_after_10_requests(app_with_ratelimit, fresh_
                 "password": "newpassword123",
                 "confirm_password": "newpassword123",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         statuses.append(resp.status_code)
     # Pre-limit returns the form re-rendered with 'Invalid or expired'

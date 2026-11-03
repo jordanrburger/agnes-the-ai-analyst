@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.token_hash import hash_token
 from src.db import get_system_db
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 _LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
@@ -202,6 +203,7 @@ class TestInviteLifecycleIsRecorded:
                 "name": "Invitee",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code in (200, 302, 303), resp.text
 
@@ -223,6 +225,7 @@ class TestInviteLifecycleIsRecorded:
                 "confirm_password": "reset-new-pass-1",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         # A rejected reset re-renders the form with 200; only the redirect
         # means the password was actually changed and the cookie set.

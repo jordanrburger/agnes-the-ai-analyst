@@ -107046,6 +107046,20 @@
             ],
             "title": "Policy Mapping Status"
           },
+          "precision_notice": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Notice"
+          },
           "primary_key": {
             "anyOf": [
               {
