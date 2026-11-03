@@ -12,6 +12,7 @@ from tests.db_pg.test_artifacts_reader_pg import (  # noqa: F401
     reader_space,
 )
 
+COMPANION = "# Journal\n\nCompanion text for the journal page."
 HELPER = "/_static/review-helper.js"
 JOURNAL = "<!doctype html><html><body><h1>Journal</h1><p>Alpha bravo charlie delta.</p><script>window.pageProof=1</script></body></html>"
 
@@ -26,7 +27,9 @@ def world(published, reader_space, pg_engine_at_head, monkeypatch):
     monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: repo)
     pages = ArtifactPagesService(published["service"], repo)
     member = published["artifact"]
-    page = pages.create(actor={"id": OWNER}, artifact_id=member["id"], title="Journal", html=JOURNAL)
+    page = pages.create(
+        actor={"id": OWNER}, artifact_id=member["id"], title="Journal", html=JOURNAL, markdown_source=COMPANION
+    )
     return {
         "pages": pages,
         "repo": repo,
@@ -46,6 +49,7 @@ def _publish(world, html, base_version):
         artifact_id=world["member"]["id"],
         page_id=world["page"]["id"],
         html=html,
+        markdown_source=COMPANION,
         base_version=base_version,
     )
 
