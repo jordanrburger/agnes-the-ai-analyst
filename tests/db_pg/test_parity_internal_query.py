@@ -259,12 +259,12 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
 
     source = """
         SELECT * FROM (VALUES
-            (1, 1, 'a', NULL::bigint, 1.50::numeric, ARRAY['x'], true, NULL::boolean, TIMESTAMPTZ '2026-01-01 10:00+00'),
-            (2, 2, 'b', NULL, 12.345, ARRAY[]::text[], NULL, NULL, NULL),
-            (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-            (4, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-            (5, 7, 'c', NULL, 1000, ARRAY['y', 'z'], false, NULL, TIMESTAMPTZ '2026-01-02 10:00+00')
-        ) AS source(id, nullable_int, label, empty_int, amount, tags, flag, empty_flag, at)
+            (1, 1, 'a', NULL::bigint, 1.50::numeric, ARRAY['x'], true, NULL::boolean, TIMESTAMPTZ '2026-01-01 10:00+00', 'NaN'::float8),
+            (2, 2, 'b', NULL, 12.345, ARRAY[]::text[], NULL, NULL, NULL, NULL),
+            (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (4, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'NaN'),
+            (5, 7, 'c', NULL, 1000, ARRAY['y', 'z'], false, NULL, TIMESTAMPTZ '2026-01-02 10:00+00', NULL)
+        ) AS source(id, nullable_int, label, empty_int, amount, tags, flag, empty_flag, at, only_nan)
     """
 
     def snapshot(conn, name):

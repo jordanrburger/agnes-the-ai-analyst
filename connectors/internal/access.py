@@ -1573,7 +1573,7 @@ def _positive_query_setting(key: str, default, kind):
 
     try:
         raw = get_value("query", key, default=default)
-        if isinstance(raw, bool):
+        if isinstance(raw, bool | bytes):
             return default
         value = kind(raw)
         return value if math.isfinite(value) and value > 0 else default
@@ -1812,7 +1812,7 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: f
         conn.register("_pg_src_df", frame)
         _execute_copy_statement(conn, f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df", give_up_at)
         conn.unregister("_pg_src_df")
-        batches.append((batch, {name for name in col_names if frame[name].isna().all()}))
+        batches.append((batch, {name for name in col_names if all(row[name] is None for row in rows)}))
 
     with pg.exec_driver_sql(
         query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_FETCH_ROWS}
