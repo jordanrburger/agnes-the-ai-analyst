@@ -1535,7 +1535,7 @@ class IssueReportsPgRepository:
                         "UPDATE issue_reports r SET status = 'open' "
                         f"WHERE r.id = :id AND r.status = 'awaiting_customer' AND NOT {TRACKER_HOLDS_SQL}"
                     ),
-                    {"id": issue_id},
+                    {"id": issue_id, "bound_after": None},
                 ).rowcount
                 if reopened:
                     record_status_move(conn, issue_id, move=MOVE_REPORTER_REPLIED, actor_id=author_id)
@@ -1622,11 +1622,12 @@ class IssueReportsPgRepository:
                 raise IssueChangedMeanwhile(issue_id)
         return self.get(issue_id)
 
-    def tracker_holds(self, issue_id: str) -> bool:
+    def tracker_holds(self, issue_id: str, *, bound_after: datetime | None = None) -> bool:
         with self._engine.connect() as conn:
             return bool(
                 conn.execute(
-                    sa.text(f"SELECT {TRACKER_HOLDS_SQL} FROM issue_reports r WHERE r.id = :id"), {"id": issue_id}
+                    sa.text(f"SELECT {TRACKER_HOLDS_SQL} FROM issue_reports r WHERE r.id = :id"),
+                    {"id": issue_id, "bound_after": bound_after},
                 ).scalar()
             )
 
@@ -1637,6 +1638,7 @@ class IssueReportsPgRepository:
         waiting: bool,
         actor_id: str | None,
         triage_version: int | None = None,
+        bound_after: datetime | None = None,
     ) -> dict[str, Any] | None:
         before, after = ("open", "awaiting_customer") if waiting else ("awaiting_customer", "open")
         with self._engine.begin() as conn:
@@ -1648,7 +1650,7 @@ class IssueReportsPgRepository:
                      WHERE r.id = :id AND r.status = :before AND NOT {TRACKER_HOLDS_SQL}
                     """
                 ),
-                {"id": issue_id, "before": before, "after": after},
+                {"id": issue_id, "before": before, "after": after, "bound_after": bound_after},
             ).rowcount
             if not updated:
                 row = (
@@ -1657,7 +1659,7 @@ class IssueReportsPgRepository:
                             f"SELECT r.status, r.external_key, {TRACKER_HOLDS_SQL} AS held "
                             "FROM issue_reports r WHERE r.id = :id"
                         ),
-                        {"id": issue_id},
+                        {"id": issue_id, "bound_after": bound_after},
                     )
                     .mappings()
                     .first()

@@ -133,7 +133,7 @@ function AdminIssuesRoute() {
       toast(
         waiting
           ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
-          : 'Reopened #' + (done.number ?? '') + '.',
+          : '#' + (done.number ?? '') + ' is back to open.',
         'success',
       )
       return refresh()

@@ -2144,9 +2144,15 @@ async def get_issue(
     }
 
 
+def _tracker_bound_after() -> datetime | None:
+    from app import support_config
+
+    return support_config.cutover_at() if support_config.outbound_can_reach_tracker() else None
+
+
 def _awaiting_action(repo: Any, row: dict) -> str | None:
     action = {"open": "mark", "awaiting_customer": "undo"}.get(row["status"])
-    if action is None or not awaiting_on() or repo.tracker_holds(row["id"]):
+    if action is None or not awaiting_on() or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
         return None
     return action
 
@@ -2556,7 +2562,13 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
     from src.repositories.issue_reports_pg import IssueChangedMeanwhile, IssueExternallyManaged, IssueStatusNotMovable
 
     try:
-        done = repo.set_awaiting(row["id"], waiting=waiting, actor_id=actor.get("id"), triage_version=version)
+        done = repo.set_awaiting(
+            row["id"],
+            waiting=waiting,
+            actor_id=actor.get("id"),
+            triage_version=version,
+            bound_after=_tracker_bound_after(),
+        )
     except IssueChangedMeanwhile as changed:
         raise _changed_meanwhile(row) from changed
     except IssueExternallyManaged as owned:
@@ -2577,7 +2589,7 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
     if waiting:
         from app.services.issue_reply_notify import notify_awaiting
 
-        notify_awaiting(done)
+        notify_awaiting(done, actor_id=actor.get("id"))
     return done
 
 

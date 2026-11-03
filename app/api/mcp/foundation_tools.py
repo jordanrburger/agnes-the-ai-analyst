@@ -9036,7 +9036,8 @@ def register_foundation_tools(
             until: End of the period, exclusive, ISO 8601. Default now.
             responder: Only moves to or from this responder id (``default`` is the coordinators).
             move: Only these move kinds (triage, triage_unsure, triage_failed, reassign, withdraw, relink,
-                decline, resolve, support_resolve, support_reopen, support_follow_up).
+                decline, resolve, support_resolve, support_reopen, support_follow_up, duplicate,
+                duplicate_received, await_reporter, await_undone, reporter_replied).
             search: Only reports whose title holds every word, ignoring case and accents; ``#42`` also matches report 42.
             limit: Moves per page, at most 500.
             cursor: ``next_cursor`` of the previous page.

@@ -1011,18 +1011,23 @@ report; `404 not_found` with the switch off. A report **the support tracker
 holds** answers `409 externally_managed`: the tracker owns its status there and
 its next push would overwrite the move. A report is held when its
 `external_key` is set and not released (declined or withdrawn), when a relink to
-the tracker is still waiting for its answer, or when triage has it with the
-support tracker responder. The same rule (`TRACKER_HOLDS_SQL`) guards the
-update, so a filing that lands between the read and the write still wins.
+the tracker is still waiting for its answer, when triage has it with the
+support tracker responder, or when it is still queued to be filed (no key and
+no send failure yet, filed at or after the cutover, not held from the tracker,
+on an instance whose outbound credentials are set). The same rule
+(`TRACKER_HOLDS_SQL`) guards the update, so a filing that lands between the
+read and the write still wins.
 
 **Back to `open`.** A reply from the reporter or a participant on a waiting
 report moves it back to `open` in the same transaction as the comment; a reply
 from staff does not. A report the support tracker holds is never moved this
 way: its status still comes only from the tracker's pushes, so a reporter's
 reply there waits for support to move the ticket. A waiting report that goes to
-the support tracker returns to `open` when it does: when triage or a reassign
-gives it to the support tracker responder (including a relink), and when it is
-first filed there, so a new or reopened ticket never starts as waiting.
+the support tracker returns to `open` when it does: when a reassign gives it to
+the support tracker responder (including a relink), and when it is first filed
+there, so a new or reopened ticket never starts as waiting. This
+holds with the switch off too, and records no history row of its own: the
+reassign, relink or filing is the record.
 
 **Notification.** Marking it notifies the reporter and the report's
 participants with the same `issue_support_reply` item a tracker push sends

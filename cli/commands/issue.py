@@ -364,10 +364,18 @@ def await_reporter_assigned(
     undo: bool = typer.Option(False, "--undo", help="Stop waiting and reopen it"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
-    """Mark a report assigned to a responder group you are in as waiting on its reporter, or reopen it."""
+    """Mark a report assigned to you as waiting on its reporter, or reopen it."""
     resp = api_post(
         f"{_ISSUES_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo, "version": version}
     )
+    if resp.status_code == 404:
+        try:
+            detail = resp.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        if isinstance(detail, dict) and detail.get("error") == "not_found":
+            typer.echo(detail.get("message", "Not available on this instance."), err=True)
+            raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()

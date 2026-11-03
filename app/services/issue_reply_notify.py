@@ -83,16 +83,18 @@ def _transition_payload(report: dict, transition: str, changed_at: datetime) -> 
     return _payload(report, TRANSITION_EVENTS[transition], key)
 
 
-def _publish(report: dict, payload: dict) -> None:
-    publish_notification(report["created_by"], payload)
+def _publish(report: dict, payload: dict, *, skip: str | None = None) -> None:
+    if report["created_by"] != skip:
+        publish_notification(report["created_by"], payload)
     for participant in _participants(report):
-        publish_notification(participant, _for_participant(payload, report))
+        if participant != skip:
+            publish_notification(participant, _for_participant(payload, report))
 
 
-def notify_awaiting(report: dict) -> None:
+def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
     try:
         if report.get("created_by"):
-            _publish(report, _transition_payload(report, "awaiting_customer", report["updated_at"]))
+            _publish(report, _transition_payload(report, "awaiting_customer", report["updated_at"]), skip=actor_id)
     except Exception:
         logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
 

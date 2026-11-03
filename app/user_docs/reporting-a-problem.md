@@ -30,10 +30,10 @@ If your reports go to a support team, you also get a notification in your
 [Inbox](/inbox) when support replies, resolves your report, waits for your
 answer or closes it to replies.
 
-A report marked **Waiting for your reply** needs an answer from you, whether
-support or the team that answers it inside {{ brand }} asked. You get a
-notification with the same words. When the team inside {{ brand }} asked, your
-reply sets the report back to Open.
+A report marked **Waiting for your reply** needs an answer from you. You get a
+notification with the same words. Support can ask this, and so, if your admin
+has turned this on, can the team that answers it inside {{ brand }}; when that
+team asked, your reply sets the report back to Open.
 
 You can attach up to five files to a comment, each up to 50 MB (3.5 MB on an
 instance without a public https address). If your reports go to a support

@@ -192,6 +192,15 @@ def resolve(
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
 
 
+def _error_detail(resp) -> dict:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    detail = body.get("detail") if isinstance(body, dict) else None
+    return detail if isinstance(detail, dict) else {}
+
+
 @admin_issue_app.command("await-reporter")
 def await_reporter(
     issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
@@ -200,12 +209,12 @@ def await_reporter(
 ):
     """Mark an open issue report as waiting on its reporter, or reopen it."""
     resp = api_post(f"{_QUEUE_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo})
-    if resp.status_code == 404 and resp.json().get("detail", {}).get("error") == "issue_not_found":
+    detail = _error_detail(resp)
+    if resp.status_code == 404 and detail.get("error") == "issue_not_found":
         typer.echo(f"No issue {issue_id!r}.", err=True)
         typer.echo("  Find it: agnes admin issue list", err=True)
         raise typer.Exit(1)
-    if resp.status_code == 409:
-        detail = resp.json().get("detail", {})
+    if resp.status_code == 409 or (resp.status_code == 404 and detail.get("error") == "not_found"):
         typer.echo(detail.get("message", "Could not change it."), err=True)
         raise typer.Exit(1)
     if resp.status_code != 200:
