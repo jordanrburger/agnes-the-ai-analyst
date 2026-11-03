@@ -67,7 +67,7 @@ def test_page_revisions_carry_summary_and_keywords_and_empty_differs_from_omitte
         ("First take.", ["alpha", "beta"], "author"),
         (None, ["alpha", "beta"], None),
         (None, [], None),
-        (None, [], None),
+        (None, None, None),
     ]
     listed = c.get(url, headers=tok).json()["data"]
     assert {v["number"]: v["summary"] for v in listed}[1] == "First take."
@@ -153,7 +153,7 @@ def test_page_summary_and_keywords_round_trip_through_an_archive(
     assert [(r["summary"], r["keywords"], r["summary_source"]) for r in copied] == [
         ("Appendix summary.", ["appendix"], "author"),
         (None, [], None),
-        (None, [], None),
+        (None, None, None),
     ]
 
 
