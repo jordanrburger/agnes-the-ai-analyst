@@ -139,7 +139,7 @@ function AdminIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
