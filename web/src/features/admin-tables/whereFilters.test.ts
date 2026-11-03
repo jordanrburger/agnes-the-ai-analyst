@@ -39,9 +39,9 @@ describe('where-filter builder model', () => {
     expect(
       draftFromJson('[{"column":"country","operator":"eq","values":["CZ","SK"]}]').rows,
     ).toEqual([{ column: 'country', operator: 'eq', values: 'CZ, SK' }])
-    expect(
-      draftFromJson('[{"values":["CZ"],"operator":"ne","column":"country"}]').rawOnly,
-    ).toBe(false)
+    expect(draftFromJson('[{"values":["CZ"],"operator":"ne","column":"country"}]').rawOnly).toBe(
+      false,
+    )
     expect(
       draftFromJson('[{"column":"name","operator":"eq","values":["Doe, Jane"]}]').rawOnly,
     ).toBe(true)

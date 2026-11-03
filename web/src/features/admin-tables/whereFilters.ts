@@ -57,7 +57,9 @@ const canonical = (value: unknown): string =>
     : value !== null && typeof value === 'object'
       ? `{${Object.keys(value)
           .sort()
-          .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+          .map(
+            (key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`,
+          )
           .join(',')}}`
       : JSON.stringify(value)
 
@@ -87,7 +89,11 @@ export function draftFromJson(raw: string): FilterDraft {
 
 export function jsonFromDraft(draft: Pick<FilterDraft, 'rows' | 'range'>): string {
   const filters: { column: string; operator: Operator; values: string[] }[] = draft.rows.map(
-    (row) => ({ column: row.column.trim(), operator: row.operator, values: splitValues(row.values) }),
+    (row) => ({
+      column: row.column.trim(),
+      operator: row.operator,
+      values: splitValues(row.values),
+    }),
   )
   const column = draft.range.column.trim()
   if (draft.range.from.trim())
