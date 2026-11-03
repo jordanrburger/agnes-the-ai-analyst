@@ -60,10 +60,14 @@ def _call(
         return Answer(error.code, error.read(), time.monotonic() - started)
 
 
-def _post_form(host: str, path: str, timeout: float, form: dict, cookie: str = "") -> tuple[Answer, str]:
+def _post_form(
+    host: str, path: str, timeout: float, form: dict, cookie: str = "", csrf_header: str = ""
+) -> tuple[Answer, str]:
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if cookie:
         headers["Cookie"] = cookie
+    if csrf_header:
+        headers["X-CSRF-Token"] = csrf_header
     request = urllib.request.Request(host + path, data=urlencode(form).encode(), headers=headers, method="POST")
     started = time.monotonic()
     try:
@@ -147,6 +151,8 @@ def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> s
         "/auth/password/reset/confirm",
         timeout,
         {"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        cookie=f"web_csrf={csrf}",
+        csrf_header=csrf,
     )
     if confirmed.status != 302:
         raise RuntimeError(f"POST /auth/password/reset/confirm answered {confirmed.status}")

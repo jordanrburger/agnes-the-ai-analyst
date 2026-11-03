@@ -9,12 +9,15 @@ coverage lives in tests/test_me_debug.py.
 
 from __future__ import annotations
 
+import secrets
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+from app.auth.token_hash import hash_token
 from src.repositories import users_repo
 
 # Stateless double-submit: any matching cookie/field pair passes, so tests
@@ -111,5 +114,55 @@ def test_password_login_first_visit_signs_in_with_the_issued_token(seeded_app):
     token = page.cookies.get("web_csrf")
     assert token, "GET /login/password must set the web_csrf cookie"
     r = client.post("/auth/password/login/web", data={**form, "csrf_token": token})
+    assert r.status_code == 302, r.text
+    assert "access_token" in r.headers.get("set-cookie", "")
+
+
+_LINK_PAGES = {
+    "reset": ("/auth/password/reset", "/auth/password/reset/confirm", "reset_token", "reset_token_created"),
+    "setup": ("/auth/password/setup", "/auth/password/setup/confirm", "setup_token", "setup_token_created"),
+}
+
+
+def _link_door(seeded_app, kind: str) -> tuple[TestClient, str, dict[str, str]]:
+    _, confirm, token_column, created_column = _LINK_PAGES[kind]
+    email = f"link-{uuid.uuid4().hex[:8]}@test.com"
+    token = secrets.token_urlsafe(32)
+    users_repo().create(id=email, email=email, name=email)
+    users_repo().update(id=email, **{token_column: hash_token(token), created_column: datetime.now(UTC)})
+    password = "link-csrf-pass-123"
+    form = {"email": email, "token": token, "password": password, "confirm_password": password}
+    return TestClient(seeded_app["client"].app, follow_redirects=False), confirm, form
+
+
+@pytest.mark.parametrize("kind", sorted(_LINK_PAGES))
+@pytest.mark.parametrize(
+    ("cookie", "header"),
+    [(None, None), (None, _CSRF), (_CSRF, None), ("aaa", "bbb")],
+    ids=["no-pair", "no-cookie", "no-header", "mismatch"],
+)
+def test_link_page_refuses_without_a_matching_pair_and_keeps_the_token(seeded_app, kind, cookie, header):
+    client, confirm, form = _link_door(seeded_app, kind)
+    if cookie:
+        client.cookies.set("web_csrf", cookie)
+    r = client.post(confirm, data=form, headers={"X-CSRF-Token": header} if header else {})
+    assert r.status_code == 403
+    assert r.json()["reason"] == "csrf_check_failed"
+    assert "access_token" not in r.headers.get("set-cookie", "")
+
+    client.cookies.set("web_csrf", _CSRF)
+    retried = client.post(confirm, data=form, headers={"X-CSRF-Token": _CSRF})
+    assert retried.status_code == 302, retried.text
+    assert "access_token" in retried.headers.get("set-cookie", "")
+
+
+@pytest.mark.parametrize("kind", sorted(_LINK_PAGES))
+def test_link_page_first_visit_from_an_email_signs_in_with_the_issued_token(seeded_app, kind):
+    client, confirm, form = _link_door(seeded_app, kind)
+    page = client.get(_LINK_PAGES[kind][0], params={"email": form["email"], "token": form["token"]})
+    assert page.status_code == 200
+    issued = page.cookies.get("web_csrf")
+    assert issued, "the emailed link's page must set the web_csrf cookie"
+    r = client.post(confirm, data=form, headers={"X-CSRF-Token": issued})
     assert r.status_code == 302, r.text
     assert "access_token" in r.headers.get("set-cookie", "")

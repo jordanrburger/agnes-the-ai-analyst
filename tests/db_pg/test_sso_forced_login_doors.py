@@ -27,6 +27,7 @@ from cryptography.fernet import Fernet
 
 from app.auth.token_hash import hash_token
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 _LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
@@ -237,6 +238,7 @@ def test_reset_confirm_refuses_link_minted_before_domain_was_forced(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"
@@ -256,6 +258,7 @@ def test_reset_confirm_still_works_outside_forced_domains(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 302
     assert "access_token" in r.headers.get("set-cookie", "")
@@ -325,6 +328,7 @@ def test_setup_confirm_refuses_invite_minted_before_domain_was_forced(forced_env
             "name": "Invited",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"

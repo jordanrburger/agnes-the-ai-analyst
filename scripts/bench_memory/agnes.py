@@ -97,7 +97,14 @@ class Admin:
         reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
         token = parse_qs(urlparse(reset_url).query)["token"][0]
         form = {"email": email, "token": token, "password": password, "confirm_password": password}
-        httpx.post(f"{self.base_url}/auth/password/reset/confirm", data=form, timeout=60.0, follow_redirects=False)
+        csrf = secrets.token_urlsafe(32)
+        httpx.post(
+            f"{self.base_url}/auth/password/reset/confirm",
+            data=form,
+            headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
+            timeout=60.0,
+            follow_redirects=False,
+        )
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
         return str(login["access_token"])
 
