@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+from bs4 import BeautifulSoup
+
+from tests.db_pg.test_artifacts_reader_pg import (  # noqa: F401
+    OWNER,
+    client,
+    config,
+    published,
+    reader_space,
+)
+
+HELPER = "/_static/review-helper.js"
+JOURNAL = "<!doctype html><html><body><h1>Journal</h1><p>Alpha bravo charlie delta.</p><script>window.pageProof=1</script></body></html>"
+
+
+@pytest.fixture
+def world(published, reader_space, pg_engine_at_head, monkeypatch):
+    from src.artifacts.pages import ArtifactPagesService
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: repo)
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: repo)
+    pages = ArtifactPagesService(published["service"], repo)
+    member = published["artifact"]
+    page = pages.create(actor={"id": OWNER}, artifact_id=member["id"], title="Journal", html=JOURNAL)
+    return {
+        "pages": pages,
+        "repo": repo,
+        "member": member,
+        "page": page,
+        "base": f"/p/{member['share_id']}/pages/{page['id']}",
+        "share": member["share_id"],
+        "commenter": published["commenter"],
+        "engine": pg_engine_at_head,
+        "service": published["service"],
+    }
+
+
+def _publish(world, html, base_version):
+    world["pages"].publish(
+        actor={"id": OWNER},
+        artifact_id=world["member"]["id"],
+        page_id=world["page"]["id"],
+        html=html,
+        base_version=base_version,
+    )
+
+
+def _comment(client, world, **body):
+    return client.post(
+        f"/p/{world['share']}/comments",
+        headers=world["commenter"],
+        json={"page_id": world["page"]["id"], "body": "note", **body},
+    )
+
+
+def _listed(client, world, revision):
+    return client.get(
+        f"/p/{world['share']}/comments",
+        headers=world["commenter"],
+        params={"page_id": world["page"]["id"], "revision": revision},
+    )
+
+
+def test_page_review_is_the_trusted_wrapper_around_a_sandboxed_frame_without_author_reach(client, world):
+    response = client.get(world["base"] + "/review", headers=world["commenter"])
+    assert response.status_code == 200
+    assert "pageProof" not in response.text and "Alpha bravo" not in response.text
+    soup = BeautifulSoup(response.text, "html.parser")
+    frame = soup.select_one("#rv-frame")
+    assert frame["sandbox"] == "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    assert frame["src"] == world["base"] + "/review/frame?v=1"
+    script = soup.select_one('script[src="/_static/review.js"]')
+    assert (script["data-page"], script["data-revision"], script["data-head"]) == (world["page"]["id"], "1", "1")
+
+    inner = client.get(frame["src"], headers=world["commenter"])
+    assert inner.status_code == 200 and "pageProof" in inner.text
+    scripts = [tag.get("src") for tag in BeautifulSoup(inner.text, "html.parser").find_all("script") if tag.get("src")]
+    assert scripts == [HELPER]
+    assert "agnes-artifact.js" not in inner.text and "data-token" not in inner.text
+    home_frame = client.get(f"/p/{world['share']}/review/frame?v=1", headers=world["commenter"])
+    policy = inner.headers["content-security-policy"]
+    assert policy == home_frame.headers["content-security-policy"]
+    assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert "frame-ancestors 'self'" in policy
+    home_wrapper = client.get(f"/p/{world['share']}/review", headers=world["commenter"])
+    assert response.headers["content-security-policy"] == home_wrapper.headers["content-security-policy"]
+
+
+def test_home_review_is_unchanged(client, world):
+    response = client.get(f"/p/{world['share']}/review", headers=world["commenter"])
+    soup = BeautifulSoup(response.text, "html.parser")
+    script = soup.select_one('script[src="/_static/review.js"]')
+    assert not any(script.has_attr(name) for name in ("data-page", "data-revision", "data-head"))
+    assert soup.select_one("#rv-frame")["src"].startswith(f"/p/{world['share']}/review/frame")
+    listed = client.get(f"/p/{world['share']}/comments", headers=world["commenter"]).json()
+    assert all("resolution" not in thread for thread in listed["threads"])
+
+
+def test_page_review_needs_a_readable_published_page_and_the_switches(client, world, monkeypatch):
+    base = world["base"]
+    member, page, repo = world["member"], world["page"], world["repo"]
+    for tail in ("/review", "/v/1/review", "/review/frame?v=1"):
+        assert client.get(base + tail).status_code == 200, tail
+    for tail in ("/v/9/review", "/review/frame?v=9"):
+        assert client.get(base + tail).status_code == 404, tail
+    other = f"/p/{world['share']}/pages/ap_{'0' * 32}"
+    assert client.get(other + "/review").status_code == 404
+
+    repo.trash(member["id"], page["id"], trashed=True)
+    for tail in ("/review", "/v/1/review", "/review/frame?v=1"):
+        assert client.get(base + tail).status_code == 404, tail
+    repo.trash(member["id"], page["id"], trashed=False)
+
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_pages SET head_version = NULL WHERE id = :id"), {"id": page["id"]})
+    for tail in ("/review", "/review/frame?v=1"):
+        assert client.get(base + tail).status_code == 404, tail
+    with world["engine"].begin() as conn:
+        conn.execute(sa.text("UPDATE artifact_pages SET head_version = 1 WHERE id = :id"), {"id": page["id"]})
+
+    with monkeypatch.context() as off:
+        off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
+        for tail in ("/review", "/review/frame?v=1"):
+            assert client.get(base + tail).status_code == 404, tail
+    with monkeypatch.context() as off:
+        off.setattr("app.artifacts.knowledge.enabled", lambda: False)
+        for tail in ("/review", "/review/frame?v=1"):
+            assert client.get(base + tail).status_code == 404, tail
+    assert client.get(base + "/review").status_code == 200
+
+
+def test_page_review_redirects_home_and_aliases(client, world):
+    from src.artifacts.pages import home_page_id
+
+    share, member = world["share"], world["member"]
+    home = client.get(f"/p/{share}/pages/home/v/1/review", follow_redirects=False)
+    assert home.status_code == 302 and home.headers["location"] == f"/p/{share}/review?v=1"
+    canonical = client.get(f"/p/{share}/pages/{home_page_id(member['id'])}/review", follow_redirects=False)
+    assert canonical.headers["location"] == f"/p/{share}/review"
+    alias = "ap_" + "c" * 32
+    with world["repo"].engine.begin() as conn:
+        world["repo"].add_aliases(conn, member["id"], world["page"]["id"], [alias])
+    moved = client.get(f"/p/{share}/pages/{alias}/v/1/review", follow_redirects=False)
+    assert moved.status_code == 302 and moved.headers["location"] == world["base"] + "/v/1/review"
+    assert client.get(f"/p/{share}/pages/{alias}/review/frame?v=1").status_code == 404
+
+
+def test_a_comment_from_page_review_lands_on_that_page_and_revision_with_its_resolution(client, world):
+    _publish(world, JOURNAL.replace("Alpha bravo", "Alpha"), 1)
+    created = _comment(client, world, version=2, exact="charlie", prefix="Alpha ")
+    assert created.status_code == 201, created.text
+    assert created.json()["version_number"] == 2
+    with world["engine"].connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT page_id, version_number FROM artifact_comment_threads WHERE artifact_id = :id"),
+            {"id": world["member"]["id"]},
+        ).one()
+    assert tuple(row) == (world["page"]["id"], 2)
+
+    listed = _listed(client, world, 2).json()
+    thread = listed["threads"][0]
+    assert thread["resolution"] == {"revision": 2, "state": "found"}
+    assert thread["anchor"] == {"revision": 2, "exact": "charlie", "prefix": "Alpha ", "suffix": ""}
+    home = client.get(f"/p/{world['share']}/comments", headers=world["commenter"]).json()
+    assert home["threads"] == []
+
+
+def test_an_anchor_is_resolved_against_the_viewed_revision_and_the_original_stays(client, world):
+    first = _comment(client, world, version=1, exact="bravo", prefix="Alpha ")
+    second = _comment(client, world, version=1, exact="charlie")
+    assert first.status_code == second.status_code == 201
+    _publish(world, JOURNAL.replace("bravo", "echo"), 1)
+    _publish(world, JOURNAL.replace("bravo", "echo").replace("charlie", "foxtrot"), 2)
+
+    def states(revision):
+        listed = _listed(client, world, revision)
+        assert listed.status_code == 200, listed.text
+        return {
+            t["anchor"]["exact"]: (t["resolution"]["revision"], t["resolution"]["state"], t["anchor"]["revision"])
+            for t in listed.json()["threads"]
+        }
+
+    assert states(1) == {"bravo": (1, "found", 1), "charlie": (1, "found", 1)}
+    assert states(2) == {"bravo": (2, "missing", 1), "charlie": (2, "found", 1)}
+    assert states(3) == {"bravo": (3, "missing", 1), "charlie": (3, "missing", 1)}
+    assert states(1) == {"bravo": (1, "found", 1), "charlie": (1, "found", 1)}
+    assert _listed(client, world, 9).status_code == 404
+
+
+def test_a_repeated_quote_with_the_same_context_is_ambiguous_in_the_viewed_revision(client, world):
+    _publish(world, "<html><body><p>one apple here</p><p>one apple there</p></body></html>", 1)
+    assert _comment(client, world, version=2, exact="apple", prefix="one ").status_code == 201
+    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "ambiguous"
+
+
+def test_requests_after_access_is_revoked_answer_404(client, world, monkeypatch):
+    from app.artifacts import reader_auth
+
+    world["service"].set_visibility(actor={"id": OWNER}, artifact_id=world["member"]["id"], visibility="instance")
+    assert client.get(world["base"] + "/review", headers=world["commenter"]).status_code == 200
+    assert _listed(client, world, 1).status_code == 200
+    previous = reader_auth.reader_level
+    monkeypatch.setattr(
+        reader_auth, "reader_level", lambda user, artifact: None if user.get("id") else previous(user, artifact)
+    )
+    assert client.get(world["base"] + "/review", headers=world["commenter"]).status_code == 404
+    assert client.get(world["base"] + "/review/frame?v=1", headers=world["commenter"]).status_code == 404
+    assert _listed(client, world, 1).status_code == 404
+    assert _comment(client, world, version=1, exact="bravo").status_code == 404
+
+
+def test_page_comment_links_open_page_review_and_the_menu_comment_link_follows_the_revision(client, world):
+    created = _comment(client, world, version=1, exact="bravo")
+    thread = created.json()
+    url = world["service"].comment_url(world["member"], thread["id"], page_id=world["page"]["id"])
+    assert url.endswith(f"/pages/{world['page']['id']}/review#rv-thread-{thread['id']}")
+    reply = world["service"].comment_url(world["member"], thread["id"], "r1", page_id=world["page"]["id"])
+    assert reply.endswith(f"/pages/{world['page']['id']}/review#rv-reply-r1")
+    home = world["service"].comment_url(world["member"], thread["id"])
+    assert home.endswith(f"/review#rv-thread-{thread['id']}") and "/pages/" not in home
+    world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], reader_menu=True)
+    page = client.get(world["base"] + "/v/1", headers=world["commenter"])
+    menu = BeautifulSoup(page.text, "html.parser").select_one('script[src="/_static/reader-menu.js"]')
+    assert menu["data-may-comment"] == "1" and menu["data-page"] == world["page"]["id"] and menu["data-version"] == "1"

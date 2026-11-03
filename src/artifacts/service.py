@@ -115,6 +115,7 @@ from src.artifacts.selectors import (
     Selector,
     anchor_present,
     anchorable_text_of_html,
+    locate,
     parse_selector,
     validate_body,
 )
@@ -463,7 +464,7 @@ def comment_url_for(
     if not base or not thread_id:
         return None
     if page_id and page_id != "home" and page_id != "ap_" + hashlib.md5(f"home:{artifact['id']}".encode()).hexdigest():
-        return f"{base}/pages/{page_id}#rv-{'reply' if reply_id else 'thread'}-{reply_id or thread_id}"
+        return f"{base}/pages/{page_id}/review#rv-{'reply' if reply_id else 'thread'}-{reply_id or thread_id}"
     if reply_id:
         return f"{base}/review#rv-reply-{reply_id}"
     return f"{base}/review#rv-thread-{thread_id}"
@@ -3290,6 +3291,26 @@ class ArtifactsService:
             return [t for t in threads if t.get("page_id") in (None, own_home)]
         hidden = set() if at_least(level, "manage") else self._hidden_pages(str(artifact["id"]))
         return [t for t in threads if t.get("page_id") not in hidden]
+
+    def anchor_resolutions(
+        self, artifact_id: str, page_id: str | None, revision: int, threads: list[dict]
+    ) -> dict[str, dict]:
+        artifact = self._require(artifact_id)
+        page = self._comment_page(artifact, page_id)
+        version = self._comment_revision(artifact, page, int(revision))
+        if version.get("state", "live") != "live":
+            raise NotFound(f"no such page version: v{revision}")
+        passages = [t for t in threads if t.get("selector")]
+        if not passages:
+            return {}
+        text = anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
+        return {
+            str(t["id"]): {
+                "revision": int(revision),
+                "state": locate(Selector.from_dict(t["selector"]), text),
+            }
+            for t in passages
+        }
 
     def comment_default_revision(self, artifact_id: str, page_id: str | None) -> int | None:
         artifact = self._require(artifact_id)

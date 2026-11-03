@@ -441,3 +441,36 @@ def anchor_present(selector: Selector, text: str) -> bool:
     if not needle:
         return False
     return needle in _squash(text)
+
+
+def _shared_run(left: str, right: str) -> int:
+    count = 0
+    for a, b in zip(left, right, strict=False):
+        if a != b:
+            break
+        count += 1
+    return count
+
+
+def locate(selector: Selector, text: str) -> str:
+    needle = _squash(selector.exact)
+    if not needle:
+        return "missing"
+    haystack = _squash(text)
+    starts: list[int] = []
+    at = haystack.find(needle)
+    while at != -1:
+        starts.append(at)
+        at = haystack.find(needle, at + 1)
+    if not starts:
+        return "missing"
+    if len(starts) == 1:
+        return "found"
+    before = _squash(selector.prefix)[::-1]
+    after = _squash(selector.suffix)
+    scores = [
+        _shared_run(before, haystack[:start][::-1]) + _shared_run(after, haystack[start + len(needle) :])
+        for start in starts
+    ]
+    best = max(scores)
+    return "found" if best > 0 and scores.count(best) == 1 else "ambiguous"

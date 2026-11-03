@@ -405,3 +405,26 @@ class TestAnchorableText:
         start = time.perf_counter()
         anchorable_text_of_html(html)
         assert time.perf_counter() - start < 2
+
+
+class TestLocate:
+    def test_one_occurrence_is_found_and_none_is_missing(self):
+        from src.artifacts.selectors import Selector, locate
+
+        assert locate(Selector(exact="bravo"), "alpha bravo charlie") == "found"
+        assert locate(Selector(exact="zulu"), "alpha bravo charlie") == "missing"
+        assert locate(Selector(exact="  "), "alpha") == "missing"
+
+    def test_a_repeated_quote_is_narrowed_by_its_context(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "red apple pie. green apple tart."
+        assert locate(Selector(exact="apple", prefix="green "), text) == "found"
+        assert locate(Selector(exact="apple", suffix=" pie."), text) == "found"
+
+    def test_a_repeated_quote_with_the_same_context_is_ambiguous(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "one apple here. one apple there."
+        assert locate(Selector(exact="apple", prefix="one "), text) == "ambiguous"
+        assert locate(Selector(exact="apple"), text) == "ambiguous"
