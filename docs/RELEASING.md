@@ -1397,6 +1397,55 @@ gh workflow run rc-acceptance-baseline.yml --ref main
 gh workflow run rc-acceptance.yml --ref main -f candidate_tag=<tag> -f candidate_digest=<sha256:...> -f candidate_commit=<40 hex>
 ```
 
+#### Adding a test to the suite
+
+A test here is written with the fix of the defect it replays; the regression
+skill files issues and writes no tests. It asserts the intended behaviour and
+names the issue in its assertion message, using `brief(response)` from
+`tests/remote/_client.py`, never a response body. Test data comes from `seeder`
+fixtures or the run prefix (`remote_config.prefix`) with its cleanup registered,
+and a test that changes state restores it in `finally`. A size-dependent test is
+a standard-size case plus a `heavy`-marked case with the heavy size fixed in it;
+`AGNES_RC_VOLUME=heavy` only lets the `heavy` cases run. A test that leaves state
+cleanup cannot remove runs only with `AGNES_RC_DISPOSABLE=1`, on a throwaway instance.
+
+A `known_issues.yaml` entry is keyed by the node id relative to `tests/remote`:
+`<node id>: {issue: <TEAG-n or owner/repo#n>, note: <one line>, match: <regex>}`.
+The list only shrinks: the fix PR removes its entry.
+
+**Sad-path hypotheses.** A sad-path test asserts the intended behaviour for a defect the code
+predicts but no run has reproduced yet. Until a run confirms it, it carries
+`@pytest.mark.sadpath` and stays out of the nightly lane: `_config.py` reads
+`AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
+skips every `sadpath` test without it. A `disposable` test also needs
+`AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
+only. No test module reads either variable itself.
+
+1. Confirmation run, alone, against `the test instance`:
+   `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
+   Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
+   throwaway instance.
+2. A test that fails reproduces the hypothesis: file the issue, add the
+   `known_issues.yaml` entry for its node id, and remove its `sadpath`
+   marker in the same change. It then runs nightly as a known issue.
+   `known_issues.yaml` holds confirmed bugs only; an entry for a test that
+   still carries `sadpath` fails `tests/test_rc_sadpath.py`.
+3. A test that passes disproves it: remove its `sadpath` marker, and it
+   becomes an ordinary regression test.
+4. A test that skips (the race window was not entered, the delete won)
+   proves nothing either way: it keeps `sadpath` until a run reaches it.
+
+A race test waits for the observable state the race needs (for example a
+file in `processing`, or an upload and a delete whose requests overlapped)
+and skips when it cannot reach it, never passes without it. Every table a
+sad-path test can leave behind is removed at teardown through
+`_sadpath.track_tables`. A collection-owned table cannot be unregistered
+(`409 collection_owned_table`), and one orphaned under a deleted collection
+has no file left to delete, so it enqueues the `collections-purge` job for
+each collection the test created that still owns a table, waits until those
+rows are gone, and reports a matching row registered under any other
+collection instead of touching it.
+
 ### Module versioning
 
 The customer-instance Terraform module under `infra/modules/customer-instance/`
