@@ -30,6 +30,7 @@ import {
   type HomePin,
   type HomePinList,
   type TileCandidate,
+  type TileCandidateList,
   type TileData,
   type UsageCandidate,
   type homeDashboardApi,
@@ -729,6 +730,12 @@ export function Tiles({
     enabled: pins.isSuccess && filled === 0,
     select: (list: { candidates: TileCandidate[] }) => list.candidates.filter((c) => !c.pinned),
   })
+  const usageOffered = useQuery({
+    queryKey: CANDIDATES_KEY,
+    queryFn: client.candidates,
+    enabled: addTile,
+    select: (list: TileCandidateList) => (list.usage ?? []).length > 0,
+  })
   const starterChecks = useQueries({
     queries: (starters.data ?? [])
       .slice(0, STARTERS_CHECKED)
@@ -923,7 +930,11 @@ export function Tiles({
               {addTile && (
                 <MetricTileAdd
                   label="Add a number"
-                  hint="Pin one from an artifact with live data"
+                  hint={
+                    usageOffered.data
+                      ? 'Pin a usage number or one from an artifact'
+                      : 'Pin one from an artifact with live data'
+                  }
                   onClick={() => setAdding(true)}
                 />
               )}

@@ -404,10 +404,10 @@ export function numberQuestion(label: string, change: string, movement: 'up' | '
     : null
   if (/target/i.test(change))
     return figure
-      ? `Why is ${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
-      : `Why is ${subject} ${movement === 'up' ? 'over' : 'under'} target?`
+      ? `Why did ${subject} come in ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
+      : `Why did ${subject} come in ${movement === 'up' ? 'over' : 'under'} target?`
   const way = movement === 'up' ? 'up' : 'down'
-  return figure ? `Why is ${subject} ${way} ${figure}?` : `Why is ${subject} ${way}?`
+  return figure ? `Why did ${subject} go ${way} ${figure}?` : `Why did ${subject} go ${way}?`
 }
 
 function seeded(text: string): number {

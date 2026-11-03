@@ -420,7 +420,7 @@ describe('personalSuggestions', () => {
       now: NOW,
     })
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
-      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'bad'],
+      ['Why did open tickets go up 26%?', 'Your number · Open tickets', 'bad'],
       [
         'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
         'From Morning variance scan',
@@ -501,15 +501,18 @@ describe('personalSuggestions', () => {
 
   it('words a number question the way a person would ask it', () => {
     expect(numberQuestion('Revenue this month', '8.0% vs previous', 'up')).toBe(
-      'Why is revenue this month up 8%?',
+      'Why did revenue this month go up 8%?',
     )
     expect(numberQuestion('Gross margin', '0.7 pt vs previous period', 'up')).toBe(
-      'Why is gross margin up 0.7 pt?',
+      'Why did gross margin go up 0.7 pt?',
     )
     expect(numberQuestion('Invoices sent vs target', '14% under target', 'down')).toBe(
-      'Why is invoices sent 14% under target?',
+      'Why did invoices sent come in 14% under target?',
     )
-    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why is MRR down?')
+    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why did MRR go down?')
+    expect(numberQuestion('Your questions', '210% vs previous', 'up')).toBe(
+      'Why did your questions go up 210%?',
+    )
   })
 
   it('keeps the same order for a whole day and shuffles it the next', () => {
