@@ -312,7 +312,10 @@ def test_upload_scan_neither_obeys_nor_sets_the_run_pause(tmp_path, monkeypatch)
 
     answering = _FakeClient("upload page text")
     monkeypatch.setattr(scan_ocr, "build_client", lambda model, timeout_s: (answering, model))
+    answered = []
+    monkeypatch.setattr(scan_ocr, "_note_provider_answered", answered.append)
     assert scan_ocr.transcribe_upload_scan(_scan_pdf(tmp_path, pages=1, name="up.pdf")) == "upload page text"
+    assert answered == []
 
     scan_ocr.reset_run_usage()
     monkeypatch.setattr(scan_ocr, "build_client", lambda model, timeout_s: (refusing, model))

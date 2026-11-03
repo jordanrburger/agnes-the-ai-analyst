@@ -1283,7 +1283,8 @@ class ScanTranscriber:
                 continue
 
             self._record(response)
-            _note_provider_answered(self._resolved_provider or "anthropic")
+            if self.run_scoped:
+                _note_provider_answered(self._resolved_provider or "anthropic")
             return _reply_text(response).strip()
 
         if last_error is not None:
