@@ -698,7 +698,7 @@ export interface NewItem {
   key: string
   item: InboxItem
   title: string
-  sub: string
+  sub?: string
   at: string
   href: string
 }
@@ -715,7 +715,7 @@ export function newForYou(
       key: item.id,
       item,
       title: keepAcronyms(item.title),
-      sub: item.body?.trim() || item.reason,
+      sub: item.body?.trim() || undefined,
       at: item.created_at,
       href: `/inbox?tab=updates&item=${encodeURIComponent(item.id)}`,
     })),
