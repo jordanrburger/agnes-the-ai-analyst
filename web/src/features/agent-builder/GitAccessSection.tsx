@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, PasswordInput, Select, Textarea } from '@keboola/design'
+import { Button, FileUpload, FormGroup, Label, PasswordInput, Select } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { ConfirmAction, Note, StateView } from '../../patterns'
@@ -104,7 +104,7 @@ function TokenFields({
   valuePlaceholder,
   reposLabel,
   disabled,
-  multiline = false,
+  keyFile = false,
 }: {
   draft: TokenDraft
   onChange: (next: TokenDraft) => void
@@ -112,9 +112,29 @@ function TokenFields({
   valuePlaceholder?: string
   reposLabel: string
   disabled: boolean
-  multiline?: boolean
+  keyFile?: boolean
 }) {
   const id = useId()
+  const [file, setFile] = useState<File | null>(null)
+  const [rejected, setRejected] = useState<string[]>([])
+  const choose = (chosen: File | null) => {
+    setFile(chosen)
+    setRejected([])
+    if (!chosen) {
+      onChange({ ...draft, value: '' })
+      return
+    }
+    chosen
+      .text()
+      .then((value) => {
+        if (!value.trim()) setRejected([`${chosen.name} is empty. Choose the key file again.`])
+        onChange({ ...draft, value: value.trim() ? value : '' })
+      })
+      .catch(() => {
+        setRejected([`Could not read ${chosen.name}. Choose the key file again.`])
+        onChange({ ...draft, value: '' })
+      })
+  }
   return (
     <>
       <ChipField
@@ -127,15 +147,29 @@ function TokenFields({
       />
       <FormGroup>
         <Label htmlFor={id}>{valueLabel}</Label>
-        {multiline ? (
-          <Textarea
-            id={id}
-            value={draft.value}
-            minRows={4}
-            placeholder={valuePlaceholder}
-            disabled={disabled}
-            onValueChange={(value: string) => onChange({ ...draft, value })}
-          />
+        {keyFile ? (
+          <>
+            <FileUpload
+              accept={{ 'application/x-pem-file': ['.pem'] }}
+              maxFiles={1}
+              multiple={false}
+              disabled={disabled}
+              onFilesChange={(chosen) => {
+                if (chosen.length > 0) choose(chosen[0] ?? null)
+              }}
+              onFilesRejected={(rejections) =>
+                setRejected(
+                  rejections.map((rejection) => `${rejection.file.name} is not a .pem key file.`),
+                )
+              }
+            >
+              <FileUpload.DropZone inputId={id} />
+              {file && draft.value && (
+                <FileUpload.FileList files={[file]} onRemove={() => choose(null)} />
+              )}
+            </FileUpload>
+            <FormGroup.Error errors={rejected} />
+          </>
         ) : (
           <PasswordInput
             id={id}
@@ -217,16 +251,16 @@ function CredentialRow({
             onChange={setDraft}
             valueLabel={
               app
-                ? 'New private key (PEM) — replaces the stored one'
+                ? 'New private key file (.pem) — replaces the stored one'
                 : 'New value — replaces the stored one'
             }
             reposLabel="Allowed repositories — owner/repo or owner/*"
             disabled={busy}
-            multiline={!!app}
+            keyFile={!!app}
           />
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
             {app
-              ? 'Changing the repositories needs the private key again — the stored one is never read back. The App and its installation stay the same.'
+              ? 'Changing the repositories needs the private key file again — the stored one is never read back. The App and its installation stay the same.'
               : 'Changing the repositories needs the token again — the stored one is never read back.'}
           </p>
           {error && (

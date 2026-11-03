@@ -252,10 +252,11 @@ describe('GitAccessSection', () => {
 
     expect(await screen.findByText('App 123456 · installation 789')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Replace' }))
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'New private key (PEM) — replaces the stored one' }),
-      'PEM',
+    await userEvent.upload(
+      screen.getByLabelText('New private key file (.pem) — replaces the stored one'),
+      new File(['PEM'], 'agent.pem', { type: 'application/x-pem-file' }),
     )
+    await screen.findByText('agent.pem')
     await userEvent.click(screen.getByRole('button', { name: 'Replace key' }))
 
     await waitFor(() =>

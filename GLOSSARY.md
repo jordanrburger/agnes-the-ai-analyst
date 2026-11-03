@@ -1410,7 +1410,7 @@ _Avoid_: Rule, payload match, where clause
 What an agent authenticates with in its own right, instead of its owner's credentials.
 
 **GitHub App** (as an agent's git credential):
-An application registered on GitHub and installed on an organization, which an agent's git credential can be instead of a token. The agent's owner stores the App's private key; for each push the git broker gets a token from GitHub that lasts an hour and reaches one repository, so commits are attributed to the App and no long-lived token is kept. It has to be installed on the organization that owns the repositories before it can be stored. Not an App, which is a web app hosted in Agnes.
+An application registered on GitHub and installed on the organization that owns the repositories, used as an agent's own git identity instead of a person's token. Not an App, which is a web app hosted in Agnes.
 _Avoid_: Bot user, machine user, GitHub integration, app (alone)
 
 ## Workflows
