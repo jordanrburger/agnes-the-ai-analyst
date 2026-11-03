@@ -935,7 +935,7 @@ export function ArtifactsFiltersPage({
   const searchCollapsed = collapsesSearch(
     searchMode !== null,
     expanded === scopeKey,
-    rows.filter((row) => row.app).length,
+    appRows.length,
   )
   const shownCount = searchCollapsed
     ? SEARCH_VISIBLE
