@@ -227,8 +227,7 @@ auth:
   # providers: [google, email, password, keboola, microsoft]
   #                                 # Which login methods this instance offers.
   #                                 # Unset = every configured provider EXCEPT
-  #                                 # `email` (default); it is
-  #                                 # opt-in only: list `email` explicitly to
+  #                                 # `email` (default): list `email` explicitly to
   #                                 # offer it. Explicit empty list is
   #                                 # rejected. Excluded providers' endpoints
   #                                 # return 404. Env override:

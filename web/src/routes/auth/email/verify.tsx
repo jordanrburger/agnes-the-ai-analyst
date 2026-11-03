@@ -10,8 +10,6 @@ export const Route = createFileRoute('/auth/email/verify')({
   component: EmailVerifyRoute,
 })
 
-const REQUEST_LINK = { label: 'Request a new link', href: '/login/email' }
-
 interface SignInLink {
   email: string
   token: string
@@ -23,9 +21,10 @@ function EmailVerifyRoute() {
   const search = Route.useSearch()
   const [unusable, setUnusable] = useState(false)
   const email = searchString(search, 'email')
+  const next = searchString(search, 'next')
+  const nextQuery = next ? `?next=${encodeURIComponent(next)}` : ''
   const token = searchString(search, 'token')
-  const link: SignInLink | null =
-    email && token ? { email, token, next: searchString(search, 'next') } : null
+  const link: SignInLink | null = email && token ? { email, token, next } : null
   const query = { data: link, isPending: false, isError: false }
 
   const signInSection = (signIn: SignInLink): FormSection => ({
@@ -59,11 +58,15 @@ function EmailVerifyRoute() {
       header={() => ({
         title: `Sign In to ${bootstrap.instance.name}`,
         subtitle: 'Continue only if you asked for this link and the address below is yours.',
-        back: { href: '/login', label: 'Back to Login' },
+        back: { href: `/login${nextQuery}`, label: 'Back to Login' },
       })}
       notes={(signIn) =>
         unusable || !signIn ? (
-          <Note tone="warn" heading="This sign-in link can't be used" actions={[REQUEST_LINK]}>
+          <Note
+            tone="warn"
+            heading="This sign-in link can't be used"
+            actions={[{ label: 'Request a new link', href: `/login/email${nextQuery}` }]}
+          >
             It has expired or was already used. Request a new link to sign in.
           </Note>
         ) : null
