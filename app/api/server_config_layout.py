@@ -1119,6 +1119,14 @@ FIELDS: dict[str, _Field] = {
         "help": "The most bytes the metadata part of one artifact ZIP (comments, replies, decisions, version "
         "records) may hold, 1 MiB to 1 GiB. An export over it is refused.",
     },
+    "artifacts.limits.max_link_rewrite_bytes": {
+        "label": "Largest text for page link rewriting",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes of Markdown whose page links are rewritten in exports or listed for agents, "
+        "64 KiB to 32 MiB. A larger text is left as written.",
+    },
     "artifacts.limits.max_concurrent_imports": {
         "label": "Artifact imports at once",
         "area": "server",

@@ -221,7 +221,7 @@ def snapshot(
                 "aliases": _rows(
                     conn,
                     budget,
-                    "SELECT alias, page_id FROM artifact_page_aliases WHERE artifact_id = :id ORDER BY page_id, alias",
+                    "SELECT alias, page_id FROM artifact_page_aliases WHERE artifact_id = :id ORDER BY page_id, created_at, alias",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
@@ -520,6 +520,10 @@ class _Projector:
             return self.builder.writer.add_bytes(item.path, data)
         from src.artifacts import page_links
 
+        if page_links.too_large(text):
+            self.unresolved.append((item.path, "*", "too large"))
+            return self.builder.writer.add_bytes(item.path, data)
+
         here = posixpath.dirname(item.path) or "."
 
         def destination(target: str) -> str | None:
@@ -530,7 +534,14 @@ class _Projector:
 
         result = page_links.rewrite_markdown(text, destination)
         for target in result.left:
-            self.unresolved.append((item.path, target, "trashed or unpublished" if target in known else "unknown"))
+            reason = (
+                "unsupported syntax"
+                if target in live
+                else "trashed or unpublished"
+                if target in known
+                else "unknown"
+            )
+            self.unresolved.append((item.path, target, reason))
         return self.builder.writer.add_bytes(item.path, result.text.encode("utf-8"))
 
     def readme(
@@ -638,7 +649,7 @@ def _build_manifest(
     for entry, row, trashed in page_slots:
         pages.append(entry)
     for entry, row, trashed in sorted(
-        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", min(s[0].aliases) if s[0].aliases else s[0].id, s[0].id)
+        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].aliases[0] if s[0].aliases else s[0].id, s[0].id)
     ):
         projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
     written = projector.write()

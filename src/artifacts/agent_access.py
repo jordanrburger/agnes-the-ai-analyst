@@ -184,7 +184,10 @@ def page_link_fields(svc: Any, artifact: dict, text: str, representation: str, l
 
     if not enabled() or representation == "source_html":
         return {}
-    from src.artifacts.page_links import describe_links
+    from src.artifacts.page_links import describe_links, too_large
+
+    if too_large(text):
+        return {}
 
     from app.artifacts.access import at_least
 

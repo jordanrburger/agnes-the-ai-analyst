@@ -1627,6 +1627,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_working_copy_bytes",
         "max_transfer_bytes",
         "max_transfer_manifest_bytes",
+        "max_link_rewrite_bytes",
         "max_concurrent_imports",
         "max_pages_per_new_document",
     }
@@ -1642,6 +1643,7 @@ _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copy_bytes": (1024, 104857600),
     "max_transfer_bytes": (1048576, 4294967296),
     "max_transfer_manifest_bytes": (1048576, 1073741824),
+    "max_link_rewrite_bytes": (65536, 33554432),
     "max_concurrent_imports": (1, 100),
     "max_pages_per_new_document": (1, 200),
 }
@@ -3692,6 +3694,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_working_copy_bytes"),
         ("limits", "max_transfer_bytes"),
         ("limits", "max_transfer_manifest_bytes"),
+        ("limits", "max_link_rewrite_bytes"),
         ("limits", "max_concurrent_imports"),
         ("limits", "max_pages_per_new_document"),
         ("editor_assistant", "model"),
@@ -6126,6 +6129,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Largest metadata part (comments, replies, decisions, version records) of an artifact "
                         "ZIP, in bytes (1048576 to 1073741824). An export over it is refused as export_too_large. "
                         "Read per call."
+                    ),
+                },
+                "max_link_rewrite_bytes": {
+                    "kind": "int",
+                    "default": 2097152,
+                    "hint": (
+                        "Largest Markdown text whose page links are rewritten in exports and listed for agents, in "
+                        "bytes (65536 to 33554432). A larger text is left as written. Read per call."
                     ),
                 },
                 "max_working_copy_bytes": {

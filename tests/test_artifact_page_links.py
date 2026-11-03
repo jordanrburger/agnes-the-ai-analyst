@@ -377,3 +377,19 @@ def test_a_long_backslash_run_is_not_quadratic():
     started = time.monotonic()
     page_links.rewrite_markdown(source, _dest({}), math=False, strip_unresolved=True)
     assert time.monotonic() - started < 0.1
+
+
+def test_an_autolink_inside_parentheses_is_rewritten_and_stripped():
+    source = "See (<agnes-page:home>) and [x](<agnes-page:home>).\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == "See ([Home.md](Home.md)) and [x](<agnes-page:home>).\n" and out.left == ["home"]
+    plain = page_links.rewrite_markdown("See (<agnes-page:home>).\n", _dest({}), math=False, strip_unresolved=True)
+    assert plain.text == "See (agnes-page:home).\n"
+
+
+def test_text_over_the_configured_size_is_not_rewritten(monkeypatch):
+    import app.instance_config as config
+
+    real = config.artifacts_limits
+    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": 10})
+    assert page_links.too_large("x" * 11) and not page_links.too_large("x" * 10)

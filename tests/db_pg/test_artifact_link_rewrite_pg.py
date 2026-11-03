@@ -220,3 +220,41 @@ def test_identical_pages_keep_their_names_across_an_import(state_backend, seeded
     copy = _import_now(c, importer, _export(c, owner, aid))
     second, _ = _zip(_export(c, importer, copy))
     assert first.read("Home.md") == second.read("Home.md")
+
+
+def test_names_survive_two_import_hops(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=owner).json()["id"]
+    ids = [
+        c.post(f"/api/artifacts/{aid}/pages", json={"title": "Same", "markdown": "# Same"}, headers=owner).json()["id"]
+        for _ in range(2)
+    ]
+    home = f"# Plan\n\n[A](agnes-page:{ids[0]}) [B](agnes-page:{ids[1]})\n"
+    assert c.post(f"/api/artifacts/{aid}/versions", json={"markdown": home, "base_version": 1}, headers=owner).status_code == 201
+    first, _ = _zip(_export(c, owner, aid))
+    hop1 = _import_now(c, importer, _export(c, owner, aid))
+    hop2 = _import_now(c, importer, _export(c, importer, hop1))
+    third, _ = _zip(_export(c, importer, hop2))
+    assert first.read("Home.md") == third.read("Home.md")
+
+
+def test_readme_gives_distinct_reasons_and_oversized_text_is_left(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=tok).json()["id"]
+    body = "[x](agnes-page&#58;home)\n"
+    assert c.post(f"/api/artifacts/{aid}/pages", json={"title": "Odd", "markdown": body}, headers=tok).status_code == 201
+    zf, _ = _zip(_export(c, tok, aid))
+    assert "agnes-page:home (unsupported syntax)" in zf.read("README.md").decode()
+    assert zf.read("Odd.md").decode() == body
+
+    import app.instance_config as config
+
+    real = config.artifacts_limits
+    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": 5})
+    big, _ = _zip(_export(c, tok, aid))
+    assert "agnes-page:* (too large)" in big.read("README.md").decode()

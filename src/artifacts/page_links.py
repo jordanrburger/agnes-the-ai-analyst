@@ -81,7 +81,7 @@ _TITLE = (
 )
 _INLINE = re.compile(r"\[((?:[^\[\]\\]|\\.)*)\]\(agnes-page:(" + TARGET + ")(" + _TITLE + r")\)")
 _DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]*\]:[ \t]*<?agnes-page:(" + TARGET + r")(?=>|[ \t]|$)", re.M)
-_AUTOLINK = re.compile(r"(?<!\()<agnes-page:(" + TARGET + ")>")
+_AUTOLINK = re.compile(r"(?<!\]\()<agnes-page:(" + TARGET + ")>")
 _SCHEME = len("agnes-page:")
 
 
@@ -325,10 +325,16 @@ def resolver_for(artifact: dict | None, service: Any) -> PageLinkResolver:
     return PageLinkResolver(artifact, base_url=base)
 
 
+def too_large(markdown: str) -> bool:
+    from app.instance_config import artifacts_limits
+
+    return len(markdown.encode("utf-8")) > int(artifacts_limits()["max_link_rewrite_bytes"])
+
+
 def rewrite_for_reader(markdown: str, artifact: dict | None, service: Any) -> str:
     from app.artifacts.knowledge import enabled
 
-    if artifact is None or not enabled():
+    if artifact is None or not enabled() or too_large(markdown):
         return markdown
     resolver = resolver_for(artifact, service)
     return rewrite_markdown(markdown, resolver, strip_unresolved=True).text
