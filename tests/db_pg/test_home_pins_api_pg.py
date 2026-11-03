@@ -340,7 +340,7 @@ def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_back
     listed = c.get("/api/me/home/pins?with_values=true", headers=tok).json()["pins"]
     value = listed[0]["last_value"]
     row = dict(zip(value["columns"], value["rows"][0], strict=True))
-    assert row["value"] == 1 and row["previous"] == 1 and "just you" in row["note"]
+    assert row["value"] == 1 and row["previous"] == 1 and row["note"] == "Last 30 days"
     candidates = c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"]
     assert {u["key"]: u["pinned"] for u in candidates}["my_agent_runs"] is True
 

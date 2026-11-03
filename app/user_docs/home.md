@@ -52,8 +52,8 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 
 When your admin has turned usage numbers on, **Add a number** also has a **Usage** group: counts {{ brand }} already keeps about how it is used, with no artifact behind them. Each one counts the last 30 days and shows the change against the 30 days before.
 
-- **Your questions** and **Your agent runs finished** count only you, and the tile says *just you*.
-- People who can see the usage figures on the admin pages also get **Questions on this instance**, **Agent runs finished on this instance** and **Active people on this instance**, which count everyone and say so on the tile. Active people shows no change, because one person active in both periods can't be split between them.
+- **Your questions** and **Your finished agent runs** count only you, and the tile says *Just you*.
+- People who can see the usage figures on the admin pages also get **All questions**, **All finished agent runs** and **Active people**, which count everyone and say *Everyone on this instance* on the tile. Active people shows no change, because one person active in both periods can't be split between them.
 - They are counted facts only. For a figure built on assumptions, such as time saved, choose **Ask {{ brand }} to track a number…** and {{ brand }} builds an artifact whose assumptions you can see.
 - A usage tile refreshes, reorders and is removed like any other. If usage numbers are turned off, or you stop being able to see an instance-wide one, the tile says so instead of a number.
 

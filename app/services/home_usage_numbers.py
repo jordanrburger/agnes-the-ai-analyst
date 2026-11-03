@@ -50,28 +50,28 @@ NUMBERS: tuple[UsageNumber, ...] = (
     ),
     UsageNumber(
         key="my_agent_runs",
-        label="Your agent runs finished",
+        label="Your finished agent runs",
         description="Runs of your agents that finished with an answer",
         scope="personal",
         count=_agent_runs,
     ),
     UsageNumber(
         key="instance_questions",
-        label="Questions on this instance",
+        label="All questions",
         description="Questions everyone on this instance asked",
         scope="instance",
         count=_questions,
     ),
     UsageNumber(
         key="instance_agent_runs",
-        label="Agent runs finished on this instance",
+        label="All finished agent runs",
         description="Runs of every agent on this instance that finished with an answer",
         scope="instance",
         count=_agent_runs,
     ),
     UsageNumber(
         key="instance_active_people",
-        label="Active people on this instance",
+        label="Active people",
         description="People who used this instance, as the admin Adoption page counts them",
         scope="instance",
         count=_active_people,
@@ -81,10 +81,7 @@ NUMBERS: tuple[UsageNumber, ...] = (
 
 _BY_KEY = {n.key: n for n in NUMBERS}
 
-_SCOPE_NOTE: dict[Scope, str] = {
-    "personal": f"Last {PERIOD_DAYS} days · just you",
-    "instance": f"Last {PERIOD_DAYS} days · everyone on this instance",
-}
+PERIOD_NOTE = f"Last {PERIOD_DAYS} days"
 
 
 def enabled() -> bool:
@@ -115,7 +112,7 @@ def value(number: UsageNumber, user_id: str) -> dict[str, Any]:
     scoped = user_id if number.scope == "personal" else None
     current = number.count(scoped, usage_stats.period_start(PERIOD_DAYS))
     columns = ["value", "note"]
-    row: list[Any] = [current, _SCOPE_NOTE[number.scope]]
+    row: list[Any] = [current, PERIOD_NOTE]
     if number.compares:
         both = number.count(scoped, usage_stats.period_start(2 * PERIOD_DAYS))
         columns.append("previous")

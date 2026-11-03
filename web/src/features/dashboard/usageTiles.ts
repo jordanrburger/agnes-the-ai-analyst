@@ -3,7 +3,7 @@ import type { HomePin, UsageCandidate } from './api'
 export const USAGE_GROUP = 'Usage'
 
 export const usageSource = (scope: UsageCandidate['scope'] | null | undefined) =>
-  scope === 'instance' ? 'This instance' : 'Just you'
+  scope === 'instance' ? 'Everyone on this instance' : 'Just you'
 
 export const pinSource = (pin: HomePin, fallback: string) =>
   pin.kind === 'usage' ? usageSource(pin.usage_scope) : fallback
