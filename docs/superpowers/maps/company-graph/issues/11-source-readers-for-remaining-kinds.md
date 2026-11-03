@@ -113,8 +113,8 @@ already shows table names to that reader; if it does, this is stricter than toda
   person. Still, the 595 migrated artifacts will never fire a publish hook, so reaching them takes a backfill
   or extraction.
 - **Memory:** `memory_items.entities` exists and capture's prompt asks for entities, so that entry may cost
-  nothing extra. `memory items list` does not return the field, and I did not check how often it is filled on
-  items, so this is unproven.
+  nothing extra. Ticket 07 found it filled on 17 of the 18 items on the internal instance. I did not check the
+  quality of those names.
 
 ### What this ticket did not settle
 

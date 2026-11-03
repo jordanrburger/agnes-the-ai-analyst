@@ -37,6 +37,9 @@ each artifact publishes its entities and connections as part of publishing.
   - Tables and metrics are already reachable through the catalog and semantic
     tools. Copying them into the graph only pays if questions cross them with
     other sources (ticket 07).
+- **Ticket 07 has results and stays open.** Run on the internal instance on 3 Nov: of 10 answers, 6 partly
+  answered and 4 failed. They favour the record route first and partly argue for a plain lookup over a graph.
+  Jordan decides from there.
 - **Who holds what.**
   - The Knowledge Graph Coordinator session keeps the prune, the baseline, the
     merge tool, Test B and KG-16. Cross-document entity resolution and the shared
