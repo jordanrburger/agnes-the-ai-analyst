@@ -63,11 +63,7 @@ function EmailVerifyRoute() {
       })}
       notes={(signIn) =>
         unusable || !signIn ? (
-          <Note
-            tone="warn"
-            heading="This sign-in link can't be used"
-            actions={[REQUEST_LINK]}
-          >
+          <Note tone="warn" heading="This sign-in link can't be used" actions={[REQUEST_LINK]}>
             It has expired or was already used. Request a new link to sign in.
           </Note>
         ) : null
