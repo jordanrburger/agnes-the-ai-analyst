@@ -266,9 +266,13 @@ const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = 
   retry: false,
 })
 
-function candidateState(data: TileQuery): { state: MetricTileState; broken: boolean } {
+function candidateState(data: TileQuery): {
+  state: MetricTileState
+  broken: boolean
+  settled: boolean
+} {
   const value = data.data
-  if (!value && !data.isError) return { state: { kind: 'loading' }, broken: false }
+  if (!value && !data.isError) return { state: { kind: 'loading' }, broken: false, settled: false }
   if (!value) {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
@@ -279,12 +283,13 @@ function candidateState(data: TileQuery): { state: MetricTileState; broken: bool
         message: blocked.message,
       },
       broken: !waitsForApproval(code),
+      settled: true,
     }
   }
   const view = tileView(value)
   return view.state.kind === 'unavailable'
-    ? { state: { ...view.state, title: shortTitle(view.state.title) }, broken: true }
-    : { state: view.state, broken: false }
+    ? { state: { ...view.state, title: shortTitle(view.state.title) }, broken: true, settled: true }
+    : { state: view.state, broken: false, settled: true }
 }
 
 function CandidateCard({
@@ -307,9 +312,9 @@ function CandidateCard({
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
   const value = data.data
-  const { state, broken } = candidateState(data)
+  const { state, broken, settled } = candidateState(data)
   const shown = broken && !pressed ? { ...state, title: UNPINNABLE_TITLE } : state
-  const select = { pressed, onToggle, busy, disabled: (disabled || broken) && !pressed }
+  const select = { pressed, onToggle, busy, disabled: (disabled || broken || !settled) && !pressed }
   return (
     <div ref={ref} className="metric-gallery__cell">
       <MetricTile
@@ -662,7 +667,11 @@ export function Tiles({
   })
   const pinnable = (starters.data ?? [])
     .slice(0, STARTERS_CHECKED)
-    .filter((c, i) => !readsSnapshotOnly(c) || !candidateState(starterChecks[i]!).broken)
+    .filter((c, i) => {
+      if (!readsSnapshotOnly(c)) return true
+      const check = candidateState(starterChecks[i]!)
+      return check.settled && !check.broken
+    })
     .slice(0, ROW)
   const pinStarter = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
