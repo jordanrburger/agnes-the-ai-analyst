@@ -5119,6 +5119,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": "",
                     "hint": "Model name the endpoint serves, for example BAAI/bge-m3. Changing it re-indexes every artifact. Read on every call.",
                 },
+                "model_revision": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Optional label of the model's weights, for example a release tag. Changing it re-indexes "
+                        "every artifact, for a new model served under the same name. Read on every call."
+                    ),
+                },
                 "dimensions": {
                     "kind": "int",
                     "default": 1024,

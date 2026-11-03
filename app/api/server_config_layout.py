@@ -4059,6 +4059,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Model name the endpoint serves, for example BAAI/bge-m3.",
     },
+    "search.embeddings.model_revision": {
+        "label": "Embedding model revision",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Optional label of the model's weights, for example a release tag. Change it when new weights are served under the same model name: every artifact is then indexed again.",
+    },
     "search.embeddings.dimensions": {
         "label": "Embedding size",
         "area": "integrations",
