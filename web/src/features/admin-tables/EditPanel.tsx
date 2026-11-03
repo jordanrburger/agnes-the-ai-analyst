@@ -46,7 +46,7 @@ import {
 } from './editForm'
 import { errorText } from './register'
 import type { RegistryRow } from './types'
-import { pluralWord } from '../../patterns/pluralize'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export interface EditPanelProps {
   row: RegistryRow
@@ -87,8 +87,7 @@ function datasetSuggest(client: EditClient): FieldSuggest {
     label: 'Discover',
     busyLabel: 'Discovering…',
     load: async () => (await client.bigqueryDatasets()).map((value) => ({ value })),
-    loaded: (count) =>
-      `Loaded ${count} ${count === 1 ? 'dataset' : 'datasets'} from the configured BigQuery project`,
+    loaded: (count) => `Loaded ${pluralize(count, 'dataset')} from the configured BigQuery project`,
     empty: () => 'The configured BigQuery project has no datasets. Type the dataset name instead.',
   }
 }
@@ -103,8 +102,7 @@ function tableSuggest(client: EditClient): FieldSuggest {
         value: t.name,
         label: t.tableType ? `${t.name} (${t.tableType})` : t.name,
       })),
-    loaded: (count) =>
-      `Loaded ${count} ${count === 1 ? 'table' : 'tables'} from the configured BigQuery project`,
+    loaded: (count) => `Loaded ${pluralize(count, 'table')} from the configured BigQuery project`,
     empty: (v) =>
       `No tables or views in ${val(v, 'dataset').trim()} in the configured BigQuery project. Check the dataset name, or type the table name.`,
     dependsOn: ['dataset'],
