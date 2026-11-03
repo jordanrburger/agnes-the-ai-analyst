@@ -431,7 +431,9 @@ def test_decision_only_match_snippet_is_centred_and_highlighted(state_backend, s
 def test_body_snippet_is_a_short_window_with_the_match_near_the_start(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    body = "The mascot for the launch campaign is the quokka and everyone agreed on that " + " ".join(f"filler{n}" for n in range(200))
+    body = "The mascot for the launch campaign is the quokka and everyone agreed on that " + " ".join(
+        f"filler{n}" for n in range(200)
+    )
     art = _create(c, me, "Launch", body, summary="Launch plan")
     run_index_job({"artifact_id": art["id"]})
     rows = _search(c, me, "quokka")
@@ -458,3 +460,42 @@ def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_b
     rows = _search(c, me, "marmoset zeppelin")
     assert [r["id"] for r in rows] == [one["id"]]
     assert "<mark>" in rows[0]["search_snippet"]
+
+
+def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import httpx
+
+    from app import switches
+    from src.artifacts import semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _create(c, me, "Notes", "The capybara budget was approved.")
+    _create(c, me, "Other", "Nothing relevant here.")
+    _index()
+    assert "search_mode" not in c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
+    config = EmbeddingsConfig(url="http://models.test/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "vector_enabled", lambda self: True)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
+    calls: list[str] = []
+
+    def refuse(url, **_kwargs):
+        calls.append(url)
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(httpx, "post", refuse)
+
+    body = c.get("/api/artifacts", params={"q": "capybara zeppelin"}, headers=me).json()
+    assert calls == ["http://models.test/v1/embeddings"]
+    assert body["search_mode"] == "degraded"
+    assert [r["id"] for r in body["data"]] == [one["id"]]
+    assert "<mark>" in body["data"][0]["search_snippet"]
+    assert "best_section" not in body["data"][0]

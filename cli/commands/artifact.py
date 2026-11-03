@@ -741,6 +741,8 @@ def list_artifacts(
             "view": body.get("view", view),
             "source": "server",
         }
+        if body.get("search_mode"):
+            payload["search_mode"] = body["search_mode"]
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:
@@ -772,6 +774,9 @@ def list_artifacts(
             f"{r.get('id', ''):<24} {r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
             f"{updated:<12}{owner[:21]:<22}{title}"
         )
+        best = r.get("best_section") or {}
+        if best.get("heading"):
+            typer.echo(f"{'':<25}section: {' '.join(str(best['heading']).split())[:100]}")
         snippet = r.get("search_snippet")
         if snippet:
             line = " ".join(snippet.replace("<mark>", "[").replace("</mark>", "]").split())
@@ -783,6 +788,8 @@ def list_artifacts(
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    if body.get("search_mode") == "degraded":
+        typer.echo("search: word matching only (semantic search unavailable)")
     typer.echo("source: server")
 
 

@@ -924,6 +924,7 @@ class ArtifactsPgRepository:
         made_by_agents: bool = False,
         report: bool = False,
         opens_for_all: bool = False,
+        artifact_ids: Collection[str] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -987,6 +988,7 @@ class ArtifactsPgRepository:
             artifact_id=artifact_id,
             made_by_agents=made_by_agents,
             report=report,
+            artifact_ids=artifact_ids,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1109,6 +1111,79 @@ class ArtifactsPgRepository:
                     ).scalar_one()
                 )
         return out, total
+
+    def semantic_candidates(
+        self,
+        user_id: str,
+        *,
+        query_vector: str,
+        fingerprint: str,
+        limit: int = 100,
+        include_ids: Collection[str] = (),
+        timeout_ms: int = 1000,
+        **filters: Any,
+    ) -> list[dict[str, Any]]:
+        scope: dict[str, Any] = {
+            "group_ids": [],
+            "view": "all",
+            "is_admin": False,
+            "tag": None,
+            "keyword": None,
+            "status": None,
+            "include_trashed": True,
+            "has_live_data": None,
+            "watching": False,
+            "principal_ids": None,
+            "principal_agent_id": None,
+            **filters,
+        }
+        where, params, _personal = self._list_view_where(user_id, q=None, **scope)
+        sql = f"""
+            WITH scored AS (
+              SELECT s.artifact_id, p.title, s.heading_path, s.text, s.ordinal,
+                     1 - (s.embedding <=> CAST(:qv AS vector)) AS sim
+                FROM artifact_search_sections s
+                JOIN artifacts p ON p.id = s.artifact_id
+                LEFT JOIN users u ON u.id = p.owner_user_id
+                {_HEAD_VERSION_JOIN}
+               WHERE {where}
+                 AND s.page_id = ''
+                 AND s.version_number = p.head_version
+                 AND s.model_fingerprint = :fp
+                 AND s.embedding IS NOT NULL
+            ), ranked AS (
+              SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, ordinal) AS rn
+                FROM scored
+            ), top AS (
+              SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
+            )
+            SELECT r.artifact_id, r.title, r.heading_path, r.text, r.sim
+              FROM ranked r
+             WHERE r.rn <= 2
+               AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
+             ORDER BY r.artifact_id, r.rn
+        """
+        params.update(
+            {
+                "qv": query_vector,
+                "fp": fingerprint,
+                "limit": max(1, int(limit)),
+                "include_ids": list(include_ids),
+            }
+        )
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {max(1, int(timeout_ms))}"))
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        by_id: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            entry = by_id.setdefault(
+                r["artifact_id"],
+                {"id": r["artifact_id"], "title": r["title"] or "", "similarity": float(r["sim"]), "sections": []},
+            )
+            entry["sections"].append(
+                {"heading": r["heading_path"] or "", "text": r["text"], "similarity": float(r["sim"])}
+            )
+        return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
 
     def list_view_facets(
         self,
@@ -1339,6 +1414,7 @@ class ArtifactsPgRepository:
         artifact_id: str | None = None,
         made_by_agents: bool = False,
         report: bool = False,
+        artifact_ids: Collection[str] | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -1423,6 +1499,9 @@ class ArtifactsPgRepository:
         if artifact_id:
             where += " AND p.id = :artifact_id"
             params["artifact_id"] = artifact_id
+        if artifact_ids is not None:
+            where += " AND p.id = ANY(:artifact_ids)"
+            params["artifact_ids"] = list(artifact_ids)
         if agent:
             where += " AND p.created_by_agent_id = :agent"
             params["agent"] = agent

@@ -88,7 +88,7 @@ from app.auth.dependencies import get_current_user
 from app.auth.super_admin import super_admin_refusal
 from app.cursor import MAX_OFFSET
 from app.instance_config import artifacts_config, get_metric_governance_enabled
-from src.artifacts import covers
+from src.artifacts import covers, semantic_search
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
@@ -571,7 +571,12 @@ def list_artifacts(
     Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
     tags, the head version's summary and keywords and the text of the head
     document, ranked by relevance unless ``sort`` says otherwise (each row
-    then carries ``search_snippet``); ``tag`` filters to one
+    then carries ``search_snippet``). With the ``better_search`` switch on and
+    a search ranked by relevance, the response adds ``search_mode``:
+    ``semantic`` when the configured embedding model ranked the results by
+    meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
+    and paging covers at most 200 results), ``degraded`` when it fell back to
+    word matching; ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -605,22 +610,24 @@ def list_artifacts(
     from app.switches import switch_value
 
     opens_for_all = bool(switch_value("open_counts"))
-    rows, total = svc.repo.list_view(
-        uid,
-        report=report and governed,
-        opens_for_all=opens_for_all,
-        q=q,
-        status=status,
-        include_trashed=include_trashed,
-        has_live_data=has_live_data,
-        sort=sort,
-        limit=limit,
-        offset=offset,
-        owner=owner,
-        agent=agent,
-        artifact_id=id,
+    list_kwargs = {
+        "report": report and governed,
+        "opens_for_all": opens_for_all,
+        "status": status,
+        "include_trashed": include_trashed,
+        "has_live_data": has_live_data,
+        "owner": owner,
+        "agent": agent,
+        "artifact_id": id,
         **filters,
-    )
+    }
+    search_mode = None
+    if semantic_search.applies(q, sort):
+        rows, total, search_mode = semantic_search.search(
+            svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs
+        )
+    else:
+        rows, total = svc.repo.list_view(uid, q=q, sort=sort, limit=limit, offset=offset, **list_kwargs)
     from app.instance_config import artifact_chat_enabled
 
     is_admin = pub_access.admin_sees_every_artifact(user)
@@ -651,13 +658,16 @@ def list_artifacts(
             _drop_manager_only(row)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
-    return {
+    response = {
         "data": [svc._decorated(row) for row in rows],
         "total": total,
         "limit": limit,
         "offset": offset,
         "view": view,
     }
+    if search_mode is not None:
+        response["search_mode"] = search_mode
+    return response
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)

@@ -196,6 +196,15 @@ class ArtifactCapabilities(_Out):
     )
 
 
+class ArtifactBestSection(_Out):
+    """The section of the current document that best matches a semantic search."""
+
+    heading: str = Field(
+        description="Heading path of the section, levels joined by ' > '; empty before the first heading."
+    )
+    snippet: str = Field(description="The start of the section's text, plain text.")
+
+
 class ArtifactListItem(ArtifactDetail):
     """One row of ``GET /api/artifacts`` — the artifact plus the caller's
     per-row projections (``null``/empty where the caller may not see them)."""
@@ -214,6 +223,10 @@ class ArtifactListItem(ArtifactDetail):
             "With a search term: a short excerpt of the document body around the match, HTML-escaped, "
             "the matched words wrapped in <mark>. Null when the match was in the title or summary."
         ),
+    )
+    best_section: ArtifactBestSection | None = Field(
+        default=None,
+        description="With a search term and semantic search on: the section of the current document that matched best.",
     )
     webhook_count: int | None = None
     shared_directly: bool | None = None
@@ -253,6 +266,13 @@ class ArtifactListResponse(_Out):
     limit: int
     offset: int
     view: str
+    search_mode: Literal["semantic", "degraded"] | None = Field(
+        default=None,
+        description=(
+            "Only with better search on and a search term ranked by relevance: semantic when the results were "
+            "ranked by meaning, degraded when the instance fell back to word matching."
+        ),
+    )
 
 
 class ArtifactFacetStatus(_Out):
