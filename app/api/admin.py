@@ -4341,7 +4341,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
-                "(session titles and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "(reading a web page it fetched and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
                 "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
                 "that has not enabled it. The model must be enabled in the project; an agent with a "
                 "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
