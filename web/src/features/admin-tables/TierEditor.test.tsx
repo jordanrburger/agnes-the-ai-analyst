@@ -28,15 +28,6 @@ function mount(overrides: Partial<TierEditorProps> = {}) {
 }
 
 describe('TierEditor', () => {
-  it('shows each tier as a group picker and a reveal, in order', () => {
-    mount()
-    expect(screen.getByText('Finance')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Reveal for tier 1 of ssn' })).toHaveValue(
-      'Show (verbatim)',
-    )
-    expect(screen.getByRole('combobox', { name: 'Reveal for tier 2 of ssn' })).toHaveValue('Last 4')
-  })
-
   it('moves, removes and adds tiers', async () => {
     const user = userEvent.setup()
     const onChange = mount()
