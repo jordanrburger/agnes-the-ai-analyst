@@ -1721,6 +1721,21 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
         result["counters_error"] = True
     try:
+        from app.instance_config import artifacts_limits
+        from src.artifacts.gc import gc_assets
+        from src.repositories import artifact_assets_repo
+
+        result.update(
+            gc_assets(
+                assets=artifact_assets_repo(),
+                store=artifacts_object_store(),
+                grace_days=int(artifacts_limits()["asset_delete_grace_days"]),
+            )
+        )
+    except Exception:
+        logger.warning("artifacts-reserved-expire: asset cleanup failed; retrying on the next run", exc_info=True)
+        result["assets_error"] = True
+    try:
         from src.artifacts.service import service
         from src.artifacts.transfer_import import sweep_imports
 

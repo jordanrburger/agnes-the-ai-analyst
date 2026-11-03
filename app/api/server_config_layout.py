@@ -1158,6 +1158,43 @@ FIELDS: dict[str, _Field] = {
         "help": "How many links to other pages of the same artifact are recorded for one page revision, 1 to 5,000. "
         "Links past the cap are not tracked for backlinks.",
     },
+    "artifacts.limits.max_asset_bytes": {
+        "label": "Largest asset",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most bytes one uploaded asset of an artifact may hold, 1 MiB to 2 GiB. An upload over it is refused.",
+    },
+    "artifacts.limits.max_asset_bytes_per_artifact": {
+        "label": "Assets per artifact, total size",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "The most bytes all assets of one artifact may hold together, 1 MiB to 1 TiB.",
+    },
+    "artifacts.limits.max_assets_per_artifact": {
+        "label": "Assets per artifact",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many assets one artifact may hold, 1 to 100,000.",
+    },
+    "artifacts.limits.max_concurrent_asset_uploads": {
+        "label": "Concurrent asset uploads",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many asset uploads one server process accepts at once, 1 to 64. More are told to retry.",
+    },
+    "artifacts.limits.asset_delete_grace_days": {
+        "label": "Unused asset grace period",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many days an asset that no page uses is kept before it is deleted, 1 to 365.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

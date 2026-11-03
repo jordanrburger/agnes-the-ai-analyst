@@ -3601,6 +3601,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.page.trash": AuditEvent("artifact.page.trash", "mutation", "An artifact page was moved to the bin."),
     "artifact.page.restore": AuditEvent("artifact.page.restore", "mutation", "An artifact page was restored."),
+    "artifact.asset.uploaded": AuditEvent(
+        "artifact.asset.uploaded", "mutation", "An image, video, audio clip or file was stored as an artifact asset."
+    ),
+    "artifact.asset.deleted": AuditEvent(
+        "artifact.asset.deleted", "mutation", "An unused artifact asset was marked for deletion."
+    ),
     "artifact.agent_content.grant": AuditEvent(
         "artifact.agent_content.grant", "mutation", "An artifact owner granted an agent content editing access."
     ),

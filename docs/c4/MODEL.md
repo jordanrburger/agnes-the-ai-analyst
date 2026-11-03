@@ -564,7 +564,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership, agent content editing grants and asset rows [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -1171,13 +1171,13 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI, Python*
 
-Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
+Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents. Editors upload immutable assets (images, video, audio, files) stored once per artifact by SHA-256 under generation-fenced object keys, with a quota reserved before the upload and a grace period before an unused asset is deleted.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - → `apiAccess` Access gates — Current parent permissions, independent member access and human-owner delegation checks [in-process]
-  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
-  - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content [in-process]
+  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership, agent content editing grants and asset rows [in-process]
+  - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content; stores, range-reads and deletes content-addressed assets [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - ← `apiArtifactsService` Artifacts service — Checks explicit content editing grants and publishes additional page versions [in-process]
@@ -1345,7 +1345,7 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
   - → `objectStore` Object store — Artifact blobs [S3]
   - → `gcp` Google Cloud — Artifact blobs in Cloud Storage [google-cloud-storage]
 - Used by:
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads additional page content [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads additional page content; stores, range-reads and deletes content-addressed assets [in-process]
   - ← `apiArtifacts` Artifacts API — Uploads design-system bundle versions; probes the store [in-process]
   - ← `apiArtifactsService` Artifacts service — Writes and streams version blobs; presigns raw downloads [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — One JSON object per query for shared snapshots [in-process]

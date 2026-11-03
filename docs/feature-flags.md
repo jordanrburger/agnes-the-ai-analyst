@@ -566,6 +566,11 @@ data*.
 | `max_concurrent_imports` (ZIP import) | 4 |
 | `max_pages_per_new_document` (web editor) | 30 |
 | `max_links_per_revision` (page backlinks) | 500 |
+| `max_asset_bytes` (artifact assets) | 200 MiB (`209715200`) |
+| `max_asset_bytes_per_artifact` | 5 GiB (`5368709120`) |
+| `max_assets_per_artifact` | 5000 |
+| `max_concurrent_asset_uploads` | 8 |
+| `asset_delete_grace_days` | 7 |
 | `max_webhooks_per_artifact` | 5 |
 | `max_watch_channels_per_user` | 20 |
 | `max_webhook_tests_per_hour` | 20 |

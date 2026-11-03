@@ -103,6 +103,46 @@ def current_card_keys(repo: Any) -> set[str]:
     return {covers.card_key(str(row["id"]), covers.card_hash_for_row(row)) for row in repo.card_inputs()}
 
 
+def is_asset_key(key: str) -> bool:
+    from src.repositories.artifact_assets_pg import is_asset_key as check
+
+    return check(key)
+
+
+def gc_assets(*, assets: Any, store: ObjectStore, grace_days: int, now: datetime | None = None, limit: int = 200) -> dict:
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=max(1, int(grace_days)))
+    expired = assets.expire_pending(now, limit)
+    for row in expired:
+        try:
+            store.delete_object(row["object_key"])
+        except Exception as exc:  # noqa: BLE001 - the outbox row retries it
+            logger.warning("artifacts-asset-gc: could not delete %s now; the outbox will: %s", row["object_key"], exc)
+    claimed = 0
+    for artifact_id, sha256 in assets.candidates(cutoff, now, limit):
+        if assets.claim_for_delete(artifact_id, sha256, cutoff, now) is not None:
+            claimed += 1
+    removed = 0
+    failed = 0
+    for row in assets.deleting(limit):
+        try:
+            store.delete_object(row["object_key"])
+        except Exception as exc:  # noqa: BLE001 - the row stays and is retried on the next pass
+            logger.warning("artifacts-asset-gc: failed to delete %s: %s", row["object_key"], exc)
+            failed += 1
+            continue
+        if assets.finish_deleting(row["artifact_id"], row["sha256"], int(row["generation"])):
+            removed += 1
+    leases = assets.delete_expired_leases(now)
+    return {
+        "assets_pending_expired": len(expired),
+        "assets_claimed": claimed,
+        "assets_deleted": removed,
+        "assets_failed": failed,
+        "asset_leases_expired": leases,
+    }
+
+
 #: Single global lease name — reconcile is an instance-wide sweep, not
 #: per-artifact, so there is exactly one lease to hold regardless of how
 #: many artifacts/design systems exist.
@@ -292,7 +332,13 @@ def reconcile(
             held_by_us = this_holder
         else:
             logger.info("artifacts-reconcile: lease already held by another run — skipping")
-            return {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": [], "skipped": "lock_held"}
+            return {
+                "unknown_deleted": 0,
+                "skipped_unknown_age": 0,
+                "missing": [],
+                "missing_assets": [],
+                "skipped": "lock_held",
+            }
     except CoordinationUnavailable:
         logger.warning("artifacts-reconcile: coordination backend unavailable; proceeding unserialized")
 
@@ -345,6 +391,7 @@ def _reconcile_locked(
         repo.prune_stale_snapshots()
     retained_cards = current_card_keys(repo)
     referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
+    asset_ready = repo.ready_asset_keys() if hasattr(repo, "ready_asset_keys") else set()
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
     hidden_imports = repo.hidden_import_artifact_ids() if hasattr(repo, "hidden_import_artifact_ids") else set()
 
@@ -355,6 +402,8 @@ def _reconcile_locked(
         for key in store.list_keys(prefix):
             seen.add(key)
             if key in referenced or key in retained_cards or key in pending:
+                continue
+            if is_asset_key(key):
                 continue
             if hidden_imports and key.startswith("artifacts/") and key.split("/", 2)[1] in hidden_imports:
                 continue
@@ -375,7 +424,17 @@ def _reconcile_locked(
 
     _sweep_stale_parts(store, max(grace_seconds, _MIN_PART_AGE_SECONDS))
 
-    missing = sorted(key for key in referenced if key not in seen)
+    missing = sorted(key for key in referenced if key not in seen and not is_asset_key(key))
+    missing_assets = sorted(key for key in asset_ready if key not in seen)
+    for key in missing_assets:
+        log_safe(
+            user_id=None,
+            action="artifact.blob_missing",
+            resource=f"object:{key}",
+            params={"key": key, "kind": "asset"},
+            result="error.missing",
+            client_kind="system",
+        )
     for key in missing:
         log_safe(
             user_id=None,
@@ -391,4 +450,10 @@ def _reconcile_locked(
             "artifacts-reconcile: kept %d unreferenced object(s) whose age the store could not report",
             skipped_unknown_age,
         )
-    return {"unknown_deleted": unknown_deleted, "skipped_unknown_age": skipped_unknown_age, "missing": missing}
+    return {
+        "unknown_deleted": unknown_deleted,
+        "skipped_unknown_age": skipped_unknown_age,
+        "missing": missing,
+        "missing_assets": missing_assets,
+    }
+

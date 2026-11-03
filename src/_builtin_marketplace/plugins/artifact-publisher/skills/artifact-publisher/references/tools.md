@@ -103,6 +103,10 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE, summary=S?, keywords=K?)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
 | `artifact_page_links(page_id=PAGE)` | `page links ID PAGE [--json]` | `GET /pages/{page_id}/links` |
+| `artifact_asset_list(after=SHA?, limit=100)` | `asset list ID [--after SHA] [--limit N] [--json]` | `GET /assets?after=SHA&limit=100` |
+| `artifact_asset_get(sha256=SHA)` | `asset show ID SHA [--json]` | `GET /assets/{sha256}` |
+| `artifact_asset_delete(sha256=SHA)` | `asset delete ID SHA [--json]` | `DELETE /assets/{sha256}` |
+| (CLI only: the file is streamed, never a tool argument) | `asset upload ID FILE [--json]` | `PUT /assets`, raw body, `X-Filename` label |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |

@@ -336,6 +336,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "personal_agent_rules",
         "personal_agent_settings",
         "personal_agent_status",
+        "artifact_asset_get",
+        "artifact_asset_list",
         "artifact_get",
         "artifact_knowledge",
         "artifact_links",

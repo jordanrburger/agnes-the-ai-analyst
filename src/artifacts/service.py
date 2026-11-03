@@ -2757,17 +2757,29 @@ class ArtifactsService:
 
         request_ids = pending_request_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
+        listed_assets = self._listed_asset_keys(artifact_id)
         with self.repo.engine.begin() as conn:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
+            self.repo.enqueue_blob_deletions(
+                conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets]))
+            )
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
         _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+
+    def _listed_asset_keys(self, artifact_id: str) -> list[str]:
+        from src.repositories.artifact_assets_pg import asset_prefix
+
+        try:
+            return list(self.store.list_keys(asset_prefix(artifact_id)))
+        except Exception:
+            log.exception("artifacts: could not list asset blobs of %s; their rows still queue them", artifact_id)
+            return []
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
         try:
