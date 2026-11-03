@@ -128,17 +128,19 @@ agnes_write_timer_schedule() {
     dir="$SYSTEMD_DIR/$timer.d"
     file="$dir/schedule.conf"
     wanted=$(printf '[Timer]\nOnCalendar=\nOnCalendar=%s' "$value")
-    [ "$(cat "$file" 2>/dev/null)" = "$wanted" ] && return 1
-    mkdir -p "$dir"
-    printf '%s\n' "$wanted" > "$file"
+    [ "$(cat "$file" 2>/dev/null)" = "$wanted" ] && return 0
+    mkdir -p "$dir" && printf '%s\n' "$wanted" > "$file"
 }
 
 agnes_apply_schedule() {
-    local changed=0
-    agnes_write_timer_schedule agnes-db-backup.timer daily_schedule "$DEFAULT_DAILY_SCHEDULE" && changed=1
-    agnes_write_timer_schedule agnes-db-restore-full.timer full_restore_schedule "$DEFAULT_FULL_RESTORE_SCHEDULE" && changed=1
-    [ "$changed" = 1 ] && systemctl daemon-reload
-    return 0
+    local rc=0
+    agnes_write_timer_schedule agnes-db-backup.timer daily_schedule "$DEFAULT_DAILY_SCHEDULE" || rc=1
+    agnes_write_timer_schedule agnes-db-restore-full.timer full_restore_schedule "$DEFAULT_FULL_RESTORE_SCHEDULE" || rc=1
+    if [ "$(systemctl show -p NeedDaemonReload --value agnes-db-backup.timer)" = yes ] \
+        || [ "$(systemctl show -p NeedDaemonReload --value agnes-db-restore-full.timer)" = yes ]; then
+        systemctl daemon-reload || rc=1
+    fi
+    return "$rc"
 }
 
 agnes_quick_check_skip_tables() {
@@ -197,7 +199,8 @@ pg_backend_active() {
 pg_dump_backup() {
     local dest="$1"
     docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes \
-        > "$dest/agnes-postgres.dump" 2> "$dest/pg-backup.log"
+        > "$dest/agnes-postgres.dump.partial" 2> "$dest/pg-backup.log" \
+        && mv -f "$dest/agnes-postgres.dump.partial" "$dest/agnes-postgres.dump"
 }
 
 pg_restore_canary() {
@@ -236,11 +239,12 @@ pg_quick_check() {
         rm -f "$list_host"
         return 1
     fi
-    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !($4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" \
-        | docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container"; then
-        rm -f "$list_host"
+    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !($4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" > "$list_host.filtered" \
+        || ! docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container" < "$list_host.filtered"; then
+        rm -f "$list_host" "$list_host.filtered"
         return 1
     fi
+    rm -f "$list_host.filtered"
     rm -f "$list_host"
 
     pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1
@@ -251,12 +255,19 @@ pg_quick_check() {
 agnes_newest_verified_dump_dir() {
     local name
     while read -r name; do
-        if grep -q '^OK ' "$ROOT/$name/PG_STATUS" 2>/dev/null && [ -s "$ROOT/$name/agnes-postgres.dump" ]; then
+        if grep -q '^OK ' "$ROOT/$name/PG_STATUS" 2>/dev/null \
+            && [ ! -L "$ROOT/$name/agnes-postgres.dump" ] && [ -s "$ROOT/$name/agnes-postgres.dump" ]; then
             echo "$ROOT/$name"
             return 0
         fi
     done < <(find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n' | sort -r)
     return 1
+}
+
+agnes_write_full_restore_state() {
+    local tmp
+    tmp=$(mktemp "$FULL_RESTORE_DIR/state.XXXXXX") || return 1
+    echo "$1 $(date -u +%FT%TZ) ${2:-}" > "$tmp" && mv -f "$tmp" "$FULL_RESTORE_STATE"
 }
 
 agnes_run_full_restore() {
@@ -265,24 +276,46 @@ agnes_run_full_restore() {
         logger -t agnes-db-backup "full restore skipped: no Postgres side-car"
         return 0
     fi
-    if dir=$(agnes_newest_verified_dump_dir) \
-        && pg_restore_canary "$dir/agnes-postgres.dump" "$FULL_RESTORE_DB" > "$dir/pg-full-restore.log" 2>&1; then
+    install -d -m 0750 "$FULL_RESTORE_DIR" || return 1
+    if ! dir=$(agnes_newest_verified_dump_dir); then
+        logger -t agnes-db-backup "full restore skipped: no verified dump yet"
+        agnes_write_full_restore_state SKIPPED
+        return
+    fi
+    agnes_write_full_restore_state RUNNING "$dir" || return 1
+    if pg_restore_canary "$dir/agnes-postgres.dump" "$FULL_RESTORE_DB" > "$FULL_RESTORE_LOG" 2>&1; then
         status=OK
     else
         status=FAILED
     fi
-    echo "$status $(date -u +%FT%TZ) ${dir:-no-verified-dump}" > "$FULL_RESTORE_STATE"
-    chown 999:999 "$FULL_RESTORE_STATE"
-    local msg="[agnes-db-backup] $LABEL | full-restore=$status dump=$(basename "${dir:-none}")"
+    agnes_write_full_restore_state "$status" "$dir" || status=FAILED
+    local msg="[agnes-db-backup] $LABEL | full-restore=$status dump=$(basename "$dir")"
     logger -t agnes-db-backup "$msg"
     echo "$msg" >> /var/log/agnes-watchdog.log
     [ "$status" = OK ] && return 0
-    agnes_send_alert "$msg — see ${dir:-$ROOT}/pg-full-restore.log"
+    agnes_send_alert "$msg — see $FULL_RESTORE_LOG"
     return 1
 }
 
+agnes_full_restore_running() {
+    [ "$(systemctl show -p ActiveState --value agnes-db-restore-full.service)" = activating ]
+}
+
+agnes_full_restore_gate_status() {
+    [ "$(agnes_database_backend "$INSTANCE_YAML")" = side_car ] || return 0
+    local status
+    status=$(cut -d' ' -f1 "$FULL_RESTORE_STATE" 2>/dev/null)
+    if [ "$status" = RUNNING ] && ! agnes_full_restore_running; then
+        status=FAILED
+    fi
+    [ "$status" = FAILED ] && echo FAILED
+    return 0
+}
+
 ROOT=/data/backups/system-duckdb
-FULL_RESTORE_STATE=$ROOT/PG_FULL_RESTORE_STATUS
+FULL_RESTORE_DIR=/var/lib/agnes-db-backup
+FULL_RESTORE_STATE=$FULL_RESTORE_DIR/PG_FULL_RESTORE_STATUS
+FULL_RESTORE_LOG=$FULL_RESTORE_DIR/pg-full-restore.log
 
 case "$MODE" in
   --apply-schedule) agnes_apply_schedule; exit $? ;;
@@ -314,6 +347,7 @@ fi
 # system.duckdb so the retention sweep below covers it for free.
 PG_STATUS=""
 if pg_backend_active; then
+    agnes_full_restore_running || docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
     if pg_dump_backup "$DEST" && pg_quick_check "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
         PG_STATUS=OK
     else
@@ -367,7 +401,7 @@ fi
 if [ "$SWEEP_STATUS" = "FAILED" ]; then
     MSG="$MSG sweep=FAILED"
 fi
-FULL_RESTORE_STATUS=$(cut -d' ' -f1 "$FULL_RESTORE_STATE" 2>/dev/null)
+FULL_RESTORE_STATUS=$(agnes_full_restore_gate_status)
 if [ "$FULL_RESTORE_STATUS" = "FAILED" ]; then
     MSG="$MSG full-restore=FAILED"
 fi

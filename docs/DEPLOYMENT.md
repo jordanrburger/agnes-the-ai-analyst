@@ -1765,13 +1765,15 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     dump with `PG_STATUS=OK` completely into `agnes_backup_canary`, runs the
     sanity query and drops the database. Its schedule is
     `backup.full_restore_schedule` (default `Sun 19:00:00`, weekly). It needs
-    free disk about the size of the database while it runs. The outcome is
-    `/data/backups/system-duckdb/PG_FULL_RESTORE_STATUS`, and the log is
-    `pg-full-restore.log` in that dump's directory.
-  - **A failed full restore** alerts, and fails `agnes-db-backup.service` every
-    night until a later restore passes, so the release checks and the existing
-    monitor both see it. Run another one with
-    `sudo systemctl start --no-block agnes-db-restore-full.service`.
+    free disk about the size of the database while it runs. The outcome and the
+    last run's log are `PG_FULL_RESTORE_STATUS` and `pg-full-restore.log` in
+    `/var/lib/agnes-db-backup`, which the containers cannot write to.
+  - **A failed or interrupted full restore** alerts or fails
+    `agnes-db-backup.service` every night until a later restore passes, so the
+    release checks and the existing monitor both see it. The final retention
+    sweep still runs. Run another restore with
+    `sudo systemctl start --no-block agnes-db-restore-full.service`. A scratch
+    database left by an interrupted run is dropped by the next daily run.
   - **Schedules are systemd calendar expressions** in the VM's time zone (UTC
     unless the expression names one). `agnes-db-backup-schedule.timer` re-reads
     `backup.daily_schedule` and `backup.full_restore_schedule` every 5 minutes.
@@ -1795,7 +1797,7 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
        earlier backups and removes the rest. At least one earlier backup
        therefore always survives this pass, and lowering the limit on a
        nearly full disk frees space for that same night's dump.
-    2. Only once the dump and every check pass, it applies the limit with
+    2. Only once the dump and the daily checks pass, it applies the limit with
        today's backup counted, keeping `N` in total. If the dump or a check
        fails, this pass is skipped, so a failed night never removes the last
        verified backup.

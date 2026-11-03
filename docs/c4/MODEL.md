@@ -2965,6 +2965,16 @@ Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings t
   - → `api` role: api — Stops and recreates the app container around a backend switch [Docker socket]
   - → `scheduler` Scheduler — Recreates the scheduler after a backend switch [Docker socket]
 
+### Database backup jobs — `dbBackupJobs`
+
+*Container · Bash, systemd*
+
+Host systemd timers shipped by the customer-instance module: a daily Postgres dump with a quick restore check, a scheduled full restore into a scratch database, and a 5-minute timer applying the schedules from instance.yaml
+
+- Uses:
+  - → `appState` App state — Dumps the database and restores it into scratch databases [Docker socket]
+  - → `stateDisk` Instance data disk — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
+
 ### DuckDB-to-Postgres copy — `dataMigrate`
 
 *Container · Python*
@@ -3159,6 +3169,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
   - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
+  - ← `dbBackupJobs` Database backup jobs — Dumps the database and restores it into scratch databases [Docker socket]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3333,6 +3344,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `scheduler` Scheduler — Last-run timestamps; reads the instance.yaml overlay [File]
   - ← `appsRunner` apps-runner — Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock [File]
   - ← `nativeRuntimeHost` Native runtime host operations — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
+  - ← `dbBackupJobs` Database backup jobs — Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]
   - ← `apiConfig` Runtime configuration, switches and secrets — Reads instance.yaml and its overlay; writes the .env overlay [File]
   - ← `apiManifest` Distribution and sync API — Uploaded session transcripts and CLAUDE.local.md [File]
   - ← `apiJiraConnector` Jira connector — Raw issue JSON and attachments [File]

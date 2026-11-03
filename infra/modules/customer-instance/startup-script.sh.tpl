@@ -2621,6 +2621,7 @@ WDEOF
 chmod 600 /etc/agnes-watchdog.env
 
 systemctl daemon-reload
+/usr/local/bin/agnes-db-backup.sh --apply-schedule || echo "WARNING: could not apply the backup schedules"
 systemctl enable --now agnes-watchdog.timer agnes-db-backup.timer agnes-db-restore-full.timer agnes-db-backup-schedule.timer
 %{ endif ~}
 

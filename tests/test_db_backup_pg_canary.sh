@@ -142,6 +142,10 @@ FAKE
     cat > "$dir/systemctl" <<'FAKE'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$TRANSCRIPT"
+case "$*" in
+    *NeedDaemonReload*) echo "${FAKE_NEED_RELOAD:-no}" ;;
+    *ActiveState*) echo "${FAKE_FULL_RESTORE_STATE:-inactive}" ;;
+esac
 FAKE
     chmod +x "$dir/systemctl"
 
@@ -191,6 +195,7 @@ make_sandboxed_script() {
         -e "s|/opt/agnes/.env|$tmp/nonexistent-opt-agnes.env|g" \
         -e "s|/var/log/agnes-watchdog.log|$tmp/agnes-watchdog.log|g" \
         -e "s|/etc/systemd/system|$tmp/systemd|g" \
+        -e "s|/var/lib/agnes-db-backup|$tmp/host-state|g" \
         "$script" > "$sandboxed"
     chmod +x "$sandboxed"
     echo "$sandboxed"
@@ -504,7 +509,7 @@ echo dump > "$root/20000102/agnes-postgres.dump"; echo "FAILED 2000-01-02T00:00:
 full_restore_run --full-restore || fail "P: a healthy full restore must exit 0"
 grep -qF "pg_restore -U agnes -d agnes_backup_canary --no-owner" "$transcript" || fail "P: expected a complete restore"
 grep -qF -- "-L " "$transcript" && fail "P: a full restore must not use a filtered list"
-grep -q '^OK .*20000101$' "$root/PG_FULL_RESTORE_STATUS" || fail "P: expected the newest verified dump to be restored"
+grep -q '^OK .*20000101$' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "P: expected the newest verified dump to be restored"
 echo "OK: P — a full restore uses the newest verified dump completely"
 
 run_scenario Q
@@ -522,16 +527,32 @@ echo "OK: Q — a failed full restore alerts and fails the daily job until a lat
 
 run_scenario R
 printf 'backup:\n  full_restore_schedule: "Sat 22:00:00"\n' > "$instance_yaml"
-full_restore_run --apply-schedule || fail "R: applying the schedule must exit 0"
+FAKE_NEED_RELOAD=yes full_restore_run --apply-schedule || fail "R: applying the schedule must exit 0"
 grep -qxF "OnCalendar=Sat 22:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: expected the configured schedule"
 grep -qxF "OnCalendar=*-*-* 03:17:00" "$tmp/systemd/agnes-db-backup.timer.d/schedule.conf" || fail "R: expected the default daily schedule"
-grep -qF "systemctl daemon-reload" "$transcript" || fail "R: a changed schedule must reload systemd"
+grep -qF "systemctl daemon-reload" "$transcript" || fail "R: a pending change must reload systemd"
 : > "$transcript"
 full_restore_run --apply-schedule || fail "R: a second apply must exit 0"
-grep -qF "systemctl daemon-reload" "$transcript" && fail "R: an unchanged schedule must not reload systemd"
+grep -qF "systemctl daemon-reload" "$transcript" && fail "R: nothing pending must not reload systemd"
 printf 'backup:\n  full_restore_schedule: "not a calendar"\n' > "$instance_yaml"
 full_restore_run --apply-schedule || fail "R: an invalid schedule must not fail the apply"
 grep -qxF "OnCalendar=Sun 19:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: an invalid schedule must fall back to the default"
 echo "OK: R — schedules reach the timers, and an invalid one falls back to the default"
+
+run_scenario S
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+mkdir -p "$tmp/host-state"
+echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+if full_restore_run; then fail "S: an interrupted full restore must fail the daily job"; fi
+: > "$transcript"
+FAKE_FULL_RESTORE_STATE=activating full_restore_run || fail "S: a running full restore must not fail the daily job"
+grep -qF "dropdb -U agnes --if-exists agnes_backup_canary " "$transcript" && fail "S: a running full restore keeps its scratch database"
+full_restore_run --full-restore || fail "S: a full restore with no verified dump must skip"
+grep -q '^OK\|^SKIPPED' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "S: expected a non-failing state"
+echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+printf 'database:\n  backend: duckdb\n' > "$instance_yaml"
+FAKE_PG_CONTAINER_UP=0 full_restore_run || fail "S: a failure from before a backend change must not fail the daily job"
+echo "OK: S — an interrupted restore fails the gate, a running one or an old backend does not"
+
 
 echo "OK"

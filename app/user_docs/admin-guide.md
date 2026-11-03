@@ -463,6 +463,15 @@ the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
 
+**Backup schedules.** On a VM deployed with the Terraform module, the nightly
+backup restores everything except the rows of the tables in
+**Tables skipped by the quick check** into a scratch database, and reads those
+rows from the dump without loading them. **Full restore test schedule** sets when
+the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
+free disk about the size of the database while it runs. If it fails or is
+interrupted, the nightly backup job reports a failure until a later restore
+passes. Schedules are systemd calendar expressions and apply within 5 minutes.
+
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
 up to 100 KB for the mark. The instance keeps the file in its settings, so

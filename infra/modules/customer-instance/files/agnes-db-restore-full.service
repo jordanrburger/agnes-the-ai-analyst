@@ -3,4 +3,5 @@ Description=Agnes full restore test of the newest verified Postgres dump
 
 [Service]
 Type=oneshot
+ExecCondition=/bin/grep -q -- --full-restore /usr/local/bin/agnes-db-backup.sh
 ExecStart=/usr/local/bin/agnes-db-backup.sh --full-restore
