@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins
+import json
 from typing import Any
 from uuid import uuid4
 
@@ -275,14 +276,28 @@ class ArtifactPagesPgRepository:
         source_key: str,
         publish_token: str | None,
         source_type: str = "markdown",
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
+        summary_source: str | None = None,
+        inherit_keywords: bool = False,
     ) -> None:
         conn.execute(
             sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page AND kind = 'page'"),
             {"number": number, "page": page_id},
         )
+        if inherit_keywords and keywords is None:
+            served = conn.execute(
+                sa.text(
+                    "SELECT v.keywords FROM artifact_pages p JOIN artifact_page_versions v "
+                    "ON v.page_id = p.id AND v.number = p.head_version AND v.state = 'live' WHERE p.id = :page"
+                ),
+                {"page": page_id},
+            ).first()
+            if served is not None and served[0]:
+                keywords = builtins.list(served[0])
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token)"
+                "INSERT INTO artifact_page_versions (page_id, number, title, note, base_version, author_user_id, author_agent_id, html_key, source_key, source_type, publish_token, summary, keywords, summary_source) VALUES (:page_id, :number, :title, :note, :base_version, :author_user_id, :author_agent_id, :html_key, :source_key, :source_type, :publish_token, :summary, CAST(:keywords AS jsonb), :summary_source)"
             ),
             {
                 "page_id": page_id,
@@ -296,6 +311,9 @@ class ArtifactPagesPgRepository:
                 "source_key": source_key,
                 "source_type": source_type,
                 "publish_token": publish_token,
+                "summary": summary,
+                "keywords": json.dumps(keywords) if keywords is not None else None,
+                "summary_source": summary_source if summary else None,
             },
         )
 

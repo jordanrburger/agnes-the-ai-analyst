@@ -80,11 +80,12 @@ export function PublishDialog({
   const parentId = target.parentId ?? null
   const pendingPages = target.pendingPages ?? 0
   const homeFields = !subpage && parentId === null
+  const metadataFields = parentId === null
 
   const base = useQuery({
     queryKey: KEYS.base(artifactId ?? '', pageId, baseVersion ?? 0),
-    queryFn: () => api.baseVersion(artifactId ?? '', baseVersion ?? 0),
-    enabled: artifactId !== null && baseVersion !== null && homeFields,
+    queryFn: () => api.baseVersion(artifactId ?? '', baseVersion ?? 0, pageId),
+    enabled: artifactId !== null && baseVersion !== null && metadataFields,
   })
   const comments = useQuery({
     queryKey: KEYS.comments(artifactId ?? ''),
@@ -112,8 +113,8 @@ export function PublishDialog({
         (body) => api.publish(target.id, body),
         {
           revision: target.revision,
-          ...(homeFields && summaryTouched ? { summary } : {}),
-          ...(homeFields && keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
+          ...(metadataFields && summaryTouched ? { summary } : {}),
+          ...(metadataFields && keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
         },
         subpage ? () => Promise.resolve(null) : (captureCover ?? (() => Promise.resolve(null))),
       )
@@ -284,7 +285,7 @@ export function PublishDialog({
               : 'This publishes the document as a new artifact. Sharing is set on the artifact page afterwards.'
       }
       onDismiss={onClose}
-      initialFocusId={homeFields ? 'editor-publish-summary' : undefined}
+      initialFocusId={metadataFields ? 'editor-publish-summary' : undefined}
       error={error}
       actions={
         <>
@@ -319,7 +320,7 @@ export function PublishDialog({
           Publishing does not close them.
         </Note>
       )}
-      {homeFields && (
+      {metadataFields && (
         <>
           <FormGroup>
             <Label htmlFor="editor-publish-summary">What changed (optional)</Label>

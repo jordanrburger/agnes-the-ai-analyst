@@ -26,6 +26,15 @@ def _content(markdown: Path | None, html: Path | None, markdown_source: Path | N
     }
 
 
+def _metadata(summary: str | None, keywords: str | None) -> dict:
+    body: dict = {}
+    if summary is not None:
+        body["summary"] = summary
+    if keywords is not None:
+        body["keywords"] = [word.strip() for word in keywords.split(",") if word.strip()]
+    return body
+
+
 def _output(response, artifact_id: str, as_json: bool) -> None:
     _check(response, artifact_id)
     if response.status_code == 204:
@@ -108,12 +117,15 @@ def create(
     markdown: Path | None = typer.Option(None, exists=True, dir_okay=False),
     html: Path | None = typer.Option(None, exists=True, dir_okay=False),
     markdown_source: Path | None = typer.Option(None, exists=True, dir_okay=False),
+    summary: str | None = typer.Option(None, help="One or two sentences shown in lists and search."),
+    keywords: str | None = typer.Option(None, help="Comma-separated keywords; an empty value means none."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a Markdown or HTML subpage using its parent artifact's permissions."""
     _output(
         api_post(
-            f"/api/artifacts/{artifact_id}/pages", json={"title": title, **_content(markdown, html, markdown_source)}
+            f"/api/artifacts/{artifact_id}/pages",
+            json={"title": title, **_content(markdown, html, markdown_source), **_metadata(summary, keywords)},
         ),
         artifact_id,
         as_json,
@@ -130,6 +142,10 @@ def update(
     base_version: int = typer.Option(..., min=1),
     title: str | None = typer.Option(None),
     note: str | None = typer.Option(None),
+    summary: str | None = typer.Option(None, help="One or two sentences shown in lists and search."),
+    keywords: str | None = typer.Option(
+        None, help="Comma-separated keywords; an empty value clears them, leaving it out keeps the current ones."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish against this page's latest version; refuse a stale base."""
@@ -141,6 +157,7 @@ def update(
                 "base_version": base_version,
                 "title": title,
                 "note": note,
+                **_metadata(summary, keywords),
             },
         ),
         artifact_id,

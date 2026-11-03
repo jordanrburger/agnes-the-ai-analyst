@@ -264,6 +264,10 @@ def _read_prefix(store: Any, key: str, limit: int) -> bytes | None:
     return bytes(raw)
 
 
+def _page_meta_text(row: dict) -> str:
+    return " ".join([row.get("summary") or "", *[str(k) for k in (row.get("keywords") or [])]]).strip()
+
+
 def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]:
     from src.repositories import artifact_pages_repo
 
@@ -283,6 +287,9 @@ def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]
         budget -= len(text)
         page_title = (page.get("title") or row.get("title") or "").strip()
         prefix = HEADING_SEPARATOR.join(part for part in (title.strip(), page_title) if part)
+        described = _page_meta_text(row)
+        if described:
+            text = f"{described}\n\n{text}"
         out.extend(split_sections(prefix, markdown=text, page_id=page["id"], max_sections=MAX_PAGE_SECTIONS - len(out)))
     return out
 
