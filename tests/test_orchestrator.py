@@ -834,6 +834,8 @@ def _seed_registry_materialized_row(table_id: str, source_type: str = "bigquery"
 
 
 def _create_collection_extract(extracts_dir: Path, source_name: str, tables: dict[str, bool]) -> None:
+    from src.sql_ident import quote_ident
+
     data_dir = extracts_dir / source_name / "data"
     data_dir.mkdir(parents=True)
     conn = duckdb.connect(str(extracts_dir / source_name / "extract.duckdb"))
@@ -844,7 +846,7 @@ def _create_collection_extract(extracts_dir: Path, source_name: str, tables: dic
     for name, parquet_present in tables.items():
         parquet = data_dir / f"{name}.parquet"
         _write_minimal_parquet(parquet)
-        conn.execute(f"CREATE VIEW \"{name}\" AS SELECT * FROM read_parquet('{parquet}')")
+        conn.execute(f"CREATE VIEW {quote_ident(name)} AS SELECT * FROM read_parquet('{parquet}')")
         conn.execute("INSERT INTO _meta VALUES (?, '', 3, 0, current_timestamp, 'local')", [name])
         if not parquet_present:
             parquet.unlink()

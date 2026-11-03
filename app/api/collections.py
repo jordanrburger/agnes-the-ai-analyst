@@ -37,6 +37,7 @@ import re
 import threading
 import unicodedata
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Any
 
 import sqlalchemy as sa
@@ -756,15 +757,12 @@ def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
                 except OSError as exc:
                     logger.warning("could not remove parquet %s: %s", parquet, exc)
 
-        # The extract may not exist yet if the file was never ingested, e.g.
-        # processing_status='rejected'.
         if ext_db.exists():
             try:
                 drop_extract_tables(ext_db, table_ids)
             except Exception as exc:
                 logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
 
-    # Rebuild master views so the deleted tables are no longer queryable.
     try:
         SyncOrchestrator().rebuild_source(source_name)
     except Exception as exc:
@@ -1395,7 +1393,10 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
 
 
 def _upsert_corpus_file_serialized(collection_id: str, **fields: Any) -> tuple[str, bool, int]:
+    storage_path = fields.get("storage_path")
     with _corpus_file_write_lock:
+        if storage_path and not Path(storage_path).exists():
+            raise HTTPException(status_code=409, detail="upload_superseded_by_delete")
         return _upsert_corpus_file(collection_id, **fields)
 
 
@@ -2433,6 +2434,9 @@ def delete_file(
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
     with _corpus_file_write_lock:
+        row = cf_repo.get(file_id)
+        if not row or row.get("corpus_id") != collection_id:
+            raise HTTPException(status_code=404, detail="file_not_found")
         _purge_file_row(collection_id, row)
     _record_corpus_file_event(
         corpus_id=collection_id,
@@ -2525,8 +2529,9 @@ def reingest_file(
     from src.ingest.runner import mark_reingest_requested
 
     if role_enabled(Role.WORKER):
-        _purge_derived_tabular_row_for_file(collection_id, file_id)
-        mark_reingest_requested(file_id, row.get("processing_detail"))
+        with _corpus_file_write_lock:
+            _purge_derived_tabular_row_for_file(collection_id, file_id)
+            mark_reingest_requested(file_id, row.get("processing_detail"))
 
         from src.ingest.runner import ingest_file
 

@@ -192,14 +192,6 @@ def _atomic_swap_db(tmp_path: str, target_path: str) -> None:
 
 
 def drop_extract_tables(db_file: Path, table_names: Iterable[str]) -> None:
-    """Remove tables from an ``extract.duckdb`` by swapping in an edited copy.
-
-    Every analytics read and every rebuild ATTACHes each extract, and DuckDB
-    refuses to open a file for writing while it is attached anywhere, in this
-    process or another. Editing a copy and renaming it over the original cannot
-    hit that conflict: a reader keeps the file it already opened and the next
-    ATTACH gets the new one. The caller holds :func:`rebuild_mutex`.
-    """
     if Path(f"{db_file}.wal").exists():
         raise RuntimeError(f"{db_file} has an unreplayed WAL")
     edited = Path(f"{db_file}.edit")
@@ -218,12 +210,15 @@ def drop_extract_tables(db_file: Path, table_names: Iterable[str]) -> None:
         Path(f"{edited}.wal").unlink(missing_ok=True)
 
 
-def _sweep_collection_extract(source_dir: Path) -> None:
-    """Drop ``_meta`` rows whose parquet is gone and retire an emptied source.
+def _collection_is_gone(source_dir: Path) -> bool:
+    from src.repositories import file_corpora_repo
 
-    A row without its parquet can only fail: its master view logs an error on
-    every rebuild, and its source is ATTACHed by every analytics read.
-    """
+    corpus_id = source_dir.name.removeprefix("collection_")
+    collection = file_corpora_repo().get(corpus_id, include_deleted=True)
+    return collection is None or collection.get("deleted_at") is not None
+
+
+def _sweep_collection_extract(source_dir: Path) -> None:
     db_file = source_dir / "extract.duckdb"
     data_dir = source_dir / "data"
     conn = _open_duckdb(str(db_file), read_only=True)
@@ -239,7 +234,11 @@ def _sweep_collection_extract(source_dir: Path) -> None:
     if stale:
         drop_extract_tables(db_file, stale)
         logger.info("Removed %d stale table(s) from %s", len(stale), source_dir.name)
-    if len(stale) == len(rows) and not (data_dir.exists() and any(data_dir.iterdir())):
+    if (
+        len(stale) == len(rows)
+        and not (data_dir.exists() and any(data_dir.iterdir()))
+        and _collection_is_gone(source_dir)
+    ):
         shutil.rmtree(source_dir)
         logger.info("Removed emptied collection extract %s", source_dir.name)
 

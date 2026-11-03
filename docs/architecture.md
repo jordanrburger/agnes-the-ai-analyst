@@ -252,7 +252,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 
 ### rebuild() — legacy backend
 
-1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). An edit to an extract replaces the file with an edited copy (`drop_extract_tables`), because DuckDB refuses to open a file for writing while any reader has it attached.
+1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). An edit to an extract replaces the file with an edited copy (`drop_extract_tables`), because DuckDB refuses to open a file for writing while any reader has it attached.
 2. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
 3. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
 4. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
@@ -260,7 +260,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 6. Handle `_remote_attach` — install extension, read token from env, ATTACH external source.
    Skipped for a source with no registered `query_mode='remote'` row (see above).
 7. Read `_meta`, validate each `table_name` identifier, create `CREATE OR REPLACE VIEW`.
-8. Update `sync_state` in `system.duckdb` (mtime-based hash, no full file read).
+8. Update `sync_state` in `system.duckdb` (full content MD5 of each parquet).
 9. `CHECKPOINT` and close the temp connection.
 10. **Atomic swap**: `shutil.move(tmp_path, target_path)` — replaces `analytics.duckdb` in-place.
 
