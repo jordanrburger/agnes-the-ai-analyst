@@ -118,7 +118,7 @@ def test_waiting_for_the_reporter_says_so(env):
 
     [item] = _inbox(env)
     assert item["title"] == "Tables render raw"
-    assert item["body"] == "Support is waiting for you · EXT-1"
+    assert item["body"] == "Waiting for your reply · EXT-1"
 
 
 @PG_ONLY
@@ -213,7 +213,7 @@ def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env
     assert _push_changes(env, [first, second]).status_code == 200
 
     [item] = _inbox(env)
-    assert item["body"].startswith("Support is waiting for you")
+    assert item["body"].startswith("Waiting for your reply")
 
 
 def _report(**over) -> dict:

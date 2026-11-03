@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from src.repositories import issue_reports_repo
 logger = logging.getLogger(__name__)
 
 _TITLE_MAX = 120
-_AWAITING = "Support is waiting for you"
+_AWAITING = "Waiting for your reply"
 TRANSITION_EVENTS = {
     "replies_closed": "Replies closed",
     "resolved": "Resolved",
@@ -77,6 +78,27 @@ def record_report_update(updates: dict[str, dict[str, Any]], issue_id: str, resu
     entry["reply"] = result["last_new_support_comment_id"] or entry["reply"]
 
 
+def _transition_payload(report: dict, transition: str, changed_at: datetime) -> dict:
+    key = f"issue_transition:{report['id']}:{transition}:{changed_at.isoformat()}"
+    return _payload(report, TRANSITION_EVENTS[transition], key)
+
+
+def _publish(report: dict, payload: dict, *, skip: str | None = None) -> None:
+    if report["created_by"] != skip:
+        publish_notification(report["created_by"], payload)
+    for participant in _participants(report):
+        if participant != skip:
+            publish_notification(participant, _for_participant(payload, report))
+
+
+def notify_awaiting(report: dict, *, actor_id: str | None) -> None:
+    try:
+        if report.get("created_by"):
+            _publish(report, _transition_payload(report, "awaiting_customer", report["updated_at"]), skip=actor_id)
+    except Exception:
+        logger.warning("issue report notification dropped for issue %s", report.get("id"), exc_info=True)
+
+
 def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
     for issue_id, update in updates.items():
         try:
@@ -87,17 +109,11 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
             if not report or not report.get("created_by"):
                 continue
             payload = (
-                _payload(
-                    report,
-                    TRANSITION_EVENTS[transition],
-                    f"issue_transition:{report['id']}:{transition}:{update['after']['changed_at'].isoformat()}",
-                )
+                _transition_payload(report, transition, update["after"]["changed_at"])
                 if transition
                 else reply_payload(report, external_comment_id=update["reply"])
             )
-            publish_notification(report["created_by"], payload)
-            for participant in _participants(report):
-                publish_notification(participant, _for_participant(payload, report))
+            _publish(report, payload)
         except Exception:
             logger.warning("issue report notification dropped for issue %s", issue_id, exc_info=True)
 

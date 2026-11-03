@@ -4994,6 +4994,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/mine
 - /api/issues/assigned
 - /api/issues/{issue_id}/resolve
+- /api/issues/{issue_id}/awaiting-reporter
 - /api/issues/{issue_id}/reassign
 - /api/issues/{issue_id}/duplicate
 - /api/issues/shared
@@ -5002,6 +5003,7 @@ chat agent offers to call when it cannot support its own answer),
 - /api/issues/{issue_id}/participant-search
 - /api/admin/issues
 - /api/admin/issues/{issue_id}/resolve
+- /api/admin/issues/{issue_id}/awaiting-reporter
 - /api/admin/issues/{issue_id}/unlink-external
 - /api/admin/issue-triage/rubric
 - /api/admin/issue-triage/health
@@ -5200,6 +5202,16 @@ one: `404` when it does not exist, `409 already_resolved` when somebody
 already closed it — the transition is guarded, so a second admin never
 overwrites who actually fixed it.
 
+`POST /api/admin/issues/{issue_id}/awaiting-reporter` (admin, `{waiting}`,
+default `true`) moves an open report to `awaiting_customer` and notifies its
+reporter and participants, or with `false` moves it back to `open`. `409
+externally_managed` for a report the support tracker holds, `409
+report_resolved`, `409 already_awaiting`, `409 not_awaiting`; `404 not_found`
+while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
+a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
+`agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
+`docs/issue-reporting.md` → *Waiting on the reporter*.
+
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)
 releases a report from the external support tracker that owns its status —
 the recovery for `409 externally_managed` (see the section below). Setting
@@ -5270,7 +5282,8 @@ assigned to the caller's responder groups, as `/api/issues/mine` does the
 caller's own; `403 not_a_responder` for anyone in none. `POST
 /api/issues/{issue_id}/resolve` resolves one of them with the admin Resolve's
 rules and `{resolution_note?, version}` (`409 changed_meanwhile` for a stale
-`version`), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
+`version`), `POST /api/issues/{issue_id}/awaiting-reporter` marks it waiting on its
+reporter or takes that back (`{waiting, version}`; see below), and `POST /api/issues/{issue_id}/reassign` moves it to another rubric
 responder with `{to, reason, version}`, answering `{number, version,
 responder, withdrawn_key, relinked_key}` or `409 changed_meanwhile` for a stale
 `version`. With the `issue_withdraw` switch on, moving a report the support

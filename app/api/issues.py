@@ -61,6 +61,7 @@ from app.services.issue_file_links import (
 )
 from app.utils import get_data_dir
 from src import url_safety
+from src.issue_awaiting import awaiting_on
 from src.issue_duplicates import (
     MAX_DUPLICATE_REASON_CHARS,
     REFUSED_HAS_DUPLICATES,
@@ -234,6 +235,17 @@ class IssueResolve(BaseModel):
 
 
 class IssueAssignedResolve(IssueResolve):
+    version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
+
+
+class IssueAwaitingReporter(BaseModel):
+    waiting: bool = Field(
+        default=True,
+        description="True marks an open report as waiting on its reporter; false takes that back and reopens it.",
+    )
+
+
+class IssueAssignedAwaitingReporter(IssueAwaitingReporter):
     version: int = Field(description="The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.")
 
 
@@ -540,6 +552,12 @@ class IssueDetail(IssueQueueRow):
     duplicate_of: IssueDuplicateOf | None = Field(
         default=None, description="The original report, when this one was marked its duplicate: tracked there."
     )
+    awaiting_reporter: Literal["mark", "undo"] | None = Field(
+        default=None,
+        description="What the caller can do now with the report waiting on its reporter: `mark` an open report, "
+        "`undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it "
+        "is resolved.",
+    )
 
 
 class IssueParticipantAdd(BaseModel):
@@ -631,7 +649,7 @@ def _add_comment(repo: Any, issue_id: str, **fields: Any) -> dict:
     from src.repositories.issue_reports_pg import IssueMarkedDuplicate, IssueRepliesClosed
 
     try:
-        return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), **fields)
+        return repo.add_comment(issue_id, replies_on_closed=_follow_up_on(), reopens_awaiting=awaiting_on(), **fields)
     except IssueMarkedDuplicate as duplicate:
         raise _marked_duplicate(duplicate.original_number) from None
     except IssueRepliesClosed:
@@ -2122,7 +2140,22 @@ async def get_issue(
         "participants": participants,
         "participant_history": history,
         "duplicate_of": duplicate_of,
+        "awaiting_reporter": _awaiting_action(repo, row) if admin or triage is not None else None,
     }
+
+
+def _tracker_bound_after() -> datetime | None:
+    from app import support_config
+
+    cutover = support_config.cutover_at()
+    return cutover if cutover is not None and support_config.outbound_can_reach_tracker() else None
+
+
+def _awaiting_action(repo: Any, row: dict) -> str | None:
+    action = {"open": "mark", "awaiting_customer": "undo"}.get(row["status"])
+    if action is None or not awaiting_on() or repo.tracker_holds(row["id"], bound_after=_tracker_bound_after()):
+        return None
+    return action
 
 
 def _manages_participants(row: dict, user: Any) -> bool:
@@ -2511,6 +2544,103 @@ async def resolve_assigned_issue(
         raise _changed_meanwhile(row)
     version = body.version if seen is not None else None
     return await run_in_threadpool(_resolve_report, repo, row, user, body, version=version)
+
+
+def _awaiting_off() -> HTTPException:
+    return _err(404, "not_found", "Marking a report as waiting on its reporter is off on this instance.")
+
+
+_AWAITING_REFUSALS: dict[str, tuple[str, str]] = {
+    "resolved": (REFUSED_RESOLVED, "#{n} is resolved. Only an open report waits on its reporter."),
+    "awaiting_customer": ("already_awaiting", "#{n} is already waiting on its reporter."),
+    "open": ("not_awaiting", "#{n} is not waiting on its reporter."),
+}
+
+
+def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: int | None = None) -> dict:
+    from src.repositories.issue_reports_pg import IssueChangedMeanwhile, IssueExternallyManaged, IssueStatusNotMovable
+
+    try:
+        done = repo.set_awaiting(
+            row["id"],
+            waiting=waiting,
+            actor_id=actor.get("id"),
+            triage_version=version,
+            bound_after=_tracker_bound_after(),
+        )
+    except IssueChangedMeanwhile as changed:
+        raise _changed_meanwhile(row) from changed
+    except IssueExternallyManaged as owned:
+        where = (
+            f"is tracked as {owned.external_key}"
+            if owned.external_key
+            else "is with the support tracker, or may still go there"
+        )
+        raise _err(
+            409,
+            "externally_managed",
+            f"#{row['number']} {where}, which sets its status. Support asks the reporter there.",
+        ) from owned
+    except IssueStatusNotMovable as stuck:
+        code, message = _AWAITING_REFUSALS[stuck.status]
+        raise _err(409, code, message.format(n=row["number"])) from stuck
+    if done is None:
+        raise _not_found(row["id"])
+
+    from src.audit_helpers import log_safe
+
+    log_safe(user_id=actor.get("id"), action="issue.awaiting_reporter", resource=row["id"], params={"waiting": waiting})
+    if waiting:
+        from app.services.issue_reply_notify import notify_awaiting
+
+        notify_awaiting(done, actor_id=actor.get("id"))
+    return done
+
+
+@router.post("/api/admin/issues/{issue_id}/awaiting-reporter", response_model=IssueQueueRow)
+@refreshes_admin_queue
+async def mark_awaiting_reporter(
+    issue_id: str,
+    body: IssueAwaitingReporter,
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_issues_repo),
+):
+    """Mark an open report as waiting on its reporter, or take that back (admin only).
+
+    The reporter and the participants are notified when it is marked, not when it is taken back. A reply from the
+    reporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds
+    (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the
+    switch on (`404 not_found`).
+    """
+    if not awaiting_on():
+        raise _awaiting_off()
+    row = await run_in_threadpool(repo.get, issue_id)
+    if row is None or _is_withheld(row, admin):
+        raise _err(404, "issue_not_found", f"No issue {issue_id!r}.", hint="Find the id: agnes admin issue list")
+    return await run_in_threadpool(_set_awaiting, repo, row, admin, body.waiting)
+
+
+@router.post("/api/issues/{issue_id}/awaiting-reporter", response_model=IssueQueueRow)
+@refreshes_admin_queue
+async def mark_assigned_awaiting_reporter(
+    issue_id: str,
+    body: IssueAssignedAwaitingReporter,
+    user: dict = Depends(get_current_user),
+    repo: Any = Depends(_issues_repo),
+):
+    """Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
+
+    The admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller
+    read: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on
+    (`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.
+    """
+    if not awaiting_on():
+        raise _awaiting_off()
+    row, seen = await run_in_threadpool(_staffed, repo, issue_id, user)
+    if seen is not None and seen["version"] != body.version:
+        raise _changed_meanwhile(row)
+    version = body.version if seen is not None else None
+    return await run_in_threadpool(_set_awaiting, repo, row, user, body.waiting, version=version)
 
 
 _TRACKER_REFUSALS: dict[str, str] = {

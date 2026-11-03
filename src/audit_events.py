@@ -3454,6 +3454,11 @@ CATALOG: dict[str, AuditEvent] = {
         "The uploader deleted a file on their own issue comment before it reached the support tracker",
     ),
     "issue.resolved": AuditEvent("issue.resolved", "mutation", "An admin, or a responder of it, resolved an issue"),
+    "issue.awaiting_reporter": AuditEvent(
+        "issue.awaiting_reporter",
+        "mutation",
+        "An admin or a responder marked an issue report as waiting on its reporter, or took that back",
+    ),
     "issue.reassigned": AuditEvent(
         "issue.reassigned", "mutation", "An admin or a responder moved an issue report to another responder"
     ),

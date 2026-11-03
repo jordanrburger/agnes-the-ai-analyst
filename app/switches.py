@@ -472,6 +472,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_awaiting_reporter",
+        purpose="rollout",
+        issue=6412,
+        introduced="2026-11-03",
+        config_keys=("features", "issue_awaiting_reporter"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report as waiting on its reporter: an admin, or with issue responders on a responder of "
+            "the report, moves an open report to awaiting_customer, and the reporter and participants get the "
+            'notification "Waiting for your reply". A reply from the reporter or a participant, or the same staff '
+            "taking it back, returns it to open. Refused for a report the support tracker holds, whose status the "
+            "tracker sets. Each move and return is in the responder history. Off: the action is not offered and its "
+            "routes answer 404, and a reply leaves the status as it is. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
