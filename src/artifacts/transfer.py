@@ -21,6 +21,8 @@ from src.artifacts.errors import ArtifactError, TooLarge
 
 FORMAT_NAME = "agnes-artifact-export"
 SCHEMA_VERSION = 3
+LEGACY_SCHEMA_VERSION = 2
+_LEGACY_LINK_KINDS = {"collection_member": "space_member", "collection_member_of": "space_member_of"}
 MANIFEST_NAME = ".agnes/manifest.json"
 LEGACY_MANIFEST_NAME = "manifest.json"
 HISTORY_ROOT = ".agnes/history"
@@ -750,6 +752,19 @@ def _check_directory(path: str | Path, size: int, limits: TransferLimits) -> Non
         raise ArchiveInvalid("the ZIP entry count does not match its directory", reason="bad_directory")
 
 
+def _upgrade_legacy_manifest(raw: dict[str, Any]) -> None:
+    raw["schema"] = SCHEMA_VERSION
+    artifact = raw.get("artifact")
+    if isinstance(artifact, dict) and "collection" in artifact and "space" not in artifact:
+        artifact["space"] = artifact.pop("collection")
+    links = raw.get("links")
+    if isinstance(links, list):
+        for link in links:
+            kind = link.get("kind") if isinstance(link, dict) else None
+            if isinstance(kind, str) and kind in _LEGACY_LINK_KINDS:
+                link["kind"] = _LEGACY_LINK_KINDS[kind]
+
+
 def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limits: TransferLimits) -> Manifest:
     if info.file_size > limits.max_manifest_bytes:
         raise ArchiveInvalid(
@@ -771,6 +786,9 @@ def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limit
         if not isinstance(raw, dict) or raw.get("format") != FORMAT_NAME:
             raise ArchiveInvalid("this is not an Agnes artifact export", reason="wrong_format", member=MANIFEST_NAME)
         schema = raw.get("schema")
+        if type(schema) is int and schema == LEGACY_SCHEMA_VERSION:
+            _upgrade_legacy_manifest(raw)
+            schema = SCHEMA_VERSION
         if type(schema) is not int or schema != SCHEMA_VERSION:
             raise UnsupportedSchema(
                 f"unsupported export schema {schema!r}; this server reads schema {SCHEMA_VERSION}. "

@@ -6505,8 +6505,11 @@ binary archive.
   so a member whose bytes spell a declared name is that name (its content is still
   checksum-verified); a name that only exists in its cp437 spelling is not something
   the exporter writes. Two declared paths that collide after NFC or case folding are
-  refused. A schema 1 or 2 archive is refused as `422 unsupported_schema` ("re-export from the
-  source instance"); schema 1 and 2 files stay valid downloads but are not imported. The manifest must be strict JSON
+  refused. A schema 2 archive (exported before the Space rename) is read as schema 3: `artifact.collection`
+  becomes `artifact.space` and the `collection_member` link kinds become `space_member`, before strict
+  validation and with checksums over the original bytes. A schema 1 archive is refused as
+  `422 unsupported_schema` ("re-export from the source instance"); schema 1 files stay valid downloads
+  but are not imported. The manifest must be strict JSON
   (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
   levels deep, `schema` an integer). NUL bytes inside stored documents are
   allowed because the server itself stores them. Checksums prove integrity, not
