@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatLayout } from './ChatLayout'
 import type { SidePaneKind } from './useSidePane'
 
@@ -23,9 +23,14 @@ const layout = (kind: SidePaneKind | null) => (
 
 const hold = () => document.documentElement.getAttribute('data-rail-hold')
 
+beforeEach(() => {
+  document.documentElement.dataset.look = 'next'
+})
+
 afterEach(() => {
   vi.unstubAllGlobals()
   document.documentElement.removeAttribute('data-rail-hold')
+  delete document.documentElement.dataset.look
 })
 
 describe('ChatLayout rail fold', () => {
@@ -63,5 +68,15 @@ describe('ChatLayout rail fold', () => {
     const view = render(layout('deck'))
     expect(hold()).toBeNull()
     expect(view.container.querySelector('[data-beside]')).toBeNull()
+  })
+
+  it('keeps the current look as it was', () => {
+    delete document.documentElement.dataset.look
+    stubWidth(1200)
+    const view = render(layout('deck'))
+    expect(hold()).toBeNull()
+    expect(view.container.querySelector('[data-beside]')).toBeNull()
+    expect(view.container.querySelector('.chat-layout__side')).toBeNull()
+    expect(view.container.querySelector('#chat-side')).not.toBeNull()
   })
 })

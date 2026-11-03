@@ -1,5 +1,6 @@
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useLookNext } from '../../patterns/look'
 import { useNarrow } from '../../patterns/useNarrow'
 import { useRailHold } from '../agents-list/useRailHold'
 import type { SidePaneKind } from './useSidePane'
@@ -25,15 +26,16 @@ export const ChatLayout = ({
   sideKind: SidePaneKind | null
   children: ReactNode
 }) => {
+  const next = useLookNext()
   const phone = useNarrow()
   const foldRail = useNarrow(RAIL_FOLD_QUERY)
   const group = useRef<HTMLDivElement>(null)
   const docked = phone ? null : sideKind
   const [folded, setFolded] = useState(false)
   useEffect(() => {
-    if (docked === null || !foldRail) setFolded(false)
+    if (!next || docked === null || !foldRail) setFolded(false)
     else if (PREVIEWS.has(docked)) setFolded(true)
-  }, [docked, foldRail])
+  }, [next, docked, foldRail])
   useRailHold(folded)
   return (
     <>
@@ -42,7 +44,7 @@ export const ChatLayout = ({
         className="tw:min-h-0 tw:flex-1"
         elementRef={group}
         onLayoutChanged={(layout, meta) => {
-          if (docked === null || !meta.isUserInteraction) return
+          if (!next || docked === null || !meta.isUserInteraction) return
           const percent = layout[`chat-side-${docked}`]
           if (percent === undefined) return
           const width = group.current?.getBoundingClientRect().width ?? 0
@@ -57,12 +59,12 @@ export const ChatLayout = ({
         <ResizablePanel id="chat-main" minSize="35">
           <div
             className="chat-layout__main tw:flex tw:h-full tw:min-h-0 tw:flex-col tw:overflow-hidden"
-            data-beside={docked ? '' : undefined}
+            data-beside={next && docked ? '' : undefined}
           >
             {children}
           </div>
         </ResizablePanel>
-        {docked && (
+        {docked && next && (
           <>
             <ResizableHandle key={`${docked}-handle`} />
             <ResizablePanel
@@ -74,6 +76,14 @@ export const ChatLayout = ({
               <div className="chat-layout__side tw:h-full tw:overflow-hidden tw:px-4 tw:py-4">
                 {side}
               </div>
+            </ResizablePanel>
+          </>
+        )}
+        {docked && !next && (
+          <>
+            <ResizableHandle />
+            <ResizablePanel id="chat-side" defaultSize="42" minSize="26">
+              <div className="tw:h-full tw:overflow-hidden tw:px-4 tw:py-4">{side}</div>
             </ResizablePanel>
           </>
         )}
