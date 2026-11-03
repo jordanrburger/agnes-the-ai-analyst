@@ -155,6 +155,15 @@ class FileCorporaRepository:
             [corpus_id],
         )
 
+    def retire_if_empty(self, corpus_id: str) -> bool:
+        retired = self.conn.execute(
+            "UPDATE file_corpora SET deleted_at = current_timestamp, updated_at = current_timestamp "
+            "WHERE id = ? AND deleted_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM corpus_files WHERE corpus_id = ?) RETURNING id",
+            [corpus_id, corpus_id],
+        ).fetchone()
+        return retired is not None
+
     def restore(self, corpus_id: str) -> None:
         """Clear ``deleted_at`` (soft_delete's inverse). Idempotent.
 

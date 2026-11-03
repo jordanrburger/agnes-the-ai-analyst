@@ -36,7 +36,7 @@ import {
   useMyWorkingCopies,
   WorkingCopiesSection,
 } from '../artifact-editor/WorkingCopiesSection'
-import { listWords, plural } from './format'
+import { listWords } from './format'
 import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
 import type { ArtifactRowData, FacetQuery } from './types'
@@ -154,6 +154,7 @@ import {
   type FiltersSearch,
   type Place,
 } from './state'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NARROW_QUERY = '(max-width: 760px)'
 const COMPACT_TABLE_MAX = 1100
@@ -756,7 +757,7 @@ export function ArtifactsFiltersPage({
   const importExamples = useMutation({
     mutationFn: api.importDesignSystemExamples,
     onSuccess: (result) => {
-      toast.success(`Added ${plural(result.imported.length, 'starter design system')}`)
+      toast.success(`Added ${pluralize(result.imported.length, 'starter design system')}`)
       return queryClient.invalidateQueries({ queryKey: KEYS.designSystems })
     },
     onError: (error) => toast.error(readableError(error)),
@@ -770,7 +771,7 @@ export function ArtifactsFiltersPage({
     mutationFn: api.importContentSystemExamples,
     onSuccess: (result) => {
       const parts = [
-        result.imported.length > 0 && `added ${plural(result.imported.length, 'example')}`,
+        result.imported.length > 0 && `added ${pluralize(result.imported.length, 'example')}`,
         (result.updated?.length ?? 0) > 0 && `updated ${result.updated?.length}`,
         (result.conflicts?.length ?? 0) > 0 &&
           `left ${result.conflicts?.length} alone because they were changed`,
@@ -983,20 +984,20 @@ export function ArtifactsFiltersPage({
         watch: 'Watching',
         tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
-        restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
+        restore: pluralWord(done.length, 'Restored as a draft', 'Restored as drafts'),
       }[action]
       const notes = [
         pagesSkipped > 0
-          ? `${plural(pagesSkipped, itemNoun)} left as ${pagesSkipped === 1 ? 'it was' : 'they were'}: already done, or you cannot change ${pagesSkipped === 1 ? 'it' : 'them'}`
+          ? `${pluralize(pagesSkipped, itemNoun)} left as ${pluralWord(pagesSkipped, 'it was', 'they were')}: already done, or you cannot change ${pluralWord(pagesSkipped, 'it', 'them')}`
           : '',
         appsSkipped > 0
-          ? `${plural(appsSkipped, 'app')} left as ${appsSkipped === 1 ? 'it was' : 'they were'}: apps can't be ${APP_BULK_WORDS[action]} yet`
+          ? `${pluralize(appsSkipped, 'app')} left as ${pluralWord(appsSkipped, 'it was', 'they were')}: apps can't be ${APP_BULK_WORDS[action]} yet`
           : '',
-        failed > 0 ? `${plural(failed, 'artifact')} failed` : '',
+        failed > 0 ? `${pluralize(failed, 'artifact')} failed` : '',
       ].filter(Boolean)
       if (action === 'trash' && done.length > 0)
         notes.push('Restoring them later makes them drafts again')
-      toast.success(`${what}: ${plural(done.length, itemNoun)}`, {
+      toast.success(`${what}: ${pluralize(done.length, itemNoun)}`, {
         description: notes.join('. ') || undefined,
         action:
           action === 'trash' && done.length > 0
@@ -1009,11 +1010,11 @@ export function ArtifactsFiltersPage({
                       const lost = results.length - back
                       if (back > 0)
                         toast.success(
-                          `${back === 1 ? 'Restored as a draft' : 'Restored as drafts'}: ${plural(back, 'artifact')}`,
+                          `${pluralWord(back, 'Restored as a draft', 'Restored as drafts')}: ${pluralize(back, 'artifact')}`,
                           {
                             description:
                               lost > 0
-                                ? `${plural(lost, 'artifact')} could not be restored`
+                                ? `${pluralize(lost, 'artifact')} could not be restored`
                                 : undefined,
                           },
                         )
@@ -1402,7 +1403,7 @@ export function ArtifactsFiltersPage({
         : null,
       display.group === 'none' ? null : `Grouped by ${GROUP_LABELS[display.group].toLowerCase()}`,
       display.hidden.some((p) => !DEFAULT_DISPLAY.hidden.includes(p))
-        ? plural(
+        ? pluralize(
             display.hidden.filter((p) => !DEFAULT_DISPLAY.hidden.includes(p)).length,
             'field',
           ) + ' hidden'
@@ -1680,7 +1681,7 @@ export function ArtifactsFiltersPage({
             <span className="tw:text-sm" style={{ color: T.textSecondary }}>
               {appsChecked === checkedRows.length
                 ? "Apps can't be changed together yet. Open one to change it."
-                : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+                : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`}
             </span>
           )}
         </div>
@@ -1791,7 +1792,7 @@ export function ArtifactsFiltersPage({
           <span className="tw:text-sm" style={{ color: T.textSecondary }}>
             {appsChecked === checkedRows.length
               ? "Apps can't be changed together yet. Open one to change it."
-              : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+              : `${pluralize(appsChecked, 'app')} selected: these actions change pages only.`}
           </span>
         )}
       </div>
@@ -1831,7 +1832,7 @@ export function ArtifactsFiltersPage({
                 onSelect={() => importExamples.mutate()}
               >
                 {offerStarters && missingExamples > 0
-                  ? `Add ${plural(missingExamples, 'starter design system')}`
+                  ? `Add ${pluralize(missingExamples, 'starter design system')}`
                   : offerStarters
                     ? 'Add the starter design systems'
                     : 'Starter design systems are added'}
@@ -1854,7 +1855,7 @@ export function ArtifactsFiltersPage({
                 {
                   label:
                     missingExamples > 0
-                      ? `Add ${plural(missingExamples, 'starter design system')}`
+                      ? `Add ${pluralize(missingExamples, 'starter design system')}`
                       : 'Add the starter design systems',
                   hint: 'Ready-made systems such as executive report and technical documentation.',
                   group: 'Examples',
@@ -2195,7 +2196,8 @@ export function ArtifactsFiltersPage({
             {appsHiddenBy.length > 0 && (
               <p className="tw:mb-3 tw:text-sm" style={{ color: T.textSecondary }}>
                 Apps aren’t shown: the {listWords(appsHiddenBy)}{' '}
-                {appsHiddenBy.length === 1 ? 'filter only applies' : 'filters only apply'} to pages.
+                {pluralWord(appsHiddenBy.length, 'filter only applies', 'filters only apply')} to
+                pages.
               </p>
             )}
             {bulkBar}
@@ -2268,7 +2270,7 @@ export function ArtifactsFiltersPage({
                 ).then((results) => {
                   const lost = results.filter((r) => r.status === 'rejected').length
                   if (lost > 0)
-                    toast.error(`${plural(lost, 'artifact')} could not be watched`, {
+                    toast.error(`${pluralize(lost, 'artifact')} could not be watched`, {
                       description: 'Try watching them again.',
                     })
                   return refresh()

@@ -26,6 +26,7 @@ import {
   type ClosedTopic,
   type Topic,
 } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export const RAIL_AGENTS_KEY = ['chat', 'rail'] as const
 const CHANNELS_KEY = ['chat', 'channels', 'rail'] as const
@@ -661,10 +662,7 @@ function AgentConversationRow({
         <Avatar agentId={row.agent_id} name={row.agent_name} />
         <span className="cloud-chat-list-label">{row.agent_name}</span>
         {topicsOn && openTopics > 0 && !expanded ? (
-          <span
-            className="rail-agent-topic-count"
-            title={openTopics === 1 ? '1 open topic' : `${openTopics} open topics`}
-          >
+          <span className="rail-agent-topic-count" title={pluralize(openTopics, 'open topic')}>
             {openTopics}
           </span>
         ) : null}

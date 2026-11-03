@@ -4,6 +4,7 @@ import { ListSearch, StateView, TIER_LABEL, matchesAllTerms } from '../../patter
 import type { Group } from './api'
 import type { Requirement } from './draft'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 
 const NOUN = { one: 'group', other: 'groups' }
 
@@ -71,7 +72,7 @@ export function GroupPicker({
                   <Label htmlFor={`${idPrefix}-${group.id}`}>
                     {group.name}{' '}
                     <span className="tw:text-xs tw:text-muted-foreground">
-                      {group.member_count} {group.member_count === 1 ? 'member' : 'members'}
+                      {pluralize(group.member_count, 'member')}
                     </span>
                   </Label>
                 </span>

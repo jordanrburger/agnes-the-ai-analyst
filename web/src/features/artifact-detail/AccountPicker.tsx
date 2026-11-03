@@ -3,6 +3,7 @@ import { useId } from 'react'
 import { AppLink, Note } from '../../patterns'
 import type { DataPanel } from './api'
 import { audienceHint } from './data'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface AccountPickerProps {
   panel: DataPanel
@@ -12,7 +13,7 @@ export interface AccountPickerProps {
 }
 
 const otherAccountsText = (count: number) =>
-  `${count} other service ${count === 1 ? 'account is' : 'accounts are'} not enabled — enable one in Admin → Users → Service accounts`
+  `${count} other service ${pluralWord(count, 'account is', 'accounts are')} not enabled — enable one in Admin → Users → Service accounts`
 
 export function AccountPicker({ panel, value, pageAdmin, onChange }: AccountPickerProps) {
   const id = useId()

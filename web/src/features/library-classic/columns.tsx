@@ -25,6 +25,7 @@ import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
 import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 type FieldId =
   | 'kind'
@@ -477,7 +478,7 @@ export function cardKind(entry: Entry): string {
   }
   if (entry.section.key === 'plugin') {
     const n = entry.page.skill_count
-    return n ? `Bundle of ${n} ${n === 1 ? 'skill' : 'skills'}` : 'Bundle of skills'
+    return n ? `Bundle of ${pluralize(n, 'skill')}` : 'Bundle of skills'
   }
   return kindText(entry)
 }

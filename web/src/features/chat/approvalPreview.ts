@@ -1,3 +1,4 @@
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 type Rec = Record<string, unknown>
 
 export interface ApprovalCard {
@@ -100,9 +101,6 @@ const formatBytes = (n: unknown): string | null => {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const formatCount = (n: number, singular: string, plural: string) =>
-  `${n} ${n === 1 ? singular : plural}`
-
 const formatRows = (n: unknown): string | null =>
   isInt(n) && n > 0 ? n.toLocaleString('en-US') : null
 
@@ -178,7 +176,7 @@ const actionsNote = (preview: Rec): string | null => {
       : ''
     return `${String(a.label || a.id)} (agent ${String(a.agent_id)}${inputs ? `; inputs ${inputs}` : ''}): ${String(a.task)}${a.task_truncated ? ' [truncated]' : ''}`
   })
-  return `Declares ${formatCount(list.length, 'report action', 'report actions')}: ${items.join('; ')}`
+  return `Declares ${pluralize(list.length, 'report action', 'report actions')}: ${items.join('; ')}`
 }
 
 const liveDataNote = (preview: Rec): string | null => {
@@ -187,7 +185,7 @@ const liveDataNote = (preview: Rec): string | null => {
   const submitted = isInt(ld.submitted) ? ld.submitted : 0
   if (ld.comparable !== true) {
     if (submitted > 0) {
-      return `Changes live data: ${formatCount(submitted, 'query', 'queries')}; the current version's queries could not be compared — review them before allowing.`
+      return `Changes live data: ${pluralize(submitted, 'query', 'queries')}; the current version's queries could not be compared — review them before allowing.`
     }
     return "May change live data: this version carries no queries and the current version's could not be checked — review before allowing."
   }
@@ -199,25 +197,25 @@ const liveDataNote = (preview: Rec): string | null => {
   const removed = Array.isArray(ld.removed) ? ld.removed : []
   const changed = Array.isArray(ld.changed) ? ld.changed : []
   if (submitted === 0 && current > 0) {
-    return `${carried ? `${carried}none; ` : 'Removes live data: '}the current version's ${formatCount(current, 'query', 'queries')} (${names(removed)}) are not carried by this one.`
+    return `${carried ? `${carried}none; ` : 'Removes live data: '}the current version's ${pluralize(current, 'query', 'queries')} (${names(removed)}) are not carried by this one.`
   }
   if (current === 0 && submitted > 0) {
-    return `${carried ?? 'Adds live data: '}${formatCount(submitted, 'query', 'queries')} (${names(added)}); the current version has none.`
+    return `${carried ?? 'Adds live data: '}${pluralize(submitted, 'query', 'queries')} (${names(added)}); the current version has none.`
   }
   if (!added.length && !removed.length && !changed.length) {
-    return `${carried ?? 'Live data is unchanged: '}the same ${formatCount(submitted, 'query', 'queries')} as the current version.`
+    return `${carried ?? 'Live data is unchanged: '}the same ${pluralize(submitted, 'query', 'queries')} as the current version.`
   }
   const parts: string[] = []
   if (added.length)
-    parts.push(`adds ${added.length === 1 ? 'the query ' : 'the queries '}${names(added)}`)
+    parts.push(`adds ${pluralWord(added.length, 'the query ', 'the queries ')}${names(added)}`)
   if (removed.length) parts.push(`removes ${names(removed)}`)
   if (changed.length) parts.push(`changes ${changedNames(changed)}`)
-  return `${carried ?? 'Changes live data: '}${parts.join('; ')}. The version carries ${formatCount(submitted, 'query', 'queries')}; the current one has ${current}.`
+  return `${carried ?? 'Changes live data: '}${parts.join('; ')}. The version carries ${pluralize(submitted, 'query', 'queries')}; the current one has ${current}.`
 }
 
 const queriesOmittedNote = (omitted: unknown): string | null =>
   isInt(omitted) && omitted > 0
-    ? `${formatCount(omitted, 'more query is', 'more queries are')} not shown here.`
+    ? `${pluralize(omitted, 'more query is', 'more queries are')} not shown here.`
     : null
 
 const queryList = (list: unknown): ApprovalQuery[] => {
@@ -284,7 +282,7 @@ const listingNote = (preview: Rec): string | null => {
   if (preview.summary_truncated === true) notes.push('The summary is longer than shown here')
   if (isInt(preview.keywords_omitted) && preview.keywords_omitted > 0) {
     notes.push(
-      `${notes.length ? 'and ' : ''}${formatCount(preview.keywords_omitted, 'more keyword is', 'more keywords are')} not shown`,
+      `${notes.length ? 'and ' : ''}${pluralize(preview.keywords_omitted, 'more keyword is', 'more keywords are')} not shown`,
     )
   }
   return notes.length ? `${notes.join(', ')}.` : null

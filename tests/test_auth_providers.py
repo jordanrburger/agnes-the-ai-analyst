@@ -961,9 +961,6 @@ class TestCookieAuth:
 
 
 class TestMagicLinkNextRedirect:
-    """The click-through verify lands the user on the page they originally
-    asked for (?next), sanitized — not always the home route (Devin #1288)."""
-
     def _seed(self, email, user_id, token):
         from datetime import datetime, timezone
         from src.db import get_system_db
@@ -975,33 +972,28 @@ class TestMagicLinkNextRedirect:
         repo.update(id=user_id, reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
         conn.close()
 
-    def test_verify_redirects_to_sanitized_next(self, client):
+    def _confirm(self, client, **body):
+        client.cookies.set("web_csrf", "next-csrf")
+        return client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": "next-csrf"})
+
+    def test_confirm_redirects_to_sanitized_next(self, client):
         self._seed("next-good@test.com", "next-good", "tok-next-good")
-        resp = client.get(
-            "/auth/email/verify?email=next-good@test.com&token=tok-next-good&next=/catalog",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/catalog"
+        resp = self._confirm(client, email="next-good@test.com", token="tok-next-good", next="/catalog")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"] == "/catalog"
 
-    def test_verify_rejects_open_redirect_next(self, client):
+    def test_confirm_rejects_open_redirect_next(self, client):
         self._seed("next-evil@test.com", "next-evil", "tok-next-evil")
-        resp = client.get(
-            "/auth/email/verify?email=next-evil@test.com&token=tok-next-evil&next=//evil.example/",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
+        resp = self._confirm(client, email="next-evil@test.com", token="tok-next-evil", next="//evil.example/")
+        assert resp.status_code == 200
         # Falls back to the home route; the hostile host never appears.
-        assert "evil.example" not in resp.headers["location"]
+        assert "evil.example" not in resp.json()["redirect"]
 
-    def test_verify_without_next_lands_on_home(self, client):
+    def test_confirm_without_next_lands_on_home(self, client):
         self._seed("next-none@test.com", "next-none", "tok-next-none")
-        resp = client.get(
-            "/auth/email/verify?email=next-none@test.com&token=tok-next-none",
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"].startswith("/")
+        resp = self._confirm(client, email="next-none@test.com", token="tok-next-none")
+        assert resp.status_code == 200
+        assert resp.json()["redirect"].startswith("/")
 
 
 class TestEmailMagicLinkTTL:

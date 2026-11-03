@@ -2,6 +2,7 @@ import { matchesAllTerms } from '../../patterns/quickFilter'
 import type { TreeNode } from '../../patterns/TreePicker'
 import { MODE_LABELS } from '../admin-tables/model'
 import type { ConnectionTables, RegisterTableBody } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export type QueryMode = 'materialized' | 'local' | 'remote'
 
@@ -75,7 +76,7 @@ export function bucketNodes(listing: ConnectionTables): TreeNode[] {
       name: b.name || b.id,
       branch: true,
       selectable: count > 0,
-      meta: [b.stage, `${count} ${count === 1 ? 'table' : 'tables'}`].filter(Boolean).join(' · '),
+      meta: [b.stage, pluralize(count, 'table')].filter(Boolean).join(' · '),
     }
   })
 }

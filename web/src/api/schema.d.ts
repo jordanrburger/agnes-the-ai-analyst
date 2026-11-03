@@ -3640,6 +3640,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/issues/{issue_id}/awaiting-reporter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Awaiting Reporter
+         * @description Mark an open report as waiting on its reporter, or take that back (admin only).
+         *
+         *     The reporter and the participants are notified when it is marked, not when it is taken back. A reply from the
+         *     reporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds
+         *     (the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the
+         *     switch on (`404 not_found`).
+         */
+        post: operations["mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/issues/{issue_id}/resolve": {
         parameters: {
             query?: never;
@@ -12488,6 +12513,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/llm-routes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Route Preview
+         * @description What one kind of LLM work would have cost on another model: the last ``window`` of its recorded
+         *     tokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the
+         *     target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
+         *     otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
+         */
+        get: operations["llm_route_preview_api_admin_telemetry_llm_routes_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/next-actions": {
         parameters: {
             query?: never;
@@ -18064,8 +18112,8 @@ export interface paths {
          *
          *     Answers ``409 move_conflict`` when someone else moved the same file while
          *     this request was in flight. The response names the collection the file
-         *     actually ended up in, so a client can re-target or refresh rather than
-         *     retry blindly into the same race.
+         *     actually ended up in when the caller can reach it, so a client can
+         *     re-target or refresh rather than retry blindly into the same race.
          */
         post: operations["move_file_api_collections__collection_id__files__file_id__move_post"];
         delete?: never;
@@ -20907,6 +20955,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issues/{issue_id}/awaiting-reporter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Assigned Awaiting Reporter
+         * @description Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.
+         *
+         *     The admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller
+         *     read: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on
+         *     (`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.
+         */
+        post: operations["mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues/{issue_id}/comments": {
         parameters: {
             query?: never;
@@ -23337,6 +23409,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/pins/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Usage Pin
+         * @description Pin one counted usage number to the caller's Home; no artifact is involved.
+         */
+        post: operations["create_usage_pin_api_me_home_pins_usage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/pins/{pin_id}": {
         parameters: {
             query?: never;
@@ -23363,6 +23455,26 @@ export interface paths {
         };
         /** Tile Candidates */
         get: operations["tile_candidates_api_me_home_tile_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/usage/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Number
+         * @description One counted usage number for the last 30 days, with the 30 days before as `previous` where it applies.
+         */
+        get: operations["usage_number_api_me_home_usage__key__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35403,11 +35515,6 @@ export interface paths {
          *
          *     Same anti-enumeration behavior as ``send_magic_link``: always answers
          *     "sent", regardless of whether the account exists.
-         *
-         *     ``next`` round-trips into the hidden field on ``login_magic_link.html``
-         *     but does not yet thread through the magic-link token to the post-verify
-         *     redirect — that redirect still lands on the operator-configured home
-         *     route (see ``verify_magic_link_get``).
          */
         post: operations["send_magic_link_web_auth_email_send_link_web_post"];
         delete?: never;
@@ -35423,19 +35530,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Verify Magic Link Get
-         * @description Click-through variant — verifies token, sets cookie, redirects to the
-         *     page the user originally asked for (``?next``) or the operator-configured
-         *     home route.
-         *
-         *     This is the URL we embed in outgoing emails (and the dev-fallback link), so
-         *     clicking it in a mail client logs the user in without a separate API call.
-         *
-         *     Rate limited 10/min per IP for the same reason as the POST variant —
-         *     don't let the click-through path bypass the brute-force throttle.
-         */
-        get: operations["verify_magic_link_get_auth_email_verify_get"];
+        get?: never;
         put?: never;
         /**
          * Verify Magic Link
@@ -35445,6 +35540,26 @@ export interface paths {
          *     ``reset_token`` (the same column doubles as the magic-link token).
          */
         post: operations["verify_magic_link_auth_email_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/email/verify/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Magic Link
+         * @description Sign in from the page an emailed link opens, with the ``web_csrf`` pair.
+         */
+        post: operations["confirm_magic_link_auth_email_verify_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -47929,7 +48044,7 @@ export interface components {
         };
         /**
          * ConversationArtifact
-         * @description One artifact of the "Artifacts in this conversation" strip.
+         * @description One artifact this conversation touched, as the chat lists it under Artifacts.
          */
         ConversationArtifact: {
             /** Artifact Id */
@@ -48147,6 +48262,8 @@ export interface components {
             } | null;
             /** Connections */
             connections?: string[] | null;
+            /** Created Via */
+            created_via?: "builder" | null;
             /** Description */
             description?: string | null;
             /** Graph Mode */
@@ -55845,6 +55962,12 @@ export interface components {
             available: boolean;
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default artifact
+             * @enum {string}
+             */
+            kind: "artifact" | "usage";
             /** @description The query's last stored result as this caller may read it, only with `with_values`; never runs the query. */
             last_value?: components["schemas"]["ArtifactQueryResult"] | null;
             /** Position */
@@ -55854,7 +55977,12 @@ export interface components {
             /** Query Name */
             query_name: string;
             /** Unavailable Reason */
-            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held") | null;
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held" | "usage_off") | null;
+            /**
+             * Usage Scope
+             * @description For a usage number: whether it counts only the caller or the whole instance.
+             */
+            usage_scope?: ("personal" | "instance") | null;
         };
         /** HomePinCreate */
         HomePinCreate: {
@@ -55890,6 +56018,14 @@ export interface components {
         HomePinOrder: {
             /** Ids */
             ids: string[];
+        };
+        /** HomePinUsage */
+        HomePinUsage: {
+            /**
+             * Key
+             * @description A usage number's key from `tile-candidates`.
+             */
+            key: string;
         };
         /** HomeStatsResponse */
         HomeStatsResponse: {
@@ -56481,6 +56617,20 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAssignedAwaitingReporter */
+        IssueAssignedAwaitingReporter: {
+            /**
+             * Version
+             * @description The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.
+             */
+            version: number;
+            /**
+             * Waiting
+             * @description True marks an open report as waiting on its reporter; false takes that back and reopens it.
+             * @default true
+             */
+            waiting: boolean;
+        };
         /** IssueAssignedResolve */
         IssueAssignedResolve: {
             /** Resolution Note */
@@ -56497,6 +56647,15 @@ export interface components {
             filename: string;
             /** Id */
             id: string;
+        };
+        /** IssueAwaitingReporter */
+        IssueAwaitingReporter: {
+            /**
+             * Waiting
+             * @description True marks an open report as waiting on its reporter; false takes that back and reopens it.
+             * @default true
+             */
+            waiting: boolean;
         };
         /**
          * IssueComment
@@ -56627,6 +56786,11 @@ export interface components {
          *     the report's responders and admins.
          */
         IssueDetail: {
+            /**
+             * Awaiting Reporter
+             * @description What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.
+             */
+            awaiting_reporter?: ("mark" | "undo") | null;
             /** Body */
             body?: string | null;
             /** Comment Count */
@@ -58833,6 +58997,41 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** LlmRoutePreviewResponse */
+        LlmRoutePreviewResponse: {
+            /** Cached Input Share */
+            cached_input_share: number | null;
+            /** Calls */
+            calls: number;
+            /** Estimated Cost Per Call Usd */
+            estimated_cost_per_call_usd: number | null;
+            /** Estimated Cost Usd */
+            estimated_cost_usd: number;
+            /** Key */
+            key: string;
+            /** No Prompt Cache */
+            no_prompt_cache: boolean;
+            /** Notes */
+            notes: string[];
+            /** Ok Calls */
+            ok_calls: number;
+            /** Recorded Cost Per Call Usd */
+            recorded_cost_per_call_usd: number | null;
+            /** Recorded Cost Usd */
+            recorded_cost_usd: number;
+            /** Target */
+            target: string;
+            /** Target Model */
+            target_model: string;
+            /** Tokens */
+            tokens: {
+                [key: string]: number;
+            };
+            /** Unpriced */
+            unpriced: boolean;
+            /** Window */
+            window: string;
+        };
         /** LlmRouteRow */
         LlmRouteRow: {
             /** Calls */
@@ -59690,6 +59889,23 @@ export interface components {
              * @description Size of the zip in bytes.
              */
             size: number;
+        };
+        /** MagicLinkConfirm */
+        MagicLinkConfirm: {
+            /** Email */
+            email: string;
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /** Token */
+            token: string;
+        };
+        /** MagicLinkConfirmed */
+        MagicLinkConfirmed: {
+            /** Redirect */
+            redirect: string;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -74845,6 +75061,8 @@ export interface components {
             policy_mapping?: boolean | null;
             /** Policy Mapping Status */
             policy_mapping_status?: components["schemas"]["RegistryPolicyMappingStatus"][] | null;
+            /** Precision Notice */
+            precision_notice?: string[] | null;
             /** Primary Key */
             primary_key?: string[] | null;
             /** Profile After Sync */
@@ -75616,6 +75834,11 @@ export interface components {
         TileCandidateList: {
             /** Candidates */
             candidates: components["schemas"]["TileCandidate"][];
+            /**
+             * Usage
+             * @description Counted usage numbers the caller may pin; empty while the `home_usage_numbers` switch is off.
+             */
+            usage?: components["schemas"]["UsageCandidate"][];
         };
         /** TimelineEvent */
         TimelineEvent: {
@@ -77411,6 +77634,24 @@ export interface components {
             reasons: string[];
             /** Verdict */
             verdict: string;
+        };
+        /** UsageCandidate */
+        UsageCandidate: {
+            /** Description */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Period Days */
+            period_days: number;
+            /** Pinned */
+            pinned: boolean;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "personal" | "instance";
         };
         /** UsageFacetCount */
         UsageFacetCount: {
@@ -87864,7 +88105,7 @@ export interface operations {
                 /** @description Only moves to or from this responder id. */
                 responder?: string | null;
                 /** @description Only these move kinds. */
-                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received")[];
+                move?: ("triage" | "triage_unsure" | "triage_failed" | "reassign" | "withdraw" | "relink" | "decline" | "resolve" | "support_resolve" | "support_reopen" | "support_follow_up" | "duplicate" | "duplicate_received" | "await_reporter" | "reporter_replied" | "await_undone")[];
                 /** @description Only reports whose title holds every word, ignoring case and accents; `#42` or `42` also matches report 42. */
                 q?: string | null;
                 limit?: number;
@@ -88028,6 +88269,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IssueQueueEnvelope"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueAwaitingReporter"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
                 };
             };
             /** @description Not authenticated */
@@ -104887,6 +105179,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmRoutesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_route_preview_api_admin_telemetry_llm_routes_preview_get: {
+        parameters: {
+            query: {
+                /** @description workload or workload/purpose */
+                key: string;
+                /** @description a tier (light, standard, heavy) or a model id */
+                target: string;
+                /** @description 7d|30d */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmRoutePreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -123524,6 +123868,57 @@ export interface operations {
             };
         };
     };
+    mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueAssignedAwaitingReporter"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueQueueRow"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_comment_api_issues__issue_id__comments_post: {
         parameters: {
             query?: never;
@@ -128373,6 +128768,55 @@ export interface operations {
             };
         };
     };
+    create_usage_pin_api_me_home_pins_usage_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinUsage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_pin_api_me_home_pins__pin_id__delete: {
         parameters: {
             query?: never;
@@ -128436,6 +128880,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TileCandidateList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_number_api_me_home_usage__key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
                 };
             };
             /** @description Not authenticated */
@@ -157515,18 +158006,18 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_get_auth_email_verify_get: {
+    verify_magic_link_auth_email_verify_post: {
         parameters: {
-            query: {
-                email: string;
-                token: string;
-                next?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLinkVerify"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -157548,7 +158039,7 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_auth_email_verify_post: {
+    confirm_magic_link_auth_email_verify_confirm_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -157557,7 +158048,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MagicLinkVerify"];
+                "application/json": components["schemas"]["MagicLinkConfirm"];
             };
         };
         responses: {
@@ -157567,7 +158058,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MagicLinkConfirmed"];
                 };
             };
             /** @description Validation Error */

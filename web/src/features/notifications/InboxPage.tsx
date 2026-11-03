@@ -50,6 +50,7 @@ import { syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve } from './ResolveActions'
 import { inlineKind, useInboxResolve } from './useInboxResolve'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const NEEDS_YOU = NEEDS_YOU_KEY
 const UPDATES = ['notifications', 'updates'] as const
@@ -84,10 +85,6 @@ function failedText(error: Error): string {
   return error instanceof ApiError && error.status === 501
     ? UNAVAILABLE
     : 'Failed to load the Inbox: ' + failureText(error)
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 function MoreRows({ busy, onLoad }: { busy: boolean; onLoad: () => void }) {
@@ -165,12 +162,12 @@ export function emptyPaneText({
   if (tab === 'updates')
     return updatesUnread > 0
       ? {
-          title: `${cappedCount(updatesUnread)} unread ${updatesUnread === 1 ? 'update' : 'updates'}`,
+          title: `${cappedCount(updatesUnread)} unread ${pluralWord(updatesUnread, 'update')}`,
           message: 'Pick one to read it here.',
         }
       : { title: 'Pick an update to see it here' }
   if (needsYou <= 0) return { title: 'Nothing needs you right now' }
-  const title = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
+  const title = `${cappedCount(needsYou)} ${pluralWord(needsYou, 'needs', 'need')} you`
   if (!isAdmin) return { title, message: 'Pick one to act on it here.' }
   const mine = Math.min(forYou, needsYou)
   return { title, message: `${mine} for you, ${needsYou - mine} in admin queues.` }
@@ -407,7 +404,7 @@ export function InboxPage({
     onSuccess: async ({ marked }) => {
       await queryClient.invalidateQueries({ queryKey: ['notifications'] })
       toast(
-        marked ? `Marked ${plural(marked, 'update', 'updates')} as read` : 'No unread updates',
+        marked ? `Marked ${pluralize(marked, 'update', 'updates')} as read` : 'No unread updates',
         'success',
       )
     },
@@ -725,7 +722,7 @@ export function InboxPage({
     onSuccess: async ({ deleted }) => {
       setConfirmDelete(false)
       await queryClient.invalidateQueries({ queryKey: ['notifications'] })
-      toast(`Deleted ${plural(deleted, 'read update', 'read updates')}`, 'success')
+      toast(`Deleted ${pluralize(deleted, 'read update', 'read updates')}`, 'success')
     },
     onError: (error: Error) => {
       setConfirmDelete(false)
@@ -948,7 +945,7 @@ export function InboxPage({
       link={
         tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
           ? {
-              label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+              label: `${cappedCount(needsYouCount)} ${pluralWord(needsYouCount, 'needs', 'need')} you`,
               onClick: () => setTab('needs_you'),
             }
           : undefined
@@ -971,7 +968,7 @@ export function InboxPage({
         <ConfirmAction
           open={confirmDelete}
           title="Delete all read updates?"
-          body={`This deletes ${updates.hasNextPage ? 'every read update, including ones not loaded yet' : plural(readUpdateCount, 'read update', 'read updates')}. Unread updates and work that needs you are kept.`}
+          body={`This deletes ${updates.hasNextPage ? 'every read update, including ones not loaded yet' : pluralize(readUpdateCount, 'read update', 'read updates')}. Unread updates and work that needs you are kept.`}
           confirmLabel="Delete"
           busyLabel="Deleting…"
           busy={deleteRead.isPending}

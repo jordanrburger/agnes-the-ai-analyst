@@ -466,6 +466,8 @@ def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
 
 
 def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    if key in patch_ai and patch_ai[key] is None:
+        return {}
     current = current_ai.get(key)
     merged = dict(current) if isinstance(current, dict) else {}
     patch = patch_ai.get(key)
@@ -483,17 +485,55 @@ _SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
 
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
-    if not isinstance(patch_ai, dict):
+    patch_ai = patch_ai if isinstance(patch_ai, dict) else {}
+    features_patch = sections.get("features")
+    features_patch = features_patch if isinstance(features_patch, dict) else {}
+    switch_patched = "llm_model_routing_enabled" in features_patch
+    touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
+    if not touched and not switch_patched:
         return
-    touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
-    if not touched:
-        return
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.routing import (
+        CLAUDE_ONLY_WORKLOADS,
+        TIER_ALIASES,
+        TIERS,
+        resolve_target,
+        route_key,
+        routing_enabled,
+        tier_of,
+    )
     from connectors.llm.runtime import runtime_enabled
+    from src.llm_pricing import ADMIN_PRICE_FORMAT, parse_admin_price, price_table_key
     from src.observability.llm_context import WORKLOADS
 
     current_ai = _load_current_instance_yaml().get("ai")
     current_ai = current_ai if isinstance(current_ai, dict) else {}
+
+    prices_patch = patch_ai.get("prices")
+    if "prices" in patch_ai and not isinstance(prices_patch, dict) and prices_patch is not None:
+        raise _ai_routing_refusal("ai_price_invalid", "ai.prices", "Admin-set prices must map a model id to its price")
+    for entry, value in (prices_patch or {}).items():
+        field = f"ai.prices.{entry}"
+        model = str(entry).strip()
+        if not model:
+            raise _ai_routing_refusal("ai_price_invalid", field, "an entry in Admin-set prices needs a model id")
+        if value is None:
+            continue
+        if price_table_key(model) is not None:
+            raise _ai_routing_refusal(
+                "ai_price_known_model",
+                field,
+                f"{model} already has a built-in price, which an admin-set price cannot replace; "
+                "remove it from Admin-set prices",
+            )
+        if not isinstance(value, str):
+            raise _ai_routing_refusal(
+                "ai_price_invalid", field, f"{model} in Admin-set prices: write the price as {ADMIN_PRICE_FORMAT}"
+            )
+        try:
+            parse_admin_price(value)
+        except ValueError as exc:
+            raise _ai_routing_refusal("ai_price_invalid", field, f"{model} in Admin-set prices: {exc}") from None
 
     tiers_patch = patch_ai.get("tiers")
     if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
@@ -602,6 +642,53 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
                         "so the tier needs a Claude model",
                     )
+
+    routing_was_on = routing_enabled()
+    if switch_patched:
+        routing_on = coerce_flag_value(features_patch["llm_model_routing_enabled"], False)
+    else:
+        routing_on = routing_was_on
+    if not routing_on:
+        return
+    priced_models: set[str] = set()
+    for entry, value in _effective_ai_map(current_ai, patch_ai, "prices").items():
+        if not isinstance(value, str):
+            continue
+        try:
+            parse_admin_price(value)
+        except ValueError:
+            continue
+        priced_models.add(str(entry).strip().lower())
+    cascades_patch = patch_ai.get("cascades")
+    patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
+    patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
+    patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
+    prices_cleared = "prices" in patch_ai and prices_patch is None
+    for key, value in effective_cascades.items():
+        if not (isinstance(value, str) and value.strip()):
+            continue
+        model = resolve_target(value, tier_config)
+        if price_table_key(model) is not None or model.lower() in priced_models:
+            continue
+        cascade_tier = tier_of(value)
+        if key in patched_cascades:
+            field = f"ai.cascades.{key}"
+        elif cascade_tier is not None and cascade_tier in patched_tiers:
+            field = f"ai.tiers.{patched_tiers[cascade_tier]}"
+        elif model.lower() in patched_prices:
+            field = f"ai.prices.{patched_prices[model.lower()]}"
+        elif prices_cleared:
+            field = "ai.prices"
+        elif not routing_was_on:
+            field = "features.llm_model_routing_enabled"
+        else:
+            continue
+        message = (
+            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
+        )
+        if field == "features.llm_model_routing_enabled":
+            message += " in the same save that turns on Route AI calls by task"
+        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -3904,6 +3991,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "vertex_background_model"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
@@ -4248,6 +4336,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "vertex_background_model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Chat on Vertex AI only: the Vertex model id the chat CLI uses for its background work "
+                "(reading a web page it fetched and the like), for example claude-haiku-4-5@20251001. Blank keeps the "
+                "CLI's own default, which is claude-sonnet-4-5@20250929 and answers 404 in a project "
+                "that has not enabled it. The model must be enabled in the project; an agent with a "
+                "pinned model must also list it in chat.agent_api_utility_models. Read when a chat "
+                "session starts, so a save applies to the next session without a restart."
+            ),
+        },
         "max_message_chars": {
             "kind": "int",
             "default": 100000,
@@ -7628,6 +7728,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "library_upload_scan_ocr": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_upload_scan_ocr", False),
+            "hint": (
+                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
+                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
+                "rejects such a PDF as a scan."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -8154,6 +8263,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "unsaved_changes_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "unsaved_changes_guard", False),
+            "hint": (
+                "A dialog or side panel with something typed into it asks before Escape, a click "
+                "outside or its close button discards the input, and before the browser tab closes. "
+                "OFF: dialogs and side panels close at once."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
@@ -8168,6 +8286,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "A report that reached the support tracker no longer waits in the admins' Needs you or the "
                 "Admin count. OFF by default. Takes effect on the next queue check."
+            ),
+        },
+        "keboola_precision_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "keboola_precision_notice", False),
+            "hint": (
+                "Tables marks a partitioned Keboola table whose NUMERIC columns are stored as floating "
+                "point. OFF by default. Takes effect on the next page load."
             ),
         },
         "native_table_definition_push": {
@@ -8222,6 +8348,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The reporter, a responder or an admin adds other users to an issue report as participants: they "
                 "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
                 "report. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "issue_awaiting_reporter": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_awaiting_reporter", False),
+            "hint": (
+                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
+                "tracker holds. OFF by default. Takes effect on the next request."
             ),
         },
         "issue_duplicates": {
@@ -8305,6 +8440,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Unset, it follows the new look: whoever sees the new look gets Home. "
                 "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
+            ),
+        },
+        "home_usage_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_usage_numbers", False),
+            "hint": (
+                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
+                "(questions asked, agent runs finished, active people) that need no artifact. "
+                "Admins can also pin the instance-wide ones. Needs Home on."
             ),
         },
         "library_knowledge_map": {
@@ -9366,7 +9510,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": {},
             "hint": (
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
-                "check. A cascade needs a route under the same key in ai.routes."
+                "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
+                "switch is on, a model with a price."
+            ),
+        },
+        "prices": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                'Price per million tokens for a model the built-in price table does not know, as "input=0.30 '
+                'output=2.50", optionally with cache_read= and cache_write=. Without cache_read the model is '
+                "treated as not caching prompts. Used while the llm_model_routing switch is on."
             ),
         },
         "vertex": {
@@ -13439,6 +13595,21 @@ def keboola_freshness_fields(
     return out
 
 
+def keboola_precision_notice(row: dict[str, Any]) -> list[str] | None:
+    source_type = (row.get("source_type") or "").lower()
+    if (row.get("query_mode") or "local") != "local" or source_type not in ("keboola", ""):
+        return None
+    from src.identifier_validation import is_safe_identifier
+
+    if row.get("sync_strategy") != "partitioned" or not is_safe_identifier(row.get("name")):
+        return None
+    from app.utils import get_data_dir
+    from connectors.keboola.partitioned import read_precision_notice
+
+    columns = read_precision_notice(get_data_dir() / "extracts" / "keboola" / "data" / row["name"])
+    return columns or None
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -13479,6 +13650,9 @@ def _read_registry():
     # Keboola-only stamps come from one sidecar + extract read, done once for
     # the whole registry rather than once per row.
     kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    from app.switches import switch_value
+
+    precision_notice_on = bool(switch_value("keboola_precision_notice"))
 
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
@@ -13499,6 +13673,7 @@ def _read_registry():
         # string only for a materialized row with none (the hourly default).
         t["effective_sync_schedule"] = effective_sync_schedule(t)
         t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
+        t["precision_notice"] = keboola_precision_notice(t) if precision_notice_on else None
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a

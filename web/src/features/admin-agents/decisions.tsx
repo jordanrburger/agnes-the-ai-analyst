@@ -2,6 +2,7 @@ import { Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, type QueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
+import { humanError } from '../../api/errorMessages'
 import type { ToastKind } from '../../patterns/toast'
 import { ConfirmAction } from '../../patterns'
 import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
@@ -113,13 +114,13 @@ export function useShareDecisions({
         return queryClient.invalidateQueries({ queryKey })
       }
       if (error instanceof ApiError && error.status === 409) {
-        // A stale request (agent deleted, owner changed, ...): retrying keeps failing.
-        toast(/[.!?]$/.test(error.message) ? error.message : `${error.message}.`, 'error')
+        const text = humanError(error)
+        toast(/[.!?]$/.test(text) ? text : `${text}.`, 'error')
         close()
         return queryClient.invalidateQueries({ queryKey })
       }
       toast(
-        `Could not save the decision: ${error.message}. Nothing was changed, try again.`,
+        `Could not save the decision: ${humanError(error)} Nothing was changed, try again.`,
         'error',
       )
     },

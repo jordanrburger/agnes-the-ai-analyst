@@ -22,6 +22,7 @@ import {
 } from '../../../features/improvement/finding-columns'
 import { FINDINGS_PATH, improvementTabs, reviewRoles } from '../../../features/improvement/paths'
 import type { TopicFinding } from '../../../features/improvement/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   'Conversation Topics and Categories that need attention: work there keeps failing, people keep running into knowledge nobody wrote down, or they keep teaching the assistant the same things. A daily check finds them and closes them once the condition has stayed clear for its whole window. A finding changes nothing by itself.'
@@ -58,7 +59,7 @@ function FindingsRoute() {
       )
       return queryClient.invalidateQueries({ queryKey })
     },
-    onError: (e: Error) => toast('Could not dismiss it: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not dismiss it: ' + humanError(e), 'error'),
   })
 
   const data = findings.data

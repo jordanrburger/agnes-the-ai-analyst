@@ -27,6 +27,7 @@ import {
   type Tier,
 } from './policyModel'
 import { Segmented } from '../../patterns/Segmented'
+import { pluralize } from '../../patterns/pluralize'
 import { TierEditor } from './TierEditor'
 
 export interface AppliedRules {
@@ -377,9 +378,7 @@ export function PolicyRules({
         <Note tone="warn">
           {fieldInvalid === 0
             ? 'Fix the tiers before building.'
-            : invalid === 1
-              ? 'Fix 1 field before building.'
-              : `Fix ${invalid} fields before building.`}
+            : `Fix ${pluralize(invalid, 'field')} before building.`}
         </Note>
       ) : null}
       {buildError ? <Note tone="danger">{buildError}</Note> : null}

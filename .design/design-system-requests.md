@@ -4,10 +4,11 @@ Everything Agnes needs from `@keboola/design` that it does not ship today, in on
 list. This file is the only place these live: a decision, PR or code exception
 that works around a gap points here by its `DS-NN` id.
 
-**Pinned version:** `@keboola/design` 17.1.0 (`web/package.json`). Every entry
+**Pinned version:** `@keboola/design` 17.2.0 (`web/package.json`). Every entry
 was checked against 16.1.0 on 2026-10-30: the package's types and built
 components, its changelog back to 13.1.3, and the rendered pages. The 17.0.0 and
-17.1.0 changelogs were checked against the open entries on 2026-11-02.
+17.1.0 changelogs were checked against the open entries on 2026-11-02, and the
+17.2.0 changelog on 2026-11-03.
 
 ## How to use this list
 
@@ -52,7 +53,7 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 | DS-22 | MessageBubble | A footer outside the fold, above the time | Shipped in 16.1.0 |
 | DS-23 | Markdown | A mark that the answer is still being written | Shipped in 16.1.0 |
 | DS-24 | AnswerActions, Clipboard | Report whether the copy succeeded | Shipped in 17.1.0 |
-| DS-25 | AnswerActions | A comment that failed to send can be sent again | Asked |
+| DS-25 | AnswerActions | A comment that failed to send can be sent again | Shipped in 17.2.0 |
 
 ---
 
@@ -426,13 +427,16 @@ Statuses: `Open`, `Asked` (raised with the design system team, link it),
 
 ### DS-25 AnswerActions: a comment that failed to send can be sent again
 
-- **Status:** Asked (keboola/ui#10132).
+- **Status:** Shipped in 17.2.0 (keboola/ui#10132). `AnswerActions` forgets the
+  comment when `onDownComment` throws or rejects, and rethrows the error to the
+  global handler; resolving `false` does not count as a failure.
 - **Problem:** `AnswerCommentInput` remembers a comment as sent before the send
   settles and skips the same text next time, so after "Couldn't send feedback."
   neither Enter nor blur resends it until it is edited.
-- **Ask:** let `onDownComment` return `false` or a rejected promise, and forget
-  the comment then.
+- **Ask:** let `onDownComment` report a failed send, and forget the comment
+  then.
 - **Where:** `AnswerFooter` in `web/src/features/chat/AnswerFooter.tsx`.
-- **Workaround:** the `AIKit` hunk of `web/patches/@keboola__design@17.1.0.patch`;
-  drop it with the design release that ships keboola/ui#10132.
+- **Workaround:** none since 17.2.0. The chat's feedback sender shows "Couldn't
+  send feedback." and rejects, so `onDownComment` rejects too; the rethrown
+  error reaches only the diagnostics buffer of `client_diag.js`, not a toast.
 - **Source:** safety finding 14, TEAG-1191 (#6302), 2026-11-01.

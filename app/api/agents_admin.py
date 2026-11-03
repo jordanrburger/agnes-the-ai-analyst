@@ -220,6 +220,7 @@ class CreateAgentRequest(BaseModel):
     graph_mode: str | None = None
     runtime: str | None = None
     run_review: str | None = None
+    created_via: Literal["builder"] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -1218,6 +1219,7 @@ async def create_agent(
             "action_tools": sorted(action_policy or {}),
             **({"template_id": template_id} if template_id else {}),
             **({"presets": preset_result} if preset_result else {}),
+            **({"created_via": payload.created_via} if payload.created_via else {}),
         },
     )
     # Same "Create your first agent" onboarding step the retired /agents

@@ -11,6 +11,7 @@ import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/mod
 import type { ScheduleRow } from '../agent-schedules/types'
 import { cadenceWords } from '../agent-schedules/cadence'
 import { conversationApi } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 const CHIPS = 8
 export const PRIVATE_CONVERSATIONS = 'Conversations stay private to each person.'
@@ -234,9 +235,7 @@ export function AboutTab({
                       : 'They were deleted. Choose other data in Edit agent.'
                   }
                 >
-                  {missing === 1
-                    ? '1 attached item no longer available'
-                    : `${missing} attached items no longer available`}
+                  {`${pluralize(missing, 'attached item')} no longer available`}
                 </span>
               ) : null}
             </div>

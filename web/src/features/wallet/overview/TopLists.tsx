@@ -16,6 +16,7 @@ import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { PAYMENT_STATE_TEXT, agentLabel, money, personLabel, stateText, utcText } from '../ui'
 import { filteredPurchasesHref, lastDayOf, periodText, usdUnits } from './spend'
+import { pluralize } from '../../../patterns/pluralize'
 
 const MUTED = { color: 'var(--ds-text-secondary)' }
 const WARN = { color: 'var(--ds-accent-warn-ink)' }
@@ -32,7 +33,7 @@ const DIMENSIONS: { dimension: TopDimension; title: string; param: string; empty
 ]
 
 function purchasesText(count: number): string {
-  return count === 1 ? '1 purchase' : `${count} purchases`
+  return pluralize(count, 'purchase')
 }
 
 function rowIdentity(row: TopSpendRow): { id: string; label: string } | null {

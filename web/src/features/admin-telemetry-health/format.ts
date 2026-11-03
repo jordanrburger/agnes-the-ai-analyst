@@ -29,7 +29,3 @@ export const OUTCOME_WORDS: Record<string, string> = {
   unsupported_media_type: 'Not an OTLP protobuf request',
   failed: 'Failed',
 }
-
-export function plural(value: number, noun: string): string {
-  return `${count.format(value)} ${value === 1 ? noun : `${noun}s`}`
-}

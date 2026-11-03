@@ -42,10 +42,67 @@ def _refused(seeded_app, ai: dict, code: str, field: str, *, runtime: bool = Fal
             "ai.routes.builder",
             False,
         ),
+        ({"prices": {"gemini-2.5-flash": "input=0.30"}}, "ai_price_invalid", "ai.prices.gemini-2.5-flash", False),
+        (
+            {"prices": {"claude-haiku-5-5-20260101": "input=1 output=1"}},
+            "ai_price_known_model",
+            "ai.prices.claude-haiku-5-5-20260101",
+            False,
+        ),
     ],
 )
 def test_invalid_routing_config_is_refused(seeded_app, ai, code, field, runtime):
     _refused(seeded_app, ai, code, field, runtime=runtime)
+
+
+def _save_routed(seeded_app, ai: dict | None, *, routing: bool = True):
+    sections: dict = {"features": {"llm_model_routing_enabled": routing}}
+    if ai is not None:
+        sections["ai"] = ai
+    return seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": sections},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+
+
+@pytest.mark.parametrize("routing", [True, False], ids=["routing-on-refused", "routing-off-saves-until-turned-on"])
+def test_a_cascade_onto_an_unpriced_model_is_refused_only_with_routing_on(seeded_app, routing):
+    resp = _save_routed(
+        seeded_app, {"routes": {"builder": "light"}, "cascades": {"builder": "claude-sonnet-4-5"}}, routing=routing
+    )
+    if not routing:
+        assert resp.status_code == 200, resp.text
+        turned_on = _save_routed(seeded_app, None)
+        assert turned_on.status_code == 422, turned_on.text
+        assert (turned_on.json()["detail"]["error"], turned_on.json()["detail"]["field"]) == (
+            "ai_cascade_unpriced",
+            "features.llm_model_routing_enabled",
+        )
+        assert _save_routed(seeded_app, {"prices": {"claude-sonnet-4-5": "input=3 output=15"}}).status_code == 200
+        return
+    assert resp.status_code == 422, resp.text
+    assert (resp.json()["detail"]["error"], resp.json()["detail"]["field"]) == (
+        "ai_cascade_unpriced",
+        "ai.cascades.builder",
+    )
+
+
+@pytest.mark.parametrize(
+    ("removal", "field"),
+    [
+        pytest.param({"claude-sonnet-4-5": None}, "ai.prices.claude-sonnet-4-5", id="one-entry"),
+        pytest.param(None, "ai.prices", id="whole-map"),
+    ],
+)
+def test_a_cascade_saves_with_its_price_and_keeps_it(seeded_app, removal, field):
+    ai = {
+        "routes": {"builder": "light"},
+        "cascades": {"builder": "claude-sonnet-4-5"},
+        "prices": {"claude-sonnet-4-5": "input=3 output=15 cache_read=0.3"},
+    }
+    assert _save_routed(seeded_app, ai).status_code == 200
+    _refused(seeded_app, {"prices": removal}, "ai_cascade_unpriced", field)
 
 
 def test_non_claude_tier_behind_a_claude_only_route_is_refused(seeded_app):

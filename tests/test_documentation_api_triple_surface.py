@@ -469,6 +469,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/issues/assigned": ("issue assigned", "assigned_issues_list"),
     "/api/issues/{issue_id}/resolve": ("issue resolve", "resolve_assigned_issue"),
     "/api/issues/{issue_id}/reassign": ("issue reassign", "issue_reassign"),
+    "/api/admin/issues/{issue_id}/awaiting-reporter": ("admin issue await-reporter", "issue_await_reporter"),
+    "/api/issues/{issue_id}/awaiting-reporter": ("issue await-reporter", "assigned_issue_awaiting_reporter"),
     "/api/issues/{issue_id}/duplicate": ("issue duplicate", "issue_mark_duplicate"),
     "/api/issues/shared": ("issue shared", "shared_issues_list"),
     "/api/issues/{issue_id}/participants": ("issue participants add", "issue_participant_add"),
@@ -2667,6 +2669,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
+    "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
@@ -3642,6 +3646,11 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/telemetry/llm-routes": (
         "admin telemetry, as llm-cost above. CLI surface `agnes admin telemetry llm-routes`. No MCP tool."
+    ),
+    "/api/admin/telemetry/llm-routes/preview": (
+        "admin-only cost estimate over every user's recorded LLM calls for one workload (per-task model "
+        "routing). CLI surface `agnes admin telemetry llm-route-preview`. No MCP tool: an agent has no "
+        "business reading every user's spend."
     ),
     "/api/admin/telemetry/llm-calls": (
         "admin-only LLM call ledger detail read, same reasoning as "

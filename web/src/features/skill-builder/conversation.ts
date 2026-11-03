@@ -1,5 +1,6 @@
 import type { Draft } from './model'
 import { MAX_MD_BYTES, fmtSize, listWords } from './model'
+import { pluralize, pluralWord } from '../../patterns/pluralize'
 
 export const MAX_MSG_CHARS = 20000
 export const MAX_HISTORY = 40
@@ -104,7 +105,7 @@ export function chatFileFrom(name: string, text: string): ChatFile | string {
 
 export function attachMeta(file: ChatFile): string {
   const words = file.text.split(/\s+/).filter(Boolean).length
-  if (!file.truncated) return `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'}`
+  if (!file.truncated) return `${words.toLocaleString()} ${pluralWord(words, 'word')}`
   return `first ${MAX_ATTACH_CHARS.toLocaleString()} of ${file.totalChars.toLocaleString()} characters`
 }
 
@@ -119,7 +120,7 @@ export function splitFrontmatter(text: string): [string, string] {
 
 export const sizeOf = (text: string) => {
   const lines = text.split(/\n/).length
-  return `${lines} ${lines === 1 ? 'line' : 'lines'}`
+  return pluralize(lines, 'line')
 }
 
 export interface Merge {
@@ -253,7 +254,7 @@ export function diffShape(counts: { added: number; removed: number } | null): st
   const bits = []
   if (counts.removed) bits.push(`−${counts.removed}`)
   if (counts.added) bits.push(`+${counts.added}`)
-  return `${bits.join(' ')}${counts.added + counts.removed === 1 ? ' line' : ' lines'}`
+  return `${bits.join(' ')} ${pluralWord(counts.added + counts.removed, 'line')}`
 }
 
 export const CHAT_FILE_ACCEPT =

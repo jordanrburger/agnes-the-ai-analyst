@@ -2,6 +2,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { failureCode } from './channels'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type RevisionList = components['schemas']['RevisionList']
 export type Revision = components['schemas']['RevisionSummary']
@@ -68,7 +69,7 @@ export function historySummary(data: RevisionList | null | undefined): string {
   if (data === null) return 'Unavailable'
   const n = data.data.length
   if (!n) return 'No versions yet'
-  return `${n}${data.has_more ? '+' : ''} ${n === 1 ? 'version' : 'versions'}`
+  return `${n}${data.has_more ? '+' : ''} ${pluralWord(n, 'version')}`
 }
 
 export function followNote(follow: RevisionList['instructions_follow']): string | null {
@@ -81,7 +82,7 @@ export function followNote(follow: RevisionList['instructions_follow']): string 
 
 export function authorWords(revision: Revision): string {
   const who = revision.created_by ? revision.created_by_name || 'someone' : 'Agnes'
-  return `by ${who} · ${revision.chars} ${revision.chars === 1 ? 'character' : 'characters'}`
+  return `by ${who} · ${pluralize(revision.chars, 'character')}`
 }
 
 export const previewLine = (revision: Revision): string =>

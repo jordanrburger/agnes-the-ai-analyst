@@ -21,6 +21,7 @@ from typing import Optional
 from xml.sax.saxutils import unescape
 
 from src.duckdb_conn import _open_duckdb
+from src.extract_edit import edit_extract
 from src.identifier_validation import MAX_IDENTIFIER_CHARS, is_safe_identifier
 from src.ingest.spreadsheet import (
     LEGACY_XLS_REFUSAL,
@@ -214,26 +215,21 @@ def ingest_tabular(
 
     from src.orchestrator import rebuild_mutex
 
-    with rebuild_mutex():
-        ext_db = out_dir / "extract.duckdb"
-        ec = _open_duckdb(str(ext_db))
-        try:
-            ec.execute(
-                """CREATE TABLE IF NOT EXISTS _meta (
-                    table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
-                    size_bytes BIGINT, extracted_at TIMESTAMP,
-                    query_mode VARCHAR DEFAULT 'local'
-                )"""
-            )
-            ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            ec.execute(
-                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
-                [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
-            )
-            safe_pq2 = str(parquet_path).replace("'", "''")
-            ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
-        finally:
-            ec.close()
+    with rebuild_mutex(), edit_extract(out_dir / "extract.duckdb") as ec:
+        ec.execute(
+            """CREATE TABLE IF NOT EXISTS _meta (
+                table_name VARCHAR NOT NULL, description VARCHAR, rows BIGINT,
+                size_bytes BIGINT, extracted_at TIMESTAMP,
+                query_mode VARCHAR DEFAULT 'local'
+            )"""
+        )
+        ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
+        ec.execute(
+            "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'local')",
+            [table_id, f"Uploaded file in collection {label}", rows, size_bytes, datetime.now(timezone.utc)],
+        )
+        safe_pq2 = str(parquet_path).replace("'", "''")
+        ec.execute(f"CREATE OR REPLACE VIEW {quote_ident(table_id)} AS SELECT * FROM read_parquet('{safe_pq2}')")
 
     table_registry_repo().register(
         id=table_id,

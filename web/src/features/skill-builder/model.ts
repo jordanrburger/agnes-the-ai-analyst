@@ -1,5 +1,6 @@
 import { sharingLabel } from '../../patterns/sharing'
 import { TYPES, type BuilderType } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export const NAME_RE = /^[a-z][a-z0-9-]{0,63}$/
 export const MAX_BUNDLE_BYTES = 10 * 1024 * 1024
@@ -175,13 +176,11 @@ export function fmtSize(bytes: number): string {
   return `${n(bytes / (1024 * 1024))} MB`
 }
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-
 export function bodyStats({ type, draft, bundle }: Omit<Subject, 'floors'>): string {
   if (TYPES[type].source === 'bundle') {
     if (draft.plugin_source === 'library') {
       const count = draft.components.length
-      return count ? plural(count, 'item') : 'none yet'
+      return count ? pluralize(count, 'item') : 'none yet'
     }
     return bundle ? fmtSize(bundle.size) : 'no bundle yet'
   }
@@ -189,7 +188,7 @@ export function bodyStats({ type, draft, bundle }: Omit<Subject, 'floors'>): str
   if (!text) return '—'
   const words = text.split(/\s+/).filter(Boolean).length
   const lines = text.split(/\n/).length
-  return `${plural(words, 'word')} · ${plural(lines, 'line')}`
+  return `${pluralize(words, 'word')} · ${pluralize(lines, 'line')}`
 }
 
 export function bodyCount(draft: Draft, floors: Floors): string {
@@ -431,5 +430,5 @@ export function filePreview(body: string): string {
 }
 
 export function lineCount(body: string): string {
-  return plural(body.split(/\n/).length, 'line')
+  return pluralize(body.split(/\n/).length, 'line')
 }

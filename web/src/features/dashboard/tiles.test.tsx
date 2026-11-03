@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../api/errors'
 import type { homeDashboardApi } from './api'
 import { Tiles, packed } from './Tiles'
 
@@ -37,10 +38,11 @@ const candidates = [
 
 function client(pins: object[] = []): Client {
   return {
+    features: { artifacts: true, agents: true },
     pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
     unpin: vi.fn().mockResolvedValue(undefined),
     pin: vi.fn().mockResolvedValue({ id: 'pin-2' }),
-    candidates: vi.fn().mockResolvedValue(candidates),
+    candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
     tileData: vi.fn().mockImplementation((_id: string, name: string) =>
       Promise.resolve({
         columns: ['value', 'unit'],
@@ -81,7 +83,7 @@ describe('Add a number', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
     )
-    expect(onTrack).toHaveBeenCalledWith('Track churn rate for me')
+    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks churn rate')
   })
 
   it('unpins a number that is already on Home from the same list', async () => {
@@ -97,11 +99,36 @@ describe('Add a number', () => {
       },
     ])
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Pick one' }))
     await userEvent.click(
       await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true }),
     )
     expect(api.unpin).toHaveBeenCalledWith('pin-1')
+  })
+
+  it('asks Agnes to build a number straight from the tile, and offers only Pick one without chat', async () => {
+    const pinned = [
+      {
+        id: 'pin-1',
+        artifact_id: 'a1',
+        query_name: 'revenue_mtd',
+        query_description: 'Revenue MTD',
+        artifact_title: 'Finance pulse',
+        position: 0,
+        available: true,
+      },
+    ]
+    const onTrack = renderTiles(vi.fn(), client(pinned))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes to build one' }))
+    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <Tiles client={client(pinned)} brand="Agnes" />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: /^Add a number/ })).toBeInTheDocument()
   })
 
   it('pins a number from its card and keeps the dialog open to pick more', async () => {
@@ -114,6 +141,64 @@ describe('Add a number', () => {
     expect(api.pin).toHaveBeenCalledWith('a1', 'open_receivables')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /done/i })).toBeInTheDocument()
+  })
+})
+
+describe('a number that fails in Add a number', () => {
+  const failing = (tileData: Client['tileData'], canEdit = true) =>
+    ({
+      ...client(),
+      candidates: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            artifact_id: 'a2',
+            artifact_title: 'Churn report',
+            query_name: 'churn_rate',
+            description: 'Churn rate',
+            data_mode: 'viewer',
+            pinned: false,
+          },
+        ],
+        usage: [],
+      }),
+      tileData,
+      artifactAccess: vi.fn().mockResolvedValue({ canEdit, ownerName: 'Dana Novak' }),
+    }) as unknown as Client
+
+  const broken = () =>
+    vi.fn().mockResolvedValue({ columns: [], rows: [], error: 'Binder Error: column n not found' })
+
+  it('hands a broken query to Agnes when the viewer can edit the artifact', async () => {
+    const onTrack = renderTiles(vi.fn(), failing(broken()))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    expect(screen.getByRole('button', { name: /^Churn rate/ })).toBeDisabled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Show details' }))
+    expect(screen.getByText('Binder Error: column n not found')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Fix with Agnes' }))
+    await waitFor(() =>
+      expect(onTrack).toHaveBeenCalledWith(
+        'The live number “churn_rate” in artifact “Churn report” fails with: Binder Error: column n not found. Fix the query so it returns a number.',
+      ),
+    )
+  })
+
+  it('names the owner instead when the viewer cannot edit it', async () => {
+    renderTiles(vi.fn(), failing(broken(), false))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    expect(await screen.findByText('Dana Novak, its owner, can fix it.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open artifact' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Fix with Agnes' })).not.toBeInTheDocument()
+  })
+
+  it('tries a silent data source again', async () => {
+    const tileData = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Gateway Timeout', 504))
+      .mockResolvedValue({ columns: ['value'], rows: [[3]], refreshed_at: null })
+    renderTiles(vi.fn(), failing(tileData))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: /^Churn rate/ })).toBeEnabled()
   })
 })
 

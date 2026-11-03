@@ -34,10 +34,6 @@ export const MAP_FIELDS = [
 export const DISABLED_TEXT =
   'Data apps are switched off on this instance, so its apps cannot be cataloged.'
 
-export function plural(n: number, one: string, other: string) {
-  return `${n} ${n === 1 ? one : other}`
-}
-
 export function fullySkipped(result: ReadResult) {
   return result.skipped > 0 && result.linked === 0
 }

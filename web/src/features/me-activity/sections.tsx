@@ -21,7 +21,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import { plural } from '../admin-users/format'
+
 import {
   meActivityApi,
   SESSIONS_PAGE,
@@ -34,6 +34,7 @@ import {
   type SelfSessionRow,
   type SelfTokens,
 } from './api'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
@@ -155,7 +156,7 @@ function milestoneText(milestone: ActivityStrip['milestones'][number]): string {
   if (milestone.state === 'reached') return 'Milestone reached'
   if (milestone.state === 'too_far') return 'Choose a longer range'
   const remaining = milestone.remaining ?? 0
-  return `${plural(remaining, 'day', 'days')} to go`
+  return `${pluralize(remaining, 'day', 'days')} to go`
 }
 
 function RhythmChart({
@@ -264,7 +265,7 @@ function emptyNote(summary: ActivitySummary): ReactNode {
     const count = strip.pending_sessions
     return (
       <Note tone="neutral" heading="Your sessions are on their way">
-        {`${plural(count, 'session', 'sessions')} from the last ${days} days ${count === 1 ? 'is' : 'are'} uploaded and waiting to be processed — the Sessions view below already lists ${count === 1 ? 'it' : 'them'}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
+        {`${pluralize(count, 'session', 'sessions')} from the last ${days} days ${pluralWord(count, 'is', 'are')} uploaded and waiting to be processed — the Sessions view below already lists ${pluralWord(count, 'it', 'them')}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
       </Note>
     )
   }
@@ -428,7 +429,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       <div>
         <strong>{team.display_name}</strong>
         <div className="tw:text-sm tw:text-muted-foreground">
-          {`${team.members} ${plural(team.members, 'member', 'members')}`}
+          {`${team.members} ${pluralize(team.members, 'member', 'members')}`}
         </div>
       </div>
     ),
@@ -647,7 +648,7 @@ const modelColumns: Column<ModelRow>[] = [
     header: 'Sessions',
     cell: (row) =>
       row.sessions == null && row.turns != null
-        ? `${number.format(row.turns)} ${row.turns === 1 ? 'turn' : 'turns'}`
+        ? `${number.format(row.turns)} ${pluralWord(row.turns, 'turn')}`
         : number.format(row.sessions ?? 0),
   },
   { id: 'input', header: 'Input', cell: (row) => number.format(row.input) },

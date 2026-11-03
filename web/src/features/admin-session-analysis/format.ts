@@ -35,7 +35,3 @@ export function placementLabel(row: {
   if (row.placement === 'probe') return 'Probe & test'
   return row.category_name ?? 'Unplaced'
 }
-
-export function plural(count: number, one: string, other: string): string {
-  return `${fmtN(count)} ${count === 1 ? one : other}`
-}

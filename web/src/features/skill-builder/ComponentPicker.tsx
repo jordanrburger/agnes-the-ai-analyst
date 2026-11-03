@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ResourcePicker, type PickerItem } from '../../patterns'
 import { MAX_COMPONENTS } from './model'
 import type { SkillBuilder } from './useSkillBuilder'
+import { pluralize } from '../../patterns/pluralize'
 
 export function ComponentPicker({ builder }: { builder: SkillBuilder }) {
   const { client, draft, pickerOpen, setPickerOpen, addComponents } = builder
@@ -48,7 +49,7 @@ export function ComponentPicker({ builder }: { builder: SkillBuilder }) {
           publishes on its own, and you can bundle it afterwards.
         </p>
       }
-      submitLabel={(count) => (count === 1 ? 'Add 1 item' : `Add ${count} items`)}
+      submitLabel={(count) => `Add ${pluralize(count, 'item')}`}
       onSubmit={(chosen) => {
         const ids = new Set(chosen.map((item) => item.id))
         addComponents((pool.data ?? []).filter((entity) => ids.has(entity.id)))

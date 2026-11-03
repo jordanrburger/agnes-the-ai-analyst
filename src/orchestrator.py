@@ -40,6 +40,7 @@ import duckdb
 
 from connectors.bigquery.auth import BQMetadataAuthError, get_metadata_token
 from src.db import _open_duckdb
+from src.extract_edit import edit_extract
 from src.orchestrator_security import (
     attach_host_allowlist_configured,
     escape_sql_string_literal,
@@ -192,23 +193,10 @@ def _atomic_swap_db(tmp_path: str, target_path: str) -> None:
 
 
 def drop_extract_tables(db_file: Path, table_names: Iterable[str]) -> None:
-    if Path(f"{db_file}.wal").exists():
-        raise RuntimeError(f"{db_file} has an unreplayed WAL")
-    edited = Path(f"{db_file}.edit")
-    Path(f"{edited}.wal").unlink(missing_ok=True)
-    shutil.copy2(db_file, edited)
-    try:
-        conn = _open_duckdb(str(edited))
-        try:
-            for name in table_names:
-                conn.execute(f"DROP VIEW IF EXISTS {quote_ident(name)}")
-                conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
-        finally:
-            conn.close()
-        os.replace(edited, db_file)
-    finally:
-        edited.unlink(missing_ok=True)
-        Path(f"{edited}.wal").unlink(missing_ok=True)
+    with edit_extract(db_file) as conn:
+        for name in table_names:
+            conn.execute(f"DROP VIEW IF EXISTS {quote_ident(name)}")
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
 
 
 def _collection_is_gone(source_dir: Path) -> bool:

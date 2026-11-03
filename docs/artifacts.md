@@ -4286,7 +4286,8 @@ last assistant row on the unpaged messages route (see
 newest 500 messages, which the strip label's tooltip says — so it updates as
 turns complete and is the same after a reload with no new store; `/chat`
 draws it as a strip
-under the subject line, folded behind "N artifacts" past two. The companion
+under the subject line, folded behind "N artifacts" past two (in the new look,
+as the Artifacts section of the header's "Artifacts and files" popover). The companion
 page has a fixed subject and shows an answer's own sources instead.
 
 **"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
