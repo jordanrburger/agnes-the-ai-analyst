@@ -276,3 +276,82 @@ def test_with_values_never_serves_a_value_after_access_ends(ctx, monkeypatch):
     pin = _pins(c, other, with_values="true")[aid]
     assert pin["available"] is False
     assert pin["last_value"] is None
+
+
+@pytest.fixture
+def usage_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: name in ("home_dashboard", "home_usage_numbers") or real(name)
+    )
+
+
+def _finished_run(run_id: str, owner: str, finished_days_ago: int) -> None:
+    import sqlalchemy as sa
+
+    from src.repositories import agent_runs_repo
+
+    repo = agent_runs_repo()
+    repo.open_run(run_id, "agent-1", owner, "schedule", "go")
+    repo.close_run(run_id, "succeeded")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE agent_runs SET finished_at = NOW() - make_interval(days => :d) WHERE id = :id"),
+            {"d": finished_days_ago, "id": run_id},
+        )
+
+
+def test_usage_numbers_are_offered_by_scope(state_backend, seeded_app_both, usage_on):
+    _skip_unless_pg(state_backend)
+    c = seeded_app_both["client"]
+    admin, analyst = _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
+    scopes = {u["key"]: u["scope"] for u in c.get("/api/me/home/tile-candidates", headers=admin).json()["usage"]}
+    assert scopes["my_questions"] == "personal" and scopes["instance_active_people"] == "instance"
+    offered = c.get("/api/me/home/tile-candidates", headers=analyst).json()["usage"]
+    assert {u["scope"] for u in offered} == {"personal"}
+    assert c.post("/api/me/home/pins/usage", json={"key": "instance_questions"}, headers=analyst).status_code == 404
+    assert c.get("/api/me/home/usage/instance_questions", headers=analyst).status_code == 404
+    assert c.get("/api/me/home/usage/instance_questions", headers=admin).status_code == 200
+
+
+def test_usage_numbers_are_hidden_while_their_switch_is_off(state_backend, seeded_app_both, home_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    assert c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"] == []
+    assert c.post("/api/me/home/pins/usage", json={"key": "my_questions"}, headers=tok).status_code == 404
+    assert c.get("/api/me/home/usage/my_questions", headers=tok).status_code == 404
+
+
+def test_usage_pin_roundtrip_counts_the_window_against_the_one_before(state_backend, seeded_app_both, usage_on):
+    _skip_unless_pg(state_backend)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _finished_run("run-now", "analyst1", 1)
+    _finished_run("run-before", "analyst1", 40)
+    _finished_run("run-other", "admin1", 1)
+
+    r = c.post("/api/me/home/pins/usage", json={"key": "my_agent_runs"}, headers=tok)
+    assert r.status_code == 201, r.text
+    pin = r.json()
+    assert pin["kind"] == "usage" and pin["usage_scope"] == "personal" and pin["available"] is True
+    assert c.post("/api/me/home/pins/usage", json={"key": "my_agent_runs"}, headers=tok).status_code == 200
+
+    listed = c.get("/api/me/home/pins?with_values=true", headers=tok).json()["pins"]
+    value = listed[0]["last_value"]
+    row = dict(zip(value["columns"], value["rows"][0], strict=True))
+    assert row["value"] == 1 and row["previous"] == 1 and "just you" in row["note"]
+    candidates = c.get("/api/me/home/tile-candidates", headers=tok).json()["usage"]
+    assert {u["key"]: u["pinned"] for u in candidates}["my_agent_runs"] is True
+
+    from src.repositories import home_pins_repo
+
+    home_pins_repo().add("analyst1", "", "retired_number", limit=8, kind="usage")
+    gone = [p for p in c.get("/api/me/home/pins", headers=tok).json()["pins"] if p["query_name"] == "retired_number"]
+    assert gone[0]["available"] is False and gone[0]["unavailable_reason"] == "removed"
+
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 204
+    assert all(
+        p["kind"] != "usage" or p["query_name"] != "my_agent_runs"
+        for p in c.get("/api/me/home/pins", headers=tok).json()["pins"]
+    )

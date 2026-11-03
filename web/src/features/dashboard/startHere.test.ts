@@ -42,7 +42,7 @@ describe('Home with Artifacts switched off', () => {
     const GET = vi.fn()
     const client = homeDashboardApi({ GET } as unknown as ApiClient, OFF)
     await expect(client.pins()).resolves.toEqual({ pins: [], limit: 0 })
-    await expect(client.candidates()).resolves.toEqual([])
+    await expect(client.candidates()).resolves.toEqual({ candidates: [], usage: [] })
     await expect(client.recentArtifacts()).resolves.toEqual([])
     expect(GET).not.toHaveBeenCalled()
   })

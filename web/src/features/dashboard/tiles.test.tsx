@@ -40,7 +40,7 @@ function client(pins: object[] = []): Client {
     pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
     unpin: vi.fn().mockResolvedValue(undefined),
     pin: vi.fn().mockResolvedValue({ id: 'pin-2' }),
-    candidates: vi.fn().mockResolvedValue(candidates),
+    candidates: vi.fn().mockResolvedValue({ candidates, usage: [] }),
     tileData: vi.fn().mockImplementation((_id: string, name: string) =>
       Promise.resolve({
         columns: ['value', 'unit'],
