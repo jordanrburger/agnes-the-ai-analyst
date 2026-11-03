@@ -378,7 +378,7 @@ class _Snapshot:
 
         if self.current_page_id is not None:
             try:
-                ref = resolve_page(current[-1]["id"], self.current_page_id)
+                ref = resolve_page(current[-1]["id"], self.current_page_id, repo=self.pages)
             except NotFound:
                 ref = None
             if ref is not None and ref.is_home:
