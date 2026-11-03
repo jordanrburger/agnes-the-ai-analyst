@@ -243,7 +243,11 @@ class _Snapshot:
     def _add(self, artifact: dict, path: list[str], *, member: dict | None = None) -> MapNode | None:
         key = occurrence_id(path)
         if key in self.by_occurrence:
-            return self.by_occurrence[key]
+            existing = self.by_occurrence[key]
+            if member is not None and existing["group_label"] is None:
+                existing["group_label"] = member.get("group_label")
+                existing["position"] = int(member.get("position", 0))
+            return existing
         if len(self.nodes) >= MAX_MAP_NODES:
             self.partial = True
             return None
