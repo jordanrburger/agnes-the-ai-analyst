@@ -443,11 +443,13 @@ class FakeCommentsRepo:
         events=None,
         in_transaction=None,
         page_id=None,
+        before_insert=None,
     ) -> dict:
         thread_id = self._new_id("pct_")
         row = {
             "id": thread_id,
             "artifact_id": artifact_id,
+            "page_id": page_id,
             "version_number": version_number,
             "selector": selector,
             "kind": "passage" if selector else "document",
@@ -472,7 +474,16 @@ class FakeCommentsRepo:
         return dict(row) if row else None
 
     def list_threads(
-        self, artifact_id: str, *, version_number=None, status=None, kind=None, author_user_id=None, origin=None
+        self,
+        artifact_id: str,
+        *,
+        version_number=None,
+        status=None,
+        kind=None,
+        author_user_id=None,
+        origin=None,
+        page_id=None,
+        exclude_page_ids=(),
     ) -> list[dict]:
         return [
             dict(t)
@@ -483,11 +494,16 @@ class FakeCommentsRepo:
             and (kind is None or t["kind"] == kind)
             and (origin is None or t["origin"] == origin)
             and (author_user_id is None or t["author_user_id"] == author_user_id)
+            and (page_id is None or t["page_id"] == page_id)
+            and t["page_id"] not in exclude_page_ids
         ]
 
-    def counts(self, artifact_id: str, *, author_user_id=None) -> dict:
+    def counts(self, artifact_id: str, *, author_user_id=None, page_id=None, exclude_page_ids=()) -> dict:
         out = {"open": 0, "addressed": 0, "dismissed": 0}
-        for t in self.list_threads(artifact_id, author_user_id=author_user_id):
+        threads = self.list_threads(
+            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+        )
+        for t in threads:
             out[t["status"]] += 1
         return out
 
@@ -501,6 +517,7 @@ class FakeCommentsRepo:
         by=None,
         expected_status=None,
         events=None,
+        before_update=None,
     ):
         row = self._threads[thread_id]
         if expected_status is not None and row["status"] != expected_status:
@@ -517,7 +534,9 @@ class FakeCommentsRepo:
     def delete_thread(self, thread_id: str, *, events=None) -> bool:
         return self._threads.pop(thread_id, None) is not None
 
-    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only=True) -> int:
+    def count_threads_referencing(
+        self, artifact_id: str, version_number: int, *, open_only=True, conn=None, page_id=None
+    ) -> int:
         return sum(
             1
             for t in self._threads.values()
