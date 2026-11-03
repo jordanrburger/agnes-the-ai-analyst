@@ -1343,22 +1343,27 @@ now); there is no separate baseline run to start first. The only Slack output
 is one verdict message per candidate, posted at the end.
 
 - **Inputs.** `candidate_tag`, `candidate_digest`, `candidate_commit`.
-  Concurrent dispatches queue: one run at a time owns rc-qa and qa-baseline
-  (concurrency group `rc-instance-rc-qa-and-qa-baseline`, because a job-level
-  group would serialise the shards of one run), and a queued run waits instead
-  of cancelling the running one.
+  One run at a time owns rc-qa and qa-baseline (concurrency group
+  `rc-instance-rc-qa-and-qa-baseline`, because a job-level group would
+  serialise the shards of one run). A running run is never cancelled, but GitHub
+  keeps one queued run per group: a second dispatch while one is running and
+  another is queued replaces the queued one.
 - **Stages.** Progress of each stage is in the run's step summary, not in Slack.
   - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
     previous release `<prev>`, and lists the test ids of `v<prev>` into
     `prev_release_nodes.txt` so a test that did not exist there is "new
-    coverage". It also fetches the newest `l2-culprits` artifact, when one exists.
+    coverage". It takes `tests/remote/shards.yaml` from the candidate's tree and
+    checks that every test file of the candidate is in exactly one shard; a
+    mismatch is "no verdict (S0)". It also fetches the newest `l2-culprits` artifact, when one exists.
   - **S1 align.** Removes what earlier attempts of the run left, applies
     `tests/remote/profiles/regression.yaml` to both instances
     (`apply_profile.py --apply --check`), fingerprints them and compares the
     fingerprints. Instances that differ stop the run with no verdict: the
-    comparison would be meaningless.
+    comparison would be meaningless. So does a profile that was applied but
+    needs a restart (`apply_profile.py` exit 3): the record says "restart
+    pending on <instance>" and nothing is restarted.
   - **S2 upgrade**, on a GitHub-hosted runner, parallel to S3. Starts the
     exact previous release (`:v<prev>` from the private registry, where
     `<prev>` is qa-baseline's `/api/version` version, never a channel tag) on
@@ -1366,7 +1371,9 @@ is one verdict message per candidate, posted at the end.
     `tests/remote` seeder, records an inventory, swaps in the candidate
     image by digest, migrates, records the inventory again and diffs the two
     (a lost or changed object fails), then runs `remote_fast or disposable`
-    against the upgraded stack. The stack's secrets are generated per run,
+    against the upgraded stack. The candidate image is pulled in its own step first: a pull
+    failure is "no verdict", only a swap or migration failure after a
+    successful pull is RED. The stack's secrets are generated per run,
     masked in the log and never uploaded. The job reads the registries
     through the same Workload Identity Federation variables as `release.yml`
     (`AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`,

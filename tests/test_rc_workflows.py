@@ -115,7 +115,7 @@ def test_every_shard_has_its_own_run_id_with_role_and_shard():
         assert "github.run_attempt" in run_id
         assert "'cand'" in run_id
         assert "'base'" in run_id
-        assert "matrix.shard.id" in run_id
+        assert "matrix.shard.shard" in run_id
     assert _jobs()["rerun"]["env"]["AGNES_RC_RUN_ID"].endswith("-rerun")
 
 
@@ -135,7 +135,7 @@ def test_the_candidate_is_run_with_the_final_scope():
 
 def test_the_codex_shard_installs_the_pinned_cli():
     install = next(step for step in _steps("suite") if step.get("name") == "Install the Codex CLI")
-    assert install["if"] == "matrix.shard.id == 'codex'"
+    assert install["if"] == "matrix.shard.shard == 'codex'"
     assert "@openai/codex@${RC_CODEX_VERSION}" in install["run"]
     assert _workflow()["env"]["RC_CODEX_VERSION"] == "0.159.0"
 
@@ -228,9 +228,9 @@ def test_the_stage_artifacts_carry_the_layout_the_semaphore_reads():
     assert _uploads("readiness")[0]["with"]["name"] == "rc-regression-s0"
     assert _uploads("align")[0]["with"]["name"] == "rc-regression-s1"
     assert _uploads("upgrade")[0]["with"]["name"] == "rc-regression-s2"
-    assert _uploads("suite")[0]["with"]["name"] == "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.id }}"
+    assert _uploads("suite")[0]["with"]["name"] == "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     assert _uploads("suite-exclusive")[0]["with"]["name"] == (
-        "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.id }}"
+        "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     )
     assert _uploads("rerun")[0]["with"]["name"] == "rc-regression-s4-${{ matrix.instance }}"
     download = next(step for step in _steps("semaphore") if step.get("id") == "stages_artifact")
@@ -321,7 +321,7 @@ def test_the_stack_credentials_are_generated_in_the_job_masked_and_never_uploade
     for step in job["steps"]:
         if str(step.get("uses", "")).startswith(UPLOAD):
             assert step["with"]["path"] == "${{ env.OUT }}"
-    assert job["env"]["RC_STACK_ENV"].startswith("${{ runner.temp }}")
+    assert "RC_STACK_ENV" not in job["env"]
     stack = (ROOT / "scripts" / "rc" / "stack.sh").read_text()
     write_state = stack[stack.index("write_state() {") : stack.index("require_state() {")]
     assert write_state.index("::add-mask::") < write_state.index('> "${STATE_FILE}"')
@@ -370,3 +370,74 @@ def test_the_ephemeral_stack_names_no_public_registry_image():
         assert "build" not in service, name
         required_input = re.fullmatch(r"\$\{[A-Z_]+:\?[^}]+\}", image)
         assert required_input or image.startswith(PRIVATE_REGISTRY_PREFIX), f"{name}: {image}"
+
+
+def test_every_matrix_shard_key_the_workflow_reads_exists_in_the_shard_matrix():
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("rc_shards_under_test", ROOT / "scripts" / "rc" / "shards.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["rc_shards_under_test"] = module
+    spec.loader.exec_module(module)
+    rows = module.entries(module.load_shards(), exclusive=False) + module.entries(module.load_shards(), exclusive=True)
+    keys = set(rows[0])
+    used = set(re.findall(r"matrix\.shard\.([a-z_]+)", (WORKFLOWS / NAME).read_text()))
+    assert used
+    assert used <= keys, used - keys
+
+
+def test_the_runner_context_is_not_used_where_a_job_cannot_read_it():
+    workflow = _workflow()
+    assert "runner." not in json.dumps(workflow.get("env", {}))
+    for key, job in workflow["jobs"].items():
+        for field in ("env", "if", "timeout-minutes", "strategy", "runs-on", "concurrency", "name"):
+            assert "runner." not in json.dumps(job.get(field, "")), f"{key}.{field}"
+
+
+def test_the_shards_come_from_the_candidates_tree_and_are_checked_in_readiness():
+    steps = _steps("readiness")
+    plan = next(step for step in steps if step.get("id") == "plan")
+    assert "candidate/tests/remote/shards.yaml" in plan["run"]
+    check = next(step for step in steps if step.get("id") == "shard_check")
+    assert check["working-directory"] == "candidate"
+    assert "shards.py check" in check["run"]
+    colour = next(step for step in _steps("semaphore") if step.get("id") == "verdict")
+    assert "stages/shards.yaml" in colour["run"]
+
+
+def test_a_pending_restart_is_named_in_the_alignment_record_and_nothing_is_restarted():
+    steps = _steps("align")
+    compare = next(step for step in steps if step.get("id") == "compare")
+    assert "restart pending on rc-qa" in compare["run"]
+    assert "restart pending on qa-baseline" in compare["run"]
+    assert "restart" not in " ".join(step.get("run", "") for step in steps if step.get("id") != "compare").replace(
+        "restart pending", ""
+    )
+
+
+def test_the_candidate_is_pulled_before_the_swap_and_a_pull_failure_is_not_an_upgrade_failure():
+    steps = _steps("upgrade")
+    pull = _index(steps, lambda step: step.get("id") == "pull")
+    assert pull < _index(steps, lambda step: step.get("id") == "up")
+    assert "continue-on-error" not in steps[pull]
+    assert "docker pull" in steps[pull]["run"]
+    record = next(step for step in steps if step.get("id") == "record")
+    assert "steps.before.outcome == 'success'" in record["if"]
+
+
+def test_the_upgrade_tests_time_out_before_the_job_does():
+    job = _jobs()["upgrade"]
+    pytest_step = next(step for step in job["steps"] if step.get("id") == "pytest")
+    env = _workflow()["env"]
+    assert pytest_step["timeout-minutes"] == "${{ fromJSON(env.RC_UPGRADE_TEST_TIMEOUT_MINUTES) }}"
+    assert int(env["RC_UPGRADE_TEST_TIMEOUT_MINUTES"]) < job["timeout-minutes"]
+
+
+def test_a_bad_junit_still_reaches_the_semaphore_and_slack():
+    steps = _steps("semaphore")
+    scan = next(step for step in steps if step.get("id") == "report_scan")
+    assert "|| rm -f semaphore/candidate-junit.xml" in scan["run"]
+    assert next(step for step in steps if step.get("id") == "verdict")["if"] == "always()"
+    checkout = steps[0]
+    assert checkout["with"]["persist-credentials"] is False

@@ -30,6 +30,7 @@ env:
   CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
   CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
   RC_TEST_TIMEOUT_MINUTES: "120"
+  RC_UPGRADE_TEST_TIMEOUT_MINUTES: "45"
   RC_PURGE_TIMEOUT_MINUTES: "10"
   RC_LLM: "1"
   RC_VOLUME: heavy
@@ -156,14 +157,20 @@ jobs:
         working-directory: candidate
         run: scripts/ci/install-from-lock.sh dev server
 
-      - name: List the shards
+      - name: Take the shard definition from the candidate
         id: plan
         run: |
           set -euo pipefail
-          shards="$(python3 scripts/rc/shards.py matrix | jq -c '.include')"
-          exclusive="$(python3 scripts/rc/shards.py exclusive | jq -c '.include')"
+          cp candidate/tests/remote/shards.yaml "${OUT}/shards.yaml"
+          shards="$(python3 scripts/rc/shards.py matrix --shards "${OUT}/shards.yaml" | jq -c '.include')"
+          exclusive="$(python3 scripts/rc/shards.py exclusive --shards "${OUT}/shards.yaml" | jq -c '.include')"
           echo "shards=${shards}" >> "${GITHUB_OUTPUT}"
           echo "exclusive=${exclusive}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check the shards against the candidate's tests
+        id: shard_check
+        working-directory: candidate
+        run: python3 scripts/rc/shards.py check
 
       - name: List the tests of the previous release
         id: collect
@@ -195,6 +202,7 @@ jobs:
           PREVIOUS_CHECKOUT: ${{ steps.previous_checkout.outcome }}
           INSTALL: ${{ steps.install.outcome }}
           PLAN: ${{ steps.plan.outcome }}
+          SHARD_CHECK: ${{ steps.shard_check.outcome }}
           COLLECT: ${{ steps.collect.outcome }}
           PREV_VERSION: ${{ steps.prev.outputs.version }}
         run: |
@@ -211,7 +219,8 @@ jobs:
           check "reading the release qa-baseline runs" "${PREV}"
           check "checking out the previous release" "${PREVIOUS_CHECKOUT}"
           check "installing the suite" "${INSTALL}"
-          check "listing the shards" "${PLAN}"
+          check "reading the candidate's shard definition" "${PLAN}"
+          check "checking that every test of the candidate is in exactly one shard" "${SHARD_CHECK}"
           check "listing the tests of the previous release" "${COLLECT}"
           if [ -z "${detail}" ]; then ok=true; else ok=false; fi
           jq -n --argjson ok "${ok}" --arg detail "${detail}" --arg previous "${PREV_VERSION}" \
@@ -307,10 +316,16 @@ jobs:
           AGNES_RC_URL: ${{ vars.RC_QA_URL }}
           AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p "${OUT}/s1"
-          python3 scripts/rc/apply_profile.py --apply --check
-          python3 scripts/rc/fingerprint.py --out "${OUT}/s1/candidate.fp.json"
+          code=0
+          python3 scripts/rc/apply_profile.py --apply --check || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+          if [ "${code}" = "0" ]; then
+            python3 scripts/rc/fingerprint.py --out "${OUT}/s1/candidate.fp.json"
+          elif [ "${code}" != "3" ]; then
+            exit "${code}"
+          fi
 
       - name: Align qa-baseline with the profile and fingerprint it
         id: align_baseline
@@ -318,10 +333,16 @@ jobs:
           AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
           AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p "${OUT}/s1"
-          python3 scripts/rc/apply_profile.py --apply --check
-          python3 scripts/rc/fingerprint.py --out "${OUT}/s1/baseline.fp.json"
+          code=0
+          python3 scripts/rc/apply_profile.py --apply --check || code=$?
+          echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+          if [ "${code}" = "0" ]; then
+            python3 scripts/rc/fingerprint.py --out "${OUT}/s1/baseline.fp.json"
+          elif [ "${code}" != "3" ]; then
+            exit "${code}"
+          fi
 
       - name: Compare the two fingerprints
         id: compare
@@ -329,6 +350,8 @@ jobs:
         env:
           CANDIDATE_ALIGN: ${{ steps.align_candidate.outcome }}
           BASELINE_ALIGN: ${{ steps.align_baseline.outcome }}
+          CANDIDATE_EXIT: ${{ steps.align_candidate.outputs.exit }}
+          BASELINE_EXIT: ${{ steps.align_baseline.outputs.exit }}
         run: |
           set -uo pipefail
           mkdir -p "${OUT}/s1"
@@ -336,6 +359,19 @@ jobs:
             echo "aligned=false" >> "${GITHUB_OUTPUT}"
             echo "S1 align: an instance could not be aligned with the profile" >> "${GITHUB_STEP_SUMMARY}"
             rm -f "${OUT}/s1/compare.json"
+            exit 1
+          fi
+          pending='[]'
+          if [ "${CANDIDATE_EXIT}" = "3" ]; then
+            pending="$(jq -c '. + ["profile applied, restart pending on rc-qa"]' <<< "${pending}")"
+          fi
+          if [ "${BASELINE_EXIT}" = "3" ]; then
+            pending="$(jq -c '. + ["profile applied, restart pending on qa-baseline"]' <<< "${pending}")"
+          fi
+          if [ "${pending}" != "[]" ]; then
+            jq -n --argjson differing "${pending}" '{equal: false, differing: $differing}' > "${OUT}/s1/compare.json"
+            echo "aligned=false" >> "${GITHUB_OUTPUT}"
+            echo "S1 align: the profile is applied but a restart is pending; no instance was restarted" >> "${GITHUB_STEP_SUMMARY}"
             exit 1
           fi
           code=0
@@ -370,7 +406,6 @@ jobs:
     env:
       OUT: rc-out
       PREV_VERSION: ${{ needs.readiness.outputs.prev_version }}
-      RC_STACK_ENV: ${{ runner.temp }}/rc-stack.env
       AGNES_RC_POSTGRES_IMAGE: ${{ vars.RC_STACK_POSTGRES_IMAGE }}
     steps:
       - name: Check out the workflow's scripts
@@ -408,6 +443,7 @@ jobs:
           repo="${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPO}/agnes"
           echo "previous=${repo}:v${PREV_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "candidate=${repo}@${CANDIDATE_DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "RC_STACK_ENV=${RUNNER_TEMP}/rc-stack.env" >> "${GITHUB_ENV}"
 
       - name: Authenticate to Google Cloud for the private registries
         id: gcp_auth
@@ -424,6 +460,12 @@ jobs:
           registry: ${{ vars.AR_LOCATION }}-docker.pkg.dev
           username: oauth2accesstoken
           password: ${{ steps.gcp_auth.outputs.access_token }}
+
+      - name: Pull the candidate image
+        id: pull
+        env:
+          CANDIDATE_IMAGE: ${{ steps.refs.outputs.candidate }}
+        run: docker pull "${CANDIDATE_IMAGE}"
 
       - name: Start the previous release
         id: up
@@ -496,7 +538,7 @@ jobs:
         id: pytest
         if: steps.swap.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: ${{ fromJSON(env.RC_TEST_TIMEOUT_MINUTES) }}
+        timeout-minutes: ${{ fromJSON(env.RC_UPGRADE_TEST_TIMEOUT_MINUTES) }}
         working-directory: candidate
         env:
           AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-upg-fast
@@ -634,7 +676,7 @@ jobs:
           fi
 
   suite:
-    name: S3 ${{ matrix.instance }} ${{ matrix.shard.id }}
+    name: S3 ${{ matrix.instance }} ${{ matrix.shard.shard }}
     needs: [readiness, align]
     if: needs.align.outputs.aligned == 'true'
     runs-on: ubuntu-latest
@@ -648,12 +690,12 @@ jobs:
         shard: ${{ fromJSON(needs.readiness.outputs.shards) }}
     env:
       INSTANCE: ${{ matrix.instance }}
-      SHARD: ${{ matrix.shard.id }}
+      SHARD: ${{ matrix.shard.shard }}
       SHARD_PATHS: ${{ matrix.shard.paths }}
       SHARD_MARKERS: ${{ matrix.shard.markers }}
-      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.id }}
+      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
       AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.id }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -692,7 +734,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server
 
       - name: Install the browsers
-        if: matrix.shard.id == 'ui'
+        if: matrix.shard.shard == 'ui'
         working-directory: candidate
         run: |
           set -euo pipefail
@@ -700,7 +742,7 @@ jobs:
           python -m playwright install --with-deps $(tr ',' ' ' <<< "${RC_UI_BROWSERS}")
 
       - name: Install the Codex CLI
-        if: matrix.shard.id == 'codex'
+        if: matrix.shard.shard == 'codex'
         run: |
           set -euo pipefail
           npm install --prefix "${RUNNER_TEMP}/codex" "@openai/codex@${RC_CODEX_VERSION}"
@@ -770,7 +812,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.id }}
+          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}
           path: rc-out
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: warn
@@ -793,7 +835,7 @@ jobs:
           fi
 
   suite-exclusive:
-    name: S3 exclusive ${{ matrix.instance }} ${{ matrix.shard.id }}
+    name: S3 exclusive ${{ matrix.instance }} ${{ matrix.shard.shard }}
     needs: [readiness, align, suite]
     if: ${{ !cancelled() && needs.align.outputs.aligned == 'true' }}
     runs-on: ubuntu-latest
@@ -807,12 +849,12 @@ jobs:
         shard: ${{ fromJSON(needs.readiness.outputs.exclusive) }}
     env:
       INSTANCE: ${{ matrix.instance }}
-      SHARD: ${{ matrix.shard.id }}
+      SHARD: ${{ matrix.shard.shard }}
       SHARD_PATHS: ${{ matrix.shard.paths }}
       SHARD_MARKERS: ${{ matrix.shard.markers }}
-      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.id }}
+      RESULT_DIR: rc-out/s3/${{ matrix.instance }}/${{ matrix.shard.shard }}
       AGNES_RC_URL: ${{ matrix.instance == 'candidate' && vars.RC_QA_URL || vars.RC_BASELINE_URL }}
-      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.id }}
+      AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.instance == 'candidate' && 'cand' || 'base' }}-${{ matrix.shard.shard }}
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -913,7 +955,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.id }}
+          name: rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}
           path: rc-out
           retention-days: ${{ env.RC_ARTIFACT_RETENTION_DAYS }}
           if-no-files-found: warn
@@ -1132,6 +1174,8 @@ jobs:
     steps:
       - name: Check out the workflow's scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check the semaphore's configuration
         id: config
@@ -1171,7 +1215,8 @@ jobs:
           shopt -s nullglob
           reports=(stages/s3/candidate/*/junit.xml)
           if [ "${#reports[@]}" -gt 0 ]; then
-            python3 scripts/rc/junit_tools.py merge --out semaphore/candidate-junit.xml "${reports[@]}"
+            python3 scripts/rc/junit_tools.py merge --out semaphore/candidate-junit.xml "${reports[@]}" \
+              || rm -f semaphore/candidate-junit.xml
           fi
           if [ -f semaphore/candidate-junit.xml ] && python3 scripts/rc/scan_secrets.py semaphore/candidate-junit.xml; then
             echo "status=clean" >> "${GITHUB_OUTPUT}"
@@ -1194,6 +1239,7 @@ jobs:
 
       - name: Colour the run
         id: verdict
+        if: always()
         run: |
           set -euo pipefail
           mkdir -p stages semaphore
@@ -1201,7 +1247,11 @@ jobs:
           if [ -f previous-last-green/last-green.json ]; then
             args+=(--previous-last-green previous-last-green/last-green.json)
           fi
-          python scripts/rc/semaphore.py verdict --stages-dir stages --shards tests/remote/shards.yaml \
+          shards_file=stages/shards.yaml
+          if [ ! -f "${shards_file}" ]; then
+            shards_file=tests/remote/shards.yaml
+          fi
+          python scripts/rc/semaphore.py verdict --stages-dir stages --shards "${shards_file}" \
             --candidate-tag "${CANDIDATE_TAG}" --candidate-digest "${CANDIDATE_DIGEST}" \
             --candidate-commit "${CANDIDATE_COMMIT}" --run-url "${RUN_URL}" \
             --commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}" \
