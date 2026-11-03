@@ -5937,6 +5937,13 @@ the same password. The detail page says so: an inert password shows a muted
 note in the *Who sees what* card, and "Set password" is offered only on a
 public artifact.
 
+**A new password has at least 8 characters.** `ArtifactsService` refuses a
+shorter one with `400 invalid_content`, at create time, on `PUT …/visibility`
+and on `PUT …/password` alike, using the local sign-in minimum
+(`src.password_policy.MIN_PASSWORD_LEN`). Surrounding whitespace does not count.
+The check covers setting a password only: a shorter password stored before the
+minimum existed keeps unlocking, and rotating the link keeps it.
+
 **Password unlock.** `POST /unlock` checks `password_hash` and sets
 `pub_unlock_<share_id>` (signed JWT, `epoch=
 password_epoch`, 12 hours, `Path=/`, one cookie per share) — the epoch is checked on
