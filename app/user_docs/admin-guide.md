@@ -659,9 +659,9 @@ extraction, the store's security review and the AI key check, so enable Haiku
 **Corporate memory → Memory model** names another model, and until it is
 enabled memory runs on the session analysis model and the server log says so.
 
-On Vertex AI the chat command line does its background work, such as naming a
-session, on `claude-sonnet-4-5@20250929` unless told otherwise, and a project
-that has not enabled that model answers 404 on every turn. **Chat → Advanced
+On Vertex AI the chat command line does its background work, such as reading a
+web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
+a project that has not enabled that model answers 404 to it. **Chat → Advanced
 settings → Model for chat background work on Vertex AI** names a model your
 project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
 next chat session. It is separate from the model the chat answers with. An agent
