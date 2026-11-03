@@ -939,6 +939,15 @@ def test_submit_version_is_live(client: TestClient, auth_headers, created_pub):
     assert v["number"] == 2 and v["state"] == "live"  # owner submit is live immediately
 
 
+def test_publish_response_reports_a_pinned_head(client: TestClient, auth_headers, created_pub, fake_repo):
+    url = f"/api/artifacts/{created_pub['id']}/versions"
+    latest = client.post(url, json={"markdown": "# v2", "base_version": 1}, headers=auth_headers).json()
+    assert latest["head_pinned"] is False and latest["head_version"] == 2
+    fake_repo._pubs[created_pub["id"]].update(head_mode="pinned", head_version=1)
+    pinned = client.post(url, json={"markdown": "# v3", "base_version": 2}, headers=auth_headers).json()
+    assert pinned["number"] == 3 and pinned["head_pinned"] is True and pinned["head_version"] == 1
+
+
 def test_a_new_version_inherits_the_head_tags_and_an_explicit_empty_list_clears_them(client: TestClient, auth_headers):
     pub = client.post(
         "/api/artifacts", json={"markdown": "# Tagged", "keywords": ["Alpha", "beta"]}, headers=auth_headers

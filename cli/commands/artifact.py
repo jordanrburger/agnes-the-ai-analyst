@@ -474,6 +474,7 @@ def _submit_version(
     url = row.get("url")
     if url:
         typer.echo(url)
+    pinned_head_notice(row, artifact_id, row.get("number"))
 
 
 @artifact_app.command("update", rich_help_panel=_SECTION_PUBLISH)
@@ -2905,7 +2906,7 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 __all__ = ["artifact_app"]
 
-from cli.commands.artifact_space import space_app as _space_app
+from cli.commands.artifact_space import pinned_head_notice, space_app as _space_app
 
 artifact_app.add_typer(_space_app, name="space", rich_help_panel=_SECTION_FIND)
 
