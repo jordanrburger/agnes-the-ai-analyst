@@ -1,10 +1,3 @@
-"""Agent exchanges: the approval mode an exchange was asked under
-
-Revision ID: 0465_agent_exchange_approval
-Revises: 0464_ops_turn_outcomes
-Create Date: 2026-11-03
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -20,6 +13,10 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("agent_exchanges", sa.Column("approval", sa.String(), nullable=True))
+    op.execute(
+        "UPDATE agent_exchanges e SET approval = p.approval FROM agent_exchange_policies p "
+        "WHERE p.owner_user_id = e.answerer_user_id AND e.approval IS NULL AND p.updated_at <= e.created_at"
+    )
 
 
 def downgrade() -> None:
