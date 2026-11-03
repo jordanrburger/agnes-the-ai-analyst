@@ -53,14 +53,24 @@ as_app_uid() {
 }
 
 write_as_app_uid() {
-    as_app_uid sh -c 'cat > "$1.partial" && mv -f "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
+    as_app_uid sh -c 'rm -f "$1.partial"; (set -C; cat > "$1.partial") && mv -fT "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
 }
 
 run_logged_as_app_uid() {
     local log="$1"
     shift
     "$@" 2>&1 | write_as_app_uid "$log"
-    return "${PIPESTATUS[0]}"
+    local -a statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ]
+}
+
+copy_from_app_container() {
+    docker exec agnes-app-1 cat "$1" | write_as_app_uid "$2"
+    local -a statuses=("${PIPESTATUS[@]}")
+    if [ "${statuses[0]}" -ne 0 ] || [ "${statuses[1]}" -ne 0 ]; then
+        as_app_uid rm -f "$2"
+        return 1
+    fi
 }
 
 # --- Postgres side-car detection + pg_dump/restore-canary helpers ---------
@@ -138,14 +148,19 @@ pg_backend_active() {
 # binary; no host-side postgres client is required. See the header comment
 # for why no password is passed.
 pg_dump_backup() {
-    local dest="$1" stderr_file dump_rc write_rc
+    local dest="$1" stderr_file dump_rc write_rc log_rc
     stderr_file=$(mktemp) || return 1
     docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes 2> "$stderr_file" \
         | write_as_app_uid "$dest/agnes-postgres.dump"
     dump_rc=${PIPESTATUS[0]} write_rc=${PIPESTATUS[1]}
     write_as_app_uid "$dest/pg-backup.log" < "$stderr_file"
+    log_rc=$?
     rm -f "$stderr_file"
-    [ "$dump_rc" -eq 0 ] && [ "$write_rc" -eq 0 ]
+    if [ "$dump_rc" -ne 0 ] || [ "$write_rc" -ne 0 ]; then
+        as_app_uid rm -f "$dest/agnes-postgres.dump"
+        return 1
+    fi
+    [ "$log_rc" -eq 0 ]
 }
 
 # Restore-canary: prove the dump just taken is actually restorable — the
@@ -166,7 +181,9 @@ pg_restore_canary() {
         return 1
     fi
 
-    if ! as_app_uid cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner; then
+    as_app_uid cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner
+    local -a restore_statuses=("${PIPESTATUS[@]}")
+    if [ "${restore_statuses[1]}" -ne 0 ] || { [ "${restore_statuses[0]}" -ne 0 ] && [ "${restore_statuses[0]}" -ne 141 ]; }; then
         docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
         return 1
     fi
@@ -197,9 +214,9 @@ fi
 # SKIPPED); the pg_dump + restore-canary half still runs.
 DUCKDB_COPY_STATUS=OK
 if [ -f /data/state/system.duckdb ]; then
-    as_app_uid cp /data/state/system.duckdb "$DEST/system.duckdb" || DUCKDB_COPY_STATUS=FAILED
+    copy_from_app_container /data/state/system.duckdb "$DEST/system.duckdb" || DUCKDB_COPY_STATUS=FAILED
     if [ -f /data/state/system.duckdb.wal ]; then
-        as_app_uid cp /data/state/system.duckdb.wal "$DEST/system.duckdb.wal" || DUCKDB_COPY_STATUS=FAILED
+        copy_from_app_container /data/state/system.duckdb.wal "$DEST/system.duckdb.wal" || DUCKDB_COPY_STATUS=FAILED
     fi
 fi
 # Postgres pg_dump + restore-canary — only when the side-car backend is
@@ -218,7 +235,7 @@ fi
 
 if [ "$DUCKDB_COPY_STATUS" = "FAILED" ]; then
     STATUS=FAILED
-    echo "could not copy /data/state/system.duckdb as uid $APP_UID" | write_as_app_uid "$DEST/verify.log"
+    echo "could not copy /data/state/system.duckdb out of the app container" | write_as_app_uid "$DEST/verify.log"
 elif [ ! -f "$DEST/system.duckdb" ]; then
     # No source file was copied above. Whether that is legitimate depends on
     # the BACKEND, not on the file's absence alone:

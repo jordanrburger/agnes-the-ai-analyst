@@ -92,6 +92,9 @@ case "$cmd" in
             python)
                 exit "${FAKE_DUCKDB_VERIFY_RC:-0}"
                 ;;
+            cat)
+                exec cat "$@"
+                ;;
             *)
                 exit 0
                 ;;
@@ -317,6 +320,7 @@ mkdir -p "$dated_dest"
 printf 'host file\n' > "$tmp/victim"
 for name in STATUS PG_STATUS verify.log pg-verify.log pg-backup.log agnes-postgres.dump; do
     ln -s "$tmp/victim" "$dated_dest/$name"
+    ln -s "$tmp/victim" "$dated_dest/$name.partial"
 done
 
 TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
