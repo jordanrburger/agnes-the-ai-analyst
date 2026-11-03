@@ -643,6 +643,7 @@ def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
     from src.artifacts import links
     from src.artifacts.search_models import EmbeddingsConfig, SearchModelError
     from src.repositories import artifact_search_sections_repo
+    from src.repositories.artifact_search_sections_pg import index_stamp
 
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _create(c, me, "Wombat plan", "The wombat budget.")
@@ -652,9 +653,10 @@ def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
         conn.execute(
             sa.text(
                 "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
-                "text, embedding, model_fingerprint, generation) VALUES (:id, '', 0, 1, '', 'old', NULL, :fp, 1)"
+                "text, embedding, model_fingerprint, index_stamp, generation) "
+                "VALUES (:id, '', 0, 1, '', 'old', NULL, :fp, :stamp, 1)"
             ),
-            {"id": pub["id"], "fp": config.fingerprint},
+            {"id": pub["id"], "fp": config.fingerprint, "stamp": index_stamp([])},
         )
     sections = artifact_search_sections_repo()
     assert pub["id"] not in sections.stale_ids(config.fingerprint, 10)
@@ -698,8 +700,150 @@ def test_live_pages_are_split_into_sections_under_the_artifact_and_page_title(
     assert c.delete(f"/api/artifacts/{aid}/pages/{gone['id']}", headers=me).status_code == 204
     assert enqueued == [aid]
 
-    sections = links._page_sections(service(), aid, "Handbook")
+    sections = links._page_sections(service(), "Handbook", links._live_pages(aid))
 
     assert {s.page_id for s in sections} == {page["id"]}
     assert [s.heading_path for s in sections] == ["Booking", "Booking > Refunds"]
     assert sections[1].text.startswith("Handbook > Travel > Booking > Refunds\n\n")
+
+
+def _switches_on(monkeypatch, *names: str) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name in names else real(name))
+
+
+def _home_row(pg_engine, artifact_id: str, fingerprint: str, stamp: str) -> None:
+    import sqlalchemy as sa
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
+                "text, embedding, model_fingerprint, index_stamp, generation) "
+                "VALUES (:id, '', 0, 1, '', 'home', NULL, :fp, :stamp, 1)"
+            ),
+            {"id": artifact_id, "fp": fingerprint, "stamp": stamp},
+        )
+
+
+def test_a_home_only_index_from_before_the_format_bump_is_picked_by_the_sweep(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories import artifact_search_sections_repo
+    from src.repositories.artifact_search_sections_pg import index_stamp
+
+    _switches_on(monkeypatch, "artifact_knowledge_spaces", "better_search")
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    old = _create(c, me, "Old index", "Home text.")
+    fresh = _create(c, me, "Fresh index", "Home text.")
+    _index()
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    _home_row(pg_engine, old["id"], config.fingerprint, "")
+    _home_row(pg_engine, fresh["id"], config.fingerprint, index_stamp([]))
+    sections = artifact_search_sections_repo()
+
+    stale = sections.stale_ids(config.fingerprint, 10, pages=True)
+    assert old["id"] in stale
+    assert fresh["id"] not in stale
+
+    page = c.post(
+        f"/api/artifacts/{fresh['id']}/pages", json={"title": "Travel", "markdown": "# Booking\nPortal."}, headers=me
+    )
+    assert page.status_code == 201, page.text
+    assert fresh["id"] in sections.stale_ids(config.fingerprint, 10, pages=True)
+    assert fresh["id"] not in sections.stale_ids(config.fingerprint, 10, pages=False)
+
+
+def test_page_changes_that_outlast_the_retries_leave_the_artifact_stale(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import itertools
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.artifacts.service import service
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Busy", "Home text.")["id"]
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    versions = itertools.count(1)
+    writes: list[str] = []
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+    monkeypatch.setattr(links, "_live_pages", lambda artifact_id: [{"id": "pg", "head_version": next(versions)}])
+    monkeypatch.setattr(links, "_page_sections", lambda svc, title, pages: [])
+    monkeypatch.setattr(links, "_write_sections", lambda artifact_id, *a, **kw: writes.append(kw["stamp"]) or True)
+
+    assert links.index_artifact(service(), aid) == "stale"
+    assert len(writes) == links.MAX_INDEX_ATTEMPTS
+    assert len(set(writes)) == links.MAX_INDEX_ATTEMPTS
+
+
+def _vector_sections(monkeypatch):
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories import artifact_search_sections_repo
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+    monkeypatch.setattr(links, "embeddings_config", lambda: config)
+    monkeypatch.setattr(links, "embed", lambda cfg, texts, **kw: [[1.0, 0.0, 0.0, 0.0] for _ in texts])
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
+    return sections, config
+
+
+def _semantic_hits(artifact_id: str, config) -> list[dict]:
+    from src.repositories import artifacts_repo
+
+    owner = artifacts_repo().get(artifact_id)["owner_user_id"]
+    found = artifacts_repo().semantic_candidates(
+        owner, query_vector="[1,0,0,0]", fingerprint=config.fingerprint, dimensions=4, include_pages=True
+    )
+    return [s for entry in found if entry["id"] == artifact_id for s in entry["sections"]]
+
+
+def test_a_trashed_artifact_is_not_indexed_or_returned_by_semantic_search(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    _switches_on(monkeypatch, "better_search")
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Binned", "Home text.")["id"]
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    assert _semantic_hits(aid, config)
+
+    assert c.delete(f"/api/artifacts/{aid}", headers=me).status_code == 204
+
+    assert _semantic_hits(aid, config) == []
+    assert aid in sections.stale_ids(config.fingerprint, 10)
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    with artifacts_repo().engine.connect() as conn:
+        kept = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :id AND version_number <> 0"),
+            {"id": aid},
+        ).scalar()
+    assert kept == 0
+    assert aid not in sections.stale_ids(config.fingerprint, 10)
+    head = artifacts_repo().get(aid)["head_version"]
+    assert (
+        sections.replace(
+            aid,
+            version_number=head,
+            fingerprint=config.fingerprint,
+            generation=sections.next_generation(),
+            sections=[],
+            stamp="",
+            current_fingerprint=lambda: config.fingerprint,
+        )
+        is False
+    )

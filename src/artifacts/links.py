@@ -29,6 +29,7 @@ INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
 MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
+PAGE_READ_CHUNK_BYTES = 1 << 16
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -187,8 +188,11 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
         if t != artifact_id
     ]
     repo.replace_reference_links(artifact_id, number, targets)
-    pages_before = _page_stamp(artifact_id) if config is not None else ()
-    if config is not None:
+    trashed = artifact.get("status") == "trashed"
+    pages = _live_pages(artifact_id) if config is not None and not trashed else []
+    if config is not None and trashed:
+        _sections_repo().delete(artifact_id, generation=generation)
+    elif config is not None:
         try:
             _write_sections(
                 artifact_id,
@@ -199,7 +203,8 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
                 markdown=markdown,
                 text=body_text,
                 decisions=decision_text,
-                pages=_page_sections(svc, artifact_id, artifact.get("title") or ""),
+                pages=_page_sections(svc, artifact.get("title") or "", pages),
+                stamp=_index_stamp(pages),
             )
         except SearchModelError as exc:
             _sections_repo().delete(artifact_id, generation=generation)
@@ -207,46 +212,73 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
                 raise
             log.warning("artifacts: section embeddings for %s skipped: %s", artifact_id, exc)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp or (
-        config is not None and _page_stamp(artifact_id) != pages_before
+        config is not None and not trashed and _page_key(_live_pages(artifact_id)) != _page_key(pages)
     ):
         return (
             index_artifact(svc, artifact_id, _attempt + 1, strict_sections=strict_sections)
             if _attempt < MAX_INDEX_ATTEMPTS
-            else "indexed"
+            else "stale"
         )
     return "indexed"
 
 
-def _live_pages(artifact_id: str) -> list[dict]:
+def _pages_on() -> bool:
     from app.artifacts.knowledge import enabled
+
+    return bool(enabled())
+
+
+def _live_pages(artifact_id: str) -> list[dict]:
     from src.repositories import artifact_pages_repo
 
-    if not enabled():
+    if not _pages_on():
         return []
     return [p for p in artifact_pages_repo().list(artifact_id) if p.get("head_version") is not None]
 
 
-def _page_stamp(artifact_id: str) -> tuple:
-    return tuple((p["id"], p["head_version"], p.get("title") or "") for p in _live_pages(artifact_id))
+def _page_key(pages: Sequence[dict]) -> list[tuple[str, int, str]]:
+    return [(p["id"], int(p["head_version"]), p.get("title") or "") for p in pages]
 
 
-def _page_sections(svc: Any, artifact_id: str, title: str) -> list[Section]:
+def _index_stamp(pages: Sequence[dict]) -> str:
+    from src.repositories.artifact_search_sections_pg import index_stamp
+
+    return index_stamp(_page_key(pages))
+
+
+def _read_prefix(store: Any, key: str, limit: int) -> bytes | None:
+    stream = store.open_stream(key, chunk_size=min(limit, PAGE_READ_CHUNK_BYTES))
+    if stream is None:
+        return None
+    raw = bytearray()
+    try:
+        for chunk in stream:
+            raw.extend(chunk[: limit - len(raw)])
+            if len(raw) >= limit:
+                break
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            close()
+    return bytes(raw)
+
+
+def _page_sections(svc: Any, title: str, pages: Sequence[dict]) -> list[Section]:
     from src.repositories import artifact_pages_repo
 
     pages_repo = artifact_pages_repo()
     budget = MAX_PAGE_TEXT_CHARS
     out: list[Section] = []
-    for page in _live_pages(artifact_id)[:MAX_PAGE_SECTIONS]:
+    for page in pages[:MAX_PAGE_SECTIONS]:
         if budget <= 0 or len(out) >= MAX_PAGE_SECTIONS:
             break
         row = pages_repo.version(page["id"], int(page["head_version"]))
         if row is None or not row.get("source_key"):
             continue
-        key = row["source_key"]
-        raw = svc.store.get_bytes(key)
+        raw = _read_prefix(svc.store, row["source_key"], budget * 4)
         if raw is None:
             continue
-        text = raw[: budget * 4].decode("utf-8", errors="ignore")[:budget]
+        text = raw.decode("utf-8", errors="ignore")[:budget]
         budget -= len(text)
         page_title = (page.get("title") or row.get("title") or "").strip()
         prefix = HEADING_SEPARATOR.join(part for part in (title.strip(), page_title) if part)
@@ -304,6 +336,7 @@ def _write_sections(
     text: str,
     decisions: str,
     pages: Sequence[Section] = (),
+    stamp: str,
 ) -> bool:
     from src.repositories.artifact_search_sections_pg import SectionRow
 
@@ -327,6 +360,7 @@ def _write_sections(
             fingerprint=config.fingerprint,
             generation=generation,
             sections=rows,
+            stamp=stamp,
             current_fingerprint=_current_fingerprint,
         )
     )
@@ -337,7 +371,7 @@ def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     done = errors = 0
     started = time.monotonic()
     for _ in range(SWEEP_BATCHES_PER_RUN):
-        ids = _sections_repo().stale_ids(config.fingerprint, SWEEP_BATCH, exclude=attempted)
+        ids = _sections_repo().stale_ids(config.fingerprint, SWEEP_BATCH, exclude=attempted, pages=_pages_on())
         if not ids:
             break
         for one in ids:

@@ -1697,10 +1697,17 @@ head is still the version it indexed and still live, and the configured model st
 the fingerprint it embedded with. A non-live head clears the rows and leaves one
 tombstone row (no embedding, empty fingerprint) carrying the clearing job's generation,
 so a late write from an older job cannot bring them back, and a clear older than the
-stored rows is skipped. The sweep also backfills artifacts whose rows are missing, belong
-to an older head or to another model (`model_fingerprint` = model, dimensions, the
-normalized endpoint address and the optional `search.embeddings.model_revision`), and
-stops at the first model failure. An embedding failure clears the artifact's rows the
+stored rows is skipped. Every write also records what the index was built from: each
+row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
+title>`. The sweep
+backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
+an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
+endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
+that differs from the one Postgres computes for its live Pages now (empty while
+`artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
+index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
+2) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
+re-indexes every artifact with Pages. An embedding failure clears the artifact's rows the
 same fenced way (a tombstone with the job's generation), so a title, decision or Page
 change that could not be embedded is not left looking fresh and the sweep retries it.
 
@@ -1709,15 +1716,25 @@ head Markdown (`source.md`) of each live, non-trashed Page: its sections carry `
 = the Page id and are prefixed `artifact title > page title > heading path`. One
 artifact's rows are its home document plus its Pages, replaced together under the fence
 above; a home document without sections keeps an empty `page_id = ''` row so the sweep
-sees it as indexed. The object-store reads are bounded: at most 400,000 characters of
-Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
+sees it as indexed. The object-store reads are bounded: each Page is streamed and read
+only up to four bytes per remaining character of the budget, at most 400,000 characters
+of Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
 a Page version and trashing or restoring a Page enqueue the artifact's index job (only
 with `better_search` on). The job compares the artifact's live Pages (id, head version,
 title) before and after its write and runs again when they changed, as it does for
 decisions, because the job's idempotency key folds an enqueue into a job that is already
-running. Pages share the artifact's access, so the candidate query's visibility predicate
+running. After three attempts it stops and reports `stale`; the stored stamp is the one it
+read, so the next sweep picks the artifact up, as it does for an enqueue lost any other
+way. Pages share the artifact's access, so the candidate query's visibility predicate
 covers them; it also drops rows of a Page trashed since the last write and, with the
 knowledge switch off, every Page row.
+
+**Trashed artifacts.** Semantic search is for live knowledge: the indexer clears a
+trashed artifact's section rows with the fenced clear, the write fence refuses rows for a
+trashed artifact, the candidate query drops trashed artifacts whatever
+`include_trashed` says (the word-matching list keeps listing them for their owner and
+Admins), and the sweep picks up a trashed artifact that still has rows. Trashing and
+restoring an artifact enqueue its index job (with `better_search` on).
 
 **The `vector` extension added later.** Migration 0470 creates the `embedding` column as
 `vector` when it can create the extension and as `real[]` otherwise, and search stays on

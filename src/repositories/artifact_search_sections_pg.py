@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
@@ -14,6 +15,21 @@ class SectionRow:
     heading_path: str
     text: str
     embedding: Sequence[float] | None
+
+
+INDEX_FORMAT = 2
+
+_PAGE_STAMP = (
+    "CAST(:format AS text) || ':' || md5(coalesce((SELECT string_agg(ap.id || chr(9) || ap.head_version::text "
+    "|| chr(9) || coalesce(ap.title, ''), chr(10) ORDER BY ap.id COLLATE \"C\") FROM artifact_pages ap "
+    "WHERE ap.artifact_id = p.id AND ap.head_version IS NOT NULL AND ap.trashed_at IS NULL AND :pages), ''))"
+)
+
+
+def index_stamp(pages: Sequence[tuple[str, int, str]]) -> str:
+    ordered = sorted(pages, key=lambda page: page[0].encode("utf-8"))
+    body = "\n".join(f"{page_id}\t{int(version)}\t{title}" for page_id, version, title in ordered)
+    return f"{INDEX_FORMAT}:{hashlib.md5(body.encode('utf-8'), usedforsecurity=False).hexdigest()}"
 
 
 def vector_literal(values: Sequence[float]) -> str:
@@ -151,6 +167,7 @@ class ArtifactSearchSectionsPgRepository:
         fingerprint: str,
         generation: int,
         sections: Sequence[SectionRow],
+        stamp: str,
         current_fingerprint: Callable[[], str | None],
     ) -> bool:
         with self._engine.begin() as conn:
@@ -160,13 +177,13 @@ class ArtifactSearchSectionsPgRepository:
                 return False
             head = conn.execute(
                 sa.text(
-                    "SELECT p.head_version, hv.state FROM artifacts p "
+                    "SELECT p.head_version, hv.state, p.status FROM artifacts p "
                     "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version "
                     "WHERE p.id = :id FOR KEY SHARE OF p"
                 ),
                 {"id": artifact_id},
             ).first()
-            if head is None or head[0] != version_number or head[1] != "live":
+            if head is None or head[0] != version_number or head[1] != "live" or head[2] == "trashed":
                 return False
             if current_fingerprint() != fingerprint:
                 return False
@@ -181,6 +198,7 @@ class ArtifactSearchSectionsPgRepository:
                     "text": s.text,
                     "embedding": vector_literal(s.embedding) if s.embedding is not None else None,
                     "fp": fingerprint,
+                    "stamp": stamp,
                     "gen": generation,
                 }
                 for s in sections
@@ -189,9 +207,9 @@ class ArtifactSearchSectionsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
-                        "heading_path, text, embedding, model_fingerprint, generation, indexed_at) "
+                        "heading_path, text, embedding, model_fingerprint, index_stamp, generation, indexed_at) "
                         "VALUES (:id, :page, :ordinal, :version, :heading, :text, CAST(:embedding AS vector), "
-                        ":fp, :gen, now())"
+                        ":fp, :stamp, :gen, now())"
                     ),
                     rows,
                 )
@@ -214,17 +232,29 @@ class ArtifactSearchSectionsPgRepository:
             )
         return True
 
-    def stale_ids(self, fingerprint: str, limit: int, exclude: Collection[str] = ()) -> list[str]:
+    def stale_ids(
+        self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False
+    ) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT p.id FROM artifacts p "
                     "JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version "
                     "WHERE hv.state = 'live' AND p.import_state IS NULL AND p.id <> ALL(:exclude) "
-                    "AND NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = p.id "
-                    "AND s.page_id = '' AND s.version_number = p.head_version AND s.model_fingerprint = :fp) "
+                    "AND ((p.status <> 'trashed' AND NOT EXISTS (SELECT 1 FROM artifact_search_sections s "
+                    "WHERE s.artifact_id = p.id AND s.page_id = '' AND s.ordinal = 0 "
+                    "AND s.version_number = p.head_version AND s.model_fingerprint = :fp "
+                    f"AND s.index_stamp = {_PAGE_STAMP})) "
+                    "OR (p.status = 'trashed' AND EXISTS (SELECT 1 FROM artifact_search_sections s "
+                    "WHERE s.artifact_id = p.id AND s.version_number <> 0))) "
                     "ORDER BY p.updated_at DESC, p.id LIMIT :limit"
                 ),
-                {"fp": fingerprint, "limit": int(limit), "exclude": list(exclude)},
+                {
+                    "fp": fingerprint,
+                    "limit": int(limit),
+                    "exclude": list(exclude),
+                    "format": str(INDEX_FORMAT),
+                    "pages": bool(pages),
+                },
             ).all()
         return [r[0] for r in rows]

@@ -187,7 +187,7 @@ def _semantic(
             raise SearchModelError("the section index has no vector support")
         pending = start_query_embedding(config, query, deadline)
         try:
-            outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1))
+            outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
             lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
             vector = pending.result()
         finally:

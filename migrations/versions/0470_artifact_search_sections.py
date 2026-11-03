@@ -39,6 +39,7 @@ def upgrade() -> None:
                 text text NOT NULL,
                 embedding {embedding},
                 model_fingerprint text NOT NULL,
+                index_stamp text NOT NULL DEFAULT '',
                 generation bigint NOT NULL,
                 indexed_at timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (artifact_id, page_id, ordinal)

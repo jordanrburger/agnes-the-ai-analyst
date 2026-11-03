@@ -50,6 +50,11 @@ class FakeObjectStore:
         data = self.objects[key]
         return iter(data[i : i + chunk_size] for i in range(0, max(len(data), 1), chunk_size))
 
+    def open_stream(self, key: str, *, chunk_size: int = 1 << 20) -> Iterator[bytes] | None:
+        if key not in self.objects:
+            return None
+        return self.iter_bytes(key, chunk_size)
+
     def delete_object(self, key: str) -> None:
         self.deleted.append(key)
         self.objects.pop(key, None)

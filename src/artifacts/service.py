@@ -102,7 +102,7 @@ from src.artifacts.export_markdown import head_source
 from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
 from src.artifacts.import_context import ImportAborted, ImportContext, ImportedVersion, ImportMismatch
-from src.artifacts.links import enqueue_index
+from src.artifacts.links import enqueue_index, enqueue_page_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
 from src.artifacts.queries import Manifest, validate_manifest
@@ -2687,6 +2687,7 @@ class ArtifactsService:
             actor=actor,
             in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
         )
+        enqueue_page_index(artifact_id)
         return self._decorated(trashed)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
@@ -2713,6 +2714,7 @@ class ArtifactsService:
         from src.artifacts.access_requests import rearm_notices_after_restore
 
         rearm_notices_after_restore(artifact_id)
+        enqueue_page_index(artifact_id)
         return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:

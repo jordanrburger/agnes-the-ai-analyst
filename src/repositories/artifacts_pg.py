@@ -347,6 +347,7 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
            WHERE {where}
              {in_pool}
              AND {page_rows}
+             AND p.status <> 'trashed'
              AND s.version_number = p.head_version
              AND s.model_fingerprint = :fp
              AND s.embedding IS NOT NULL
