@@ -126,6 +126,33 @@ describe('agentDayRows', () => {
   })
 
   it.each([
+    { id: 'one reason', second: 'Keboola: 504 Gateway Timeout.', sharedReason: true },
+    { id: 'different reasons', second: 'The model stayed busy.', sharedReason: false },
+  ])('says how many schedules failed for one agent: $id', ({ second, sharedReason }) => {
+    const failing = (id: string, message: string) =>
+      schedule({
+        id,
+        attention_count: 1,
+        attention_summary: {
+          last_at: '2026-10-21T07:00:00Z',
+          last_status: 'failed',
+          all_failed: true,
+          last_error_code: 'source_timeout',
+          last_message: message,
+        } as ScheduleRow['attention_summary'],
+      })
+    const [row] = agentDayRows(
+      summary({
+        agents: [agent({ failed: true })],
+        schedules: [failing('a', 'Keboola: 504 Gateway Timeout.'), failing('b', second)],
+      }),
+    )
+    expect(row?.sub).toMatch(/^2\b/)
+    expect(row?.sub?.includes('·')).toBe(sharedReason)
+    expect(row?.action.href).toBe('/agents?open=agent-1')
+  })
+
+  it.each([
     {
       id: 'mapped label',
       fix: { kind: 'section', label: 'Allow the tool it needed' },
