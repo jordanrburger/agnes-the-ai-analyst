@@ -7404,6 +7404,40 @@ button.resource-chip:active {
   background: var(--ds-surface);
 }
 
+.chat-layout__main[data-beside] .chat-gutter {
+  padding-inline: var(--space-6);
+}
+
+.chat-layout__side .side-panel--docked .side-panel__lead,
+.chat-layout__side .side-panel__bar,
+.chat-layout__side .side-panel__tabrow {
+  min-height: 56px;
+  align-items: center;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.chat-layout__side [data-agnes-island='deck-preview'] .deck-pane:not(.deck-pane--expanded) {
+  border-left: 0;
+}
+
+.chat-layout__side
+  [data-agnes-island='deck-preview']
+  .deck-pane:not(.deck-pane--expanded)
+  .deck-pane__head {
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.chat-layout__side .side-panel__bar + .side-panel__lead,
+.chat-layout__side .side-panel__tabrow + .side-panel__lead {
+  min-height: 0;
+  padding-top: var(--space-2);
+}
+
 .side-panel-section {
   display: flex;
   flex-direction: column;
