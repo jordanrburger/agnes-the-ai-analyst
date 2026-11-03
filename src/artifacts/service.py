@@ -1007,6 +1007,7 @@ class ArtifactsService:
             ),
             self.repo.engine.begin() as conn,
         ):
+            self.repo.get_in(conn, artifact_id, for_update=True)
             if design_system_ref is not None and not self.repo.lock_design_system_version(
                 conn, *_split_ref(design_system_ref)
             ):
@@ -1165,6 +1166,7 @@ class ArtifactsService:
         try:
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
+                self.repo.get_in(conn, artifact_id, for_update=True, include_import=True)
                 self.repo.finalize_version(
                     conn,
                     artifact_id,

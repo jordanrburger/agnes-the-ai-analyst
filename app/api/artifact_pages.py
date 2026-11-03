@@ -237,7 +237,9 @@ class PageLinks(BaseModel):
     kind: Literal["home", "page"]
     revision: int | None = None
     complete: bool
+    indexing: bool
     truncated: bool
+    truncation: Literal["links", "budget"] | None = None
     outgoing: list[OutgoingLink]
     backlinks: list[Backlink]
 

@@ -11,13 +11,15 @@ log = logging.getLogger(__name__)
 
 BACKFILL_BATCH = 50
 BACKFILL_BUDGET_S = 120.0
+BACKFILL_MAX_ATTEMPTS = 5
+BACKFILL_BACKOFF_S = 300
 HOME = "home"
 
 
 @dataclass(frozen=True)
 class RevisionLinks:
     targets: tuple[str, ...]
-    truncated: bool
+    truncation: str | None
 
 
 def max_links() -> int:
@@ -28,13 +30,14 @@ def max_links() -> int:
 
 def prepare(source: bytes | str | None) -> RevisionLinks:
     if not source:
-        return RevisionLinks((), False)
+        return RevisionLinks((), None)
     from src.artifacts.page_links import extract_bounded
 
     text = source if isinstance(source, str) else source.decode("utf-8", errors="replace")
     cap = max_links()
     found, partial = extract_bounded(text, limit=cap + 1)
-    return RevisionLinks(tuple(found[:cap]), partial or len(found) > cap)
+    truncation = "links" if len(found) > cap else "budget" if partial else None
+    return RevisionLinks(tuple(found[:cap]), truncation)
 
 
 def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: RevisionLinks) -> None:
@@ -45,16 +48,19 @@ def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: Revi
         repo = artifact_revision_links_repo()
     except RequiresPostgresBackend:
         return
-    repo.record(conn, artifact_id, page_id, revision, list(links.targets), truncated=links.truncated)
+    repo.record(conn, artifact_id, page_id, revision, list(links.targets), truncation=links.truncation)
 
 
-def enqueue_backfill(*, continuation: bool = False) -> None:
+def enqueue_backfill(*, continuation: bool = False, delay_seconds: int = 0) -> None:
     try:
+        from datetime import UTC, datetime, timedelta
+
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
 
         key = prefixed("artifacts-links-backfill") if continuation else "artifacts-links-backfill"
-        jobs_repo().enqueue("artifacts-index", {"links_backfill": True}, idempotency_key=key)
+        run_after = datetime.now(UTC) + timedelta(seconds=delay_seconds) if delay_seconds else None
+        jobs_repo().enqueue("artifacts-index", {"links_backfill": True}, idempotency_key=key, run_after=run_after)
     except Exception:
         log.exception("artifacts: could not enqueue the page link backfill")
 
@@ -79,7 +85,7 @@ def run_backfill(svc: Any) -> dict:
             try:
                 raw = svc.store.get_bytes(row["source_key"]) if row["source_key"] else b""
                 unreadable = raw is None
-                links = RevisionLinks((), False) if raw is None else prepare(raw)
+                links = RevisionLinks((), None) if raw is None else prepare(raw)
                 with repo.engine.begin() as conn:
                     recorded = repo.record(
                         conn,
@@ -87,7 +93,7 @@ def run_backfill(svc: Any) -> dict:
                         key[0],
                         key[1],
                         list(links.targets),
-                        truncated=links.truncated,
+                        truncation=links.truncation,
                         unreadable=unreadable,
                     )
                 if recorded:
@@ -98,12 +104,24 @@ def run_backfill(svc: Any) -> dict:
                 skip.add(key)
                 errors += 1
                 log.exception("artifacts: page link backfill failed for %s@%s", key[0], key[1])
+                try:
+                    with repo.engine.begin() as conn:
+                        repo.fail(
+                            conn,
+                            str(row["artifact_id"]),
+                            key[0],
+                            key[1],
+                            max_attempts=BACKFILL_MAX_ATTEMPTS,
+                            backoff_seconds=BACKFILL_BACKOFF_S,
+                        )
+                except Exception:
+                    log.exception("artifacts: could not record the failed link scan of %s@%s", key[0], key[1])
     more = not exhausted and bool(repo.unscanned(1, skip=skip))
-    if done and more:
-        enqueue_backfill(continuation=True)
     if errors:
-        raise RuntimeError(f"page link backfill could not scan {errors} revisions; the job will retry")
-    return {"status": "links-backfill", "scanned": done, "continued": bool(done and more)}
+        enqueue_backfill(continuation=True, delay_seconds=BACKFILL_BACKOFF_S)
+    elif done and more:
+        enqueue_backfill(continuation=True)
+    return {"status": "links-backfill", "scanned": done, "failed": errors, "continued": bool(errors or (done and more))}
 
 
 def _url(base: str | None, kind: str, page_id: str) -> str | None:
@@ -130,9 +148,9 @@ def page_links(pages: Any, *, actor: Any, artifact_id: str, page_id: str) -> dic
     base = pages.artifacts.reader_urls(parent).get("url") if reader_enabled() else None
     revision = page["head_version"]
 
-    scanned, truncated, targets = (False, False, [])
+    scanned, truncation, targets = (False, None, [])
     if revision is not None:
-        scanned, truncated, targets = repo.outgoing(artifact_id, canonical, int(revision))
+        scanned, truncation, targets = repo.outgoing(artifact_id, canonical, int(revision))
     found = repo.resolve(artifact_id, list(dict.fromkeys(targets)))
     outgoing = []
     for target in targets:
@@ -181,7 +199,9 @@ def page_links(pages: Any, *, actor: Any, artifact_id: str, page_id: str) -> dic
         "kind": "home" if ref.is_home else "page",
         "revision": revision,
         "complete": unscanned == 0 and cut == 0,
-        "truncated": truncated,
+        "indexing": unscanned > 0,
+        "truncated": truncation is not None,
+        "truncation": truncation,
         "outgoing": outgoing,
         "backlinks": backlinks,
     }

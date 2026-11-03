@@ -196,10 +196,14 @@ def links(
     typer.echo("Pages that link here:")
     for row in body["backlinks"]:
         typer.echo(f"  {row['page_id']}  {row['title']}")
-    if body["truncated"]:
-        typer.echo("This page has more links than the cap (artifacts.limits.max_links_per_revision); the list is cut.")
-    elif not body["complete"]:
+    if body["indexing"]:
         typer.echo("Some stored links are still being indexed; run again shortly.")
+    elif body["truncation"] == "links":
+        typer.echo("This page has more links than the cap (artifacts.limits.max_links_per_revision); the list is cut.")
+    elif body["truncation"] == "budget":
+        typer.echo("This page is too large to scan completely; links past its first 512,000 characters are not listed.")
+    elif not body["complete"]:
+        typer.echo("Other pages have more links than are tracked, so the backlinks may be incomplete.")
     typer.echo("source: server")
 
 

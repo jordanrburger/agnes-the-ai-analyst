@@ -1359,12 +1359,16 @@ class ArtifactRevisionLinkScan(Base):
             name="fk_artifact_revision_link_scans_page",
             ondelete="CASCADE",
         ),
+        CheckConstraint("truncation IN ('links', 'budget')", name="ck_artifact_revision_link_scans_truncation"),
     )
     artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
     page_id: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
-    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    truncation: Mapped[str | None] = mapped_column(Text)
     unreadable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    done: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

@@ -85,12 +85,7 @@ def extract_bounded(
             continue
         content = token.content
         if spent + len(content) > budget:
-            room = budget - spent
-            cut = content.rfind(" ", 0, room) if room > 0 else -1
-            content = content[: cut if cut > 0 else max(room, 0)]
-            partial = True
-        else:
-            partial = False
+            return found, True
         spent += len(content)
         children: list = []
         md.inline.parse(content, md, state.env, children)
@@ -101,9 +96,7 @@ def extract_bounded(
                     seen.add(target)
                     found.append(target)
                     if limit is not None and len(found) >= limit:
-                        return found, partial
-        if partial:
-            return found, True
+                        return found, False
     return found, False
 
 

@@ -17,10 +17,14 @@ def upgrade() -> None:
             artifact_id text NOT NULL,
             page_id text NOT NULL,
             revision integer NOT NULL,
-            truncated boolean NOT NULL DEFAULT false,
+            truncation text,
             unreadable boolean NOT NULL DEFAULT false,
+            done boolean NOT NULL DEFAULT true,
+            attempts integer NOT NULL DEFAULT 0,
+            retry_at timestamptz,
             scanned_at timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY (page_id, revision),
+            CONSTRAINT ck_artifact_revision_link_scans_truncation CHECK (truncation IN ('links', 'budget')),
             CONSTRAINT fk_artifact_revision_link_scans_page FOREIGN KEY (artifact_id, page_id)
                 REFERENCES artifact_pages (artifact_id, id) ON DELETE CASCADE
         )

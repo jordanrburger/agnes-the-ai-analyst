@@ -319,13 +319,13 @@ def test_the_backfill_resumes_after_an_interruption_and_ends_with_the_same_rows(
         "SELECT source_key FROM artifact_page_versions WHERE page_id = :p AND number = 2",
         p=one,
     )
-    with pytest.raises(RuntimeError, match="will retry"):
-        revision_links.run_backfill(_service())
+    assert revision_links.run_backfill(_service())["failed"] == 1
     assert _links(c, tok, aid, one).json()["complete"] is False
     partial = _rows(aid)
     assert partial and partial != expected
 
     broken["key"] = None
+    _sql("UPDATE artifact_revision_link_scans SET retry_at = now() - interval '1 second' WHERE NOT done")
     second = revision_links.run_backfill(_service())
     assert second["scanned"] >= 1
     assert _rows(aid) == expected
@@ -349,7 +349,7 @@ def test_a_revision_over_the_cap_keeps_its_first_links_and_marks_the_answer_inco
 
     body = _links(c, tok, aid, "home").json()
     assert [row["target"] for row in body["outgoing"]] == pages[:2]
-    assert body["truncated"] is True and body["complete"] is False
+    assert body["truncated"] is True and body["truncation"] == "links" and body["complete"] is False
 
 
 def test_the_routes_answer_404_while_the_switch_is_off_and_after_access_is_revoked(
@@ -519,9 +519,23 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
         return real_get(key)
 
     monkeypatch.setattr(store, "get_bytes", flaky)
-    with pytest.raises(RuntimeError, match="will retry"):
-        revision_links.run_backfill(_service())
-    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 3
+    assert revision_links.run_backfill(_service())["failed"] == 1
+    done = "SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a AND done"
+    assert _one(done, a=aid) == 3
+    pending = _sql("SELECT attempts, retry_at > now() AS waiting FROM artifact_revision_link_scans WHERE NOT done")
+    assert [(r["attempts"], r["waiting"]) for r in pending] == [(1, True)]
+    assert revision_links.run_backfill(_service())["scanned"] == 0
+    assert _links(c, tok, aid, one).json()["complete"] is False
+
+    _sql("UPDATE artifact_revision_link_scans SET attempts = 4, retry_at = now() - interval '1 second' WHERE NOT done")
+    assert revision_links.run_backfill(_service())["failed"] == 1
+    final = _sql(
+        "SELECT done, unreadable, attempts FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 1",
+        h=_home_id(aid),
+    )
+    assert final == [{"done": True, "unreadable": True, "attempts": 5}]
+    assert _links(c, tok, aid, one).json()["complete"] is True
+
     state["mode"] = "gone"
     _sql("DELETE FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 2", h=_home_id(aid))
     assert revision_links.run_backfill(_service())["scanned"] >= 1
@@ -531,8 +545,7 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     assert (
         _one("SELECT count(*) FROM artifact_revision_links WHERE page_id = :h AND revision = 2", h=_home_id(aid)) == 0
     )
-    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 4
-    assert _links(c, tok, aid, one).json()["complete"] is True
+    assert _one(done, a=aid) == 4
 
 
 def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state_backend, monkeypatch):
@@ -546,6 +559,15 @@ def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state
     assert time.monotonic() - started < 3
     assert len(found.targets) == 500 and found.truncated is True
     assert found.targets[0] == f"ap_{0:032x}"
+
+
+def test_a_truncated_tail_never_invents_links_from_an_unclosed_code_span(state_backend, monkeypatch):
+    _pg(state_backend)
+    from src.artifacts import revision_links
+
+    source = "`  [x](agnes-page:home) " + "a " * 260000 + "`"
+    found = revision_links.prepare(source.encode())
+    assert found.targets == () and found.truncation == "budget"
 
 
 def test_a_backfill_cannot_recreate_the_links_of_a_home_revision_deleted_after_its_blob_was_read(
@@ -582,6 +604,97 @@ def test_a_backfill_cannot_recreate_the_links_of_a_home_revision_deleted_after_i
     assert (
         _one("SELECT count(*) FROM artifact_revision_links WHERE page_id = :h AND revision = 1", h=_home_id(aid)) == 0
     )
+
+
+def _gated_upload(monkeypatch, marker: str):
+    from src.artifacts.service import ArtifactsService
+
+    entered, release = threading.Event(), threading.Event()
+    real = ArtifactsService._upload_version_blobs
+
+    def gated(self, **kwargs):
+        if marker in kwargs["source_key"]:
+            entered.set()
+            assert release.wait(60)
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(ArtifactsService, "_upload_version_blobs", gated)
+    return entered, release
+
+
+def _contend(entered, release, artifact_id: str, touch_sql: str, params: dict) -> None:
+    from src.db_pg import get_engine
+
+    assert entered.wait(60)
+    with get_engine().begin() as holder:
+        holder.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": artifact_id})
+        release.set()
+        time.sleep(1.5)
+        holder.execute(sa.text(touch_sql), params)
+
+
+def test_real_publishes_take_the_artifact_lock_before_the_version_and_page_rows(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.pages import ArtifactPagesService
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    page = _page(c, tok, aid, "One", "# One")
+    results: list = []
+
+    def run(fn) -> threading.Thread:
+        def target():
+            try:
+                results.append(fn())
+            except BaseException as exc:
+                results.append(exc)
+
+        worker = threading.Thread(target=target)
+        worker.start()
+        return worker
+
+    entered, release = _gated_upload(monkeypatch, "/v2/")
+    worker = run(
+        lambda: _service().submit_version(
+            actor=OWNER,
+            artifact_id=aid,
+            content={"markdown": "# Plan 2"},
+            title=None,
+            note=None,
+            base_version=1,
+            design_system_ref=None,
+            publish_token=None,
+        )
+    )
+    _contend(
+        entered,
+        release,
+        aid,
+        "UPDATE artifact_versions SET note = 'touched' WHERE artifact_id = :a AND number = 2",
+        {"a": aid},
+    )
+    worker.join(60)
+    assert not worker.is_alive() and not isinstance(results[-1], BaseException), results
+
+    entered, release = _gated_upload(monkeypatch, f"{page}/v2/")
+    worker = run(
+        lambda: ArtifactPagesService(_service()).publish(
+            actor=OWNER, artifact_id=aid, page_id=page, markdown="two", base_version=1
+        )
+    )
+    _contend(
+        entered,
+        release,
+        aid,
+        "UPDATE artifact_page_versions SET note = 'touched' WHERE page_id = :p AND number = 2",
+        {"p": page},
+    )
+    worker.join(60)
+    assert not worker.is_alive() and not isinstance(results[-1], BaseException), results
+    assert _one("SELECT head_version FROM artifact_pages WHERE id = :p", p=page) == 2
 
 
 def test_recording_links_takes_the_artifact_lock_before_any_page_lock(state_backend, seeded_app_both, monkeypatch):

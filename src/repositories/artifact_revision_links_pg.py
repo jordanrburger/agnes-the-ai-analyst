@@ -16,6 +16,23 @@ class ArtifactRevisionLinksPgRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
 
+    def _locked_revision(self, conn: Connection, artifact_id: str, page_id: str, revision: int) -> bool:
+        locked = conn.execute(
+            sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id}
+        ).first()
+        if locked is None:
+            return False
+        return bool(
+            conn.execute(
+                sa.text(
+                    "SELECT CASE WHEN :page = 'ap_' || md5('home:' || :artifact) THEN EXISTS ("
+                    "SELECT 1 FROM artifact_versions WHERE artifact_id = :artifact AND number = :revision) "
+                    "ELSE EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page AND number = :revision) END"
+                ),
+                {"artifact": artifact_id, "page": page_id, "revision": revision},
+            ).scalar()
+        )
+
     def record(
         self,
         conn: Connection,
@@ -24,34 +41,25 @@ class ArtifactRevisionLinksPgRepository:
         revision: int,
         targets: builtins.list[str],
         *,
-        truncated: bool = False,
+        truncation: str | None = None,
         unreadable: bool = False,
     ) -> bool:
-        locked = conn.execute(
-            sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id}
-        ).first()
-        if locked is None:
-            return False
-        exists = conn.execute(
-            sa.text(
-                "SELECT CASE WHEN :page = 'ap_' || md5('home:' || :artifact) THEN EXISTS ("
-                "SELECT 1 FROM artifact_versions WHERE artifact_id = :artifact AND number = :revision) "
-                "ELSE EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page AND number = :revision) END"
-            ),
-            {"artifact": artifact_id, "page": page_id, "revision": revision},
-        ).scalar()
-        if not exists:
+        if not self._locked_revision(conn, artifact_id, page_id, revision):
             return False
         inserted = conn.execute(
             sa.text(
-                "INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision, truncated, unreadable) "
-                "VALUES (:artifact, :page, :revision, :truncated, :unreadable) ON CONFLICT DO NOTHING"
+                "INSERT INTO artifact_revision_link_scans AS s "
+                "(artifact_id, page_id, revision, truncation, unreadable, done, attempts) "
+                "VALUES (:artifact, :page, :revision, :truncation, :unreadable, true, 0) "
+                "ON CONFLICT (page_id, revision) DO UPDATE SET truncation = EXCLUDED.truncation, "
+                "unreadable = EXCLUDED.unreadable, done = true, retry_at = NULL, scanned_at = now() "
+                "WHERE s.done = false"
             ),
             {
                 "artifact": artifact_id,
                 "page": page_id,
                 "revision": revision,
-                "truncated": truncated,
+                "truncation": truncation,
                 "unreadable": unreadable,
             },
         ).rowcount
@@ -68,13 +76,46 @@ class ArtifactRevisionLinksPgRepository:
             )
         return True
 
-    def outgoing(self, artifact_id: str, page_id: str, revision: int) -> tuple[bool, bool, builtins.list[str]]:
+    def fail(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        page_id: str,
+        revision: int,
+        *,
+        max_attempts: int,
+        backoff_seconds: int,
+    ) -> bool | None:
+        if not self._locked_revision(conn, artifact_id, page_id, revision):
+            return None
+        row = conn.execute(
+            sa.text(
+                "INSERT INTO artifact_revision_link_scans AS s "
+                "(artifact_id, page_id, revision, unreadable, done, attempts, retry_at) "
+                "VALUES (:artifact, :page, :revision, :final1, :final1, 1, now() + make_interval(secs => CAST(:backoff AS double precision))) "
+                "ON CONFLICT (page_id, revision) DO UPDATE SET attempts = s.attempts + 1, "
+                "unreadable = (s.attempts + 1 >= :max), done = (s.attempts + 1 >= :max), "
+                "retry_at = now() + make_interval(secs => CAST(:backoff AS double precision) * (s.attempts + 1)) "
+                "WHERE s.done = false RETURNING s.done"
+            ),
+            {
+                "artifact": artifact_id,
+                "page": page_id,
+                "revision": revision,
+                "backoff": backoff_seconds,
+                "max": max_attempts,
+                "final1": max_attempts <= 1,
+            },
+        ).first()
+        return None if row is None else bool(row[0])
+
+    def outgoing(self, artifact_id: str, page_id: str, revision: int) -> tuple[bool, str | None, builtins.list[str]]:
         with self.engine.connect() as conn:
             scan = (
                 conn.execute(
                     sa.text(
-                        "SELECT truncated FROM artifact_revision_link_scans "
-                        "WHERE artifact_id = :artifact AND page_id = :page AND revision = :revision"
+                        "SELECT truncation FROM artifact_revision_link_scans "
+                        "WHERE artifact_id = :artifact AND page_id = :page AND revision = :revision AND done"
                     ),
                     {"artifact": artifact_id, "page": page_id, "revision": revision},
                 )
@@ -82,7 +123,7 @@ class ArtifactRevisionLinksPgRepository:
                 .first()
             )
             if scan is None:
-                return False, False, []
+                return False, None, []
             refs = conn.execute(
                 sa.text(
                     "SELECT target_ref FROM artifact_revision_links "
@@ -90,7 +131,7 @@ class ArtifactRevisionLinksPgRepository:
                 ),
                 {"page": page_id, "revision": revision},
             ).scalars()
-            return True, bool(scan["truncated"]), [str(ref) for ref in refs]
+            return True, scan["truncation"], [str(ref) for ref in refs]
 
     def displayed_gaps(self, artifact_id: str) -> tuple[int, int]:
         with self.engine.connect() as conn:
@@ -99,7 +140,7 @@ class ArtifactRevisionLinksPgRepository:
                     sa.text(
                         "SELECT "
                         "count(*) FILTER (WHERE s.page_id IS NULL) AS unscanned, "
-                        "count(*) FILTER (WHERE s.truncated) AS truncated "
+                        "count(*) FILTER (WHERE s.truncation IS NOT NULL) AS cut "
                         "FROM ("
                         "  SELECT a.home_page_id AS page_id, a.head_version AS revision FROM artifacts a "
                         "  WHERE a.id = :artifact AND a.head_version IS NOT NULL "
@@ -107,14 +148,15 @@ class ArtifactRevisionLinksPgRepository:
                         "  SELECT p.id, p.head_version FROM artifact_pages p "
                         "  WHERE p.artifact_id = :artifact AND p.kind = 'page' AND p.head_version IS NOT NULL "
                         "  AND p.trashed_at IS NULL"
-                        ") d LEFT JOIN artifact_revision_link_scans s ON s.page_id = d.page_id AND s.revision = d.revision"
+                        ") d LEFT JOIN artifact_revision_link_scans s "
+                        "ON s.page_id = d.page_id AND s.revision = d.revision AND s.done"
                     ),
                     {"artifact": artifact_id},
                 )
                 .mappings()
                 .one()
             )
-        return int(row["unscanned"]), int(row["truncated"])
+        return int(row["unscanned"]), int(row["cut"])
 
     def aliases_of(self, artifact_id: str, page_id: str) -> builtins.list[str]:
         with self.engine.connect() as conn:
@@ -193,13 +235,15 @@ class ArtifactRevisionLinksPgRepository:
                     "  FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id "
                     "  WHERE v.state = 'live' AND a.import_state IS NULL AND NOT EXISTS ("
                     "    SELECT 1 FROM artifact_revision_link_scans s "
-                    "    WHERE s.page_id = a.home_page_id AND s.revision = v.number) "
+                    "    WHERE s.page_id = a.home_page_id AND s.revision = v.number "
+                    "    AND (s.done OR s.retry_at > now())) "
                     "  UNION ALL "
                     "  SELECT p.artifact_id, p.id, pv.number, pv.source_key, (p.head_version = pv.number) "
                     "  FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
                     "  WHERE pv.state = 'live' AND p.kind = 'page' AND NOT EXISTS ("
                     "    SELECT 1 FROM artifact_revision_link_scans s "
-                    "    WHERE s.page_id = pv.page_id AND s.revision = pv.number)"
+                    "    WHERE s.page_id = pv.page_id AND s.revision = pv.number "
+                    "    AND (s.done OR s.retry_at > now()))"
                     ") u ORDER BY displayed DESC, artifact_id, page_id, revision LIMIT :limit"
                 ),
                 {"limit": limit + len(skip)},
