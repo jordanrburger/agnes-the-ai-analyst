@@ -1336,6 +1336,10 @@ def test_the_support_tracker_keeps_the_status_of_a_report_it_holds(env):
     refused = env["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=auth(admin))
     assert (refused.status_code, refused.json()["detail"]["error"]) == (409, "externally_managed")
 
+    untriaged = file_report(env["client"], env["analyst_token"])
+    pending = env["client"].post(f"/api/admin/issues/{untriaged['id']}/awaiting-reporter", json={}, headers=auth(admin))
+    assert (pending.status_code, pending.json()["detail"]["error"]) == (409, "externally_managed")
+
     applied = repo().apply_external_change(
         row["id"],
         status="awaiting_customer",

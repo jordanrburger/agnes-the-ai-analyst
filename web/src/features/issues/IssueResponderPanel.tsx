@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, ButtonInline, Label, Select, Textarea, TextInput } from '@keboola/design'
 import { Note, Timestamp } from '../../patterns'
-import { ResolveBox, type AwaitingReporterAction } from './IssueAdminPanel'
+import { ResolveBox } from './IssueAdminPanel'
 import { PANEL } from './styles'
 import type { IssueDetail } from './types'
 
@@ -72,8 +72,8 @@ export interface IssueResponderPanelProps {
   resolving: boolean
   onMarkDuplicate: (of: string, reason: string, version: number) => void
   markingDuplicate: boolean
-  onAwaitingReporter?: (waiting: boolean, version: number) => void
-  awaitingReporterPending?: boolean
+  onAwaitingReporter: (waiting: boolean, version: number) => void
+  awaitingReporterPending: boolean
 }
 
 function MarkDuplicate({
@@ -337,14 +337,8 @@ export function IssueResponderPanel({
   onMarkDuplicate,
   markingDuplicate,
   onAwaitingReporter,
-  awaitingReporterPending = false,
+  awaitingReporterPending,
 }: IssueResponderPanelProps) {
-  const awaitingReporter: AwaitingReporterAction | undefined = onAwaitingReporter
-    ? {
-        onChange: (waiting) => onAwaitingReporter(waiting, triage.version),
-        pending: awaitingReporterPending,
-      }
-    : undefined
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
       <section className="tw:flex tw:flex-col tw:gap-3" id="iss-responder" style={PANEL}>
@@ -377,7 +371,8 @@ export function IssueResponderPanel({
         resolving={resolving}
         trackedNotice={false}
         keyReleased={triage.withdrawal != null}
-        awaitingReporter={awaitingReporter}
+        onAwaitingReporter={(waiting) => onAwaitingReporter(waiting, triage.version)}
+        awaitingReporterPending={awaitingReporterPending}
       />
     </div>
   )

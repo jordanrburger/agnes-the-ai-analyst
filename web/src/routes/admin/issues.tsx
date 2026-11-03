@@ -239,10 +239,8 @@ function AdminIssuesRoute() {
                   resolving={resolve.isPending}
                   onUnlink={(reason) => unlink.mutate(reason)}
                   unlinking={unlink.isPending}
-                  awaitingReporter={{
-                    onChange: (waiting) => awaiting.mutate(waiting),
-                    pending: awaiting.isPending,
-                  }}
+                  onAwaitingReporter={(waiting) => awaiting.mutate(waiting)}
+                  awaitingReporterPending={awaiting.isPending}
                 />
               </>
             ) : null

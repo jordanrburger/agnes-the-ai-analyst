@@ -7,18 +7,14 @@ import type { IssueDetail } from './types'
 export const RESOLVE_NOTE_MAX_LENGTH = 4000
 export const UNLINK_REASON_MAX_LENGTH = 500
 
-export interface AwaitingReporterAction {
-  onChange: (waiting: boolean) => void
-  pending: boolean
-}
-
 export interface IssueAdminPanelProps {
   detail: IssueDetail
   onResolve: (note: string) => void
   resolving: boolean
   onUnlink: (reason: string) => void
   unlinking: boolean
-  awaitingReporter?: AwaitingReporterAction
+  onAwaitingReporter: (waiting: boolean) => void
+  awaitingReporterPending: boolean
 }
 
 function unlinkEffect(resolved: boolean): string {
@@ -88,8 +84,12 @@ export function ResolveBox({
   resolving,
   trackedNotice = true,
   keyReleased = false,
-  awaitingReporter,
-}: Pick<IssueAdminPanelProps, 'detail' | 'onResolve' | 'resolving' | 'awaitingReporter'> & {
+  onAwaitingReporter,
+  awaitingReporterPending,
+}: Pick<
+  IssueAdminPanelProps,
+  'detail' | 'onResolve' | 'resolving' | 'onAwaitingReporter' | 'awaitingReporterPending'
+> & {
   trackedNotice?: boolean
   keyReleased?: boolean
 }) {
@@ -139,12 +139,12 @@ export function ResolveBox({
         >
           Resolve
         </Button>
-        {awaitingReporter && detail.awaiting_reporter ? (
+        {detail.awaiting_reporter ? (
           <Button
             type="button"
             variant="secondary"
-            disabled={awaitingReporter.pending}
-            onClick={() => awaitingReporter.onChange(detail.awaiting_reporter === 'mark')}
+            disabled={awaitingReporterPending}
+            onClick={() => onAwaitingReporter(detail.awaiting_reporter === 'mark')}
           >
             {detail.awaiting_reporter === 'mark' ? 'Mark waiting on reporter' : 'Back to open'}
           </Button>
@@ -160,7 +160,8 @@ export function IssueAdminPanel({
   resolving,
   onUnlink,
   unlinking,
-  awaitingReporter,
+  onAwaitingReporter,
+  awaitingReporterPending,
 }: IssueAdminPanelProps) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-6" key={detail.id}>
@@ -170,7 +171,8 @@ export function IssueAdminPanel({
         onResolve={onResolve}
         resolving={resolving}
         keyReleased={detail.triage?.withdrawal != null}
-        awaitingReporter={awaitingReporter}
+        onAwaitingReporter={onAwaitingReporter}
+        awaitingReporterPending={awaitingReporterPending}
       />
     </div>
   )

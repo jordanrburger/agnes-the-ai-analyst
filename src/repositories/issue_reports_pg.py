@@ -1483,7 +1483,7 @@ class IssueReportsPgRepository:
             report = (
                 conn.execute(
                     sa.text(
-                        "SELECT r.created_by, r.external_replies_closed, r.external_key, "
+                        "SELECT r.created_by, r.external_replies_closed, r.external_key, r.status, "
                         f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
                         "WHERE r.id = :id FOR UPDATE OF r"
                     ),
@@ -1529,7 +1529,11 @@ class IssueReportsPgRepository:
                 ),
                 {"id": issue_id},
             )
-            if reopens_awaiting and author_kind in ("reporter", "participant"):
+            if (
+                reopens_awaiting
+                and author_kind in ("reporter", "participant")
+                and report["status"] == "awaiting_customer"
+            ):
                 reopened = conn.execute(
                     sa.text(
                         "UPDATE issue_reports r SET status = 'open' "

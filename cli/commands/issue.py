@@ -29,7 +29,7 @@ import typer
 
 from cli import issue_status_filter
 from cli.api_paths import encode_segment
-from cli.client import api_delete, api_get, api_post, api_put
+from cli.client import api_delete, api_get, api_post, api_put, error_detail_object
 from cli.error_render import render_error
 from cli.issue_render import fit as _fit
 from cli.issue_render import header_line as _header_line
@@ -369,10 +369,7 @@ def await_reporter_assigned(
         f"{_ISSUES_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo, "version": version}
     )
     if resp.status_code == 404:
-        try:
-            detail = resp.json().get("detail")
-        except (ValueError, AttributeError):
-            detail = None
+        detail = error_detail_object(resp)
         if isinstance(detail, dict) and detail.get("error") == "not_found":
             typer.echo(detail.get("message", "Not available on this instance."), err=True)
             raise typer.Exit(1)

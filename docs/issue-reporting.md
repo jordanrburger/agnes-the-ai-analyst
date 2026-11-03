@@ -1012,7 +1012,8 @@ holds** answers `409 externally_managed`: the tracker owns its status there and
 its next push would overwrite the move. A report is held when its
 `external_key` is set and not released (declined or withdrawn), when a relink to
 the tracker is still waiting for its answer, when triage has it with the
-support tracker responder, or when it is still queued to be filed (no key and
+support tracker responder or has not decided yet, or when it is still queued
+to be filed (no key and
 no send failure yet, filed at or after the cutover, not held from the tracker,
 on an instance whose outbound credentials are set). The same rule
 (`TRACKER_HOLDS_SQL`) guards the update, so a filing that lands between the

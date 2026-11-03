@@ -2147,7 +2147,8 @@ async def get_issue(
 def _tracker_bound_after() -> datetime | None:
     from app import support_config
 
-    return support_config.cutover_at() if support_config.outbound_can_reach_tracker() else None
+    cutover = support_config.cutover_at()
+    return cutover if cutover is not None and support_config.outbound_can_reach_tracker() else None
 
 
 def _awaiting_action(repo: Any, row: dict) -> str | None:
@@ -2549,13 +2550,11 @@ def _awaiting_off() -> HTTPException:
     return _err(404, "not_found", "Marking a report as waiting on its reporter is off on this instance.")
 
 
-def _not_movable(row: dict, status: str, waiting: bool) -> HTTPException:
-    n = row["number"]
-    if status == "resolved":
-        return _err(409, REFUSED_RESOLVED, f"#{n} is resolved. Only an open report waits on its reporter.")
-    if waiting:
-        return _err(409, "already_awaiting", f"#{n} is already waiting on its reporter.")
-    return _err(409, "not_awaiting", f"#{n} is not waiting on its reporter.")
+_AWAITING_REFUSALS: dict[str, tuple[str, str]] = {
+    "resolved": (REFUSED_RESOLVED, "#{n} is resolved. Only an open report waits on its reporter."),
+    "awaiting_customer": ("already_awaiting", "#{n} is already waiting on its reporter."),
+    "open": ("not_awaiting", "#{n} is not waiting on its reporter."),
+}
 
 
 def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: int | None = None) -> dict:
@@ -2572,14 +2571,19 @@ def _set_awaiting(repo: Any, row: dict, actor: dict, waiting: bool, *, version: 
     except IssueChangedMeanwhile as changed:
         raise _changed_meanwhile(row) from changed
     except IssueExternallyManaged as owned:
-        where = f"is tracked as {owned.external_key}" if owned.external_key else "is with the support tracker"
+        where = (
+            f"is tracked as {owned.external_key}"
+            if owned.external_key
+            else "is with the support tracker, or may still go there"
+        )
         raise _err(
             409,
             "externally_managed",
             f"#{row['number']} {where}, which sets its status. Support asks the reporter there.",
         ) from owned
     except IssueStatusNotMovable as stuck:
-        raise _not_movable(row, stuck.status, waiting) from stuck
+        code, message = _AWAITING_REFUSALS[stuck.status]
+        raise _err(409, code, message.format(n=row["number"])) from stuck
     if done is None:
         raise _not_found(row["id"])
 
