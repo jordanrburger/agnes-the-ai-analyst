@@ -1254,7 +1254,7 @@ def get_home_dashboard_enabled(request: Any = None) -> bool:
         return True
     if get_value_with_legacy(*get_switch("home_dashboard").config_keys) is not None:
         return False
-    return look_next(request) if request is not None else look_mode() == "on"
+    return look_next(request) if request is not None else look_mode() != "off"
 
 
 def get_artifacts_apps_merged_enabled() -> bool:

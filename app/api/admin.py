@@ -10340,6 +10340,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                     source = "preset"
                 else:
                     source = "default"
+            if flag.name == "home_dashboard" and source == "default":
+                from app.web.look import look_mode
+
+                effective = look_mode() == "on"
         out.append(
             {
                 "name": flag.name,
