@@ -1,9 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  spacePath,
-  spaceViewHints,
-  readerVersion,
-} from '../../../features/artifact-detail/model'
+import { spacePath, spaceViewHints, readerVersion } from '../../../features/artifact-detail/model'
 import { DetailPage } from '../../../patterns'
 import {
   useArtifactDetailPage,
