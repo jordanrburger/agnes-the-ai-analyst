@@ -127,8 +127,13 @@ def _take() -> _Worker:
                 candidate.kill()
         missing = max(WARM_WORKERS - len(_IDLE) - _STARTING, 0)
         _STARTING += missing
-    for _ in range(missing):
-        threading.Thread(target=_replenish, daemon=True, name="search-model-spare").start()
+    for started in range(missing):
+        try:
+            threading.Thread(target=_replenish, daemon=True, name="search-model-spare").start()
+        except RuntimeError:
+            with _POOL_LOCK:
+                _STARTING = max(_STARTING - (missing - started), 0)
+            break
     if worker is None:
         worker = _spawn()
     return worker
