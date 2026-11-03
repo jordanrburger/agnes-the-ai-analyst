@@ -466,6 +466,8 @@ def _ai_routing_refusal(code: str, field: str, message: str) -> HTTPException:
 
 
 def _effective_ai_map(current_ai: dict, patch_ai: dict, key: str) -> dict[str, str]:
+    if key in patch_ai and patch_ai[key] is None:
+        return {}
     current = current_ai.get(key)
     merged = dict(current) if isinstance(current, dict) else {}
     patch = patch_ai.get(key)
@@ -483,17 +485,55 @@ _SECOND_OPINION_KEY = "store_guardrails/llm_review_second_opinion"
 
 def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
     patch_ai = sections.get("ai")
-    if not isinstance(patch_ai, dict):
+    patch_ai = patch_ai if isinstance(patch_ai, dict) else {}
+    features_patch = sections.get("features")
+    features_patch = features_patch if isinstance(features_patch, dict) else {}
+    switch_patched = "llm_model_routing_enabled" in features_patch
+    touched = [key for key in ("tiers", "routes", "cascades", "prices") if key in patch_ai]
+    if not touched and not switch_patched:
         return
-    touched = [key for key in ("tiers", "routes", "cascades") if key in patch_ai]
-    if not touched:
-        return
-    from connectors.llm.routing import CLAUDE_ONLY_WORKLOADS, TIER_ALIASES, TIERS, resolve_target, route_key, tier_of
+    from app.instance_config import coerce_flag_value
+    from connectors.llm.routing import (
+        CLAUDE_ONLY_WORKLOADS,
+        TIER_ALIASES,
+        TIERS,
+        resolve_target,
+        route_key,
+        routing_enabled,
+        tier_of,
+    )
     from connectors.llm.runtime import runtime_enabled
+    from src.llm_pricing import ADMIN_PRICE_FORMAT, parse_admin_price, price_table_key
     from src.observability.llm_context import WORKLOADS
 
     current_ai = _load_current_instance_yaml().get("ai")
     current_ai = current_ai if isinstance(current_ai, dict) else {}
+
+    prices_patch = patch_ai.get("prices")
+    if "prices" in patch_ai and not isinstance(prices_patch, dict) and prices_patch is not None:
+        raise _ai_routing_refusal("ai_price_invalid", "ai.prices", "Admin-set prices must map a model id to its price")
+    for entry, value in (prices_patch or {}).items():
+        field = f"ai.prices.{entry}"
+        model = str(entry).strip()
+        if not model:
+            raise _ai_routing_refusal("ai_price_invalid", field, "an entry in Admin-set prices needs a model id")
+        if value is None:
+            continue
+        if price_table_key(model) is not None:
+            raise _ai_routing_refusal(
+                "ai_price_known_model",
+                field,
+                f"{model} already has a built-in price, which an admin-set price cannot replace; "
+                "remove it from Admin-set prices",
+            )
+        if not isinstance(value, str):
+            raise _ai_routing_refusal(
+                "ai_price_invalid", field, f"{model} in Admin-set prices: write the price as {ADMIN_PRICE_FORMAT}"
+            )
+        try:
+            parse_admin_price(value)
+        except ValueError as exc:
+            raise _ai_routing_refusal("ai_price_invalid", field, f"{model} in Admin-set prices: {exc}") from None
 
     tiers_patch = patch_ai.get("tiers")
     if "tiers" in patch_ai and not isinstance(tiers_patch, dict) and tiers_patch is not None:
@@ -602,6 +642,53 @@ def _validate_ai_routing(sections: dict[str, dict[str, Any]]) -> None:
                         f"ai.{kind}.{key} sends the Claude-only workload {workload} to the {tier} tier, "
                         "so the tier needs a Claude model",
                     )
+
+    routing_was_on = routing_enabled()
+    if switch_patched:
+        routing_on = coerce_flag_value(features_patch["llm_model_routing_enabled"], False)
+    else:
+        routing_on = routing_was_on
+    if not routing_on:
+        return
+    priced_models: set[str] = set()
+    for entry, value in _effective_ai_map(current_ai, patch_ai, "prices").items():
+        if not isinstance(value, str):
+            continue
+        try:
+            parse_admin_price(value)
+        except ValueError:
+            continue
+        priced_models.add(str(entry).strip().lower())
+    cascades_patch = patch_ai.get("cascades")
+    patched_cascades = set(cascades_patch) if isinstance(cascades_patch, dict) else set()
+    patched_tiers = {str(entry).strip().lower(): str(entry) for entry in tiers_patch or {}}
+    patched_prices = {str(entry).strip().lower(): str(entry) for entry in prices_patch or {}}
+    prices_cleared = "prices" in patch_ai and prices_patch is None
+    for key, value in effective_cascades.items():
+        if not (isinstance(value, str) and value.strip()):
+            continue
+        model = resolve_target(value, tier_config)
+        if price_table_key(model) is not None or model.lower() in priced_models:
+            continue
+        cascade_tier = tier_of(value)
+        if key in patched_cascades:
+            field = f"ai.cascades.{key}"
+        elif cascade_tier is not None and cascade_tier in patched_tiers:
+            field = f"ai.tiers.{patched_tiers[cascade_tier]}"
+        elif model.lower() in patched_prices:
+            field = f"ai.prices.{patched_prices[model.lower()]}"
+        elif prices_cleared:
+            field = "ai.prices"
+        elif not routing_was_on:
+            field = "features.llm_model_routing_enabled"
+        else:
+            continue
+        message = (
+            f"the cascade for {key} sends escalations to {model}, which has no price; add {model} to Admin-set prices"
+        )
+        if field == "features.llm_model_routing_enabled":
+            message += " in the same save that turns on Route AI calls by task"
+        raise _ai_routing_refusal("ai_cascade_unpriced", field, message)
 
 
 def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -9334,7 +9421,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": {},
             "hint": (
                 "For a route key, the tier or model that reruns a call once when its structured answer fails a "
-                "check. A cascade needs a route under the same key in ai.routes."
+                "check. A cascade needs a route under the same key in ai.routes and, while the llm_model_routing "
+                "switch is on, a model with a price."
+            ),
+        },
+        "prices": {
+            "kind": "map",
+            "key_kind": "string",
+            "value_kind": "string",
+            "default": {},
+            "hint": (
+                'Price per million tokens for a model the built-in price table does not know, as "input=0.30 '
+                'output=2.50", optionally with cache_read= and cache_write=. Without cache_read the model is '
+                "treated as not caching prompts. Used while the llm_model_routing switch is on."
             ),
         },
         "vertex": {
