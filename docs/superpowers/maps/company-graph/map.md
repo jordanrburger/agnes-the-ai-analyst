@@ -1,0 +1,80 @@
+# Map: One company knowledge graph across every source
+
+## Destination
+
+A plan-ready spec for Agnes building and maintaining one knowledge graph
+automatically across structured data, unstructured documents, artifacts,
+plugins and skills, and memories, at the lowest LLM cost that works, with every
+existing security principle intact. Jordan's example: with a defined ontology,
+each artifact publishes its entities and connections as part of publishing.
+
+## Notes
+
+- **Why the graph is empty today.** On the internal instance (3 Nov, profile
+  `internal`, GET-only) `agnes graph type-map` shows nothing, while the catalog
+  lists tables and metrics, the artifact list has 782 rows and five uploaded
+  collections are visible. `claims.corpus_file_id` is required and the only
+  built-in producer, `connectors/sharepoint/facts_extraction.py`, is keyed to a
+  SharePoint connection. That instance has none.
+- **The plan depends on Test B and it has not run.** Test B asks whether the
+  graph earns its place at all. Tickets 01, 02, 04, 05, 09, 11 and 12 are about
+  how to build this safely and hold whatever Test B says. Tickets 03, 07, 08 and
+  10 commit real scope, and they are the ones to revisit if Test B comes back
+  negative. Ticket 07 proposes a free check on the internal instance that does
+  not wait for it.
+- **Starting view.** Three routes in, cheapest first: read off records (no LLM);
+  declared at publish (no extra LLM call); extraction (only for prose nobody
+  authored for the graph). Two ontology layers: a generic core the product ships
+  plus each company's own types. Treat this as a hypothesis. Challenges so far:
+  - "No extra LLM call" is not free. The publishing agent spends output tokens
+    on the entries, and a person publishing through the web or CLI has no agent
+    in the loop (tickets 02, 08).
+  - Declared claims turn any approved publisher into a graph writer. Today
+    `POST /api/graph/ingest` is admin-only (ticket 02).
+  - Tables and metrics are already reachable through the catalog and semantic
+    tools. Copying them into the graph only pays if questions cross them with
+    other sources (ticket 07).
+- **Who holds what.**
+  - The Knowledge Graph Coordinator session keeps the prune, the baseline, the
+    merge tool, Test B and KG-16. Cross-document entity resolution and the shared
+    ontology moved out of its plan on 3 Nov, so they are decided here (tickets 03,
+    05). Ask it directly for evidence. Its state file holds customer names and
+    figures that must not reach this repository.
+  - Rulings for Jordan go through the Company brain coordinator session, never to
+    Jordan directly. `grilling` and `prototype` tickets carry a recommendation and
+    stay open until he answers.
+- **Related work.** The [source-permissions map](../source-permissions/map.md)
+  already ruled that a derived artifact is "checked at every read, never frozen"
+  ([its ticket 13](../source-permissions/issues/13-derived-artifact-labels.md)).
+  Ticket 01 here follows that.
+- **Skills and docs.** `ontology-building`, `agnes-rbac`, `agnes-connectors`,
+  `agnes-domain-language` (a new user-visible word goes in `GLOSSARY.md`);
+  `docs/leak-matrix.md`; the spec
+  `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`.
+- **Limits on this map.** Docs only. No product code, migrations, paid runs or
+  LLM calls over real data. A customer instance is written `<instance>`.
+
+## Decisions so far
+
+- [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read. Read cost is reasoned, not measured (ticket 12).
+
+## Not yet specified
+
+- How a claim from a non-document source reads as a citation in chat, CLI and the
+  graph page, and what the glossary calls it.
+- Which surfaces change: REST, CLI, MCP and web chat for declaring or inspecting
+  source evidence (rule 8), and what the analyst prompt tells agents.
+- How this meets the one data-access gateway of source-permissions ticket 16, if
+  that gets built.
+- What a customer on SharePoint document mode sees when one entity has both
+  SharePoint and source evidence.
+- Whether the graph page needs a way to filter or label by route.
+
+## Out of scope
+
+- A second graph store or a graph database. The destination is one graph on the
+  existing tables.
+- The prune, baseline, merge tool, Test B and KG-16. The Knowledge Graph
+  Coordinator owns them.
+- Bulk extraction of every document as the way in. At about $0.02 to $0.05 per
+  document, one customer's 316k pending documents would cost about $6.8k.
