@@ -99,6 +99,7 @@ import {
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
+import { SearchModeBadge } from './SearchModeBadge'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -568,14 +569,6 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
-  const searchMode =
-    list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
-  const searchCollapsed = searchMode !== null && expanded !== scopeKey
-  const shownCount = searchCollapsed
-    ? SEARCH_VISIBLE
-    : reveal.key === scopeKey
-      ? reveal.count
-      : RENDER_STEP
   const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me, lookNext))
   const renameOwner = useRef(patch)
   renameOwner.current = patch
@@ -926,6 +919,14 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
   const [expanded, setExpanded] = useState<string | null>(null)
+  const searchMode =
+    list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
+  const searchCollapsed = searchMode !== null && expanded !== scopeKey
+  const shownCount = searchCollapsed
+    ? SEARCH_VISIBLE
+    : reveal.key === scopeKey
+      ? reveal.count
+      : RENDER_STEP
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
