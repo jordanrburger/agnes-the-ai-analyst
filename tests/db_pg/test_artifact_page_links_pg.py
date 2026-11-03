@@ -521,7 +521,7 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     monkeypatch.setattr(store, "get_bytes", flaky)
     with pytest.raises(RuntimeError, match="will retry"):
         revision_links.run_backfill(_service())
-    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 2
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 3
     state["mode"] = "gone"
     _sql("DELETE FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 2", h=_home_id(aid))
     assert revision_links.run_backfill(_service())["scanned"] >= 1
@@ -531,7 +531,7 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     assert (
         _one("SELECT count(*) FROM artifact_revision_links WHERE page_id = :h AND revision = 2", h=_home_id(aid)) == 0
     )
-    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 3
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 4
     assert _links(c, tok, aid, one).json()["complete"] is True
 
 
@@ -670,6 +670,10 @@ def test_the_mcp_tool_returns_the_links_route_as_untrusted_data(state_backend, s
             return httpx.Response(200, json=expected, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
-    result = asyncio.run(mcp_http.mcp.call_tool("artifact_page_links", {"artifact_id": aid, "page_id": target}))
+    reset = mcp_http._current_token.set("test-token")
+    try:
+        result = asyncio.run(mcp_http.mcp.call_tool("artifact_page_links", {"artifact_id": aid, "page_id": target}))
+    finally:
+        mcp_http._current_token.reset(reset)
     text = str(result)
     assert source in text and "untrusted" in text

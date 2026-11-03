@@ -1360,8 +1360,8 @@ class ArtifactRevisionLinkScan(Base):
             ondelete="CASCADE",
         ),
     )
-    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
-    page_id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     unreadable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
@@ -1386,11 +1386,11 @@ class ArtifactRevisionLink(Base):
         CheckConstraint("target_ref ~ '^(home|ap_[0-9a-f]{32})$'", name="ck_artifact_revision_links_target"),
         Index("ix_artifact_revision_links_target", "artifact_id", "target_ref"),
     )
-    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
-    page_id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
     ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
-    target_ref: Mapped[str] = mapped_column(String, nullable=False)
+    target_ref: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class ArtifactPageVersion(Base):
