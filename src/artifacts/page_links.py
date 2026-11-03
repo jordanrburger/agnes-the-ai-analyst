@@ -80,7 +80,7 @@ class PageLinkResolver:
         from src.artifacts.pages import resolve_page
 
         try:
-            ref = resolve_page(artifact["id"], target)
+            ref = resolve_page(artifact["id"], target, verify=False)
         except NotFound:
             return None
         if ref.is_home:
