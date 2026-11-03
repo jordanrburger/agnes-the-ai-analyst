@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { compileBody, moveTier, policyAuditRows, previewTable, tierProblem } from './policyModel'
+import {
+  compileBody,
+  moveTier,
+  policyAuditRows,
+  previewTable,
+  tierProblem,
+  tierRevealOptions,
+} from './policyModel'
 
 describe('policy model', () => {
   it('turns rules and masks into the compile body, dropping half-filled rows', () => {
@@ -57,6 +64,10 @@ describe('policy model', () => {
     expect(tierProblem([])).toMatch(/at least one tier/)
     expect(tierProblem([{ groups: [], reveal: 'show' }])).toMatch(/at least one group/)
     expect(tierProblem([{ groups: ['HR'], reveal: 'show' }])).toBeNull()
+    const numeric = { name: 'n', type: 'INTEGER', pii: false, samples: [], distinct: null }
+    expect(
+      tierProblem([{ groups: ['HR'], reveal: 'last4' }], tierRevealOptions(numeric, false)),
+    ).not.toBeNull()
     const tiers = [
       { groups: ['HR'], reveal: 'show' },
       { groups: ['Support'], reveal: 'last4' },

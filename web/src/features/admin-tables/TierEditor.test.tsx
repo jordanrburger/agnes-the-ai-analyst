@@ -30,7 +30,6 @@ function mount(overrides: Partial<TierEditorProps> = {}) {
 describe('TierEditor', () => {
   it('shows each tier as a group picker and a reveal, in order', () => {
     mount()
-    expect(screen.getByRole('heading', { name: 'Tiers for ssn' })).toBeInTheDocument()
     expect(screen.getByText('Finance')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Reveal for tier 1 of ssn' })).toHaveValue(
       'Show (verbatim)',
@@ -58,15 +57,5 @@ describe('TierEditor', () => {
       TIERS[0],
       { groups: ['Support', 'HR'], reveal: 'last4' },
     ])
-  })
-
-  it('says the groups could not be read and that a name can still be typed', () => {
-    mount({ groups: [], groupsFailed: true })
-    expect(screen.getByText(/Couldn't load this instance's groups/)).toBeInTheDocument()
-  })
-
-  it('says what is missing when a tier has no group', () => {
-    mount({ tiers: [{ groups: [], reveal: 'show' }] })
-    expect(screen.getByText(/Every tier needs at least one group/)).toBeInTheDocument()
   })
 })

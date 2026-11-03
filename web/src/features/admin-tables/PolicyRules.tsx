@@ -21,6 +21,7 @@ import {
   OPERATORS_WITH_VALUE,
   newTier,
   tierProblem,
+  tierRevealOptions,
   type MaskValues,
   type RuleValues,
   type Tier,
@@ -250,7 +251,9 @@ export function PolicyRules({
     ...row.values,
     tiers: tiersOf(row.key),
   }))
-  const tierInvalid = tiered.filter((row) => tierProblem(tiersOf(row.key))).length
+  const tierInvalid = tiered.filter((row) =>
+    tierProblem(tiersOf(row.key), tierRevealOptions(byName.get(row.values.column), remote)),
+  ).length
   const fieldInvalid = rules.invalid + masks.invalid
   const invalid = fieldInvalid + tierInvalid
   const build = async () => {

@@ -98,11 +98,18 @@ export function tierRevealOptions(column: PolicyColumn | undefined, remote: bool
   ]
 }
 
-export function tierProblem(tiers: readonly Tier[]): string | null {
+export function tierProblem(
+  tiers: readonly Tier[],
+  reveals?: readonly { value: string }[],
+): string | null {
   if (tiers.length === 0)
     return 'Add at least one tier: a tiered mask needs at least one group and what it reveals.'
   if (tiers.some((tier) => tier.groups.length === 0))
     return 'Every tier needs at least one group: an empty group list matches nobody.'
+  const allowed = reveals && new Set(reveals.map((reveal) => reveal.value))
+  const stale = allowed ? tiers.findIndex((tier) => !allowed.has(tier.reveal)) : -1
+  if (stale >= 0)
+    return `Tier ${stale + 1} reveals something this column doesn't allow. Pick what it reveals again.`
   return null
 }
 

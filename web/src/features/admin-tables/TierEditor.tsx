@@ -29,7 +29,7 @@ export function TierEditor({
 }: TierEditorProps) {
   const disabled = lockedReason !== undefined
   const reveals = tierRevealOptions(info, remote)
-  const problem = tierProblem(tiers)
+  const problem = tierProblem(tiers, reveals)
   const update = (index: number, patch: Partial<Tier>) =>
     onChange(tiers.map((tier, n) => (n === index ? { ...tier, ...patch } : tier)))
   return (
