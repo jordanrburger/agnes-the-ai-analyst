@@ -232,7 +232,7 @@ wkArtifactsJobs -> apiNotify "Notifies the author of a review verdict" "in-proce
 wkArtifactsJobs -> otlpCollector "Artifact usage as OTLP logs" "HTTPS"
 wkArtifactsJobs -> coordination "artifacts-reconcile lease" "Redis"
 wkArtifactsJobs -> appState "Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections" "SQL"
-wkArtifactsJobs -> searchModels "Embeds heading sections for semantic search" "HTTPS"
+wkArtifactsJobs -> searchModels "Embeds heading sections of home documents and Pages for semantic search, each call from a separate worker process killed at its deadline" "HTTPS"
 wkCrawler -> apiSharepointAccess "Authorizes folder ACL roots and filters per-caller reindex outcomes" "in-process"
 wkCrawler -> coordination "Folder reindex Graph calls share the resource-unit budget once a permission walk has started" "Redis"
 wkCrawler -> wkSpPermissions "Folder reindex hides a rewritten file's ACL Binding and writes it back unverified, requesting an sp-delta run" "in-process"

@@ -1,27 +1,14 @@
 from __future__ import annotations
 
+import http.server
+import json
+import socket
 import threading
 import time
 
-import httpx
 import pytest
 
 from src.artifacts import search_models
-
-
-class _HeadersNeverArrive(httpx.BaseTransport):
-    def __init__(self) -> None:
-        self.started = threading.Event()
-        self.closed = threading.Event()
-        self.unblocked_by_close = False
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        self.started.set()
-        self.unblocked_by_close = self.closed.wait(5)
-        raise httpx.ReadError("connection closed", request=request)
-
-    def close(self) -> None:
-        self.closed.set()
 
 
 def _free_slots() -> int:
@@ -33,24 +20,69 @@ def _free_slots() -> int:
     return taken
 
 
-def test_a_timed_out_call_waiting_for_headers_frees_its_model_slot(monkeypatch):
-    transport = _HeadersNeverArrive()
+class _Echo(http.server.BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        out = json.dumps({"input": body["input"], "accept_encoding": self.headers.get("Accept-Encoding")}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def model_hosts(monkeypatch):
     monkeypatch.setattr(search_models, "_require_allowed", lambda url: None)
     monkeypatch.setattr(search_models, "_api_key", lambda: None)
-    monkeypatch.setattr(
-        search_models,
-        "_client",
-        lambda timeout_s, headers: httpx.Client(transport=transport, headers=headers, timeout=timeout_s),
+    echo = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Echo)
+    threading.Thread(target=echo.serve_forever, daemon=True).start()
+    stuck = socket.create_server(("127.0.0.1", 0))
+    accepted = threading.Event()
+    stop = threading.Event()
+
+    def trickle_headers() -> None:
+        conn, _ = stuck.accept()
+        accepted.set()
+        try:
+            conn.sendall(b"HTTP/1.1 200 OK\r\n")
+            while not stop.wait(0.05):
+                conn.sendall(b"X")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=trickle_headers, daemon=True).start()
+    yield (
+        f"http://127.0.0.1:{echo.server_port}/v1/embeddings",
+        f"http://127.0.0.1:{stuck.getsockname()[1]}/v1/embeddings",
+        accepted,
     )
+    stop.set()
+    stuck.close()
+    echo.shutdown()
+    search_models._shutdown()
+
+
+def test_a_model_that_never_finishes_its_headers_leaves_no_slot_taken_after_the_deadline(model_hosts):
+    echo_url, stuck_url, accepted = model_hosts
+    assert search_models._post(echo_url, {"input": ["warm"]}, time.monotonic() + 10) == {
+        "input": ["warm"],
+        "accept_encoding": "identity",
+    }
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
 
+    started = time.monotonic()
     with pytest.raises(search_models.SearchModelSkipped):
-        search_models._post("http://model.invalid/v1/embeddings", {"input": ["q"]}, time.monotonic() + 0.05)
+        search_models._post(stuck_url, {"input": ["q"]}, started + 0.3)
 
-    assert transport.started.is_set()
-    assert transport.closed.wait(1)
+    assert time.monotonic() - started < 1.0
+    assert accepted.is_set()
     give_up = time.monotonic() + 1
     while _free_slots() < search_models.MODEL_CALL_SLOTS and time.monotonic() < give_up:
-        time.sleep(0.002)
+        time.sleep(0.005)
     assert _free_slots() == search_models.MODEL_CALL_SLOTS
-    assert transport.unblocked_by_close
+    assert search_models._post(echo_url, {"input": ["after"]}, time.monotonic() + 10)["input"] == ["after"]

@@ -1198,7 +1198,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
-  - → `searchModels` Search model server — Embeds a search query and re-ranks the best artifacts the caller may read [HTTPS]
+  - → `searchModels` Search model server — Embeds a search query and re-ranks the best artifacts the caller may read, each call from a separate worker process killed at its deadline [HTTPS]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
@@ -2914,7 +2914,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; the search index job, which with better search on also splits each live head into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -2925,7 +2925,7 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - → `otlpCollector` OTLP collector — Artifact usage as OTLP logs [HTTPS]
   - → `coordination` Coordination backend — artifacts-reconcile lease [Redis]
   - → `appState` App state — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections [SQL]
-  - → `searchModels` Search model server — Embeds heading sections for semantic search [HTTPS]
+  - → `searchModels` Search model server — Embeds heading sections of home documents and Pages for semantic search, each call from a separate worker process killed at its deadline [HTTPS]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Queues an admin-triggered GC [job queue]
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]

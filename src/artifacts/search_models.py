@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
+import os
+import selectors
+import struct
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-
-import httpx
 
 SECTION = "search"
 SECRET_NAME = "search/api_key"
@@ -18,9 +23,12 @@ PROMPT_TEMPLATES = ("none", "qwen3")
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 MODEL_CALL_SLOTS = 8
+IDLE_WORKERS = 2
 
 _CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
 _SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
+_FRAME = struct.Struct(">Q")
+_OK, _SKIPPED = b"o", b"s"
 
 _QWEN3_QUERY_PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct "
@@ -38,36 +46,170 @@ class SearchModelSkipped(SearchModelError):
     pass
 
 
+class _Worker:
+    def __init__(self) -> None:
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", _WORKER_PATH],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            close_fds=True,
+            start_new_session=True,
+        )
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.stdin = self.proc.stdin.fileno()
+        self.stdout = self.proc.stdout.fileno()
+        os.set_blocking(self.stdin, False)
+        os.set_blocking(self.stdout, False)
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def kill(self) -> None:
+        with contextlib.suppress(OSError):
+            self.proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+            self.proc.wait(timeout=1)
+        for pipe in (self.proc.stdin, self.proc.stdout):
+            with contextlib.suppress(OSError):
+                if pipe is not None:
+                    pipe.close()
+
+
+_WORKER_PATH = str(Path(__file__).with_name("search_model_worker.py"))
+_POOL_LOCK = threading.Lock()
+_IDLE: list[_Worker] = []
+_POOL_PID = 0
+
+
+def _own_pool() -> None:
+    global _POOL_PID
+    if _POOL_PID != os.getpid():
+        _IDLE.clear()
+        _POOL_PID = os.getpid()
+
+
+def _spawn() -> _Worker:
+    try:
+        return _Worker()
+    except OSError:
+        raise SearchModelError("search model worker could not start") from None
+
+
+def _take() -> _Worker:
+    worker = None
+    with _POOL_LOCK:
+        _own_pool()
+        while _IDLE and worker is None:
+            candidate = _IDLE.pop()
+            if candidate.alive():
+                worker = candidate
+            else:
+                candidate.kill()
+        spare = not _IDLE
+    if worker is None:
+        worker = _spawn()
+    if spare:
+        with contextlib.suppress(SearchModelError):
+            _give_back(_spawn())
+    return worker
+
+
+def _give_back(worker: _Worker) -> None:
+    with _POOL_LOCK:
+        _own_pool()
+        if worker.alive() and len(_IDLE) < IDLE_WORKERS:
+            _IDLE.append(worker)
+            return
+    worker.kill()
+
+
+def _shutdown() -> None:
+    with _POOL_LOCK:
+        workers = list(_IDLE) if _POOL_PID == os.getpid() else []
+        _IDLE.clear()
+    for worker in workers:
+        worker.kill()
+
+
+atexit.register(_shutdown)
+
+
 class _Call:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._client: httpx.Client | None = None
+        self._worker: _Worker | None = None
         self.closed = False
 
-    def attach(self, client: httpx.Client) -> None:
+    def attach(self, worker: _Worker) -> None:
         with self._lock:
             if not self.closed:
-                self._client = client
+                self._worker = worker
                 return
-        client.close()
+        worker.kill()
         raise SearchModelSkipped("search deadline exhausted")
+
+    def detach(self) -> _Worker | None:
+        with self._lock:
+            worker, self._worker = self._worker, None
+        return worker
 
     def close(self) -> None:
         with self._lock:
             self.closed = True
-            client, self._client = self._client, None
-        if client is not None:
-            with contextlib.suppress(Exception):
-                client.close()
+            worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.kill()
 
 
-def _client(timeout_s: float, headers: dict[str, str]) -> httpx.Client:
-    return httpx.Client(
-        headers=headers,
-        timeout=httpx.Timeout(timeout_s),
-        limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
-        follow_redirects=False,
-    )
+class _Expired(Exception):
+    pass
+
+
+def _wait(selector: selectors.BaseSelector, fd: int, event: int, deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _Expired
+    selector.register(fd, event)
+    try:
+        if not selector.select(remaining):
+            raise _Expired
+    finally:
+        selector.unregister(fd)
+
+
+def _send(selector: selectors.BaseSelector, fd: int, data: bytes, deadline: float) -> None:
+    view = memoryview(data)
+    while view:
+        _wait(selector, fd, selectors.EVENT_WRITE, deadline)
+        try:
+            written = os.write(fd, view)
+        except BlockingIOError:
+            continue
+        view = view[written:]
+
+
+def _receive_exact(selector: selectors.BaseSelector, fd: int, size: int, deadline: float) -> bytes:
+    data = bytearray()
+    while len(data) < size:
+        _wait(selector, fd, selectors.EVENT_READ, deadline)
+        try:
+            chunk = os.read(fd, min(size - len(data), 1 << 20))
+        except BlockingIOError:
+            continue
+        if not chunk:
+            raise EOFError
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _exchange(worker: _Worker, request: bytes, deadline: float) -> tuple[bytes, bytes]:
+    with selectors.DefaultSelector() as selector:
+        _send(selector, worker.stdin, _FRAME.pack(len(request)) + request, deadline)
+        (size,) = _FRAME.unpack(_receive_exact(selector, worker.stdout, _FRAME.size, deadline))
+        if not 1 <= size <= MAX_RESPONSE_BYTES + 1:
+            raise EOFError
+        answer = _receive_exact(selector, worker.stdout, size, deadline)
+    return answer[:1], answer[1:]
 
 
 @dataclass(frozen=True)
@@ -179,30 +321,31 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
     remaining = deadline - time.monotonic()
     if remaining <= 0 or call.closed:
         raise SearchModelSkipped("search deadline exhausted")
-    received = bytearray()
-    client = _client(remaining, headers)
-    call.attach(client)
+    request = json.dumps(
+        {"url": url, "body": body, "headers": headers, "timeout": remaining, "max_bytes": MAX_RESPONSE_BYTES}
+    ).encode()
+    worker = _take()
+    call.attach(worker)
     try:
-        with client.stream("POST", url, json=body) as response:
-            if response.status_code != 200:
-                raise SearchModelError(f"search model answered {response.status_code}")
-            encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
-            if encoding != "identity":
-                raise SearchModelError("search model answered with an encoded body")
-            for chunk in response.iter_raw():
-                received.extend(chunk)
-                if len(received) > MAX_RESPONSE_BYTES:
-                    raise SearchModelError("search model answer is too large")
-                if call.closed or time.monotonic() > deadline:
-                    raise SearchModelSkipped("search deadline exhausted")
-    except Exception as exc:
-        if call.closed:
+        kind, payload = _exchange(worker, request, deadline)
+    except _Expired:
+        call.close()
+        raise SearchModelSkipped("search deadline exhausted") from None
+    except (OSError, EOFError, ValueError):
+        closed = call.closed
+        call.close()
+        if closed:
             raise SearchModelSkipped("search deadline exhausted") from None
-        if isinstance(exc, httpx.HTTPError):
-            raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
-        raise
+        raise SearchModelError("search model worker stopped") from None
+    finished = call.detach()
+    if finished is not None:
+        _give_back(finished)
+    if kind == _SKIPPED:
+        raise SearchModelSkipped(payload.decode(errors="replace"))
+    if kind != _OK:
+        raise SearchModelError(payload.decode(errors="replace"))
     try:
-        return json.loads(bytes(received))
+        return json.loads(payload)
     except ValueError:
         raise SearchModelError("search model answered with invalid JSON") from None
 

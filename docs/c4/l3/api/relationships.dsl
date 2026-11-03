@@ -306,7 +306,7 @@ apiWorkflows -> publicWeb "Reads the pages of a workflow's web.fetch step from i
 apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workflow owner for agnes.search_collection, under the owner's read scope" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
-apiArtifacts -> searchModels "Embeds a search query and re-ranks the best artifacts the caller may read" "HTTPS"
+apiArtifacts -> searchModels "Embeds a search query and re-ranks the best artifacts the caller may read, each call from a separate worker process killed at its deadline" "HTTPS"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
 apiArtifacts -> apiArtifactsBlobStore "Uploads design-system bundle versions; probes the store" "in-process"
 apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh" "in-process"

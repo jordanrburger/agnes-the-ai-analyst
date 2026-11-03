@@ -3294,7 +3294,7 @@ flowchart LR
   e_wkArtifactsJobs -->|"Artifact usage as OTLP logs [HTTPS]"| e_otlpCollector
   e_wkArtifactsJobs -->|"artifacts-reconcile lease [Redis]"| e_coordination
   e_wkArtifactsJobs -->|"Blob-deletion outbox, reserved versions, counters, usage records, the search…"| e_appState
-  e_wkArtifactsJobs -->|"Embeds heading sections for semantic search [HTTPS]"| e_searchModels
+  e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search, each…"| e_searchModels
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff

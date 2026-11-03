@@ -1700,7 +1700,24 @@ so a late write from an older job cannot bring them back, and a clear older than
 stored rows is skipped. The sweep also backfills artifacts whose rows are missing, belong
 to an older head or to another model (`model_fingerprint` = model, dimensions, the
 normalized endpoint address and the optional `search.embeddings.model_revision`), and
-stops at the first model failure. Pages are not indexed yet.
+stops at the first model failure. An embedding failure clears the artifact's rows the
+same fenced way (a tombstone with the job's generation), so a title, decision or Page
+change that could not be embedded is not left looking fresh and the sweep retries it.
+
+**Pages.** With `artifact_knowledge_spaces` on, the same job and the same write index the
+head Markdown (`source.md`) of each live, non-trashed Page: its sections carry `page_id`
+= the Page id and are prefixed `artifact title > page title > heading path`. One
+artifact's rows are its home document plus its Pages, replaced together under the fence
+above; a home document without sections keeps an empty `page_id = ''` row so the sweep
+sees it as indexed. The object-store reads are bounded: at most 400,000 characters of
+Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
+a Page version and trashing or restoring a Page enqueue the artifact's index job (only
+with `better_search` on). The job compares the artifact's live Pages (id, head version,
+title) before and after its write and runs again when they changed, as it does for
+decisions, because the job's idempotency key folds an enqueue into a job that is already
+running. Pages share the artifact's access, so the candidate query's visibility predicate
+covers them; it also drops rows of a Page trashed since the last write and, with the
+knowledge switch off, every Page row.
 
 **The `vector` extension added later.** Migration 0470 creates the `embedding` column as
 `vector` when it can create the extension and as `real[]` otherwise, and search stays on
@@ -1715,9 +1732,11 @@ search waits for it and changes nothing.
 
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
-`ix_artifact_search_sections_embedding_hnsw_<dims>` on
-`(embedding::vector(<dims>)) vector_cosine_ops` where `page_id = ''` and
-`vector_dims(embedding) = <dims>`, so rows of another length never break it. It is built
+`ix_artifact_search_sections_hnsw_<dims>` on
+`(embedding::vector(<dims>)) vector_cosine_ops` where
+`vector_dims(embedding) = <dims>` (home and Page rows alike), so rows of another length
+never break it; once it is valid the sweep drops the earlier home-only index
+`ix_artifact_search_sections_embedding_hnsw_<dims>`. It is built
 with `CREATE INDEX CONCURRENTLY` under a session advisory lock (one builder at a time,
 writes are not blocked), and an invalid leftover of a failed build is dropped and built
 again. An index for an earlier dimension stays until an operator drops it.
@@ -1740,7 +1759,9 @@ re-ranked on their title and best section, plus the second-best section only whe
 together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
 each passage), all of them from artifacts the caller may read. Only the returned page is
 then fetched in full. Paging covers at most 200 results. Each row may carry `best_section {heading,
-snippet}` (only when the section belongs to the head version the row shows); such a row's
+snippet, page_id, page_title}` (only when the section belongs to the head version the row
+shows; `page_id` and `page_title` are null for the home document, and a Page hit links to
+`/artifacts/<id>/pages/<page_id>`); such a row's
 `search_snippet` is that section's text, and only rows without one run the highlighted
 word-match snippet query. The
 response says `search_mode: semantic` with `reranked: true` when the re-ranking model
@@ -1750,8 +1771,19 @@ monotonic start. The deadline bounds model calls and database statements; a resp
 come back partial. Each model call gets the smaller of its own timeout and the time left,
 asks for an unencoded answer (`Accept-Encoding: identity`) so every received chunk is
 checked against the deadline and the size cap, and is closed from the caller's side when
-the time runs out (connecting, waiting for headers and a slowly trickling answer included). At most eight model calls run at
-once per process; a search that finds every slot taken does not wait: without an
+the time runs out (connecting, waiting for headers and a slowly trickling answer included).
+Each call runs in a separate worker process (`src/artifacts/search_model_worker.py`,
+started as `python -I` so it imports only the standard library and httpx, never the
+app, a database engine or a pool): the caller hands it the URL, body, headers (the
+vault key read for this call) and the time left over a pipe, waits on the pipe with the
+deadline, and kills the process when the time runs out or the search cancels the call,
+so no thread or slot can stay held by an endpoint that never finishes its headers or by
+a blocking name lookup. Workers start lazily per app process (a forked process starts its
+own), at most two stay idle between calls with one spare kept warm, a worker that
+answered is reused and a killed one is replaced; the process hop adds well under a
+millisecond to a call. The worker also sets an alarm of the call's timeout plus two
+seconds and exits when its pipe closes, so it never outlives its caller. At most eight
+model calls run at once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
 fused order with `reranked: false`. Every database statement of the search runs under a
 `statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share

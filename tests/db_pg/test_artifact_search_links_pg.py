@@ -462,25 +462,53 @@ def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_b
     assert "<mark>" in rows[0]["search_snippet"]
 
 
-def _serve_model(monkeypatch, handler) -> None:
-    import httpx
+@pytest.fixture
+def model_server():
+    import http.server
+    import threading
 
     from src.artifacts import search_models
 
-    transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(
-        search_models,
-        "_client",
-        lambda timeout_s, headers: httpx.Client(transport=transport, headers=headers, timeout=timeout_s),
-    )
+    servers = []
+
+    def serve(respond):
+        seen: list[dict] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append({"path": self.path, "accept_encoding": self.headers.get("Accept-Encoding")})
+                respond(self)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_port}/v1/embeddings", seen
+
+    yield serve
+    for server in servers:
+        server.shutdown()
+    search_models._shutdown()
+
+
+def _free_model_slots() -> int:
+    from src.artifacts import search_models
+
+    held = 0
+    while search_models._SLOTS.acquire(blocking=False):
+        held += 1
+    for _ in range(held):
+        search_models._SLOTS.release()
+    return held
 
 
 def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
-    state_backend, seeded_app_both, monkeypatch
+    state_backend, seeded_app_both, monkeypatch, model_server
 ):
     _skip_unless_pg(state_backend)
-    import httpx
-
     from app import switches
     from src.artifacts import semantic_search
     from src.artifacts.search_models import EmbeddingsConfig
@@ -492,34 +520,33 @@ def test_semantic_search_falls_back_to_words_when_the_embedding_model_fails(
     _index()
     assert "search_mode" not in c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()
 
+    def refuse(handler):
+        handler.send_response(503)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    url, seen = model_server(refuse)
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
-    config = EmbeddingsConfig(url="http://models.test/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=5000, batch=8)
     monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 10000)
     monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "vector_enabled", lambda self: True)
-    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
-    calls: list[str] = []
-
-    def refuse(request):
-        calls.append(str(request.url))
-        raise httpx.ConnectError("down", request=request)
-
-    _serve_model(monkeypatch, refuse)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
 
     body = c.get("/api/artifacts", params={"q": "capybara zeppelin"}, headers=me).json()
-    assert calls == ["http://models.test/v1/embeddings"]
+    assert [r["path"] for r in seen] == ["/v1/embeddings"]
     assert body["search_mode"] == "degraded"
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert "<mark>" in body["data"][0]["search_snippet"]
     assert "best_section" not in body["data"][0]
 
 
-def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_backend, seeded_app_both, monkeypatch):
+def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(
+    state_backend, seeded_app_both, monkeypatch, model_server
+):
     _skip_unless_pg(state_backend)
     import time
-    import types
-
-    import httpx
 
     from app import switches
     from src.artifacts import search_models, semantic_search
@@ -529,50 +556,45 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_bac
     c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     one = _create(c, me, "Notes", "The okapi budget was approved.")
     _index()
+    served: list[bytes] = []
 
+    def trickle(handler):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.end_headers()
+        try:
+            for piece in (b'{"data": [', b'{"index": 0, ', b'"embedding": ', b"[1, 0, 0, 0]}", b"]}"):
+                handler.wfile.write(piece)
+                handler.wfile.flush()
+                served.append(piece)
+                time.sleep(0.4)
+        except OSError:
+            pass
+
+    url, seen = model_server(trickle)
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
-    config = EmbeddingsConfig(url="http://models.test/v1/embeddings", model="m", dimensions=4, timeout_ms=900, batch=8)
+    config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=900, batch=8)
     monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
     monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 1000)
     monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "vector_enabled", lambda self: True)
-    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
-    clock = {"now": time.monotonic()}
-    fake_time = types.SimpleNamespace(monotonic=lambda: clock["now"])
-    monkeypatch.setattr(search_models, "time", fake_time)
-    monkeypatch.setattr(semantic_search, "time", fake_time)
-    served: list[bytes] = []
-
-    class Trickle(httpx.SyncByteStream):
-        def __iter__(self):
-            for piece in (b'{"data": [', b'{"index": 0, ', b'"embedding": ', b"[1, 0, 0, 0]}", b"]}"):
-                clock["now"] += 0.4
-                served.append(piece)
-                yield piece
-
-    sent_headers: list[httpx.Headers] = []
-
-    def slow(request):
-        sent_headers.append(request.headers)
-        return httpx.Response(200, stream=Trickle())
-
-    _serve_model(monkeypatch, slow)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
 
     body = c.get("/api/artifacts", params={"q": "okapi"}, headers=me).json()
     assert body["search_mode"] == "degraded"
     assert body["partial"] is True
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert len(served) < 5
-    assert sent_headers[0]["Accept-Encoding"] == "identity"
-    held = 0
-    while search_models._SLOTS.acquire(blocking=False):
-        held += 1
-    for _ in range(held):
-        search_models._SLOTS.release()
-    assert held == search_models.MODEL_CALL_SLOTS
+    assert seen[0]["accept_encoding"] == "identity"
+    give_up = time.monotonic() + 1
+    while _free_model_slots() < search_models.MODEL_CALL_SLOTS and time.monotonic() < give_up:
+        time.sleep(0.005)
+    assert _free_model_slots() == search_models.MODEL_CALL_SLOTS
 
 
-def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_backend, seeded_app_both, monkeypatch):
+def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(
+    state_backend, seeded_app_both, monkeypatch, model_server
+):
     _skip_unless_pg(state_backend)
     import threading
     import types
@@ -586,28 +608,27 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_ba
     one = _create(c, me, "Notes", "The pangolin budget was approved.")
     _index()
 
+    def endpoint(handler):
+        handler.send_response(500)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+
+    url, seen = model_server(endpoint)
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
-    config = EmbeddingsConfig(url="http://models.test/v1/embeddings", model="m", dimensions=4, timeout_ms=900, batch=8)
+    config = EmbeddingsConfig(url=url, model="m", dimensions=4, timeout_ms=900, batch=8)
     monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
     monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "vector_enabled", lambda self: True)
-    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "127.0.0.1")
     frozen = types.SimpleNamespace(monotonic=lambda: 1000.0)
     monkeypatch.setattr(search_models, "time", frozen)
     monkeypatch.setattr(semantic_search, "time", frozen)
     busy = threading.BoundedSemaphore(2)
     assert busy.acquire(blocking=False) and busy.acquire(blocking=False)
     monkeypatch.setattr(search_models, "_SLOTS", busy)
-    calls: list[str] = []
-
-    def endpoint(request):
-        calls.append(str(request.url))
-        raise AssertionError("no model call may start while every slot is busy")
-
-    _serve_model(monkeypatch, endpoint)
 
     body = c.get("/api/artifacts", params={"q": "pangolin"}, headers=me).json()
-    assert calls == []
+    assert seen == []
     assert body["search_mode"] == "degraded"
     assert body["partial"] is True
     assert [r["id"] for r in body["data"]] == [one["id"]]
@@ -647,3 +668,38 @@ def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
     run_index_job({"artifact_id": pub["id"]})
 
     assert pub["id"] in sections.stale_ids(config.fingerprint, 10)
+
+
+def test_live_pages_are_split_into_sections_under_the_artifact_and_page_title(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from app import switches
+    from src.artifacts import links
+    from src.artifacts.service import service
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: True if name in ("artifact_knowledge_spaces", "better_search") else real(name),
+    )
+    enqueued: list[str | None] = []
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Handbook", "Home text.")["id"]
+    page = c.post(
+        f"/api/artifacts/{aid}/pages",
+        json={"title": "Travel", "markdown": "# Booking\nUse the portal.\n## Refunds\nAsk finance."},
+        headers=me,
+    ).json()
+    gone = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Old", "markdown": "# Old\nGone."}, headers=me).json()
+    enqueued.clear()
+    assert c.delete(f"/api/artifacts/{aid}/pages/{gone['id']}", headers=me).status_code == 204
+    assert enqueued == [aid]
+
+    sections = links._page_sections(service(), aid, "Handbook")
+
+    assert {s.page_id for s in sections} == {page["id"]}
+    assert [s.heading_path for s in sections] == ["Booking", "Booking > Refunds"]
+    assert sections[1].text.startswith("Handbook > Travel > Booking > Refunds\n\n")
