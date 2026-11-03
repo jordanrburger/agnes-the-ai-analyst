@@ -227,7 +227,8 @@ function picksPluralWords(a, b) {
         : null
   if (pluralWordName(a) || pluralWordName(b))
     return (pluralWordName(a) || text(a) !== null) && (pluralWordName(b) || text(b) !== null)
-  if (text(a) !== null && text(b) !== null) return pluralVariants(text(a), text(b))
+  if (text(a) !== null && text(b) !== null)
+    return pluralVariants(text(a), text(b)) || COUNTED_ONE.test(text(a))
   const [ta, tb] = [templateText(a), templateText(b)]
   return ta !== null && tb !== null && (COUNTED_ONE.test(ta) || COUNTED_ONE.test(tb))
 }
@@ -246,8 +247,11 @@ const noManualPlural = {
         const test = node.test
         if (test.type !== 'BinaryExpression' || !COMPARISONS.has(test.operator)) return
         if (!isOne(test.left) && !isOne(test.right)) return
-        if (picksPluralWords(node.consequent, node.alternate))
-          context.report({ node, messageId: 'plural' })
+        const negated = test.operator === '!==' || test.operator === '!='
+        const picked = negated
+          ? picksPluralWords(node.alternate, node.consequent)
+          : picksPluralWords(node.consequent, node.alternate)
+        if (picked) context.report({ node, messageId: 'plural' })
       },
     }
   },

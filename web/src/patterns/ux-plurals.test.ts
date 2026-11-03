@@ -15,6 +15,11 @@ const COMPARISON = new Set([
   ts.SyntaxKind.ExclamationEqualsToken,
 ])
 
+const NEGATED = new Set([
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+])
+
 interface Exemption {
   kind: string
   reason: string
@@ -85,11 +90,12 @@ function literalText(e: ts.Expression): string | null {
   return null
 }
 
-function pickedWords(a: ts.Expression, b: ts.Expression): boolean {
-  const [x, y] = [unwrap(a), unwrap(b)]
+function pickedWords(one: ts.Expression, other: ts.Expression): boolean {
+  const [x, y] = [unwrap(one), unwrap(other)]
   if (wordName(x) || wordName(y))
     return (wordName(x) || ts.isStringLiteralLike(x)) && (wordName(y) || ts.isStringLiteralLike(y))
-  if (ts.isStringLiteralLike(x) && ts.isStringLiteralLike(y)) return pluralVariants(x.text, y.text)
+  if (ts.isStringLiteralLike(x) && ts.isStringLiteralLike(y))
+    return pluralVariants(x.text, y.text) || COUNTED_ONE.test(x.text)
   const [tx, ty] = [literalText(x), literalText(y)]
   if (tx === null || ty === null) return false
   return COUNTED_ONE.test(tx) || COUNTED_ONE.test(ty)
@@ -111,7 +117,9 @@ export function manualPlurals(source: string): number[] {
         ts.isBinaryExpression(test) &&
         COMPARISON.has(test.operatorToken.kind) &&
         (isOne(test.left) || isOne(test.right)) &&
-        pickedWords(node.whenTrue, node.whenFalse)
+        (NEGATED.has(test.operatorToken.kind)
+          ? pickedWords(node.whenFalse, node.whenTrue)
+          : pickedWords(node.whenTrue, node.whenFalse))
       )
         lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1)
     }
@@ -151,8 +159,9 @@ const b = \`item\${count !== 1 ? 's' : ''}\` + (n === 1 ? 'it was' : 'they were'
 const c = n === 1 ? '1 hour' : \`\${n} hours\`
 const d = (n: number, one: string, many: string) => (n === 1 ? one : many)
 const e = rows.length === 1 ? noun.one : noun.other
-const f = n === 1 ? \`1 tool isn't available\` : \`\${n} tools aren't available\``
-    expect(manualPlurals(source)).toEqual([1, 2, 2, 3, 4, 5, 6])
+const f = n === 1 ? \`1 tool isn't available\` : \`\${n} tools aren't available\`
+const g = n === 1 ? '1 item' : '2 items'`
+    expect(manualPlurals(source)).toEqual([1, 2, 2, 3, 4, 5, 6, 7])
   })
 
   it('ignores a comparison with one that picks something other than words, or a singular sentence of its own', () => {
