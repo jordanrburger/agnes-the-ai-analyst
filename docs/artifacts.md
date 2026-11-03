@@ -6484,11 +6484,16 @@ binary archive.
   README. History files are never rewritten, and the import accepts both
   values. Older binaries refuse `projections` archives, so roll back by exporting
   again after the rollback, not by importing a new archive into an old build. The
-  reader's Markdown export resolves the same links to reader URLs. `/raw` and
+  reader's Markdown export resolves the same links to reader URLs and turns a link it cannot
+  resolve into its link text. `/raw` and
   `/source` stay byte-exact; agent reads (`GET /api/artifacts/{id}/content`,
   `.../pages/{page}/content`, MCP `artifact_read` and `artifact_page_read`) return the source
   unchanged plus `links: [{target, resolved_page_id, url, status}]`
-  (`resolved`, `trashed`, `unpublished`, `unknown`). The storage stays as it is (main-document versions
+  (`resolved`, `trashed`, `unpublished`, `unknown`); this list shape supersedes the design's
+  `page_links` map, and callers without Editor access see `unknown` for every target that is
+  not a published page. The rewriter parses once, locates real link destinations (inline,
+  reference and autolinks, including escaped and entity-encoded forms), and accepts the result
+  only when a second parse differs from the first in exactly those links. The storage stays as it is (main-document versions
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.
