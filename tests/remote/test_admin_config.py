@@ -159,6 +159,7 @@ SWEEP: dict[str, SweptFlag] = {
         (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
     ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
+    "better_search": SweptFlag(("features", "better_search")),
     "studio": SweptFlag(
         ("studio", "enabled"),
         (
