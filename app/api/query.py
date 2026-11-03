@@ -3300,7 +3300,6 @@ def _materialized_hint_for_query_error(
         return None
     rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
     missing = (missing_table_name(error_msg) or "").lower()
-    searched_text = missing or _mask_sql_for_guard(sql.lower(), mask_comments=True)
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
             continue
@@ -3309,16 +3308,18 @@ def _materialized_hint_for_query_error(
         for cand in candidates:
             if not cand:
                 continue
-            cand_l = str(cand).lower()
-            # Word-boundary-ish check — `\b` doesn't match `.` so
-            # `bq.dataset.cand` would still hit, which is fine for the
-            # hint path (the operator is referring to the same table).
-            if re.search(r"\b" + re.escape(cand_l) + r"\b", searched_text):
+            if _failed_statement_names(str(cand).lower(), missing, sql):
                 return _build_materialized_hint(r)
     for r in rows:
         if missing and missing in _registry_row_names(r):
             return _table_not_ready_message(r)
     return None
+
+
+def _failed_statement_names(candidate: str, missing: str, sql: str) -> bool:
+    if missing:
+        return candidate in {missing, missing.rsplit(".", 1)[-1]}
+    return re.search(r"\b" + re.escape(candidate) + r"\b", _mask_sql_noise(sql).lower()) is not None
 
 
 def _relations_in_query_scope(analytics: duckdb.DuckDBPyConnection) -> set[str]:
