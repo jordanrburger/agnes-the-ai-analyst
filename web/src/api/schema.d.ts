@@ -18050,9 +18050,11 @@ export interface paths {
          *     the target is re-checked here (otherwise a caller could push a file into
          *     someone else's collection).
          *
-         *     When the source collection is left empty it is soft-deleted: a single-file
-         *     artifact IS its file in the Library, so dragging that file into a folder
-         *     must not strand an empty husk in the listing.
+         *     When the source collection is left empty and the caller may delete it (its
+         *     owner or an admin), it is soft-deleted and its grants are removed: a
+         *     single-file artifact IS its file in the Library, so dragging that file into
+         *     a folder must not strand an empty husk in the listing. For anyone else, and
+         *     for a collection a source connection feeds, the empty collection stays.
          *
          *     The file's body and its extracted facts move with it, so search and the
          *     fact graph follow the file into the target collection rather than
@@ -42585,6 +42587,11 @@ export interface components {
         };
         /** Body_password_login_web_auth_password_login_web_post */
         Body_password_login_web_auth_password_login_web_post: {
+            /**
+             * Csrf Token
+             * @default
+             */
+            csrf_token: string;
             /** Email */
             email: string;
             /**

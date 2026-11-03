@@ -1,5 +1,6 @@
 import { Alert, Badge } from '@keboola/design'
 import { CodeBlock, Note, StatusMark, Timestamp } from '../../patterns'
+import { copyText } from '../../patterns/useCopy'
 import type {
   DangerAction,
   FormField,
@@ -198,14 +199,11 @@ function editorFields(kind: PromptKind, prompt: Prompt, deps: SectionDeps): Form
   const copyRendered = async (content: string) => {
     try {
       const rendered = await deps.client.preview(kind, content)
-      await navigator.clipboard.writeText(rendered)
-      await deps.saved('Copied rendered prompt to clipboard')
+      if (await copyText(rendered, { copied: null, failed: null }))
+        await deps.saved('Copied rendered prompt to clipboard')
+      else deps.failed('Clipboard blocked — use Preview and copy manually')
     } catch (error) {
-      deps.failed(
-        error instanceof DOMException
-          ? 'Clipboard blocked — use Preview and copy manually'
-          : failureMessage(error),
-      )
+      deps.failed(failureMessage(error))
     }
   }
   return [

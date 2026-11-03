@@ -8262,7 +8262,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The Home page at /dashboard: what needs you, your agents' results, "
                 "recent chats and a calendar card, with a Home item in the rail. "
-                "OFF by default: /dashboard redirects to Chat (or the Library "
+                "Unset, it follows the new look: whoever sees the new look gets Home. "
+                "Off: /dashboard redirects to Chat (or the Library "
                 "without a chat grant). Hides UI only."
             ),
         },
@@ -8282,7 +8283,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The new look. off (default): nobody gets it. preview: a person opts in per "
                 "browser with ?look=next. on: everyone gets it; ?look=current takes one browser "
-                "back. Takes effect on the next page load."
+                "back. The new look includes the Home page unless Home page is set on its own. "
+                "Takes effect on the next page load."
             ),
         },
         "artifacts_apps_merged_enabled": {
@@ -10409,6 +10411,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
                     source = "preset"
                 else:
                     source = "default"
+            if flag.name == "home_dashboard" and source == "default":
+                from app.web.look import look_mode
+
+                effective = look_mode() == "on"
         out.append(
             {
                 "name": flag.name,

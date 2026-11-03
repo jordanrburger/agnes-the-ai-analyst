@@ -26,7 +26,7 @@ import {
 } from '../../patterns'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useMotionEnv } from '../../patterns/motion'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import {
   claimsByDocument,
   documentLabel,
@@ -253,13 +253,11 @@ function useDebounced(value: string, delay: number) {
   return settled
 }
 
-async function copyLink(href: string, name: string) {
-  try {
-    await navigator.clipboard.writeText(href)
-    toast.success(`Link to ${name} copied`)
-  } catch {
-    toast.error('The link could not be copied. Copy it from the address bar instead.')
-  }
+function copyLink(href: string, name: string) {
+  return copyText(href, {
+    copied: `Link to ${name} copied`,
+    failed: 'The link could not be copied. Copy it from the address bar instead.',
+  })
 }
 
 export function KnowledgeExplorer({

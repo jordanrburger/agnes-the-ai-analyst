@@ -76,6 +76,9 @@ case "$cmd" in
                 ;;
             pg_restore)
                 cat >/dev/null   # drain stdin so the redirect never blocks
+                if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -f "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -L "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -s "$FAKE_RESTORE_WATCH_FILE" ]; then
+                    echo "restore saw the empty log file" >> "$TRANSCRIPT"
+                fi
                 case " $* " in
                     *" --list "*)
                         printf '%s\n' \
@@ -362,9 +365,13 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
     AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
     FAKE_PG_CONTAINER_UP=1 \
+    FAKE_RESTORE_WATCH_FILE="$dated_dest/pg-verify.log" \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
     bash "$sandboxed" || fail "P: script exited non-zero with planted links"
+
+grep -qF "restore saw the empty log file" "$transcript" \
+    || fail "P: pg-verify.log must exist while the restore runs, Cuesta's release gate reads it"
 
 [ "$(cat "$tmp/victim")" = "host file" ] || fail "P: a planted link was written through"
 for name in STATUS PG_STATUS verify.log pg-verify.log pg-backup.log agnes-postgres.dump; do

@@ -637,3 +637,72 @@ function CustomFieldPage() {
 export const CustomField: Story = {
   render: () => <CustomFieldPage />,
 }
+
+const DATASETS = ['analytics', 'finance', 'marketing']
+const TABLES: Record<string, string[]> = { analytics: ['events', 'sessions'], finance: ['orders'] }
+
+function SuggestionsPage() {
+  return (
+    <FormPage<{ dataset: string; table: string }>
+      query={loaded({ dataset: 'analytics', table: '' })}
+      header={() => ({ eyebrow: 'Table', title: 'events' })}
+      sections={(row): FormSection[] => [
+        {
+          id: 'source',
+          title: 'Source',
+          fields: [
+            {
+              kind: 'text',
+              name: 'dataset',
+              label: 'Dataset',
+              placeholder: 'e.g. analytics',
+              suggest: {
+                label: 'Discover',
+                busyLabel: 'Discovering…',
+                load: async () => DATASETS.map((value) => ({ value })),
+                loaded: (count) => `Loaded ${count} datasets`,
+                empty: () => 'No datasets. Type the dataset name instead.',
+              },
+            },
+            {
+              kind: 'text',
+              name: 'table',
+              label: 'Source table / view',
+              placeholder: 'e.g. orders',
+              suggest: {
+                label: 'List tables',
+                busyLabel: 'Listing…',
+                unavailable: (v) =>
+                  String(v.dataset ?? '').trim() ? null : 'Fill in the dataset first.',
+                load: async (v) =>
+                  (TABLES[String(v.dataset)] ?? []).map((value) => ({
+                    value,
+                    label: `${value} (TABLE)`,
+                  })),
+                loaded: (count) => `Loaded ${count} tables`,
+                empty: (v) => `No tables in ${String(v.dataset)}. Type the table name.`,
+                dependsOn: ['dataset'],
+              },
+            },
+          ],
+          values: { dataset: row.dataset, table: row.table },
+          onSubmit: async () => {},
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading table…" />}
+      failed={<StateView state="failed" message="Could not load the table." />}
+    />
+  )
+}
+
+export const TextSuggestions: Story = {
+  render: () => <SuggestionsPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('button', { name: 'List tables' }))
+    const table = canvas.getByLabelText('Source table / view')
+    await waitFor(() =>
+      expect(document.getElementById(table.getAttribute('list') ?? '')?.children).toHaveLength(2),
+    )
+  },
+}

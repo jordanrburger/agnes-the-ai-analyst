@@ -26,6 +26,8 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -131,7 +133,6 @@ def _seed_admin_token() -> str:
 
 
 class TestSchema:
-
     def test_column_defaults_false(self, fresh_db):
         import duckdb
         import os
@@ -398,7 +399,8 @@ class TestWebLogin:
         _seed_user("web-ok@test.com", password_hash=_ph().hash(pw))
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-ok@test.com", "password": pw},
+            data={"email": "web-ok@test.com", "password": pw, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         assert resp.status_code == 302
         assert "access_token" in resp.cookies or "access_token" in resp.headers.get("set-cookie", "")
@@ -412,7 +414,8 @@ class TestWebLogin:
         )
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-forced@test.com", "password": pw},
+            data={"email": "web-forced@test.com", "password": pw, "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         assert resp.status_code == 303
         loc = resp.headers["location"]
@@ -438,7 +441,8 @@ class TestWebLogin:
         )
         resp = app_client.post(
             "/auth/password/login/web",
-            data={"email": "web-bad@test.com", "password": "wrong-pass"},
+            data={"email": "web-bad@test.com", "password": "wrong-pass", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
         )
         # Should be 302 to login page error, not 303 to reset.
         assert resp.status_code == 302

@@ -401,6 +401,11 @@ use `require_collection_edit`, which runs the read gate first and then
 `{"reason": "collection_edit_required", "collection_id", "hint"}`. The MCP
 tools reach these routes through REST and inherit the gate.
 
+Moving the last file out of a collection deletes the emptied collection and its
+grants only when the caller may delete it (its owner or an admin) and no source
+connection feeds it. For an edit grantee the empty collection stays with its
+owner.
+
 Restricted principals: an `AgentPrincipal` may edit only when the collection
 is in its intersection and its owner (and its caller, when it has one) can
 edit without the admin short-circuit; every other principal is read-only.

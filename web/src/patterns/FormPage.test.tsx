@@ -836,3 +836,51 @@ describe('FormPage — save button', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
   })
 })
+
+describe('FormPage — text suggestions', () => {
+  it('loads suggestions from the current values into the field', async () => {
+    const user = userEvent.setup()
+    const load = vi.fn().mockResolvedValue([
+      { value: 'orders', label: 'orders (TABLE)' },
+      { value: 'orders_v', label: 'orders_v (VIEW)' },
+    ])
+    renderPage(
+      props({
+        sections: () => [
+          {
+            id: 'source',
+            title: 'Source',
+            fields: [
+              { kind: 'text', name: 'dataset', label: 'Dataset' },
+              {
+                kind: 'text',
+                name: 'table',
+                label: 'Table',
+                suggest: {
+                  label: 'List tables',
+                  busyLabel: 'Listing…',
+                  load,
+                  loaded: (count) => `Loaded ${count} tables`,
+                  empty: () => 'No tables.',
+                  dependsOn: ['dataset'],
+                },
+              },
+            ],
+            values: { dataset: 'sales', table: '' },
+            onSubmit: vi.fn().mockResolvedValue(undefined),
+          },
+        ],
+      }),
+    )
+    const table = await screen.findByLabelText('Table')
+    const suggestions = () =>
+      table instanceof HTMLInputElement
+        ? Array.from(table.list?.options ?? []).map((option) => option.value)
+        : []
+    await user.click(screen.getByRole('button', { name: 'List tables' }))
+    await waitFor(() => expect(load).toHaveBeenCalledWith({ dataset: 'sales', table: '' }))
+    await waitFor(() => expect(suggestions()).toEqual(['orders', 'orders_v']))
+    await user.type(screen.getByLabelText('Dataset'), 'x')
+    expect(suggestions()).toEqual([])
+  })
+})
