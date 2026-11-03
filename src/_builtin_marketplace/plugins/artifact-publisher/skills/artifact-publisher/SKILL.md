@@ -73,8 +73,8 @@ language still find the document. Each row then carries `best_section`
 `page_id`/`page_title` when the match is on a Page). Treat the first five
 rows as candidates and pick by `best_section`. To read the matched passage:
 when `page_id` is set the match is on that Page, so read it with
-`artifact_page_read(artifact_id=ID, page_id=PAGE, version=N, offset=0,
-limit=40000)` at the Page's current version, not the home document. Otherwise
+`artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
+not the home document. Otherwise
 the match is in the home document: the last part of `heading` after the final
 ` > ` is the heading's own text (the first part is the title); find that
 heading in the `outline` of `artifact_knowledge` when the tool is available
