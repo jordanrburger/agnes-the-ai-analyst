@@ -659,6 +659,15 @@ extraction, the store's security review and the AI key check, so enable Haiku
 **Corporate memory → Memory model** names another model, and until it is
 enabled memory runs on the session analysis model and the server log says so.
 
+On Vertex AI the chat command line does its background work, such as naming a
+session, on `claude-sonnet-4-5@20250929` unless told otherwise, and a project
+that has not enabled that model answers 404 on every turn. **Chat → Advanced
+settings → Model for chat background work on Vertex AI** names a model your
+project has enabled, for example `claude-haiku-4-5@20251001`, and applies to the
+next chat session. It is separate from the model the chat answers with. An agent
+pinned to another model also needs this model listed in
+`chat.agent_api_utility_models`, or the call is refused.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -700,12 +709,21 @@ ignored:
   beats the model setting of the feature itself.
 - **Model cascades** names a stronger tier or model for the same keys. When the first
   model's answer comes back malformed, cut off or refused, the call runs once
-  more on the stronger one. A cascade needs a route under the same key.
+  more on the stronger one. A cascade needs a route under the same key, and a
+  model with no built-in price needs one in Admin-set prices.
+- **Admin-set prices** gives a price to a model {{ brand }} has no built-in price
+  for, such as a Gemini model, so its calls are not costed at Claude Opus rates.
+  It shows while **Route AI calls by task** is on. The key is the model id and
+  the value its price in USD per million tokens, for example
+  `input=0.30 output=2.50 cache_read=0.03`. Leave out `cache_read` for a model
+  that does not cache prompts. A model {{ brand }} already prices cannot be
+  given another price.
 
 {{ brand }} refuses a save that names an unknown workload, a tier that does not
-exist, a cascade without a route, or a non-Claude model for a workload that
-only works with Claude, and the refusal names the field. Chat and agents running
-in a sandbox are not routed; an agent's own model setting always wins.
+exist, a cascade without a route, a cascade onto a model with no price (while
+the switch is on, and in the save that turns it on), a price it cannot read, or a non-Claude model for a workload that only works with
+Claude, and the refusal names the field. Chat and agents running in a sandbox
+are not routed; an agent's own model setting always wins.
 
 #### Check the routes (technical)
 
@@ -727,6 +745,19 @@ would have cost had the cascade model answered every call (the cascade-only
 cost per call). When the cascade alone would be cheaper, the route carries the
 `cascade_costs_more` warning: send that purpose back to the cascade model's
 tier and drop the cheaper first attempt.
+
+#### Estimate a route change (technical)
+
+Before you route a kind of call to another model, `agnes admin telemetry
+llm-route-preview KEY TARGET` (for example `session_analysis/session_facets
+light`, optionally `--window 7d` and `--json`) prices the last 30 days of that
+work's recorded calls at the target's rates: its uncached input, cache writes,
+cache reads and output, each at its own rate, next to what the calls cost as
+recorded. It counts only the calls the route would move, and it refuses a kind
+of call that ignores routes, such as the readiness probe or chat's own turns. It is an estimate,
+because it assumes the new model gets the same tokens. It says so when the target does not cache prompts, since a workload
+that reads most of its input from the cache can then cost more on a model with
+a lower list price, and when the target has no price yet.
 
 ## SharePoint read model
 

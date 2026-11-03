@@ -763,7 +763,10 @@ builder, a document id for extraction, a session id for auto-title) — plus
 the four token kinds, `cost_usd`, and `priced_as`: the rates the row was priced at
 (`src/llm_pricing.py`), stored beside the figure so any row can be
 re-derived rather than taken on trust. An unknown model prices at the same
-`DEFAULT_PRICE` every other surface uses, and `priced_as` says so.
+`DEFAULT_PRICE` every other surface uses, and `priced_as` says so
+(`price_key: default`). With the `llm_model_routing` switch on, an admin can
+give such a model its own price in `ai.prices`; a row priced from it says
+`price_key: admin:<model id>` (see [Admin-set prices](llm-routing.md#admin-set-prices)).
 
 ### Reading it
 
@@ -797,6 +800,11 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   telemetry shadow-runs`) — how shadow runs on other models compared with
   the real agent runs, per setup and run length; see
   [Run review and shadow runs](agents.md#run-review-and-shadow-runs).
+- `GET /api/admin/telemetry/llm-routes` and `.../llm-routes/preview`
+  (`agnes admin telemetry llm-routes`, `llm-route-preview`) — which model each
+  workload and purpose routes to, and an estimate of what one would cost on
+  another model from its recorded token mix; see
+  [Cost preview](llm-routing.md#cost-preview).
 - `/admin/telemetry` has an "LLM cost" section reading `llm-cost` by
   workload with a window selector, and the `agnes_llm_calls` table in the
   `agnes-usage` data package (own rows for a non-admin grantee, everything
@@ -842,8 +850,9 @@ they may read (one no knowledge repository was opened in; while super-admin
 mode is off every admin holds that right): `llm-calls` and `agnes_llm_calls`
 leave it out for anyone else, and for an admin viewing as the person. The
 `agnes_ops_*` recent-call and recent-error lists leave it out. Every aggregate
-that splits by purpose (`llm-cost by=purpose`, the LLM routes page and
-`agnes_ops_llm_daily`) counts it under chat's ordinary `completion` label, so a
+that splits by purpose (`llm-cost by=purpose`, the LLM routes page, the route
+cost preview and `agnes_ops_llm_daily`) counts it under chat's ordinary
+`completion` label, and the cost preview refuses to price it on its own, so a
 rolling window shows chat spend moving, not an instruction being captured; the
 totals are unchanged. The latest-chat-turn model on the server overview and a
 turn's failure in product events leave the call out. The tool call that

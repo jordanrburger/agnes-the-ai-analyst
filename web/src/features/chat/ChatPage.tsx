@@ -961,14 +961,10 @@ export const ChatPage = ({
                 onSelect: () => {
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
-                    (error: unknown) =>
-                      toast.error(
-                        agentStartMessage(
-                          brand,
-                          errorCode(error),
-                          error instanceof Error ? error.message : '',
-                        ),
-                      ),
+                    (error: unknown) => {
+                      const raw = error instanceof Error ? error.message : ''
+                      toast.error(agentStartMessage(brand, errorCode(error), raw))
+                    },
                   )
                 },
               },
