@@ -200,9 +200,10 @@ unaffected. The resolved pool settings are logged once, at engine
 creation.
 
 When a caller gives up waiting for a connection, the process logs a warning,
-`database connection wait timed out`, at most once a minute. It lists everything
-holding or waiting for a connection in that process, grouped by the code that
-asked for it, with the oldest age in each group: `held` has a connection,
+`database connection wait timed out`, at most once a minute per connection pool
+(a process normally has one). It lists everything holding or waiting for a
+connection in that pool, grouped by the code that asked for it, with the oldest
+age in each group: `held` has a connection,
 `connecting` has passed the thread limit and is waiting on the pool or its
 liveness check, `waiting` has not passed the thread limit yet. The
 `connection_holds` field repeats this per connection with its thread and request
