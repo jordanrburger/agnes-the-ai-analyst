@@ -3541,7 +3541,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_issue_triage_history": "issue.triage_history_read",
     "resolve_assigned_issue": "issue.resolved",
     "issue_reassign": "issue.reassigned",
-    "issue_awaiting_reporter": "issue.awaiting_reporter",
+    "issue_await_reporter": "issue.awaiting_reporter",
     "assigned_issue_awaiting_reporter": "issue.awaiting_reporter",
     "issue_mark_duplicate": "issue.marked_duplicate",
     "shared_issues_list": "issue.shared_read",

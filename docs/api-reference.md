@@ -5209,7 +5209,7 @@ externally_managed` for a report the support tracker holds, `409
 report_resolved`, `409 already_awaiting`, `409 not_awaiting`; `404 not_found`
 while the `issue_awaiting_reporter` switch is off. A reply from the reporter or
 a participant moves it back to `open`. Audited `issue.awaiting_reporter`. CLI
-`agnes admin issue await-reporter`; MCP `issue_awaiting_reporter`. See
+`agnes admin issue await-reporter`; MCP `issue_await_reporter`. See
 `docs/issue-reporting.md` → *Waiting on the reporter*.
 
 `POST /api/admin/issues/{issue_id}/unlink-external` (admin, `{reason}`)

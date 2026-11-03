@@ -1177,7 +1177,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "issue_queue_list",
     "issue_reply",
     "issue_resolve",
-    "issue_awaiting_reporter",
+    "issue_await_reporter",
     "issue_unlink_external",
     "assigned_issues_list",
     "resolve_assigned_issue",
@@ -1788,7 +1788,7 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "design_system_import_examples",
         "issue_queue_list",
         "issue_resolve",
-        "issue_awaiting_reporter",
+        "issue_await_reporter",
         "issue_unlink_external",
         "semantic_model_coverage",
         "semantic_layer_health",
@@ -1900,7 +1900,7 @@ RESPONDER_QUEUE_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 AWAITING_REPORTER_TOOL_NAMES: frozenset[str] = frozenset(
-    {"issue_awaiting_reporter", "assigned_issue_awaiting_reporter"}
+    {"issue_await_reporter", "assigned_issue_awaiting_reporter"}
 )
 
 PARTICIPANT_TOOL_NAMES: frozenset[str] = frozenset(
@@ -8941,7 +8941,7 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False)
-    async def issue_awaiting_reporter(issue_id: str, waiting: bool = True) -> dict:
+    async def issue_await_reporter(issue_id: str, waiting: bool = True) -> dict:
         """Mark an open issue report as waiting on its reporter, or take that back (admin only).
 
         Args:

@@ -993,7 +993,7 @@ neither of which the analyst tables expose.
 Behind the `issue_awaiting_reporter` rollout switch (off by default). Whoever
 can resolve a report can also mark it **waiting on its reporter**: an admin
 (`POST /api/admin/issues/{id}/awaiting-reporter`, `agnes admin issue
-await-reporter ID`, MCP `issue_awaiting_reporter`, the button beside Resolve on
+await-reporter ID`, MCP `issue_await_reporter`, the button beside Resolve on
 `/admin/issues`) and, with responder queues on, a responder of the report
 (`POST /api/issues/{id}/awaiting-reporter` with the report's `version`, checked
 like a resolve, `agnes issue await-reporter ID --version N`, MCP
@@ -1055,7 +1055,7 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
 are on; `shared_issues_list`, `issue_participant_add` and
 `issue_participant_remove`, listed only while `issue_participants` is on; and
-`issue_awaiting_reporter` (admin) and `assigned_issue_awaiting_reporter`
+`issue_await_reporter` (admin) and `assigned_issue_awaiting_reporter`
 (responders, also needing responder queues), listed only while
 `issue_awaiting_reporter` is on.
 
