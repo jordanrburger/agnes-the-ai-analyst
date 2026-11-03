@@ -1430,7 +1430,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/page-data/refusal": "exempt:ui_support",
     "GET /api/me/home/pins": "exempt:self",
     "GET /api/me/home/tile-candidates": "exempt:self",
-    "GET /api/me/home/usage/{key}": "exempt:ui_support",
+    "GET /api/me/home/usage/{key}": "home.usage.read",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",
@@ -2877,6 +2877,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/activity/sync",
         "GET /api/admin/adoption/kpis",
         "GET /api/admin/adoption/users/{user_id}/kpis",
+        "GET /api/me/home/usage/{key}",
         "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",

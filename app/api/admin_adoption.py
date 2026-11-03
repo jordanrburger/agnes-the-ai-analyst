@@ -405,6 +405,14 @@ def active_people(cutoff: datetime) -> int:
     return _active(cutoff).people
 
 
+def _unattributed(session_rows: list[dict]) -> list[dict]:
+    return [r for r in session_rows if not r.get("user_id")]
+
+
+def unattributed_prompts(cutoff: datetime) -> int:
+    return sum(r["prompts"] for r in _unattributed(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
+
+
 @router.get("/kpis", response_model=AdoptionKpisResponse)
 def adoption_kpis(
     window: str = Query("7d"),
@@ -421,7 +429,7 @@ def adoption_kpis(
     active = _active(cutoff)
     k, by_user, session_rows = active.kpis, active.connector_by_user, active.session_rows
     usage = _usage(None, cutoff)
-    unattributed = [r for r in session_rows if not r.get("user_id")]
+    unattributed = _unattributed(session_rows)
     unattributed_tokens = sum(r["tokens"] for r in unattributed)
     _audit(user, "adoption.kpis", {"window": window})
     return {

@@ -189,6 +189,10 @@ def _usage_value(user: Any, key: str) -> ArtifactQueryResult | None:
     number = usage.find(key)
     if number is None or not usage.enabled() or not usage.may_see(user, number):
         return None
+    if number.scope == "instance":
+        from app.api.activity import audit_filtered_read
+
+        audit_filtered_read(user, "home.usage.read", {"key": key})
     return ArtifactQueryResult.model_validate(usage.value(number, human_id(user)))
 
 

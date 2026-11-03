@@ -28,6 +28,12 @@ def _questions(user_id: str | None, since: datetime) -> int:
     return sum(int(t.get("prompts") or 0) for t in totals.values())
 
 
+def _all_questions(_user_id: str | None, since: datetime) -> int:
+    from app.api.admin_adoption import unattributed_prompts
+
+    return _questions(None, since) + unattributed_prompts(since)
+
+
 def _agent_runs(user_id: str | None, since: datetime) -> int:
     from src.repositories import agent_runs_repo
 
@@ -60,7 +66,7 @@ NUMBERS: tuple[UsageNumber, ...] = (
         label="All questions",
         description="Questions everyone on this instance asked",
         scope="instance",
-        count=_questions,
+        count=_all_questions,
     ),
     UsageNumber(
         key="instance_agent_runs",
