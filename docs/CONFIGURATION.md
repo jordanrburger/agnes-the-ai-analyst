@@ -453,9 +453,10 @@ instance's own network. All keys live in the `search:` section, are editable in
 call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
 `.model` empty, search stays word matching. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
-on save and before every call. The database needs the `vector` extension: the
-migration creates it when it can, and without it the instance stays on word
-matching.
+on save and before every call. The `vector` extension is optional: the
+migration creates it when it can; without it the section vectors are stored as
+arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`.
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
