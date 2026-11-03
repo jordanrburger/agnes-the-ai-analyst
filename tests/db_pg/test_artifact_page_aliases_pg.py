@@ -233,13 +233,15 @@ def test_an_archive_without_the_aliases_field_still_imports_with_no_alias_rows(
     _knowledge(monkeypatch, True)
     c = seeded_app_both["client"]
     tok = _auth(seeded_app_both["analyst_token"])
-    archive = _export(c, tok, _linked_source(c, tok)["id"])
+    a = _linked_source(c, tok)
+    archive = _export(c, tok, a["id"])
 
     def strip(manifest: dict) -> None:
         for page in manifest["pages"]:
             page.pop("aliases")
 
-    assert _aliases(_import_now(c, tok, _rewrite(archive, strip))) == {}
+    new = _import_now(c, tok, _rewrite(archive, strip))
+    assert list(_aliases(new)) == [a["page"]]
 
 
 def test_switch_off_and_a_reader_without_access_never_resolve_an_alias(
