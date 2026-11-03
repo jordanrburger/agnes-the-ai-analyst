@@ -9,6 +9,7 @@ const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'destructive-confirms'
 const KINDS = ['undo', 'reversible', 'internal', 'delegated', 'debt']
 const DEBT_CEILING = 0
+const SENDS_DELETE = /\.DELETE\(|['"`]DELETE['"`]/
 const WRAPPERS = new Set(['mutationFn', 'method'])
 const CONFIRMS = /\b(ConfirmAction|ConnectionCard|confirmTitle|submitConfirm)\b/
 
@@ -97,7 +98,7 @@ export function triggers(
   source: string,
   imported: { names: string[]; destructive: Set<string> }[],
 ): string[] {
-  if (destructiveNames(source).size > 0 && /\.DELETE\(|'DELETE'/.test(source)) return ['DELETE']
+  if (destructiveNames(source).size > 0 && SENDS_DELETE.test(source)) return ['DELETE']
   const found = new Set<string>()
   for (const { names, destructive } of imported)
     for (const name of destructive) {
@@ -122,7 +123,8 @@ function unconfirmedFiles(): Map<string, string[]> {
   const text = new Map(files.map((file) => [file, readFileSync(file, 'utf8')]))
   const destructive = new Map<string, Set<string>>()
   for (const [file, source] of text)
-    if (/\.DELETE\(|'DELETE'/.test(source)) destructive.set(file, destructiveNames(source, file.endsWith('.tsx')))
+    if (SENDS_DELETE.test(source))
+      destructive.set(file, destructiveNames(source, file.endsWith('.tsx')))
   const found = new Map<string, string[]>()
   for (const [file, source] of text) {
     if (!file.endsWith('.tsx') || CONFIRMS.test(source)) continue
@@ -167,14 +169,19 @@ export const make = (api: A) => ({ drop: (id: string) => wrap(api.DELETE('/api/x
   })
 
   it('counts a raw fetch with method DELETE', () => {
-    const source = `export const drop = (id: string) => fetch(url(id), { method: 'DELETE' })`
-    expect(destructiveNames(source).has('drop')).toBe(true)
+    for (const quote of [`'`, '"', '`']) {
+      const source = `export const drop = (id: string) => fetch(url(id), { method: ${quote}DELETE${quote} })`
+      expect(SENDS_DELETE.test(source)).toBe(true)
+      expect(destructiveNames(source).has('drop')).toBe(true)
+    }
   })
 
   it('flags a component that calls a destructive method of an imported API', () => {
     const imported = [{ names: ['makeApi'], destructive: new Set(['remove']) }]
     expect(triggers('const go = () => client.remove(id)', imported)).toEqual(['remove'])
-    expect(triggers('const go = () => client.list()', [{ names: [], destructive: new Set(['remove']) }])).toEqual([])
+    expect(
+      triggers('const go = () => client.list()', [{ names: [], destructive: new Set(['remove']) }]),
+    ).toEqual([])
   })
 
   it('flags a component that sends the DELETE itself', () => {
