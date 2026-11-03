@@ -77,11 +77,22 @@ export function autonomyApi(api: ApiClient) {
       ref: string,
       value: string,
       repos: string[],
+      githubApp?: Record<string, unknown>,
     ): Promise<unknown> =>
       unwrap(
         api.PUT('/api/v1/agents/{agent_id}/credentials/{kind}/{ref}', {
           params: { path: { agent_id: agentId, kind, ref } },
-          body: { value, ...(kind === 'git' ? { config: { allowed_repos: repos } } : {}) },
+          body: {
+            value,
+            ...(kind === 'git'
+              ? {
+                  config: {
+                    allowed_repos: repos,
+                    ...(githubApp ? { github_app: githubApp } : {}),
+                  },
+                }
+              : {}),
+          },
         }),
       ),
     removeCredential: (agentId: string, kind: string, ref: string): Promise<unknown> =>

@@ -11,6 +11,7 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { ChannelsSection } from './ChannelsSection'
+import { GitAccessSection } from './GitAccessSection'
 import { IdentitySection } from './IdentitySection'
 import { newAgent } from './model'
 import { SectionLinkContext } from './sectionLink'
@@ -213,5 +214,55 @@ describe('InstructionHistorySection', () => {
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore' }),
     )
     await waitFor(() => expect(restored).toHaveBeenCalledWith('Old wording'))
+  })
+})
+
+describe('GitAccessSection', () => {
+  it('replaces a GitHub App credential’s key without turning it into a token', async () => {
+    const putCredential = vi.fn().mockResolvedValue(undefined)
+    const autonomy = {
+      target: { id: 'a1', slug: 'coder' },
+      facts: { data: { ownerUserId: 'u1' } },
+      credentials: {
+        data: [
+          {
+            kind: 'git',
+            ref: 'github.com',
+            label: 'github.com',
+            config: {
+              allowed_repos: ['acme/app'],
+              github_app: { app_id: '123456', installation_id: 789 },
+            },
+            created_at: null,
+            created_by: 'u1',
+            updated_at: null,
+            updated_by: 'u1',
+          },
+        ],
+        error: null,
+      },
+      client: { putCredential, removeCredential: vi.fn() },
+    }
+    mount(() => (
+      <GitAccessSection
+        chrome={{ number: 1, id: 'git', open: true, onOpenChange: () => undefined }}
+        autonomy={autonomy as never}
+      />
+    ))
+
+    expect(await screen.findByText('App 123456 · installation 789')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'New private key (PEM) — replaces the stored one' }),
+      'PEM',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Replace key' }))
+
+    await waitFor(() =>
+      expect(putCredential).toHaveBeenCalledWith('a1', 'git', 'github.com', 'PEM', ['acme/app'], {
+        app_id: '123456',
+        installation_id: 789,
+      }),
+    )
   })
 })
