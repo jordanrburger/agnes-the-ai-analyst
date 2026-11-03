@@ -81,7 +81,7 @@ class Switch:
     description: str
     editable: bool
     purpose: Literal["rollout", "kill", "config"]
-    issue: int | str | None = None
+    issue: int | None = None
     introduced: str | None = None
     default_on_since: str | None = None
     options: tuple[str, ...] = ()
@@ -610,7 +610,7 @@ SWITCHES: tuple[Switch, ...] = (
         name="home_usage_numbers",
         purpose="rollout",
         introduced="2026-11-03",
-        issue="TEAG-1267",
+        issue=5313,
         config_keys=("features", "home_usage_numbers"),
         env_var="",
         kind="bool",

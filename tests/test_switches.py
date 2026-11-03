@@ -9,7 +9,6 @@ metadata follow from it) live in `tests/test_admin_configure_api.py`.
 
 from __future__ import annotations
 
-import re
 from datetime import date
 
 import pytest
@@ -173,10 +172,9 @@ class TestRegistryIntegrity:
     def test_new_rollout_switch_carries_a_tracking_issue(self):
         for s in SWITCHES:
             if s.purpose == "rollout" and s.name not in ROLLOUT_WITHOUT_ISSUE_GRANDFATHERED:
-                linear = isinstance(s.issue, str) and re.fullmatch(r"[A-Z]+-\d+", s.issue)
-                assert linear or (isinstance(s.issue, int) and s.issue > 0), (
+                assert isinstance(s.issue, int) and s.issue > 0, (
                     f"{s.name} is a rollout switch with no `issue`: a new rollout switch names the "
-                    "GitHub issue number or Linear issue id of the feature it gates"
+                    "GitHub issue of the feature it gates"
                 )
 
     def test_grandfathered_rollout_set_only_shrinks(self):

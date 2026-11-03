@@ -221,7 +221,7 @@ days old is **overdue**.
 | Field | Required | Meaning |
 |---|---|---|
 | `purpose` | every switch | `rollout`, `kill` or `config` |
-| `issue` | a rollout switch added from now on | number of the GitHub issue of the feature, or its Linear issue id (`TEAG-123`); never shown in user-visible text |
+| `issue` | a rollout switch added from now on | number of the GitHub issue of the feature; never shown in user-visible text |
 | `introduced` | every rollout switch | ISO date the switch was added |
 | `default_on_since` | a rollout switch with `default=True`; forbidden otherwise | ISO date the default was flipped to on |
 

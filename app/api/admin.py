@@ -8196,6 +8196,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "home_usage_numbers": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_usage_numbers", False),
+            "hint": (
+                "Usage numbers on Home: the Add numbers dialog offers counted usage figures "
+                "(questions asked, agent runs finished, active people) that need no artifact. "
+                "Admins can also pin the instance-wide ones. Needs Home on."
+            ),
+        },
         "library_knowledge_map": {
             "kind": "bool",
             "default": _flag_default("features", "library_knowledge_map", False),
