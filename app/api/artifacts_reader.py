@@ -2538,21 +2538,24 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
     return _Primed(first, iterator)
 
 
-def _canonical_page_redirect(request: Request, ctx: ReaderContext, ref: Any, page_id: str) -> Response | None:
+def _canonical_page_redirect(
+    request: Request, ctx: ReaderContext, ref: Any, page_id: str, number: int | None = None
+) -> Response | None:
     if ref.is_home or ref.canonical_id == page_id:
         return None
-    _reader_page(ctx, ref.canonical_id)
+    _reader_page(ctx, ref.canonical_id, number)
     marker = "/pages/" + quote(page_id, safe="")
     tail = request.url.path.split(marker, 1)[1]
     path = _page_path(ctx, ref.canonical_id) + tail
     response = RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=302)
+    response.headers["cache-control"] = "private, no-store"
     apply_chrome_headers(response)
     return response
 
 
 def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
     ref = resolve_page(ctx.artifact_id, page_id)
-    moved = _canonical_page_redirect(request, ctx, ref, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id, number)
     if moved is not None:
         return moved
     if ref.is_home:
@@ -2735,7 +2738,7 @@ def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
 ) -> Response:
     ref = resolve_page(ctx.artifact_id, page_id)
-    moved = _canonical_page_redirect(request, ctx, ref, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id, version)
     if moved is not None:
         return moved
     if ref.is_home:
