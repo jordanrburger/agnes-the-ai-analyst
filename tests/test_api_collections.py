@@ -1577,7 +1577,7 @@ def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(se
 
     def _held_rebuild(self, source_name):
         entered.set()
-        released.wait(60)
+        assert released.wait(60)
 
     monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
     reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
@@ -1645,7 +1645,7 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     def _held_upsert(*args, **kwargs):
         entered.set()
-        released.wait(60)
+        assert released.wait(60)
         return real_upsert(*args, **kwargs)
 
     monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
@@ -1672,7 +1672,7 @@ def test_upload_past_its_check_is_refused_once_the_source_is_retired(seeded_app,
 
     async def _held_store(*args, **kwargs):
         entered.set()
-        await asyncio.to_thread(released.wait, 60)
+        assert await asyncio.to_thread(released.wait, 60)
         return await real_store(*args, **kwargs)
 
     monkeypatch.setattr(collections_api, "store_corpus_file", _held_store)

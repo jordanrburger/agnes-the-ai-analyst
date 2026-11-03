@@ -2135,6 +2135,11 @@ async def upload_files(
     # unchanged-content retry), and the idempotency key is the same one
     # `_schedule_derived_purge` would have used, so this replaces the bare
     # purge rather than racing it.
+    if collection_gone:
+        _to_ingest = [
+            fid for fid in _to_ingest if (cf_repo.get(fid) or {}).get("corpus_id") not in (None, collection_id)
+        ]
+
     if _defer_purge_to_ordered_job:
         from src.repositories import jobs_repo
 
@@ -2466,8 +2471,11 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
             from src.repositories import resource_grants_repo
 
             fc_repo.soft_delete(collection_id)
-            source_emptied = True
-            resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
+            if cf_repo.list_for_corpus(collection_id):
+                fc_repo.restore(collection_id)
+            else:
+                source_emptied = True
+                resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     except Exception as e:
         logger.warning("move_file: could not tidy empty source %s: %s", collection_id, e)
 

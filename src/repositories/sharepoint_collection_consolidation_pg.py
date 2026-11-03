@@ -105,6 +105,13 @@ class SharePointCollectionConsolidationPgRepository:
         """
         all_ids = [*source_ids, target_id]
         with self._engine.begin() as conn:
+            live_target = conn.execute(
+                sa.text("SELECT id FROM file_corpora WHERE id = :target AND deleted_at IS NULL FOR UPDATE"),
+                {"target": target_id},
+            ).first()
+            if live_target is None:
+                raise ConsolidationConflict("file_corpora.deleted_at", [target_id])
+
             path_conflicts = (
                 conn.execute(
                     sa.text(
