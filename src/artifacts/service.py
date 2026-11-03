@@ -105,6 +105,7 @@ from src.artifacts.import_context import ImportAborted, ImportContext, ImportedV
 from src.artifacts.links import enqueue_index, enqueue_page_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
+from src.artifacts.pages import home_page_id
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
@@ -438,7 +439,9 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     }
 
 
-def comment_url_for(artifact: dict, config: dict, thread_id: str, reply_id: str | None = None) -> str | None:
+def comment_url_for(
+    artifact: dict, config: dict, thread_id: str, reply_id: str | None = None, page_id: str | None = None
+) -> str | None:
     """The most direct link to one comment thread that actually resolves:
     the HEAD's review page, focused on the thread (``review.js`` honours the
     ``#rv-thread-<id>`` fragment once the threads have loaded; every thread
@@ -459,6 +462,8 @@ def comment_url_for(artifact: dict, config: dict, thread_id: str, reply_id: str 
     base = reader_urls_for(artifact, config).get("url")
     if not base or not thread_id:
         return None
+    if page_id and page_id != "home" and page_id != "ap_" + hashlib.md5(f"home:{artifact['id']}".encode()).hexdigest():
+        return f"{base}/pages/{page_id}#rv-{'reply' if reply_id else 'thread'}-{reply_id or thread_id}"
     if reply_id:
         return f"{base}/review#rv-reply-{reply_id}"
     return f"{base}/review#rv-thread-{thread_id}"
@@ -1854,12 +1859,14 @@ class ArtifactsService:
                 raise InvalidState(f"v{number} is the head", hint=hint)
             if len(self.repo.list_versions(artifact_id, states=("live",))) <= 1:
                 raise InvalidState("this is the only live version", hint="trash the artifact instead")
-            if self.comments.count_threads_referencing(artifact_id, number, open_only=True):
+            if self.comments.count_threads_referencing(
+                artifact_id, number, open_only=True, page_id=home_page_id(artifact_id)
+            ):
                 raise InvalidState(
                     f"v{number} has open passage comments",
                     hint="mark the comments on that version addressed or dismissed first",
                 )
-            self._delete_version_rows(artifact_id, number, recompute_head=True)
+            self._delete_version_rows(artifact_id, number, recompute_head=True, guard_comments=True)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -2875,8 +2882,13 @@ class ArtifactsService:
         title: str | None = None,
         mentions: list[str] | None = None,
         origin: str = "comment",
+        page_id: str | None = None,
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
+
+        ``page_id`` names the page the comment is about (``home`` or a page
+        id); omitted means the home page. An explicit empty value is refused,
+        and any page but home needs the knowledge-spaces switch.
 
         With ``selector`` it is a **passage** comment, anchored to a quote in
         one version (``version_number`` required). The quote is verified
@@ -2903,13 +2915,16 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
+        page = self._comment_page(artifact, page_id)
         mention_ids = validate_mentions(mentions, artifact=artifact, sender_id=user_id, thread_author_id=user_id)
         checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
             assert version_number is not None  # the dry run refused it otherwise
-            version = self._require_version(artifact_id, int(version_number), servable=True)
+            version = self._comment_revision(artifact, page, int(version_number))
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(anchor, anchorable_text_of_html(self.read_html_text(artifact_id, version["number"]))):
+            if not anchor_present(
+                anchor, anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
+            ):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
@@ -2918,12 +2933,14 @@ class ArtifactsService:
             clean_title = None
         else:
             body, clean_title = checked["body"], checked["title"]
-            version = self._require_version(artifact_id, version_number, servable=True)
+            version = self._comment_revision(artifact, page, version_number)
             stored_selector = None
         self._charge_comment(artifact_id, actor)
         thread = self.comments.create_thread(
             artifact_id=artifact_id,
+            page_id=page.canonical_id,
             version_number=version["number"],
+            before_insert=self._comment_target_guard(actor, artifact_id, page, int(version["number"])),
             selector=stored_selector,
             body=body,
             title=clean_title,
@@ -2960,8 +2977,13 @@ class ArtifactsService:
         status: str | None = None,
         kind: str | None = None,
         origin: str | None = None,
+        page_id: str | None = None,
+        all_pages: bool = False,
     ) -> dict:
         """``{"data", "scope", "counts", "may_comment", "may_moderate"}``.
+
+        Threads and ``counts`` cover one page: the home page unless
+        ``page_id`` names another, or every page with ``all_pages``.
 
         ``scope`` is ``all`` for someone who may see every thread (Editors,
         and everyone while ``comments_visible`` is on) and ``own`` otherwise
@@ -2977,15 +2999,23 @@ class ArtifactsService:
             _one_of("kind", kind, COMMENT_KINDS)
         if origin is not None:
             _one_of("origin", origin, COMMENT_ORIGINS)
+        scope_page: str | None = None
+        if not (all_pages and self._pages_enabled()):
+            scope_page = self._comment_page(artifact, page_id).canonical_id
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
         open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
-                artifact_id, version_number=version_number, status=status, kind=kind, origin=origin
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                origin=origin,
+                page_id=scope_page,
             )
-            counts = self.comments.counts(artifact_id)
+            counts = self.comments.counts(artifact_id, page_id=scope_page)
             scope = "all"
         elif own_id:
             rows = self.comments.list_threads(
@@ -2995,8 +3025,9 @@ class ArtifactsService:
                 kind=kind,
                 author_user_id=own_id,
                 origin=origin,
+                page_id=scope_page,
             )
-            counts = self.comments.counts(artifact_id, author_user_id=own_id)
+            counts = self.comments.counts(artifact_id, author_user_id=own_id, page_id=scope_page)
             scope = "own"
         else:
             rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
@@ -3060,7 +3091,9 @@ class ArtifactsService:
             source_ref=("artifact_comment", str(added["id"])),
             attrs={"comment_action": "reply"},
         )
-        return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+        labelled = self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+        labelled["page_id"] = thread.get("page_id")
+        return labelled
 
     def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
         from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
@@ -3155,7 +3188,9 @@ class ArtifactsService:
                 raise InvalidContent(
                     "addressed_in_version is required", hint="send the version number that incorporated it"
                 )
-            version = self._require_version(artifact_id, int(addressed_in_version), servable=True)
+            version = self._comment_revision(
+                artifact, self._thread_page(artifact_id, thread), int(addressed_in_version), tidy=True
+            )
             number = int(version["number"])
         updated = self.comments.set_status(
             thread_id,
@@ -3226,6 +3261,11 @@ class ArtifactsService:
             if "id" in thread:
                 thread["author_name"] = name(thread.get("author_user_id"))
                 labelled(thread)
+                stored = thread.get("page_id")
+                if stored and "page_canonical_id" not in thread:
+                    own_home = home_page_id(str(thread["artifact_id"]))
+                    thread["page_canonical_id"] = stored
+                    thread["page_id"] = "home" if stored == own_home else stored
             for reply in thread.get("replies") or []:
                 reply["author_name"] = name(reply.get("author_user_id"))
                 labelled(reply)
@@ -3415,10 +3455,12 @@ class ArtifactsService:
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
 
-    def comment_url(self, artifact: dict, thread_id: str, reply_id: str | None = None) -> str | None:
+    def comment_url(
+        self, artifact: dict, thread_id: str, reply_id: str | None = None, page_id: str | None = None
+    ) -> str | None:
         """The review-page link focused on one thread, or one reply of it —
         see :func:`comment_url_for`."""
-        return comment_url_for(artifact, self.config, thread_id, reply_id)
+        return comment_url_for(artifact, self.config, thread_id, reply_id, page_id)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)
@@ -3888,11 +3930,84 @@ class ArtifactsService:
         thread = self.comments.get_thread(thread_id)
         if thread is None or thread["artifact_id"] != artifact_id:
             raise NotFound("no such comment thread")
+        if not self._thread_page(artifact_id, thread).is_home and not self._pages_enabled():
+            raise NotFound("no such comment thread")
         return thread
 
-    def _delete_version_rows(self, artifact_id: str, number: int, *, recompute_head: bool) -> None:
+    @staticmethod
+    def _pages_enabled() -> bool:
+        from app.artifacts.knowledge import enabled
+
+        return enabled()
+
+    def _comment_page(self, artifact: dict, page_id: str | None) -> Any:
+        from src.artifacts import page_targets
+
+        if page_id is None:
+            return page_targets.home_ref(artifact)
+        return page_targets.target_ref(artifact, page_id)
+
+    def _thread_page(self, artifact_id: str, thread: dict) -> Any:
+        from src.artifacts import page_targets
+
+        return page_targets.stored_ref(artifact_id, thread.get("page_id"))
+
+    def _comment_revision(self, artifact: dict, page: Any, number: int | None, *, tidy: bool = False) -> dict:
+        if page.is_home:
+            return self._require_version(artifact["id"], number, servable=True)
+        from src.repositories import artifact_pages_repo
+
+        repo = artifact_pages_repo()
+        row = repo.get(artifact["id"], page.storage_page_id)
+        if row is None or (row["trashed_at"] is not None and not tidy):
+            raise NotFound("Page not found")
+        if number is None:
+            number = row["head_version"]
+            if number is None:
+                raise NotFound("this page has no live version")
+        version = repo.version(page.storage_page_id, int(number))
+        if version is None:
+            raise NotFound(f"no such page version: v{number}")
+        return version
+
+    def _comment_revision_text(self, artifact_id: str, page: Any, version: dict) -> str:
+        if page.is_home:
+            return self.read_html_text(artifact_id, version["number"])
+        data = self.store.get_bytes(version["html_key"])
+        if data is None:
+            raise NotFound("the stored document is missing from the object store")
+        return data.decode("utf-8", "replace")
+
+    def _comment_target_guard(
+        self, actor: Any, artifact_id: str, page: Any, number: int
+    ) -> Callable[[Connection], None]:
+        from src.artifacts import page_targets
+
+        def guard(conn: Connection) -> None:
+            locked = self.repo.get_in(conn, artifact_id, for_update=True)
+            if locked is None:
+                raise NotFound("no such artifact")
+            self._refuse_if_trashed(locked)
+            self._require_comment_authority(actor, locked)
+            if not page_targets.revision_available(conn, artifact_id, page, number):
+                raise NotFound(f"v{number} is no longer available" if page.is_home else "Page not found")
+
+        return guard
+
+    def _delete_version_rows(
+        self, artifact_id: str, number: int, *, recompute_head: bool, guard_comments: bool = False
+    ) -> None:
         """Delete one version and queue its blobs, in one transaction."""
         with self.repo.engine.begin() as conn:
+            if guard_comments:
+                self.repo.get_in(conn, artifact_id, for_update=True)
+                if self.comments.count_threads_referencing(
+                    artifact_id, number, open_only=True, page_id=home_page_id(artifact_id), conn=conn
+                ):
+                    raise InvalidState(
+                        f"v{number} has open passage comments",
+                        hint="mark the comments on that version addressed or dismissed first",
+                    )
             row = self.repo.delete_version(conn, artifact_id, number)
             keys = [
                 k

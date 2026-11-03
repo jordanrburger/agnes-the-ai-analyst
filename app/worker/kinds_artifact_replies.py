@@ -118,7 +118,7 @@ def run_reply_delivery(payload: dict) -> None:
         str((sender or {}).get("name") or (sender or {}).get("email") or "Someone"),
         artifact.get("title") or "Untitled",
         excerpt(reply.get("body") or ""),
-        service().comment_url(artifact, thread["id"], reply["id"]),
+        service().comment_url(artifact, thread["id"], reply["id"], page_id=thread.get("page_id")),
     )
     if not share_notify.send_user_email(recipient, subject, text, body):
         raise RuntimeError(f"artifact-reply-deliver: email to {recipient_id} failed")

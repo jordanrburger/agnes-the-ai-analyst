@@ -37,6 +37,7 @@ from src.artifacts.import_context import (
     ImportedVersion,
     ImportMismatch,
 )
+from src.artifacts.pages import home_page_id
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.artifacts.transfer import HOME_PAGE_ID, ArchiveInvalid, FileRef, Manifest, TransferLimits
@@ -324,12 +325,6 @@ def _within(name: str, value: str | None, limit: int, *, required: bool = False)
 
 def _unsupported_content(manifest: Manifest) -> list[str]:
     items: list[str] = []
-    for comment in manifest.comments:
-        if comment.target.page_id != HOME_PAGE_ID:
-            items.append(f"comment:{comment.id}@{comment.target.page_id}")
-    for decision in manifest.decisions:
-        if decision.target is not None and decision.target.page_id != HOME_PAGE_ID:
-            items.append(f"decision:{decision.id}@{decision.target.page_id}")
     for revision in manifest.page_revisions():
         files = revision.files
         reasons = [
@@ -986,21 +981,44 @@ class _Replay:
             self.ctx.record(conn, ["cover_sha256"], normalized.sha256)
         self.progress["cover_key"], self.progress["cover_sha256"] = key, normalized.sha256
 
-    def note_unavailable(self, kind: str, owner: str, revision: int | None) -> None:
-        if revision is not None and revision not in self.vmap:
+    def note_unavailable(self, kind: str, owner: str, revision: int | None, page_id: str = HOME_PAGE_ID) -> None:
+        if revision is not None and not self.known_revision(page_id, revision):
             self.unavailable.append({"kind": kind, "id": owner, "revision": revision})
 
-    def map_version(self, number: int | None) -> int:
-        return self.vmap.get(number, 0) if number is not None else 0
+    def map_version(self, number: int | None, page_id: str = HOME_PAGE_ID) -> int:
+        if number is None:
+            return 0
+        if page_id == HOME_PAGE_ID:
+            return self.vmap.get(number, 0)
+        return self.pvmap.get(f"{page_id}:{number}", 0)
+
+    def stored_page(self, page_id: str) -> str | None:
+        if page_id == HOME_PAGE_ID:
+            return home_page_id(self.artifact_id)
+        return self.pmap.get(page_id)
+
+    def known_revision(self, page_id: str, number: int | None) -> bool:
+        if number is None:
+            return True
+        if page_id == HOME_PAGE_ID:
+            return number in self.vmap
+        return f"{page_id}:{number}" in self.pvmap
 
     def comments(self) -> None:
         for comment in self.manifest.comments:
-            self.note_unavailable("comment", comment.id, comment.target.revision)
+            page_id = comment.target.page_id
+            stored_page = self.stored_page(page_id)
+            if stored_page is None:
+                self.unavailable.append({"kind": "comment_page", "id": comment.id, "revision": None})
+                continue
+            self.note_unavailable("comment", comment.id, comment.target.revision, page_id)
             if comment.status == "addressed":
-                self.note_unavailable("comment_addressed_in", comment.id, comment.addressed_in_revision)
+                self.note_unavailable("comment_addressed_in", comment.id, comment.addressed_in_revision, page_id)
             if comment.id in self.tmap:
                 continue
-            addressed = self.map_version(comment.addressed_in_revision) if comment.status == "addressed" else None
+            addressed = (
+                self.map_version(comment.addressed_in_revision, page_id) if comment.status == "addressed" else None
+            )
             replies = [
                 {
                     "body": reply.body,
@@ -1015,7 +1033,8 @@ class _Replay:
                     conn,
                     self.ctx,
                     artifact_id=self.artifact_id,
-                    version_number=self.map_version(comment.target.revision),
+                    page_id=stored_page,
+                    version_number=self.map_version(comment.target.revision, page_id),
                     selector=comment.target.selector,
                     title=comment.title,
                     body=comment.body,
@@ -1052,10 +1071,18 @@ class _Replay:
 
     def decisions(self) -> None:
         for decision in self.decision_order():
+            stored_page = None
             if decision.target is not None:
-                self.note_unavailable("decision", decision.id, decision.target.revision)
+                stored_page = self.stored_page(decision.target.page_id)
+                if stored_page is None:
+                    self.unavailable.append({"kind": "decision_page", "id": decision.id, "revision": None})
+                self.note_unavailable("decision", decision.id, decision.target.revision, decision.target.page_id)
             if decision.id in self.dmap:
                 continue
+            number = None
+            if decision.target is not None and decision.target.revision is not None and stored_page is not None:
+                mapped = self.map_version(decision.target.revision, decision.target.page_id)
+                number = mapped or None
             with self.repo.engine.begin() as conn:
                 new_id = self.svc.decisions.repo.import_decision(
                     conn,
@@ -1067,9 +1094,8 @@ class _Replay:
                     outcome=decision.outcome,
                     decided_by_name=decision.decided_by_name or None,
                     decided_at=decision.decided_at,
-                    version_number=self.vmap.get(decision.target.revision)
-                    if decision.target is not None and decision.target.revision is not None
-                    else None,
+                    page_id=stored_page,
+                    version_number=number,
                     source_thread_ids=[self.tmap[t] for t in decision.source_thread_ids if t in self.tmap],
                     supersedes_id=self.dmap.get(decision.supersedes) if decision.supersedes is not None else None,
                     imported_created_at=_claim_time(decision.created_at, decision.provenance),

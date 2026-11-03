@@ -785,6 +785,8 @@ class ArtifactCommentThread(_Imported):
     imported_status_by_name: str | None = None
     id: str
     artifact_id: str | None = None
+    page_id: str | None = None
+    page_canonical_id: str | None = None
     version_number: int | None = None
     selector: dict[str, Any] | None = None
     title: str | None = None

@@ -1510,7 +1510,8 @@ def _comment_line(row: dict) -> str:
         lines = (row.get("body") or "").strip().splitlines()
         title = lines[0][:80] if lines else ""
     who = row.get("author_name") or "a reader"
-    return f"[{row.get('id')}] v{row.get('version_number')} {status} — {who}: {label}{title}"
+    page = f" page {row['page_id']}" if row.get("page_id") and row["page_id"] != "home" else ""
+    return f"[{row.get('id')}]{page} v{row.get('version_number')} {status} — {who}: {label}{title}"
 
 
 @artifact_app.command("comments", rich_help_panel=_SECTION_REVIEW)
@@ -1520,6 +1521,7 @@ def comments(
     kind: str | None = typer.Option(None, "--kind", help="passage | document"),
     origin: str | None = typer.Option(None, "--origin", help="comment | form"),
     version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
+    page: str | None = typer.Option(None, "--page", help="The page: home or a page id (default: home)"),
     thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -1549,7 +1551,15 @@ def comments(
             typer.echo("\n— " + fence_untrusted(f"{reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}"))
         return
     params = {
-        k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None
+        k: v
+        for k, v in (
+            ("status", status),
+            ("kind", kind),
+            ("origin", origin),
+            ("version", version),
+            ("page_id", page),
+        )
+        if v is not None
     }
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
@@ -1591,6 +1601,11 @@ def comment(
     quote: str | None = typer.Option(None, "--quote", help="Exact quoted text — makes it a passage comment"),
     version: int | None = typer.Option(
         None, "--version", help="The version it is about (required with --quote; the head otherwise)"
+    ),
+    page: str | None = typer.Option(
+        None,
+        "--page",
+        help="The page it is about: home or a page id (default: home); --version then means that page's revision",
     ),
     prefix: str = typer.Option("", "--prefix"),
     suffix: str = typer.Option("", "--suffix"),
@@ -1636,6 +1651,8 @@ def comment(
             payload["version"] = version
         if title is not None:
             payload["title"] = title
+        if page is not None:
+            payload["page_id"] = page
         if mention:
             payload["mentions"] = mention
         resp = api_post(f"{_BASE}/{artifact_id}/comments", json=payload)

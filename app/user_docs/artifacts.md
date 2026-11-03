@@ -687,6 +687,13 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+A page of a document with pages can be commented on too, through the API, the
+`agnes artifact comment --page` command or your assistant: a comment names the
+page and the revision of that page it is about, and the list of comments shows
+one page at a time (the home page unless you name another). A decision can name
+a page the same way. Comments and decisions on pages travel with an artifact
+export and import.
+
 Comments and replies are written in Markdown — headings, lists, bold,
 `code`, quotes and links show formatted on the review page.
 

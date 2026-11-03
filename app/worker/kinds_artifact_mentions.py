@@ -59,7 +59,7 @@ def _prepare(mention: dict) -> dict[str, Any] | None:
     title = artifact.get("title") or "Untitled"
     body_text, reply_id = _content(mention, thread)
     short = excerpt(body_text)
-    link = service().comment_url(artifact, thread["id"], reply_id)
+    link = service().comment_url(artifact, thread["id"], reply_id, page_id=thread.get("page_id"))
     return {
         "recipient_id": recipient_id,
         "sender": _name_of(sender_user),

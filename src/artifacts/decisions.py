@@ -104,6 +104,7 @@ class Decisions:
         version_number: Any = None,
         source_thread_ids: Any = None,
         supersedes_id: Any = None,
+        page_id: Any = None,
     ) -> dict:
         artifact = self.require_editor(actor, artifact_id)
         if self.repo.count(artifact_id) >= MAX_DECISIONS_PER_ARTIFACT:
@@ -117,15 +118,23 @@ class Decisions:
             "decided_by_user_id": by_user,
             "decided_by_name": by_name,
             "decided_at": _decided_at(decided_at),
-            "version_number": self._decision_version(artifact_id, version_number),
             "source_thread_ids": self._decision_source_ids(artifact_id, source_thread_ids),
             "supersedes_id": self._decision_supersedes(artifact_id, None, supersedes_id),
         }
+        fields["page_id"], fields["version_number"] = self._decision_target(
+            artifact,
+            page_given=page_id is not None,
+            page_value=page_id,
+            version_given=True,
+            version_value=version_number,
+            current_page=None,
+            current_version=None,
+        )
         try:
             created = self.repo.create(
                 artifact_id,
                 recorded_by=self.svc._user_id(actor, required=False),
-                before_write=self._authorize_mutation(actor, artifact_id),
+                before_write=self._authorize_mutation(actor, artifact_id, fields["page_id"], fields["version_number"]),
                 **fields,
             )
         except SupersedeConflict as exc:
@@ -165,15 +174,28 @@ class Decisions:
             fields["decided_by_user_id"], fields["decided_by_name"] = by_user, by_name
         if "decided_at" in given:
             fields["decided_at"] = _decided_at(given["decided_at"])
-        if "version_number" in given:
-            fields["version_number"] = self._decision_version(artifact_id, given["version_number"])
+        if "version_number" in given or "page_id" in given:
+            fields["page_id"], fields["version_number"] = self._decision_target(
+                artifact,
+                page_given="page_id" in given,
+                page_value=given.get("page_id"),
+                version_given="version_number" in given,
+                version_value=given.get("version_number"),
+                current_page=current.get("page_id"),
+                current_version=current.get("version_number"),
+            )
         if "source_thread_ids" in given:
             fields["source_thread_ids"] = self._decision_source_ids(artifact_id, given["source_thread_ids"])
         if "supersedes_id" in given:
             fields["supersedes_id"] = self._decision_supersedes(artifact_id, decision_id, given["supersedes_id"])
         try:
             updated = self.repo.update(
-                artifact_id, decision_id, before_write=self._authorize_mutation(actor, artifact_id), **fields
+                artifact_id,
+                decision_id,
+                before_write=self._authorize_mutation(
+                    actor, artifact_id, fields.get("page_id"), fields.get("version_number")
+                ),
+                **fields,
             )
         except SupersedeConflict as exc:
             raise _already_superseded() from exc
@@ -204,7 +226,10 @@ class Decisions:
         self.svc._refuse_if_trashed(artifact)
         return artifact
 
-    def _authorize_mutation(self, actor: Any, artifact_id: str) -> Callable[[Connection], None]:
+    def _authorize_mutation(
+        self, actor: Any, artifact_id: str, page_id: str | None = None, version_number: int | None = None
+    ) -> Callable[[Connection], None]:
+        from src.artifacts import page_targets
         from src.artifacts.content_access import ArtifactContentAccess
 
         def authorize(conn: Connection) -> None:
@@ -213,6 +238,14 @@ class Decisions:
                 raise NotFound("no such artifact")
             self.svc._refuse_if_trashed(artifact)
             ArtifactContentAccess(self.svc).require_edit(actor, artifact)
+            if version_number is not None and not page_targets.revision_available(
+                conn,
+                artifact_id,
+                page_targets.stored_ref(artifact_id, page_id),
+                version_number,
+                allow_trashed_page=True,
+            ):
+                raise InvalidContent(f"no such version: v{version_number}")
 
         return authorize
 
@@ -237,14 +270,41 @@ class Decisions:
             raise InvalidContent("no such user for decided_by_user_id")
         return user_id, cleaned_name or str(user.get("name") or user.get("email") or user_id)[:200]
 
-    def _decision_version(self, artifact_id: str, number: Any) -> int | None:
-        if number is None:
-            return None
-        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
-            raise InvalidContent("version_number must be a positive integer")
-        if self.svc.repo.get_version(artifact_id, number) is None:
-            raise InvalidContent(f"no such version: v{number}")
-        return number
+    def _decision_target(
+        self,
+        artifact: dict,
+        *,
+        page_given: bool,
+        page_value: Any,
+        version_given: bool,
+        version_value: Any,
+        current_page: str | None,
+        current_version: int | None,
+    ) -> tuple[str | None, int | None]:
+        from src.artifacts import page_targets
+
+        artifact_id = str(artifact["id"])
+        page = current_page
+        version = current_version
+        if page_given:
+            page = None if page_value is None else page_targets.target_ref(artifact, page_value).canonical_id
+        if version_given:
+            version = version_value
+            if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
+                raise InvalidContent("version_number must be a positive integer")
+        if version is None:
+            if version_given and not page_given and page == page_targets.home_ref(artifact_id).canonical_id:
+                page = None
+            return page, None
+        if page is None:
+            page = page_targets.home_ref(artifact_id).canonical_id
+        with self.svc.repo.engine.connect() as conn:
+            found = page_targets.revision_available(
+                conn, artifact_id, page_targets.stored_ref(artifact_id, page), version, allow_trashed_page=True
+            )
+        if not found:
+            raise InvalidContent(f"no such version: v{version}")
+        return page, version
 
     def _decision_source_ids(self, artifact_id: str, ids: Any) -> list[str]:
         if ids is None:
@@ -334,10 +394,16 @@ class Decisions:
                     "kind": thread.get("kind"),
                     "label": label or f"{thread.get('kind') or 'comment'} comment",
                     "version_number": thread.get("version_number"),
-                    "url": self.svc.comment_url(artifact, thread_id),
+                    "url": self.svc.comment_url(artifact, thread_id, page_id=thread.get("page_id")),
                 }
             )
         public = {k: v for k, v in row.items() if k != "source_thread_ids"}
+        stored = row.get("page_id")
+        if stored:
+            from src.artifacts import page_targets
+
+            public["page_canonical_id"] = stored
+            public["page_id"] = page_targets.public_page_id(str(artifact["id"]), stored)
         public["source_threads"] = sources
         public["superseded"] = bool(row.get("superseded_by_id"))
         public["recorded_by_name"] = names.get(row.get("recorded_by") or "")
