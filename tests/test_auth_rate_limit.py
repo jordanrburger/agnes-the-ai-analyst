@@ -216,8 +216,6 @@ def test_password_setup_json_rate_limited_after_10_requests(app_with_ratelimit, 
 
 
 def test_email_verify_confirm_rate_limited_after_10_requests(app_with_ratelimit, fresh_db):
-    """11th POST /auth/email/verify/confirm → 429. The page's sign-in route must
-    not bypass the brute-force throttle the JSON route has."""
     app_with_ratelimit.cookies.set("web_csrf", "rate-csrf")
     statuses = []
     for i in range(11):

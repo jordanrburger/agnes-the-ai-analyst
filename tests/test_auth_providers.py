@@ -961,9 +961,6 @@ class TestCookieAuth:
 
 
 class TestMagicLinkNextRedirect:
-    """Confirming a link lands the user on the page they originally
-    asked for (?next), sanitized — not always the home route (Devin #1288)."""
-
     def _seed(self, email, user_id, token):
         from datetime import datetime, timezone
         from src.db import get_system_db

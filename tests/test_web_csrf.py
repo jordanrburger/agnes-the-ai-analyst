@@ -215,3 +215,14 @@ def test_email_link_confirm_refuses_without_a_matching_pair_and_keeps_the_token(
     retried = client.post("/auth/email/verify/confirm", json=body, headers={"X-CSRF-Token": _CSRF})
     assert retried.status_code == 200, retried.text
     assert "access_token" in retried.headers.get("set-cookie", "")
+
+
+def test_configured_scripts_do_not_load_while_the_url_holds_a_live_link_token(seeded_app, monkeypatch):
+    client, body = _email_link(seeded_app, monkeypatch)
+    marker = "operator-script-marker"
+    monkeypatch.setattr(
+        "app.web.router.get_custom_scripts",
+        lambda: [{"placement": "head_end", "html": f"<script>{marker}</script>"}],
+    )
+    assert marker not in client.get("/auth/email/verify", params=body).text
+    assert marker in client.get("/login/email").text

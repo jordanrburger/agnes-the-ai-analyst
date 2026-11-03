@@ -3,7 +3,7 @@
 
 ``auth.providers`` in instance.yaml (env override ``AGNES_AUTH_PROVIDERS``,
 comma-separated) narrows which login methods this instance offers. Unset =
-every available provider EXCEPT ``email``, which stays opt-in. Every other
+every available provider EXCEPT ``email``. Every other
 provider (google/password/keboola/microsoft) keeps the
 original "offered when configured" default; an operator who wants the magic
 link back adds ``email`` to ``auth.providers`` explicitly (``**BREAKING**``:

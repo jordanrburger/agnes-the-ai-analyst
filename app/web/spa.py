@@ -2185,6 +2185,10 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
+def _url_carries_link_token(request: Request, route: SpaRoute) -> bool:
+    return route.private and bool(request.query_params.get("token"))
+
+
 def render_shell(
     request: Request,
     user: dict | None,
@@ -2234,6 +2238,8 @@ def render_shell(
             spa_tokens_css=Markup(brand_tokens_css()),
             spa_page_error=error_page["code"] if error_page else None,
         )
+        if _url_carries_link_token(request, route):
+            ctx["custom_scripts"] = []
         status_code = error_page["code"] if error_page else 404 if off_page or not_found else 200
         response = templates.TemplateResponse(
             request,

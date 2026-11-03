@@ -280,9 +280,6 @@ async def send_magic_link_web(
 
     Same anti-enumeration behavior as ``send_magic_link``: always answers
     "sent", regardless of whether the account exists.
-
-    ``next`` travels in the emailed link to the post-confirmation redirect
-    (see ``confirm_magic_link``).
     """
     from app.auth._common import safe_next_path
 
