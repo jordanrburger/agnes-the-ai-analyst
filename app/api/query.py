@@ -1013,7 +1013,7 @@ def _execute_internal_statement(
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        shown = str(exc) if is_admin else without_catalog_suggestion(str(exc))
+        shown = _query_error_for_caller(str(exc), _allowed_tables_for_gates(user, conn))
         raise _refused("duckdb_error", f"DuckDB error: {shown}")
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
@@ -3111,7 +3111,7 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(conn, request.sql, msg, allowed)
+        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed)
         msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -3274,27 +3274,11 @@ def _execute_query(
 
 
 def _materialized_hint_for_query_error(
-    conn: duckdb.DuckDBPyConnection,
+    analytics: duckdb.DuckDBPyConnection,
     sql: str,
     error_msg: str,
     allowed,
 ) -> str | None:
-    """Return a not-ready message if the failed query references a registry
-    row the caller can read and which has no master view in analytics.duckdb
-    yet, OR ``None`` to fall back to DuckDB's error.
-
-    A `query_mode='materialized'` row is detected by scanning its id/name
-    against the SQL text; a hit means the operator picked a name that exists
-    in the registry but isn't queryable in this instance. The hint is the
-    same in both arms of the OR — it tells them what the table needs and what
-    they can do today (`agnes pull` or query `bq."dataset"."table"` directly
-    using the bucket/source_table from the registry row). Any other row is
-    matched against the table DuckDB reports as missing, which is how a table
-    still ingesting after an upload looks.
-
-    A row outside ``allowed`` never answers here, so a table the caller cannot
-    read fails exactly as a name nobody registered does.
-    """
     # Cheap fast-path — only inspect the registry when DuckDB's error
     # actually mentions a missing table. Avoids registry round-trip on
     # every parse/cast/permission failure.
@@ -3327,8 +3311,15 @@ def _materialized_hint_for_query_error(
             if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
                 return _build_materialized_hint(r)
     missing = (missing_table_name(error_msg) or "").lower()
-    for r in rows:
-        if missing and missing in _registry_row_names(r):
+    matches = [r for r in rows if missing and missing in _registry_row_names(r)]
+    if not matches:
+        return None
+    try:
+        views = {name.lower() for name in local_view_names(analytics)}
+    except Exception:
+        return None
+    for r in matches:
+        if not _registry_row_names(r) & views:
             return _table_not_ready_message(r)
     return None
 

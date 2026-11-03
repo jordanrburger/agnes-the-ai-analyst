@@ -1,16 +1,12 @@
-"""An error from a query names no table the caller cannot read (TEAG-1206).
-
-DuckDB draws its `Did you mean` suggestion from the whole catalog, and the
-caller steers the guess through the name it asks for.
-"""
-
 from __future__ import annotations
 
 import pytest
 
-from app.api.query import _query_error_for_caller
+from app.api.query import _materialized_hint_for_query_error, _query_error_for_caller
+from src.db import get_analytics_db_readonly
 from src.orchestrator import SyncOrchestrator
 from src.query_error_hints import without_catalog_suggestion
+from src.repositories import table_registry_repo
 from tests.conftest import grant_table_via_package
 
 HIDDEN_VIEW = "payroll_secret_2026"
@@ -20,29 +16,22 @@ HIDDEN_MATERIALIZED_TABLE = "hidden_materialized_export"
 
 @pytest.fixture
 def catalog(seeded_app, mock_extract_factory):
-    from src.db import get_system_db
-    from src.repositories.table_registry import TableRegistryRepository
-
     env = seeded_app["env"]
     mock_extract_factory("keboola", [{"name": HIDDEN_VIEW, "data": [{"id": "1"}]}])
     SyncOrchestrator(analytics_db_path=env["analytics_db"]).rebuild()
-    sys_conn = get_system_db()
-    try:
-        repo = TableRegistryRepository(sys_conn)
-        repo.register(id=HIDDEN_VIEW, name=HIDDEN_VIEW, source_type="keboola", query_mode="local")
-        repo.register(id=NOT_READY_TABLE, name=NOT_READY_TABLE, source_type="keboola", query_mode="local")
-        repo.register(
-            id=HIDDEN_MATERIALIZED_TABLE,
-            name=HIDDEN_MATERIALIZED_TABLE,
-            source_type="bigquery",
-            query_mode="materialized",
-            source_query='SELECT 1 FROM bq."secret_ds"."secret_export"',
-            bucket="secret_ds",
-            source_table="secret_export",
-        )
-        grant_table_via_package(sys_conn, NOT_READY_TABLE, "analyst1", group_name="fresh_table_readers")
-    finally:
-        sys_conn.close()
+    repo = table_registry_repo()
+    repo.register(id=HIDDEN_VIEW, name=HIDDEN_VIEW, source_type="keboola", query_mode="local")
+    repo.register(id=NOT_READY_TABLE, name=NOT_READY_TABLE, source_type="keboola", query_mode="local")
+    repo.register(
+        id=HIDDEN_MATERIALIZED_TABLE,
+        name=HIDDEN_MATERIALIZED_TABLE,
+        source_type="bigquery",
+        query_mode="materialized",
+        source_query='SELECT 1 FROM bq."secret_ds"."secret_export"',
+        bucket="secret_ds",
+        source_table="secret_export",
+    )
+    grant_table_via_package(None, NOT_READY_TABLE, "analyst1", group_name="fresh_table_readers")
     return seeded_app
 
 
@@ -65,6 +54,20 @@ def test_a_hidden_materialized_table_named_in_the_statement_is_not_described(cat
     detail = _query_detail(catalog, catalog["analyst_token"], sql)
     assert "not ready to query yet" in detail
     assert "secret_ds" not in detail
+
+
+def test_a_view_that_exists_is_not_called_not_ready(catalog):
+    analytics = get_analytics_db_readonly(attach_remote=False)
+    try:
+        hint = _materialized_hint_for_query_error(
+            analytics,
+            f"SELECT * FROM {HIDDEN_VIEW}",
+            f"Catalog Error: Table with name {HIDDEN_VIEW} does not exist!",
+            [HIDDEN_VIEW],
+        )
+    finally:
+        analytics.close()
+    assert hint is None
 
 
 def test_an_admin_keeps_the_full_suggestion():

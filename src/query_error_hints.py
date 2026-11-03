@@ -9,14 +9,6 @@ column named "X"`, never the underlying table) or silent about which
 relation to check at all (`Referenced column "X" not found in FROM
 clause!`). Neither tells the caller to run `schema <table>` first.
 
-Every hint function here returns ONLY the hint to append -- never a copy or
-replacement of the original DuckDB text. The caller (`app/api/query.py`'s
-`execute_query`, and `cli/query_hints.py`'s re-export for any CLI-side
-caller that hits the same DuckDB shapes against a local database) keeps
-the original error and appends the hint, so an agent debugging its own
-SQL still gets the full DuckDB diagnostic (including a `Candidate
-bindings:` list, when DuckDB provides one) alongside the next step.
-
 Deliberately stdlib-only (`re`). This module is reachable from the
 server (`app/api/query.py`) AND from `cli/query_hints.py`, which ships
 in the CLI-only wheel an analyst `uv tool install`s -- that install never
@@ -269,11 +261,6 @@ _FUNCTION_ERROR_PREFIXES = tuple(
 
 
 def without_catalog_suggestion(error_text: str) -> str:
-    """``error_text`` without DuckDB's nearest-name suggestion, which is drawn
-    from the whole catalog, including tables the caller cannot read.
-
-    A function suggestion stays: it names a built-in, never a table.
-    """
     if error_text.startswith(_FUNCTION_ERROR_PREFIXES):
         return error_text
     kept = []
