@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import {
   ConfirmAction,
   FacetChips,
@@ -699,14 +700,10 @@ export function InboxPage({
     [tab, remove, setRead],
   )
   const copyLink = useCallback((item: NotificationItem) => {
-    const write = navigator.clipboard?.writeText(itemLink(item))
-    if (!write) {
-      toast('Could not copy the link', 'error')
-      return
-    }
-    write
-      .then(() => toast('Link copied', 'success'))
-      .catch(() => toast('Could not copy the link', 'error'))
+    void copyText(itemLink(item), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the notification and copy it from the address bar.',
+    })
   }, [])
   const openMutate = openPage.mutate
   const openFull = useCallback(
