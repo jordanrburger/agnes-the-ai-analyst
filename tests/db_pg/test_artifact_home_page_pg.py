@@ -316,12 +316,16 @@ def test_the_home_row_is_invisible_to_page_surfaces_with_the_switch_on_or_off(
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
     assert _count("SELECT count(*) FROM artifact_pages WHERE id = :p AND kind = 'home'", p=_home_id(aid)) == 1
     listed = c.get(f"/api/artifacts/{aid}/pages", headers=tok)
-    assert _home_id(aid) not in listed.text
+    direct = c.get(f"/api/artifacts/{aid}/pages/{_home_id(aid)}", headers=tok)
     if on:
         assert listed.status_code == 200
-        assert [p["id"] for p in listed.json()["data"]] == ["home"]
-    direct = c.get(f"/api/artifacts/{aid}/pages/{_home_id(aid)}", headers=tok)
-    assert direct.status_code == 404
+        assert [(p["id"], p["canonical_id"], p["kind"]) for p in listed.json()["data"]] == [
+            ("home", _home_id(aid), "home")
+        ]
+        assert direct.status_code == 200 and direct.json()["id"] == "home"
+    else:
+        assert _home_id(aid) not in listed.text
+        assert direct.status_code == 404
 
 
 def _seed_page_with_revision(engine, artifact_id: str, page_id: str) -> None:
