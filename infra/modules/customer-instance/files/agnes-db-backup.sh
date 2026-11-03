@@ -332,8 +332,10 @@ agnes_full_restore_gate_status() {
             case "$state" in
               RUNNING*|FAILED*) echo FAILED ;;
             esac
-        elif [[ "$(cat "$FULL_RESTORE_STATE" 2>/dev/null)" == *prior=FAILED* ]]; then
-            echo FAILED
+        else
+            case "$(cat "$FULL_RESTORE_STATE" 2>/dev/null)" in
+              FAILED*|*prior=FAILED*) echo FAILED ;;
+            esac
         fi
         ;;
       FAILED*) echo FAILED ;;
