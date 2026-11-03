@@ -424,7 +424,7 @@ fi
 PG_STATUS=""
 if pg_backend_active; then
     agnes_drop_orphaned_full_restore_db
-    if pg_dump_backup "$DEST" && run_logged_as_app_uid "$DEST/pg-verify.log" pg_quick_check "$DEST/agnes-postgres.dump"; then
+    if as_app_uid rm -f "$DEST/PG_STATUS" && pg_dump_backup "$DEST" && run_logged_as_app_uid "$DEST/pg-verify.log" pg_quick_check "$DEST/agnes-postgres.dump"; then
         PG_STATUS=OK
     else
         PG_STATUS=FAILED
