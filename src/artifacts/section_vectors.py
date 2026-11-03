@@ -176,10 +176,13 @@ def current(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
     return found
 
 
-def load(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
+def load(sections: Any, fingerprint: str, dimensions: int, epoch: int | None = None) -> Snapshot:
     key = (sections.cache_key(), fingerprint, int(dimensions))
     with _BUILD:
-        epoch = _EPOCH
+        if epoch is None:
+            epoch = _EPOCH
+        elif epoch != _EPOCH:
+            return Snapshot(key=key)
         ceiling = memory_max_sections()
         published = _published(key)
         old = published if published is not None else Snapshot(key=key)
@@ -213,7 +216,7 @@ def _still_wanted(sections: Any) -> bool:
     from app.switches import switch_value
 
     try:
-        return bool(switch_value("better_search")) and not sections.vector_enabled()
+        return bool(switch_value("better_search")) and not sections.vector_enabled(STATEMENT_TIMEOUT_MS)
     except sa.exc.SQLAlchemyError:
         return True
 
@@ -225,10 +228,11 @@ def _warm() -> None:
         _WAKE.clear()
         with _STATE:
             target = _TARGET
+            epoch = _EPOCH
         if target is None:
             continue
         try:
-            load(*target)
+            load(*target, epoch)
             last_error = ""
             time.sleep(WARM_INTERVAL_SECONDS)
         except TooLarge:

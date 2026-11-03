@@ -1128,3 +1128,9 @@ def test_a_reset_during_a_load_prevents_its_publication(monkeypatch):
     section_vectors.reset()
     section_vectors.load(Sections(), "f", 4)
     assert section_vectors._SNAPSHOT is None
+
+    epoch = section_vectors._EPOCH
+    section_vectors.reset()
+    section_vectors.load(Sections(), "f", 4, epoch)
+    assert section_vectors._SNAPSHOT is None
+    assert section_vectors._EPOCH == epoch + 1

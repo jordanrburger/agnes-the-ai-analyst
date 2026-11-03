@@ -84,8 +84,9 @@ class ArtifactSearchSectionsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def vector_enabled(self) -> bool:
+    def vector_enabled(self, timeout_ms: int = 0) -> bool:
         with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
             return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
 
     def cache_key(self) -> str:
