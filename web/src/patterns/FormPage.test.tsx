@@ -873,17 +873,14 @@ describe('FormPage — text suggestions', () => {
       }),
     )
     const table = await screen.findByLabelText('Table')
-    expect(table).toHaveAttribute('list')
+    const suggestions = () =>
+      table instanceof HTMLInputElement
+        ? Array.from(table.list?.options ?? []).map((option) => option.value)
+        : []
     await user.click(screen.getByRole('button', { name: 'List tables' }))
     await waitFor(() => expect(load).toHaveBeenCalledWith({ dataset: 'sales', table: '' }))
-    const list = document.getElementById(table.getAttribute('list') ?? '')
-    await waitFor(() =>
-      expect(Array.from(list?.querySelectorAll('option') ?? []).map((o) => o.value)).toEqual([
-        'orders',
-        'orders_v',
-      ]),
-    )
+    await waitFor(() => expect(suggestions()).toEqual(['orders', 'orders_v']))
     await user.type(screen.getByLabelText('Dataset'), 'x')
-    expect(list?.querySelectorAll('option')).toHaveLength(0)
+    expect(suggestions()).toEqual([])
   })
 })

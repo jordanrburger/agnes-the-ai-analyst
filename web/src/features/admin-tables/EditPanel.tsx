@@ -81,10 +81,17 @@ function idFields(row: RegistryRow): FormField[] {
   ]
 }
 
+function otherProject(v: FormValues): string | null {
+  return val(v, 'access') !== 'synced' && val(v, 'project').trim()
+    ? 'Discover browses the configured project only. Type the name of a table in another project.'
+    : null
+}
+
 function datasetSuggest(client: EditClient): FieldSuggest {
   return {
     label: 'Discover',
     busyLabel: 'Discovering…',
+    unavailable: otherProject,
     load: async () => (await client.bigqueryDatasets()).map((value) => ({ value })),
     loaded: (count) => `Loaded ${count} ${count === 1 ? 'dataset' : 'datasets'}`,
     empty: () => 'The configured BigQuery project has no datasets. Type the dataset name instead.',
@@ -95,7 +102,8 @@ function tableSuggest(client: EditClient): FieldSuggest {
   return {
     label: 'List tables',
     busyLabel: 'Listing…',
-    unavailable: (v) => (val(v, 'dataset').trim() ? null : 'Fill in the dataset first.'),
+    unavailable: (v) =>
+      otherProject(v) ?? (val(v, 'dataset').trim() ? null : 'Fill in the dataset first.'),
     load: async (v) =>
       (await client.bigqueryTables(val(v, 'dataset').trim())).map((t) => ({
         value: t.name,
