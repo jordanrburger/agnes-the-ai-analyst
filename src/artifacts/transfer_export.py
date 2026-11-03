@@ -210,7 +210,7 @@ def snapshot(
                     conn,
                     budget,
                     "SELECT id, title, position, trashed_at, latest_version, head_version FROM artifact_pages "
-                    "WHERE artifact_id = :id" + live_pages + " ORDER BY position, created_at, id",
+                    "WHERE artifact_id = :id AND kind = 'page'" + live_pages + " ORDER BY position, created_at, id",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
@@ -219,7 +219,7 @@ def snapshot(
                     "SELECT "
                     + _PAGE_VERSION_COLUMNS
                     + " FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
-                    "WHERE p.artifact_id = :id AND pv.state = 'live'"
+                    "WHERE p.artifact_id = :id AND p.kind = 'page' AND pv.state = 'live'"
                     + page_head_only
                     + " ORDER BY pv.page_id, pv.number",
                     id=artifact_id,

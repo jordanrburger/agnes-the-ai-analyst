@@ -16,7 +16,7 @@ class ArtifactPagesPgRepository:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND head_version IS NOT NULL AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NOT NULL AND (:trash OR trashed_at IS NULL) ORDER BY position, created_at, id"
                 ),
                 {"id": artifact_id, "trash": include_trashed},
             ).mappings()
@@ -37,7 +37,7 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page"
+                    "SELECT * FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND kind = 'page'"
                     + (" FOR UPDATE" if lock else " FOR SHARE" if share else "")
                 ),
                 {"artifact": artifact_id, "page": page_id},
@@ -59,7 +59,7 @@ class ArtifactPagesPgRepository:
                     sa.text(
                         "SELECT p.id, p.artifact_id, p.title, p.position, p.head_version FROM artifact_pages p "
                         "JOIN artifact_page_versions v ON v.page_id = p.id AND v.number = p.head_version "
-                        "WHERE p.artifact_id = :id AND p.trashed_at IS NULL AND v.state = 'live' "
+                        "WHERE p.artifact_id = :id AND p.kind = 'page' AND p.trashed_at IS NULL AND v.state = 'live' "
                         "ORDER BY p.position, p.created_at, p.id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": artifact_id, "limit": limit + 1, "offset": offset},
@@ -73,7 +73,7 @@ class ArtifactPagesPgRepository:
                 return self.get_by_id(page_id, conn=opened)
         row = (
             conn.execute(
-                sa.text("SELECT * FROM artifact_pages WHERE id = :page" + (" FOR UPDATE" if lock else "")),
+                sa.text("SELECT * FROM artifact_pages WHERE id = :page AND kind = 'page'" + (" FOR UPDATE" if lock else "")),
                 {"page": page_id},
             )
             .mappings()
@@ -83,7 +83,7 @@ class ArtifactPagesPgRepository:
 
     def set_position(self, conn: Connection, page_id: str, position: int) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND head_version IS NULL"),
+            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND kind = 'page' AND head_version IS NULL"),
             {"position": position, "page": page_id},
         )
 
@@ -200,7 +200,7 @@ class ArtifactPagesPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id AND head_version IS NOT NULL RETURNING *"
+                    "UPDATE artifact_pages SET trashed_at = CASE WHEN :trashed THEN now() ELSE NULL END, updated_at = now() WHERE artifact_id = :artifact AND id = :id AND kind = 'page' AND head_version IS NOT NULL RETURNING *"
                 ),
                 {"id": page_id, "artifact": artifact_id, "trashed": trashed},
             )
@@ -226,7 +226,7 @@ class ArtifactPagesPgRepository:
         source_type: str = "markdown",
     ) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page"),
+            sa.text("UPDATE artifact_pages SET latest_version = :number WHERE id = :page AND kind = 'page'"),
             {"number": number, "page": page_id},
         )
         conn.execute(
@@ -275,7 +275,7 @@ class ArtifactPagesPgRepository:
             return False
         conn.execute(
             sa.text(
-                "UPDATE artifact_pages SET head_version = :number, title = :title, updated_at = now() WHERE id = :page AND (head_version IS NULL OR head_version < :number)"
+                "UPDATE artifact_pages SET head_version = :number, title = :title, updated_at = now() WHERE id = :page AND kind = 'page' AND (head_version IS NULL OR head_version < :number)"
             ),
             {"number": number, "page": page_id, "title": title},
         )
@@ -311,7 +311,7 @@ class ArtifactPagesPgRepository:
         with self.engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "DELETE FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND head_version IS NULL AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
+                    "DELETE FROM artifact_pages WHERE artifact_id = :artifact AND id = :page AND kind = 'page' AND head_version IS NULL AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
                 ),
                 {"artifact": artifact_id, "page": page_id},
             )

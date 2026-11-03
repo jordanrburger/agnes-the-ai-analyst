@@ -673,7 +673,7 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         assert (
             conn.execute(
-                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id"), {"id": parent["id"]}
+                sa.text("SELECT count(*) FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'"), {"id": parent["id"]}
             ).scalar_one()
             == 0
         )
@@ -693,7 +693,7 @@ def test_page_creation_crash_is_hidden_and_reconciled(page_service, repo):
     with repo.engine.connect() as conn:
         pending = dict(
             conn.execute(
-                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND head_version IS NULL"),
+                sa.text("SELECT title, id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' AND head_version IS NULL"),
                 {"id": parent["id"]},
             ).all()
         )

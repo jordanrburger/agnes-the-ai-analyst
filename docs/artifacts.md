@@ -5988,6 +5988,23 @@ in `src/artifacts/viewer_authors.py`.
   names exactly the main Agnes origin. No other origin is reachable from
   author code in any mode. *Check:* `tests/test_artifacts_headers.py`,
   `tests/test_artifacts_embed_codes.py`.
+- **ART-5 — Every artifact owns exactly one home page row, derived from its id.**
+  `artifact_pages` holds the home page of each artifact as a `kind = 'home'` row
+  whose id is `'ap_' || md5('home:' || artifact_id)`; `artifacts.home_page_id`
+  is a generated column with the same expression and a deferred composite
+  foreign key to that row, so an artifact can neither point at another
+  artifact's page nor lack its home. An `AFTER INSERT` trigger on `artifacts`
+  creates the row, which covers ordinary creation, import, clone and publish of
+  a new document, and keeps an old binary that omits the column working.
+  Triggers refuse changing a page's id, artifact or kind and refuse a page
+  version for a home row; a check constraint keeps the home row unpublished
+  (no head, no latest version, never trashed) because its revisions stay in
+  `artifact_versions`. Deleting an artifact removes its home row; deleting the
+  home row alone fails at commit. Every page query that means "real pages"
+  (listing, navigation, trash, reservation, finalize, empty-page cleanup,
+  export, usage, search) filters `kind = 'page'`. A release carrying this
+  migration is deployed with web and workers stopped. *Check:*
+  `tests/db_pg/test_artifact_home_page_pg.py`.
 
 ## Security model
 

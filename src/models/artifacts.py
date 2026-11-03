@@ -27,13 +27,16 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    DDL,
     REAL,
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -41,6 +44,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, JSONB, TSVECTOR
@@ -48,6 +52,7 @@ from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
 
+from src import db_home_page_ddl
 from src.db_pg import Base
 
 ARTIFACT_VISIBILITIES: tuple[str, ...] = ("instance", "public")
@@ -190,8 +195,17 @@ class Artifact(Base):
     import_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["id", "home_page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifacts_home_page",
+            deferrable=True,
+            initially="DEFERRED",
+            use_alter=True,
+        ),
         Index("ix_artifacts_owner", "owner_user_id"),
         Index("ix_artifacts_status", "status"),
         Index("ix_artifacts_import_state", "import_state", postgresql_where=text("import_state IS NOT NULL")),
@@ -1279,9 +1293,21 @@ class ArtifactEditorAssistSpend(Base):
 
 class ArtifactPage(Base):
     __tablename__ = "artifact_pages"
-    __table_args__ = (Index("ix_artifact_pages_parent", "artifact_id"),)
+    __table_args__ = (
+        Index("ix_artifact_pages_parent", "artifact_id"),
+        UniqueConstraint("artifact_id", "id", name="uq_artifact_pages_artifact_id_id"),
+        CheckConstraint("kind IN ('home', 'page')", name="ck_artifact_pages_kind"),
+        CheckConstraint(
+            "(kind = 'home') = (id = 'ap_' || md5('home:' || artifact_id))", name="ck_artifact_pages_home_id"
+        ),
+        CheckConstraint(
+            "kind = 'page' OR (head_version IS NULL AND latest_version = 0 AND trashed_at IS NULL)",
+            name="ck_artifact_pages_home_unpublished",
+        ),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True)
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'page'"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     head_version: Mapped[int | None] = mapped_column(Integer)
@@ -1361,3 +1387,12 @@ class ArtifactAgentContentGrant(Base):
     agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     granted_by: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+for _table, _statements in (
+    (Artifact.__table__, db_home_page_ddl.ARTIFACTS_STATEMENTS),
+    (ArtifactPage.__table__, db_home_page_ddl.PAGES_STATEMENTS),
+    (ArtifactPageVersion.__table__, db_home_page_ddl.PAGE_VERSIONS_STATEMENTS),
+):
+    for _statement in _statements:
+        event.listen(_table, "after_create", DDL(_statement).execute_if(dialect="postgresql"))
