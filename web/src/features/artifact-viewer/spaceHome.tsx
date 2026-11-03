@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
+import { formatRelative } from '../../patterns/timeFormat'
 import { memberSpacePath, spaceManageHref } from '../artifact-detail/model'
 
 type SpaceIndex = components['schemas']['SpaceIndex']
@@ -55,9 +56,11 @@ export function mergeIndex(
           id: item.id,
           title: item.title,
           summary: item.summary,
-          cover: item.cover_url
-            ? `/api/artifacts/${encodeURIComponent(item.id)}/cover?w=480`
-            : null,
+          cover:
+            item.cover_url && (item.cover_source === 'author' || item.cover_source === 'extracted')
+              ? `/api/artifacts/${encodeURIComponent(item.id)}/cover?w=480`
+              : null,
+          meta: item.updated_at ? `Updated ${formatRelative(item.updated_at)}` : undefined,
           href:
             trail === null
               ? `/artifacts/${encodeURIComponent(item.id)}`
@@ -76,9 +79,9 @@ export function SpaceHome({
   api,
   id,
   shareId,
-  url,
   trail,
   first,
+  summary,
   onSettings,
 }: {
   api: ApiClient
@@ -87,6 +90,7 @@ export function SpaceHome({
   url: string | null | undefined
   trail: string[] | null
   first: SpaceIndex
+  summary?: string | null
   onSettings?: () => void
 }) {
   const router = useRouter()
@@ -104,9 +108,10 @@ export function SpaceHome({
   const pages = index.data?.pages ?? []
   const groups = mergeIndex(pages, shareId, trail)
   const latest = pages.at(-1) ?? first
-  const markdown = url ? `${url}?representation=markdown` : null
   return (
     <SpaceOverview
+      title={first.title}
+      summary={summary}
       layout={first.index_layout}
       groups={groups}
       state={
@@ -129,7 +134,6 @@ export function SpaceHome({
           ? { onClick: () => void index.fetchNextPage(), busy: index.isFetchingNextPage }
           : undefined
       }
-      markdownHref={markdown}
       editorNote={
         onSettings
           ? {

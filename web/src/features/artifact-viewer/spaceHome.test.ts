@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { mergeIndex } from './spaceHome'
 
-const page = (groups: { label: string | null; items: { id: string; title: string }[] }[]) =>
+const page = (
+  groups: { label: string | null; items: { id: string; title: string; cover_source?: string }[] }[],
+) =>
   ({
     artifact_id: 'home',
     title: 'Handbook',
@@ -12,7 +14,12 @@ const page = (groups: { label: string | null; items: { id: string; title: string
     next_offset: null,
     groups: groups.map((g) => ({
       label: g.label,
-      items: g.items.map((i) => ({ ...i, cover_url: '/p/x/cover.png', url: '/p/x' })),
+      items: g.items.map((i) => ({
+        cover_source: 'generated',
+        ...i,
+        cover_url: '/p/x/cover.png',
+        url: '/p/x',
+      })),
     })),
   }) as never
 
@@ -43,10 +50,23 @@ describe('mergeIndex', () => {
     ])
   })
 
-  it('opens documents inside the space and uses the small cover', () => {
-    const [group] = mergeIndex([page([{ label: 'P', items: [{ id: 'a', title: 'A' }] }])], 'home', [
-      'root',
-    ])
+  it('opens documents inside the space and uses a real cover only', () => {
+    const [group] = mergeIndex(
+      [
+        page([
+          {
+            label: 'P',
+            items: [
+              { id: 'a', title: 'A', cover_source: 'extracted' },
+              { id: 'b', title: 'B' },
+            ],
+          },
+        ]),
+      ],
+      'home',
+      ['root'],
+    )
+    expect(group?.items[1]?.cover).toBeNull()
     expect(group?.items[0]?.href).toBe('/artifacts/a?space=home&space_path=root%2Chome')
     expect(group?.items[0]?.cover).toBe('/api/artifacts/a/cover?w=480')
   })

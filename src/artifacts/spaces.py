@@ -309,7 +309,7 @@ class Spaces:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
         from src.artifacts.space_index import project_index, validate_memberships
-        from src.artifacts.covers import cover_extension
+        from src.artifacts.covers import cover_extension, cover_source_of
         from src.artifacts.service import reader_urls_for
 
         validate_memberships(memberships)
@@ -327,6 +327,7 @@ class Spaces:
             return {
                 **member,
                 "summary": member.get("index_summary"),
+                "cover_source": cover_source_of({**member, "head_cover_key": member.get("index_head_cover_key")}),
                 "cover_url": f"{url}/cover.{cover_extension({**member, 'head_cover_key': member.get('index_head_cover_key')})}"
                 if url
                 else None,

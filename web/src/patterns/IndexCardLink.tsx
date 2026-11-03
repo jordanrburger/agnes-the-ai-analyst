@@ -8,6 +8,8 @@ export interface IndexCardLinkProps {
   media?: ReactNode
   /** The media band's height in px; 144 unless a denser grid asks for less. */
   mediaHeight?: number
+  /** The media band runs to the card's edges, square-cornered, for a card whose cover is its top. */
+  mediaFlush?: boolean
   actions?: ReactNode
   onActivate?: () => void
 }
@@ -19,6 +21,7 @@ export function IndexCardLink({
   detail,
   media,
   mediaHeight = 144,
+  mediaFlush = false,
   actions,
   onActivate,
 }: IndexCardLinkProps) {
@@ -47,7 +50,7 @@ export function IndexCardLink({
             display: 'grid',
             placeItems: 'center',
             height: mediaHeight,
-            borderRadius: 'var(--ds-radius-lg)',
+            borderRadius: mediaFlush ? 0 : 'var(--ds-radius-lg)',
             background: 'var(--ds-surface-sunken)',
             overflow: 'hidden',
           }}

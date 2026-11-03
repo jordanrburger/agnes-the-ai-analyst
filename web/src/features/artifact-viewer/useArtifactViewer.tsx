@@ -161,7 +161,9 @@ export function useArtifactViewer(
     }
   })
   const [phoneContents, setPhoneContents] = useState(false)
-  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? trail.steps.length > 0)
+  const contentsOpen = narrow
+    ? phoneContents
+    : (contentsChoice ?? (trail.steps.length > 0 || !!spaceContext.data?.is_space))
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
@@ -708,6 +710,7 @@ export function useArtifactViewer(
           url={a.url}
           trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
           first={spaceHome.data}
+          summary={a.head_summary}
           onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
         />
       ) : trashed || showing === null || !a.url ? (

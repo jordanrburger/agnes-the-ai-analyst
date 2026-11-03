@@ -103259,6 +103259,22 @@
       },
       "SpaceIndexItem": {
         "properties": {
+          "cover_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "extracted",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Source"
+          },
           "cover_url": {
             "anyOf": [
               {
@@ -103299,6 +103315,18 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "url": {
             "anyOf": [

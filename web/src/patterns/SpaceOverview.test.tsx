@@ -17,7 +17,12 @@ const groups: SpaceOverviewGroup[] = [
   },
 ]
 
-const base = { groups, state: 'ready' as const, search: { value: '', onChange: () => undefined } }
+const base = {
+  title: 'Finance handbook',
+  groups,
+  state: 'ready' as const,
+  search: { value: '', onChange: () => undefined },
+}
 
 describe('SpaceOverview', () => {
   it('groups the documents and opens one inside the app', () => {

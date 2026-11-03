@@ -4,7 +4,7 @@ import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
 import { PagesSection } from '../../artifact-detail/PagesSection'
-import { SpaceSection } from '../../artifact-detail/SpaceSection'
+import { SpaceSettings } from './SpaceSettings'
 import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
@@ -108,11 +108,12 @@ export function focusSheetTarget(target: string, root: ParentNode = document): H
     ? Array.from(node.querySelectorAll('label')).find((l) => l.textContent?.trim() === field.label)
     : undefined
   const named = label?.htmlFor ? node.querySelector<HTMLElement>(`[id="${label.htmlFor}"]`) : null
-  const control =
-    named && !named.matches(':disabled') ? named : node.querySelector<HTMLElement>(FOCUSABLE)
   ;(named?.closest<HTMLElement>('.setting-row') ?? node).scrollIntoView({
     block: named ? 'center' : 'start',
   })
+  if (!field) return null
+  const control =
+    named && !named.matches(':disabled') ? named : node.querySelector<HTMLElement>(FOCUSABLE)
   control?.focus({ preventScroll: true })
   return control
 }
@@ -256,21 +257,18 @@ export function SettingsSheet({
           id: 'space',
           label: 'Space',
           hint: spaces.is_space
-            ? 'Space homepage'
-            : manage
-              ? 'Not a space yet'
-              : `In ${appears} ${appears === 1 ? 'space' : 'spaces'}`,
+            ? 'A space'
+            : appears > 0
+              ? `In ${appears} ${appears === 1 ? 'space' : 'spaces'}`
+              : 'Not a space',
           body: (
             <div id="sheet-pd-space">
-              <SpaceSection
-                client={detailApi}
-                artifactId={id}
-                enabled={spaces.is_space}
-                spaceShareId={a.share_id}
-                ancestorPath={spacePath}
-                readerEnabled={spaces.space_reader_enabled}
-                readerUrl={a.url}
-                canEdit={manage}
+              <SpaceSettings
+                api={api}
+                id={id}
+                isSpace={spaces.is_space}
+                manage={manage}
+                spacePath={spacePath}
               />
             </div>
           ),

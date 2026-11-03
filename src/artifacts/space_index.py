@@ -47,6 +47,8 @@ def project_index(
                 "url": member_url(member),
                 "summary": str(member.get("summary") or "")[:2000] or None,
                 "cover_url": member.get("cover_url"),
+                "cover_source": member.get("cover_source"),
+                "updated_at": member.get("updated_at"),
                 "group_label": label,
             }
         )

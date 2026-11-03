@@ -76,6 +76,23 @@ body:has(.view-as-banner) .viewer-page {
   background: var(--ds-surface);
 }
 
+.viewer-page__lead .side-panel__lead {
+  align-items: center;
+  min-height: 36px;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.viewer-page__lead .side-panel__lead-title {
+  font-size: var(--ds-fs-body, 14px);
+  font-weight: var(--ds-fw-semibold, 600);
+  letter-spacing: 0;
+}
+
+.viewer-page__lead .side-panel--docked__body {
+  padding-top: var(--space-2);
+}
+
 .viewer-page__present {
   position: fixed;
   inset: 0;

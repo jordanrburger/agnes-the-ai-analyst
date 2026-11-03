@@ -79,3 +79,15 @@
   cards, compact cards or a list, with covers, a filter over titles, summaries and groups, "Show more documents"
   and "Read as Markdown". Opening one keeps you in the space. An older version picked in the version menu still
   shows that version's authored body.
+  Polish round for spaces in the viewer. The settings sheet's Space section is rebuilt: Home page, Overview
+  layout and the two navigation switches save the moment they change; documents are one list you reorder by
+  dragging (or Alt and the arrow keys, or Move up/down in ⋯), each with a group field that saves when you leave
+  it; Remove has Undo; "Make it a space" and "Stop being a space" (once it has no documents) are rows of their
+  own; the long access notes are one line with Read more. Contents opens on its own on a space, its header
+  lines up with the side panel's, groups are quiet sentence-case labels, the current item is marked by its row
+  alone, and another place the current artifact sits shows as a quiet link. The overview starts with the
+  space's name, summary and count, draws a cover for documents without a real one, puts the cover edge to
+  edge with the title once and when it was updated under it, shows the filter only for longer lists, and
+  leaves Markdown to ⋯. The bar's path uses chevrons, and on a phone Comments and Share are icons so the title
+  fits. Opening the sheet from a link no longer puts a focus ring on its first button.
+  `GET /api/artifacts/{id}/space-index` items add `cover_source` and `updated_at`.

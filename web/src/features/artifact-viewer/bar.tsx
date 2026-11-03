@@ -98,7 +98,7 @@ export function ShareButton({
       <Tooltip tooltip={now} placement="bottom" triggerAsChild>
         <Button size="small" onClick={onClick} aria-label={`Share. ${now}`}>
           <Icon aria-hidden size={14} />
-          Share
+          <span className="record-bar__label">Share</span>
         </Button>
       </Tooltip>
     </TooltipProvider>

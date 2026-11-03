@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -131,6 +132,8 @@ class SpaceIndexItem(BaseModel):
     url: str | None = None
     summary: str | None = None
     cover_url: str | None = None
+    cover_source: Literal["author", "extracted", "generated"] | None = None
+    updated_at: datetime | None = None
     group_label: str | None = None
 
 

@@ -122,6 +122,7 @@ function withMore(
 }
 
 export function treeFromMap(map: SpaceMap, readerUrl?: string | null): ContentsItem[] {
+  const here = map.nodes.find((n) => n.current && n.kind !== 'page')?.artifact_id
   const byParent = new Map<string | null, MapNode[]>()
   for (const node of map.nodes) {
     const key = node.parent_id ?? null
@@ -142,6 +143,7 @@ export function treeFromMap(map: SpaceMap, readerUrl?: string | null): ContentsI
         meta: roleText(node.role),
         group: node.kind === 'page' ? undefined : (node.group_label ?? null),
         current: node.current,
+        alias: !node.current && node.kind !== 'page' && node.artifact_id === here,
         onPath: node.ancestor,
         locked: node.locked ? { action: lockedAction(node, readerUrl) } : undefined,
         children: node.cycle ? [] : withMore(build(node.id), node, readerUrl),

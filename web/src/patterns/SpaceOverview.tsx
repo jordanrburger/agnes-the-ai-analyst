@@ -13,7 +13,10 @@ export interface SpaceOverviewItem {
   title: string
   summary?: string | null
   href: string
+  /** A real cover (uploaded or taken from the document); without one the card draws its own. */
   cover?: string | null
+  /** One quiet line under the title, e.g. when it was last updated. */
+  meta?: string
 }
 
 export interface SpaceOverviewGroup {
@@ -23,14 +26,14 @@ export interface SpaceOverviewGroup {
 }
 
 export interface SpaceOverviewProps {
-  lede?: string
+  title: string
+  summary?: string | null
   layout: 'cards' | 'compact' | 'list'
   groups: SpaceOverviewGroup[]
   state: ViewState | 'ready'
   search: { value: string; onChange: (value: string) => void }
   notice?: string
   more?: { onClick: () => void; busy: boolean }
-  markdownHref?: string | null
   /** One line for someone who can change the Space, with the way to change it. */
   editorNote?: { text: string; action: { label: string; onClick: () => void } }
   onOpen?: (item: SpaceOverviewItem) => void
@@ -66,14 +69,14 @@ function Media({ item }: { item: SpaceOverviewItem }) {
 }
 
 export function SpaceOverview({
-  lede = 'Explore the documents in this space.',
+  title,
+  summary,
   layout,
   groups,
   state,
   search,
   notice,
   more,
-  markdownHref,
   editorNote,
   onOpen,
 }: SpaceOverviewProps) {
@@ -91,15 +94,16 @@ export function SpaceOverview({
             {editorNote.text}
           </Note>
         )}
-        <div className="space-overview__head">
-          <p className="space-overview__lede">{lede}</p>
-          {markdownHref && (
-            <AppLink href={markdownHref} target="_blank" rel="noopener">
-              Read as Markdown ↗
-            </AppLink>
+        <header className="space-overview__head">
+          <h2 className="space-overview__title">{title}</h2>
+          {summary && <p className="space-overview__summary">{summary}</p>}
+          {state === 'ready' && (
+            <p className="space-overview__count">
+              {rows.length === 1 ? '1 document' : `${rows.length}${more ? '+' : ''} documents`}
+            </p>
           )}
-        </div>
-        {(rows.length > 0 || search.value || more) && (
+        </header>
+        {(rows.length > 8 || search.value || more) && (
           <div className="space-overview__search">
             <SearchInput
               aria-label="Filter documents"
@@ -132,13 +136,15 @@ export function SpaceOverview({
               href={item.href}
               title={item.title}
               description={item.summary ?? undefined}
+              detail={item.meta}
               media={<Media item={item} />}
-              mediaHeight={layout === 'compact' ? 88 : undefined}
+              mediaHeight={layout === 'compact' ? 88 : 132}
+              mediaFlush
               onActivate={onOpen ? () => onOpen(item) : undefined}
             />
           )}
         />
-        {notice && <Note tone="neutral">{notice}</Note>}
+        {notice && <p className="space-overview__notice">{notice}</p>}
         {more && (
           <div className="space-overview__more">
             <Button variant="secondary" size="small" onClick={more.onClick} isLoading={more.busy}>

@@ -313,6 +313,7 @@ export {
   type ViewerPanel,
 } from './ViewerPage'
 export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
+export { ReorderList, type ReorderItem, type ReorderListProps } from './ReorderList'
 export {
   SpaceOverview,
   type SpaceOverviewGroup,

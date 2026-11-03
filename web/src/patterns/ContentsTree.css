@@ -7,10 +7,8 @@
 
 .contents-tree__heading,
 .contents-tree__group-label {
-  font-size: var(--fs-11, 11px);
-  font-weight: var(--fw-600, 600);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-500, 500);
   color: var(--ds-text-muted);
 }
 
@@ -24,13 +22,25 @@
   gap: var(--space-1);
 }
 
-.contents-tree__choice,
-.contents-tree__link {
+.contents-tree__choice {
   color: var(--ds-text-link);
 }
 
 .contents-tree__link {
   align-self: flex-start;
+  padding-inline-start: 6px;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.contents-tree__link:hover {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+}
+
+.contents-tree__row[data-alias] .contents-tree__name {
+  color: var(--ds-text-secondary);
 }
 
 .contents-tree__notice {
@@ -132,12 +142,6 @@ span.contents-tree__toggle {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.contents-tree__here {
-  flex: none;
-  font-size: var(--fs-11, 11px);
-  color: var(--ds-text-secondary);
 }
 
 .contents-tree__row[data-locked] {

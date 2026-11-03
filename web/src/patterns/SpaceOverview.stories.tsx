@@ -27,6 +27,8 @@ const meta = {
   title: 'Patterns/SpaceOverview',
   component: SpaceOverview,
   args: {
+    title: 'Finance handbook',
+    summary: 'Everything the finance team agreed on for 2026.',
     layout: 'cards',
     groups,
     state: 'ready',

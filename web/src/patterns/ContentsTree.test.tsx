@@ -42,7 +42,7 @@ describe('ContentsTree', () => {
     render(<ContentsTree label="Contents" items={items} />)
     const here = screen.getByText('Travel rules').closest('[aria-current="page"]')
     expect(here).not.toBeNull()
-    expect(screen.getByText('You are here')).toBeTruthy()
+    expect(screen.getByText(', you are here')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Travel rules' })).toBeNull()
   })
 

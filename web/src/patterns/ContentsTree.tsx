@@ -1,4 +1,4 @@
-import { ChevronRightIcon, LockIcon } from '@keboola/design/icons'
+import { ChevronRightIcon, Link2Icon, LockIcon } from '@keboola/design/icons'
 import { useId, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import './ContentsTree.css'
@@ -15,6 +15,8 @@ export interface ContentsItem {
   group?: string | null
   current?: boolean
   onPath?: boolean
+  /** Another place the current item sits in this structure: shown as a quiet reference, never expanded. */
+  alias?: boolean
   locked?: { action?: { label: string; href: string; external?: boolean } }
   children?: ContentsItem[]
 }
@@ -41,7 +43,7 @@ function groupsOf(items: ContentsItem[]): { label: string | null; items: Content
 }
 
 function Row({ item, depth }: { item: ContentsItem; depth: number }) {
-  const kids = item.children ?? []
+  const kids = item.alias ? [] : (item.children ?? [])
   const [open, setOpen] = useState(item.onPath || item.current || depth === 0)
   const branch = kids.length > 0
   const name = item.locked ? (
@@ -54,6 +56,7 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
     <span className="contents-tree__name" aria-current={item.current ? 'page' : undefined}>
       {item.icon}
       <span className="contents-tree__text">{item.label}</span>
+      {item.current && <span className="tw:sr-only">, you are here</span>}
     </span>
   ) : (
     <AppLink
@@ -62,8 +65,9 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
       title={item.meta}
       {...(item.external ? { target: '_blank', rel: 'noopener' } : {})}
     >
-      {item.icon}
+      {item.alias ? <Link2Icon aria-hidden size={14} /> : item.icon}
       <span className="contents-tree__text">{item.label}</span>
+      {item.alias && <span className="tw:sr-only">, also here</span>}
     </AppLink>
   )
   return (
@@ -71,6 +75,7 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
       <div
         className="contents-tree__row"
         data-current={item.current || undefined}
+        data-alias={item.alias || undefined}
         data-locked={item.locked ? true : undefined}
         style={{ paddingInlineStart: `calc(${depth} * var(--space-4))` }}
       >
@@ -88,7 +93,6 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
           <span className="contents-tree__toggle" aria-hidden />
         )}
         {name}
-        {item.current && <span className="contents-tree__here">You are here</span>}
         {item.locked?.action && (
           <AppLink
             className="contents-tree__action"

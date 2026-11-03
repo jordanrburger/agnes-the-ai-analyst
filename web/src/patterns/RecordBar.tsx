@@ -1,4 +1,9 @@
-import { ChevronLeftIcon, PanelLeftIcon, PanelRightIcon } from '@keboola/design/icons'
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+} from '@keboola/design/icons'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { AppLink } from './AppLink'
@@ -82,7 +87,7 @@ export function RecordBar({
                 <AppLink href={crumb.href} title={crumb.label}>
                   {crumb.label}
                 </AppLink>
-                <span aria-hidden>/</span>
+                <ChevronRightIcon aria-hidden size={12} className="record-bar__sep" />
               </span>
             ))}
           </nav>
@@ -114,7 +119,7 @@ export function RecordBar({
             onClick={panel.onToggle}
           >
             {panel.icon}
-            {panel.text}
+            <span className="record-bar__label">{panel.text}</span>
             {panel.count ? (
               <span className="record-bar__count" aria-hidden>
                 {panel.count}

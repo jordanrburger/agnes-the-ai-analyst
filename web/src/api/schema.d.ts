@@ -71414,6 +71414,8 @@ export interface components {
         };
         /** SpaceIndexItem */
         SpaceIndexItem: {
+            /** Cover Source */
+            cover_source?: ("author" | "extracted" | "generated") | null;
             /** Cover Url */
             cover_url?: string | null;
             /** Group Label */
@@ -71424,6 +71426,8 @@ export interface components {
             summary?: string | null;
             /** Title */
             title: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Url */
             url?: string | null;
         };
