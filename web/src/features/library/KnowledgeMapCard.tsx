@@ -34,6 +34,8 @@ import {
   excerptAround,
   mergeMatches,
   groupConnections,
+  refusedByViewAs,
+  retryKnowledgeRead,
   pluralLabel,
   relationNote,
   sharedRelation,
@@ -93,12 +95,14 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
     queryFn: client.overview,
     enabled,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const neighbourhood = useQuery({
     queryKey: KNOWLEDGE_KEYS.entity(entityId ?? ''),
     queryFn: () => client.neighbourhood(entityId!),
     enabled: enabled && entityId !== undefined,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const claims = useQuery({
     queryKey: KNOWLEDGE_KEYS.claims(entityId ?? ''),
@@ -122,17 +126,29 @@ const mapLabel = (brand: string, overview: KnowledgeOverview | undefined) =>
         .join(', ')}`
     : `Loading the map of what ${brand} knows`
 
+const VIEW_AS_MAP =
+  "The map isn't available while viewing as someone else. Their own view of it isn't affected. Exit view-as to see yours."
+const VIEW_AS_SEARCH = "Search isn't available while viewing as someone else."
+const VIEW_AS_CONNECTIONS = "Connections aren't available while viewing as someone else."
+
+function mapState(overview: KnowledgeOverview | undefined, error: unknown) {
+  if (overview || !error) return {}
+  return refusedByViewAs(error)
+    ? { blocked: VIEW_AS_MAP }
+    : { failed: 'The map could not be loaded. Reload the page to try again.' }
+}
+
 export function KnowledgeMapCard({
   brand,
   overview,
-  failed,
+  error,
   onDive,
   view,
   onViewChange,
 }: {
   brand: string
   overview: KnowledgeOverview | undefined
-  failed: boolean
+  error: unknown
   onDive: (entityId: string | null) => void
   view: KnowledgeMapView
   onViewChange: (view: KnowledgeMapView) => void
@@ -147,8 +163,8 @@ export function KnowledgeMapCard({
           : 'Entities and relationships found in the documents you can read.'
       }
       label={mapLabel(brand, overview)}
-      loading={!overview && !failed}
-      failed={failed ? 'The map could not be loaded. Reload the page to try again.' : undefined}
+      loading={!overview && !error}
+      {...mapState(overview, error)}
       nodes={overview?.nodes ?? []}
       links={overview?.links ?? []}
       groups={overview?.groups ?? []}
@@ -304,15 +320,18 @@ export function KnowledgeExplorer({
     queryFn: () => knowledge.client.search(term),
     enabled: term.length >= 2,
     staleTime: STALE_MS,
+    retry: retryKnowledgeRead,
   })
   const results = useMemo(() => {
     const wanted = query.trim()
     if (!wanted) return undefined
     return mergeMatches(wanted, overview?.nodes ?? [], term === wanted ? (found.data ?? []) : [])
   }, [query, term, found.data, overview])
-  const resultsNote = found.isError
-    ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
-    : undefined
+  const resultsNote = refusedByViewAs(found.error)
+    ? VIEW_AS_SEARCH
+    : found.isError
+      ? 'Search could not reach everything Agnes knows, so only what is on the map is shown. Try again in a moment.'
+      : undefined
 
   const panels: KnowledgeMapPanel[] = []
   if (entityId) {
@@ -383,6 +402,7 @@ export function KnowledgeExplorer({
           neighbourhood={neighbourhood}
           neighbourhoodPending={knowledge.neighbourhood.isPending}
           neighbourhoodFailed={knowledge.neighbourhood.isError}
+          neighbourhoodBlocked={refusedByViewAs(knowledge.neighbourhood.error)}
           claims={knowledge.claims.data?.items}
           claimsMore={knowledge.claims.data?.more ?? false}
           claimsPending={knowledge.claims.isPending}
@@ -427,6 +447,7 @@ export function KnowledgeExplorer({
       onAsk={(question) => askAgnes(question)}
       view={view}
       onViewChange={onViewChange}
+      {...mapState(overview, knowledge.overview.error)}
     />
   )
 }
@@ -437,6 +458,7 @@ function EntityBody({
   neighbourhood,
   neighbourhoodPending,
   neighbourhoodFailed,
+  neighbourhoodBlocked,
   claims,
   claimsMore,
   claimsPending,
@@ -452,6 +474,7 @@ function EntityBody({
   neighbourhood: KnowledgeNeighbourhood | undefined
   neighbourhoodPending: boolean
   neighbourhoodFailed: boolean
+  neighbourhoodBlocked: boolean
   claims: GraphClaim[] | undefined
   claimsMore: boolean
   claimsPending: boolean
@@ -520,6 +543,8 @@ function EntityBody({
       {facts.length > 0 && <FactList facts={facts} layout="columns" />}
       {neighbourhoodPending ? (
         <StateView state="loading" message="Loading connections" />
+      ) : neighbourhoodBlocked ? (
+        <StateView state="blocked" message={VIEW_AS_CONNECTIONS} />
       ) : neighbourhoodFailed ? (
         <StateView
           state="failed"
