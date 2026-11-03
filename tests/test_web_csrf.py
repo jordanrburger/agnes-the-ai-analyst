@@ -15,8 +15,7 @@ import pytest
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
-from src.db import get_system_db
-from src.repositories.users import UserRepository
+from src.repositories import users_repo
 
 # Stateless double-submit: any matching cookie/field pair passes, so tests
 # supply the pair directly instead of scraping it from a prior GET.
@@ -75,11 +74,7 @@ def test_non_ascii_form_token_is_rejected_cleanly(seeded_app):
 def _password_door(seeded_app) -> tuple[TestClient, dict[str, str]]:
     email = f"pw-{uuid.uuid4().hex[:8]}@test.com"
     password = "login-csrf-pass-123"
-    conn = get_system_db()
-    try:
-        UserRepository(conn).create(id=email, email=email, name=email, password_hash=PasswordHasher().hash(password))
-    finally:
-        conn.close()
+    users_repo().create(id=email, email=email, name=email, password_hash=PasswordHasher().hash(password))
     return TestClient(seeded_app["client"].app, follow_redirects=False), {"email": email, "password": password}
 
 
