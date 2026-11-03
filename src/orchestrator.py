@@ -195,6 +195,7 @@ def drop_extract_tables(db_file: Path, table_names: Iterable[str]) -> None:
     if Path(f"{db_file}.wal").exists():
         raise RuntimeError(f"{db_file} has an unreplayed WAL")
     edited = Path(f"{db_file}.edit")
+    Path(f"{edited}.wal").unlink(missing_ok=True)
     shutil.copy2(db_file, edited)
     try:
         conn = _open_duckdb(str(edited))

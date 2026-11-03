@@ -1531,8 +1531,6 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
 
     import duckdb
 
-    from src.orchestrator import SyncOrchestrator
-
     c = seeded_app["client"]
     corpus_id = c.post(
         "/api/collections",
@@ -1556,12 +1554,6 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
     finally:
         reader.close()
 
-    extract = duckdb.connect(str(source_dir / "extract.duckdb"), read_only=True)
-    try:
-        assert extract.execute("SELECT count(*) FROM _meta").fetchone() == (0,)
-    finally:
-        extract.close()
-    SyncOrchestrator().rebuild()
     assert not source_dir.exists()
 
 

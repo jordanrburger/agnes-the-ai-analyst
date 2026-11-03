@@ -1060,8 +1060,12 @@ def delete_collection(
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo
 
-    _schedule_derived_purge(collection_id)
     file_corpora_repo().soft_delete(collection_id)
+    try:
+        _schedule_derived_purge(collection_id)
+    except Exception:
+        file_corpora_repo().restore(collection_id)
+        raise
     resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
