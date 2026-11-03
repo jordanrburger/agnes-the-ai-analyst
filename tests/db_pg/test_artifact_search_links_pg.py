@@ -972,7 +972,7 @@ def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backe
     assert run_index_job({"artifact_id": two}) == {"status": "indexed"}
 
     def best(snapshot, artifact_id):
-        found = snapshot.scorer([0.0, 0.0, 1.0, 0.0]).sections(100, [artifact_id])
+        found = snapshot.scorer([0.0, 0.0, 1.0, 0.0]).sections_for([artifact_id])(100)
         return [s for a, s in zip(found["v_artifact"], found["v_sim"]) if a == artifact_id]
 
     def refreshed():
@@ -1053,7 +1053,7 @@ def _memory_scorer_sections(sections, config, pool):
     from src.artifacts import section_vectors
 
     snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
-    return snapshot.scorer([1.0, 0.0, 0.0, 0.0]).sections(pool, [])
+    return snapshot.scorer([1.0, 0.0, 0.0, 0.0]).sections_for([])(pool)
 
 
 def test_a_section_index_above_the_memory_ceiling_degrades_to_words(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -92,19 +92,40 @@ class ArtifactSearchSectionsPgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def vectors(self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int) -> list[tuple]:
-        if not artifact_ids:
-            return []
+    def count(self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None) -> int:
         with self._engine.connect() as conn:
-            rows = conn.execute(
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM artifact_search_sections WHERE model_fingerprint = :fp "
+                        "AND embedding IS NOT NULL AND cardinality(embedding::real[]) = :dims "
+                        "AND (CAST(:ids AS varchar[]) IS NULL OR artifact_id = ANY(CAST(:ids AS varchar[])))"
+                    ),
+                    {
+                        "fp": fingerprint,
+                        "dims": int(dimensions),
+                        "ids": None if artifact_ids is None else list(artifact_ids),
+                    },
+                ).scalar_one()
+            )
+
+    def vectors(
+        self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int, batch: int = 2000
+    ) -> Iterator[list[tuple]]:
+        if not artifact_ids:
+            return
+        with self._engine.connect() as conn:
+            result = conn.execution_options(stream_results=True).execute(
                 sa.text(
-                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding FROM artifact_search_sections "
+                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
+                    "FROM artifact_search_sections "
                     "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
                     "AND cardinality(embedding::real[]) = :dims"
                 ),
                 {"ids": list(artifact_ids), "fp": fingerprint, "dims": int(dimensions)},
-            ).all()
-        return [tuple(r) for r in rows]
+            )
+            for rows in result.partitions(batch):
+                yield [tuple(r) for r in rows]
 
     def enable_vector(self) -> bool:
         with self._engine.begin() as conn:

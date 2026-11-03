@@ -64,27 +64,33 @@ class Scorer:
         if not self.usable:
             return
         self.sims = snapshot.matrix @ _normalise(q)[0]
-        best = np.full(len(snapshot.names), -np.inf, dtype=np.float32)
-        np.maximum.at(best, snapshot.codes, self.sims)
-        self.order = np.argsort(-best, kind="stable")
+        self.best = np.full(len(snapshot.names), -np.inf, dtype=np.float32)
+        np.maximum.at(self.best, snapshot.codes, self.sims)
+        self.order = np.argsort(-self.best, kind="stable")
 
     def sections_for(self, include_ids: Collection[str]) -> Callable[[int], dict[str, Any]]:
+        extra = np.empty(0, dtype=np.int64)
+        if self.usable:
+            lookup = {name: i for i, name in enumerate(self.snapshot.names.tolist())}
+            extra = np.asarray([lookup[a] for a in include_ids if a in lookup], dtype=np.int64)
+
         def pooled(pool: int) -> dict[str, Any]:
-            return self.sections(pool, include_ids)
+            return self._select(pool, extra)
 
         return pooled
 
-    def sections(self, pool: int, include_ids: Collection[str]) -> dict[str, Any]:
+    def _select(self, pool: int, extra: np.ndarray) -> dict[str, Any]:
         out: dict[str, Any] = {key: [] for key in SIM_KEYS}
         out["exhausted"] = True
+        out["next_best"] = float("-inf")
         if not self.usable:
             return out
         snap = self.snapshot
         top = self.order[: max(1, int(pool))]
         out["exhausted"] = len(top) >= len(snap.names)
-        lookup = {name: i for i, name in enumerate(snap.names.tolist())}
-        extra = [lookup[a] for a in include_ids if a in lookup]
-        chosen = np.flatnonzero(np.isin(snap.codes, np.concatenate([top, np.asarray(extra, dtype=top.dtype)])))
+        if not out["exhausted"]:
+            out["next_best"] = float(self.best[self.order[len(top)]])
+        chosen = np.flatnonzero(np.isin(snap.codes, np.concatenate([top, extra])))
         out["v_artifact"] = snap.ids[chosen].tolist()
         out["v_page"] = snap.pages[chosen].tolist()
         out["v_ordinal"] = snap.ordinals[chosen].tolist()
@@ -131,15 +137,32 @@ def _diff(old: Snapshot, generations: dict[str, int]) -> tuple[list[str], list[s
     return changed, gone
 
 
+def _too_large(ceiling: int) -> None:
+    global _warned
+    reset()
+    if not _warned:
+        _warned = True
+        log.warning(
+            "artifacts: the section vectors exceed search.memory_max_sections (%d); semantic search "
+            "falls back to word matching",
+            ceiling,
+        )
+    raise TooLarge("the section vectors exceed the memory ceiling")
+
+
 def refresh(sections: Any, fingerprint: str, dimensions: int, deadline: float) -> Snapshot:
     key = (sections.cache_key(), fingerprint, int(dimensions))
+    ceiling = memory_max_sections()
     old = _current(key)
+    if len(old.ids) > ceiling:
+        _too_large(ceiling)
     changed, gone = _diff(old, sections.generations())
     if not changed and not gone:
         return old
-    if not _BUILD.acquire(timeout=max(deadline - time.monotonic(), 0)):
-        if old.generations:
+    if old.generations:
+        if not _BUILD.acquire(blocking=False):
             return old
+    elif not _BUILD.acquire(timeout=max(deadline - time.monotonic(), 0)):
         raise Timeout("the section vectors are being loaded")
     try:
         old = _current(key)
@@ -147,7 +170,7 @@ def refresh(sections: Any, fingerprint: str, dimensions: int, deadline: float) -
         changed, gone = _diff(old, generations)
         if not changed and not gone:
             return old
-        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), deadline)
+        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), deadline, ceiling)
     finally:
         _BUILD.release()
 
@@ -161,15 +184,25 @@ def _build(
     fingerprint: str,
     dims: int,
     deadline: float,
+    ceiling: int,
 ) -> Snapshot:
     global _warned
-    ceiling = memory_max_sections()
+    if sections.count(fingerprint, dims) > ceiling:
+        _too_large(ceiling)
     if len(old.ids):
         keep = np.flatnonzero(~np.isin(old.ids, changed + gone))
     else:
         keep = np.empty(0, dtype=np.int64)
     kept = len(keep)
-    rows: list[tuple] = []
+    matrix = np.empty((kept + sections.count(fingerprint, dims, changed), dims), dtype=np.float32)
+    if kept:
+        np.take(old.matrix, keep, axis=0, out=matrix[:kept], mode="clip")
+    new_ids: list[str] = []
+    new_pages: list[str] = []
+    new_ordinals: list[int] = []
+    new_versions: list[int] = []
+    new_generations: list[int] = []
+    filled = kept
     loaded: list[str] = []
     timed_out = False
     for start in range(0, len(changed), LOAD_CHUNK):
@@ -177,25 +210,20 @@ def _build(
             timed_out = True
             break
         chunk = changed[start : start + LOAD_CHUNK]
-        rows.extend(sections.vectors(chunk, fingerprint, dims))
+        for batch in sections.vectors(chunk, fingerprint, dims):
+            if filled + len(batch) > len(matrix):
+                raise Unavailable("the section index changed while it was loading")
+            block = np.array([r[5] for r in batch], dtype=np.float32)
+            matrix[filled : filled + len(batch)] = _normalise(block)
+            new_ids.extend(r[0] for r in batch)
+            new_pages.extend(r[1] for r in batch)
+            new_ordinals.extend(r[2] for r in batch)
+            new_versions.extend(r[3] for r in batch)
+            new_generations.extend(r[4] for r in batch)
+            filled += len(batch)
         loaded.extend(chunk)
-        if kept + len(rows) > ceiling:
-            if not _warned:
-                _warned = True
-                log.warning(
-                    "artifacts: the section vectors exceed search.memory_max_sections (%d); semantic search "
-                    "falls back to word matching",
-                    ceiling,
-                )
-            raise TooLarge("the section vectors exceed the memory ceiling")
-    matrix = np.empty((kept + len(rows), dims), dtype=np.float32)
-    if kept:
-        np.take(old.matrix, keep, axis=0, out=matrix[:kept], mode="clip")
-    for i, row in enumerate(rows):
-        matrix[kept + i] = row[5]
-    if rows:
-        matrix[kept:] = _normalise(matrix[kept:])
-    ids = np.concatenate([old.ids[keep], np.array([r[0] for r in rows], dtype=object)])
+    matrix = matrix[:filled]
+    ids = np.concatenate([old.ids[keep], np.array(new_ids, dtype=object)])
     names, codes = np.unique(ids, return_inverse=True) if len(ids) else (_empty_ids(), _empty_ints())
     dropped = set(changed) | set(gone)
     kept_generations = {a: g for a, g in old.generations.items() if a not in dropped}
@@ -203,12 +231,10 @@ def _build(
         key=old.key,
         generations=kept_generations | {a: generations[a] for a in loaded},
         ids=ids,
-        pages=np.concatenate([old.pages[keep], np.array([r[1] for r in rows], dtype=object)]),
-        ordinals=np.concatenate([old.ordinals[keep], np.array([r[2] for r in rows], dtype=np.int64)]),
-        versions=np.concatenate([old.versions[keep], np.array([r[3] for r in rows], dtype=np.int64)]),
-        section_generations=np.concatenate(
-            [old.section_generations[keep], np.array([r[4] for r in rows], dtype=np.int64)]
-        ),
+        pages=np.concatenate([old.pages[keep], np.array(new_pages, dtype=object)]),
+        ordinals=np.concatenate([old.ordinals[keep], np.array(new_ordinals, dtype=np.int64)]),
+        versions=np.concatenate([old.versions[keep], np.array(new_versions, dtype=np.int64)]),
+        section_generations=np.concatenate([old.section_generations[keep], np.array(new_generations, dtype=np.int64)]),
         names=names,
         codes=codes.astype(np.int64),
         matrix=matrix,

@@ -21,6 +21,7 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -1263,6 +1264,7 @@ class ArtifactsPgRepository:
         ann_sections: int = 400,
         include_pages: bool = True,
         memory: Callable[[int], dict[str, Any]] | None = None,
+        memory_deadline: float | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1284,8 +1286,12 @@ class ArtifactsPgRepository:
                 while True:
                     sims = memory(pool)
                     exhausted = sims.pop("exhausted")
+                    next_best = sims.pop("next_best")
                     rows = conn.execute(sql, {**params, **sims}).mappings().all()
-                    if exhausted or sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                    accepted = sorted((float(r["sim"]) for r in rows if r["in_top"] and r["rn"] == 1), reverse=True)
+                    if exhausted or (len(accepted) >= params["limit"] and accepted[params["limit"] - 1] >= next_best):
+                        break
+                    if memory_deadline is not None and time.monotonic() >= memory_deadline:
                         break
                     pool *= 4
             return _semantic_entries(rows)

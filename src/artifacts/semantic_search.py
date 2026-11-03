@@ -211,6 +211,7 @@ def _semantic(
                 raise _Cut(str(exc)) from exc
             except section_vectors.Unavailable as exc:
                 raise SearchModelError(str(exc)) from exc
+            _budget_ms(deadline)
             memory = snapshot.scorer(vector).sections_for(list(lexical))
             _budget_ms(deadline)
         candidates = repo.semantic_candidates(
@@ -223,6 +224,7 @@ def _semantic(
             ann_sections=ANN_SECTIONS,
             include_pages=_pages_enabled(),
             memory=memory,
+            memory_deadline=deadline,
             **filters,
         )
         by_id = {c["id"]: c for c in candidates}
