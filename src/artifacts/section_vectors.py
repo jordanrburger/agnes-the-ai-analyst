@@ -8,12 +8,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import sqlalchemy as sa
 
 from src.artifacts.search_models import memory_max_sections
+from src.db_pg import exceeded_statement_bound
 
 log = logging.getLogger(__name__)
 
-LOAD_CHUNK = 200
+LOAD_CHUNK = 50
 SIM_KEYS = ("v_artifact", "v_page", "v_ordinal", "v_version", "v_generation", "v_sim", "v_near")
 
 
@@ -166,6 +168,8 @@ def refresh(sections: Any, fingerprint: str, dimensions: int, deadline: float) -
         raise Timeout("the section vectors are being loaded")
     try:
         old = _current(key)
+        if len(old.ids) > ceiling:
+            _too_large(ceiling)
         generations = sections.generations()
         changed, gone = _diff(old, generations)
         if not changed and not gone:
@@ -194,7 +198,10 @@ def _build(
     else:
         keep = np.empty(0, dtype=np.int64)
     kept = len(keep)
-    matrix = np.empty((kept + sections.count(fingerprint, dims, changed), dims), dtype=np.float32)
+    capacity = kept + sections.count(fingerprint, dims, changed)
+    if capacity > ceiling:
+        _too_large(ceiling)
+    matrix = np.empty((capacity, dims), dtype=np.float32)
     if kept:
         np.take(old.matrix, keep, axis=0, out=matrix[:kept], mode="clip")
     new_ids: list[str] = []
@@ -210,19 +217,35 @@ def _build(
             timed_out = True
             break
         chunk = changed[start : start + LOAD_CHUNK]
-        for batch in sections.vectors(chunk, fingerprint, dims):
-            if filled + len(batch) > len(matrix):
-                raise Unavailable("the section index changed while it was loading")
-            block = np.array([r[5] for r in batch], dtype=np.float32)
-            matrix[filled : filled + len(batch)] = _normalise(block)
-            new_ids.extend(r[0] for r in batch)
-            new_pages.extend(r[1] for r in batch)
-            new_ordinals.extend(r[2] for r in batch)
-            new_versions.extend(r[3] for r in batch)
-            new_generations.extend(r[4] for r in batch)
-            filled += len(batch)
+        mark = (filled, len(new_ids))
+        try:
+            for batch in sections.vectors(
+                chunk, fingerprint, dims, timeout_ms=max(1, int((deadline - time.monotonic()) * 1000))
+            ):
+                if filled + len(batch) > capacity:
+                    raise Unavailable("the section index changed while it was loading")
+                block = np.array([r[5] for r in batch], dtype=np.float32)
+                matrix[filled : filled + len(batch)] = _normalise(block)
+                new_ids.extend(r[0] for r in batch)
+                new_pages.extend(r[1] for r in batch)
+                new_ordinals.extend(r[2] for r in batch)
+                new_versions.extend(r[3] for r in batch)
+                new_generations.extend(r[4] for r in batch)
+                filled += len(batch)
+                if time.monotonic() >= deadline:
+                    raise Timeout("the search deadline passed while loading")
+        except (Timeout, sa.exc.DBAPIError) as exc:
+            if isinstance(exc, sa.exc.DBAPIError) and not exceeded_statement_bound(exc):
+                raise
+            filled = mark[0]
+            for rows in (new_ids, new_pages, new_ordinals, new_versions, new_generations):
+                del rows[mark[1] :]
+            timed_out = True
+            break
         loaded.extend(chunk)
-    matrix = matrix[:filled]
+    if filled > memory_max_sections():
+        _too_large(memory_max_sections())
+    matrix = matrix[:filled].copy() if filled < capacity else matrix
     ids = np.concatenate([old.ids[keep], np.array(new_ids, dtype=object)])
     names, codes = np.unique(ids, return_inverse=True) if len(ids) else (_empty_ids(), _empty_ints())
     dropped = set(changed) | set(gone)

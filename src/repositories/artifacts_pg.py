@@ -1289,7 +1289,7 @@ class ArtifactsPgRepository:
                     next_best = sims.pop("next_best")
                     rows = conn.execute(sql, {**params, **sims}).mappings().all()
                     accepted = sorted((float(r["sim"]) for r in rows if r["in_top"] and r["rn"] == 1), reverse=True)
-                    if exhausted or (len(accepted) >= params["limit"] and accepted[params["limit"] - 1] >= next_best):
+                    if exhausted or (len(accepted) >= params["limit"] and accepted[params["limit"] - 1] > next_best):
                         break
                     if memory_deadline is not None and time.monotonic() >= memory_deadline:
                         break

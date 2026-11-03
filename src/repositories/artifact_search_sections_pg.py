@@ -110,11 +110,13 @@ class ArtifactSearchSectionsPgRepository:
             )
 
     def vectors(
-        self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int, batch: int = 2000
+        self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int, batch: int = 2000, timeout_ms: int = 0
     ) -> Iterator[list[tuple]]:
         if not artifact_ids:
             return
         with self._engine.connect() as conn:
+            if timeout_ms > 0:
+                conn.execute(sa.text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(int(timeout_ms))})
             result = conn.execution_options(stream_results=True).execute(
                 sa.text(
                     "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
