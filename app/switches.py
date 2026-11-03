@@ -1504,6 +1504,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="unsaved_changes_guard",
+        purpose="rollout",
+        issue=6371,
+        introduced="2026-11-03",
+        config_keys=("features", "unsaved_changes_guard"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A dialog or side panel with something typed into it asks before Escape, a click outside "
+            "or its close button throws the input away, and asks before the browser tab closes or "
+            "reloads; Cancel, Save and the other buttons in its footer close it as before. Off: "
+            "dialogs and side panels close at once. Form pages and builders ask before leaving "
+            "either way."
+        ),
+    ),
+    Switch(
         name="data_apps_allow_same_origin",
         purpose="config",
         config_keys=("data_apps", "allow_same_origin"),

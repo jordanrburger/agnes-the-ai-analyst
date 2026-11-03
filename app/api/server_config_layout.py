@@ -2435,6 +2435,15 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. Off by default: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.unsaved_changes_guard": {
+        "label": "Ask before discarding typed input",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "A dialog or side panel with something typed into it asks before Escape, a click outside or "
+        "its close button discards it, and before the browser tab closes. Off by default.",
+        "control": "toggle",
+    },
     "features.product_events_unfinished_turns": {
         "label": "Report chat answers that never finish",
         "area": "integrations",

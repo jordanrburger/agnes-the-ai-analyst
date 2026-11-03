@@ -266,6 +266,14 @@ See the troubleshooting section of
 fixes are restarting the tool after adding {{ brand }}, and waiting a few
 seconds after signing in before you ask your first question.
 
+## A dialog asks "Discard unsaved changes?"
+
+You typed something into a dialog or a side panel and then pressed Escape, clicked
+beside it or used its close button. Choose **Keep editing** to go back to what you
+typed, or **Discard** to close it without saving. Cancel and Save never ask. If you
+close or reload the browser tab while such a dialog holds what you typed, the
+browser asks the same question. Your admin turns this on for the whole instance.
+
 ## Asking an admin
 
 Some things only an admin can change, including access to data, chat,

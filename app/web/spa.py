@@ -80,6 +80,7 @@ from app.instance_config import (
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
+    get_unsaved_changes_guard_enabled,
 )
 from app.library_page import data_apps_nav_enabled
 from app.observability.metrics import PAGE_TEMPLATE_SCOPE_KEY
@@ -1990,6 +1991,7 @@ def build_bootstrap(
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
