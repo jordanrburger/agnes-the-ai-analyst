@@ -42,9 +42,23 @@ def readable_memory_domain_ids(user_id: str | None) -> frozenset[str]:
     if not user_id:
         return frozenset()
     from app.resource_types import ResourceType
-    from src.repositories import resource_grants_repo
+    from src.repositories import memory_domains_repo, resource_grants_repo
 
-    return frozenset(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value))
+    granted = frozenset(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value))
+    if not granted:
+        return granted
+    domains = memory_domains_repo()
+    return frozenset(domain_id for domain_id in granted if domains.get(domain_id) is not None)
+
+
+def owner_readable_domains() -> dict[str, frozenset[str]]:
+    by_user: dict[str, frozenset[str]] = {}
+    reach: dict[str, frozenset[str]] = {}
+    for metric_id, user_id in live_owners().items():
+        if user_id not in by_user:
+            by_user[user_id] = readable_memory_domain_ids(user_id)
+        reach[metric_id] = by_user[user_id]
+    return reach
 
 
 def finding_scope(payload: Mapping[str, Any]) -> str:

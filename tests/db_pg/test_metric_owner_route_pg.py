@@ -333,7 +333,7 @@ def test_a_fix_gap_on_an_owned_metric_goes_to_its_owner_and_never_into_memory(ow
     run_metric_owner_notifications()
     [item] = _owner_items("owner_a")
     assert item["resolved_at"] is None
-    assert admin_queue_items_repo().routed_fix_gap_count([METRIC_A]) == 1
+    assert admin_queue_items_repo().routed_fix_gap_count({METRIC_A: frozenset()}) == 1
 
     waiting = c.get(f"/api/metric-catalog/{METRIC_A}/waiting", headers=owners["owner_a"]).json()
     assert [(f["id"], f["target_kind"]) for f in waiting["findings"]] == [(fix, "source_gap")]
@@ -367,6 +367,10 @@ def test_a_fix_gap_from_a_domain_the_owner_cannot_read_stays_out_of_their_reach(
     owner = owners["owner_a"]
     assert waiting(owner) == {open_gap}
     assert c.get(f"/api/memory/proposals/{open_gap}", headers=owner).status_code == 200
+    from src.repositories import admin_queue_items_repo
+    from src.semantic.metric_owner_routes import owner_readable_domains
+
+    assert admin_queue_items_repo().routed_fix_gap_count(owner_readable_domains()) == 1
     assert c.get(f"/api/memory/proposals/{restricted}", headers=owner).status_code == 403
     refused = c.patch(f"/api/memory/proposals/{restricted}", json={"decision": "reject", "note": "no"}, headers=owner)
     assert refused.status_code == 403
@@ -378,6 +382,13 @@ def test_a_fix_gap_from_a_domain_the_owner_cannot_read_stays_out_of_their_reach(
         group_id=group["id"], resource_type=ResourceType.MEMORY_DOMAIN.value, resource_id=finance, assigned_by="admin1"
     )
     assert waiting(owner) == {open_gap, restricted}
+    assert admin_queue_items_repo().routed_fix_gap_count(owner_readable_domains()) == 2
+
+    memory_domains_repo().delete(finance)
+    assert waiting(owner) == {open_gap}
+    assert admin_queue_items_repo().routed_fix_gap_count(owner_readable_domains()) == 1
+
+    memory_domains_repo().restore(finance)
     assert c.get(f"/api/memory/proposals/{restricted}", headers=owner).status_code == 200
     decided = c.patch(f"/api/memory/proposals/{restricted}", json={"decision": "reject", "note": "fixed"}, headers=owner)
     assert decided.status_code == 200, decided.text
