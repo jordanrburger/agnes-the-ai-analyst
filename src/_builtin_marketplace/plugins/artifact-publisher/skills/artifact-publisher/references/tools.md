@@ -225,6 +225,10 @@ in the bin. Errors: `409 llm_not_configured`, `409 nothing_to_suggest`,
 
 `artifact_list` with `q` also searches the text of the current version;
 each row may carry `search_snippet` and the default sort is `relevance`.
+Where the `better_search` switch is on, the answer also carries
+`search_mode` (`semantic` or `degraded`), `reranked` and `partial`, and a
+search ranked by meaning gives each row `best_section` (`heading`,
+`snippet`, `page_id`, `page_title`).
 A link to another artifact inside a document is recorded as a reference
 automatically.
 

@@ -65,6 +65,29 @@ summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
 
+Where the instance ranks search by meaning (the answer says
+`search_mode: "semantic"`), ask in the user's own words, in any language:
+the whole question works as well as a few keywords, and synonyms or another
+language still find the document. Each row then carries `best_section`
+(`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
+`page_id`/`page_title` when the match is on a Page). Treat the first five
+rows as candidates and pick by `best_section`. To read the matched passage:
+when `page_id` is set the match is on that Page, so read it with
+`artifact_page_read(artifact_id=ID, page_id=PAGE, offset=0, limit=40000)`,
+not the home document. Otherwise
+the match is in the home document: the last part of `heading` after the final
+` > ` is the heading's own text (the first part is the title); find that
+heading in the `outline` of `artifact_knowledge` when the tool is available
+and read from its offset with `artifact_read(offset=...)`. Without the tool,
+or when the path is only the title (text before the first heading), read the
+home document from offset 0 and follow `next_offset`. A `Decisions` heading can
+be recorded decisions or an authored section: check `artifact_decisions` as
+well as the text. `search_mode:
+"degraded"` means the meaning ranking was unavailable and the rows match
+words only: rephrase with the document's likely words or narrow with
+filters. `partial: true` means a stage was cut for time; the rows are still
+valid. `reranked: false` means the final re-ordering was skipped.
+
 **Start with a bounded map.** When `artifact_knowledge` is available, call
 `artifact_knowledge(artifact_id=ID, max_chars=30000)` first. Inspect
 `pages.data`, `space.members`, `outline`, `links` and `omitted` before
