@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "0469_artifact_space_rename"
@@ -61,11 +62,19 @@ def _reverse(kind: str, old: str, new: str) -> tuple[str, str, str]:
     return kind, f"{table}.{new}", name
 
 
+def _has_table(name: str) -> bool:
+    return sa.inspect(op.get_bind()).has_table(name)
+
+
 def upgrade() -> None:
+    if not _has_table("artifact_collections"):
+        return
     for kind, old, new in _RENAMES:
         op.execute(_statement(kind, old, new))
 
 
 def downgrade() -> None:
+    if not _has_table("artifact_spaces"):
+        return
     for kind, old, new in reversed(_RENAMES):
         op.execute(_statement(*_reverse(kind, old, new)))
