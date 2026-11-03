@@ -611,3 +611,39 @@ def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_ba
     assert body["search_mode"] == "degraded"
     assert body["partial"] is True
     assert [r["id"] for r in body["data"]] == [one["id"]]
+
+
+def test_a_failed_section_embedding_marks_the_artifact_for_the_sweep(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links
+    from src.artifacts.search_models import EmbeddingsConfig, SearchModelError
+    from src.repositories import artifact_search_sections_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _create(c, me, "Wombat plan", "The wombat budget.")
+    _index()
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, heading_path, "
+                "text, embedding, model_fingerprint, generation) VALUES (:id, '', 0, 1, '', 'old', NULL, :fp, 1)"
+            ),
+            {"id": pub["id"], "fp": config.fingerprint},
+        )
+    sections = artifact_search_sections_repo()
+    assert pub["id"] not in sections.stale_ids(config.fingerprint, 10)
+
+    def down(*args, **kwargs):
+        raise SearchModelError("down")
+
+    monkeypatch.setattr(links, "semantic_indexing", lambda: config)
+    monkeypatch.setattr(links, "embeddings_config", lambda: config)
+    monkeypatch.setattr(links, "embed", down)
+    run_index_job({"artifact_id": pub["id"]})
+
+    assert pub["id"] in sections.stale_ids(config.fingerprint, 10)

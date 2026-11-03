@@ -198,6 +198,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
                 decisions=decision_text,
             )
         except SearchModelError as exc:
+            _sections_repo().delete(artifact_id, generation=generation)
             if strict_sections:
                 raise
             log.warning("artifacts: section embeddings for %s skipped: %s", artifact_id, exc)
