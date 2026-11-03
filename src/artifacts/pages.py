@@ -265,7 +265,14 @@ class ArtifactPagesService:
         if offset < 0 or not 1 <= limit <= 200000:
             raise InvalidContent("Invalid page read offset or limit")
         end = min(len(content), offset + limit)
+        from src.artifacts.agent_access import page_link_fields
+
+        parent = self._parent(actor, artifact_id)
+        link_fields = page_link_fields(
+            self.artifacts, parent, content, representation, self.artifacts._level(actor, parent), self.repo
+        )
         return {
+            **link_fields,
             "artifact_id": artifact_id,
             "page_id": page_id,
             "canonical_id": page["canonical_id"],

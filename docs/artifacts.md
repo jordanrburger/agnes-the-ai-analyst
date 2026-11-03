@@ -6536,8 +6536,34 @@ binary archive.
   holds every exported revision, where `<page-id>` is `home` for the main
   document (stable on every export) and the Page's `ap_...` id otherwise.
   Trashed Pages, in the `history` scope, are projected to `.agnes/trash/<name>.md`.
-  Links inside the reading files are not rewritten (`link_rewrite: none` in the
-  manifest and the README). The storage stays as it is (main-document versions
+  `Comments.md` (comments and replies by Page and revision) and `Decisions.md` (the
+  decision register) are generated from the manifest, listed as projections of kind
+  `comments` and `decisions` with their checksums (an edited copy is refused on import like
+  `Home.md`), left out when there is nothing to list, and reserve their names like `Home` and
+  `README`. Comment text is Markdown-escaped so it cannot inject links or HTML; only
+  `agnes-page:` references to live Pages are turned into links. Import ignores both files.
+  With the switch on, `agnes-page:` links in the Markdown reading files are
+  rewritten to relative sibling paths (`link_rewrite: projections`; `none`
+  otherwise). All projection names are allocated first, then
+  `page_links.rewrite_markdown` replaces only link destinations the builder's
+  Markdown parser sees (code, math and plain text are untouched; a replacement
+  that changes anything else is dropped), resolving ids, aliases and `home`;
+  links to trashed, unpublished or unknown Pages stay as written and are listed in the
+  README. History files are never rewritten, and the import accepts both
+  values. Older binaries refuse `projections` archives, so roll back by exporting
+  again after the rollback, not by importing a new archive into an old build. The
+  reader's Markdown export resolves the same links to reader URLs and turns a link it cannot
+  resolve into its link text. `/raw` and
+  `/source` stay byte-exact; agent reads (`GET /api/artifacts/{id}/content`,
+  `.../pages/{page}/content`, MCP `artifact_read` and `artifact_page_read`) return the source
+  unchanged plus `links: [{target, resolved_page_id, url, status}]`
+  (`resolved`, `trashed`, `unpublished`, `unknown`); this list shape supersedes the design's
+  `page_links` map, and callers without Editor access see `unknown` for every target that is
+  not a published page. The rewriter rewrites only canonical forms (`[text](agnes-page:ref "title")`,
+  `<agnes-page:ref>`, `[r]: agnes-page:ref` and `[r]: <agnes-page:ref>`) that a marker parse proves
+  are real links, and accepts the result only when a final parse differs in exactly those links.
+  Escaped, entity-encoded or spaced destinations are left as written and listed (README, agent
+  `links`). The storage stays as it is (main-document versions
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.
@@ -6801,6 +6827,7 @@ the table below except the form response cap, are set in
 | exports per artifact per client per hour | 20 |
 | size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
 | metadata part of one ZIP export (`max_transfer_manifest_bytes`, 1 MiB to 1 GiB, editable live) | 128 MiB |
+| Markdown size whose page links are rewritten and listed (`max_link_rewrite_bytes`, 64 KiB to 32 MiB, editable live; over it the text is left as written and agent reads say `links_omitted: too_large`) | 2 MiB |
 | artifact ZIP imports running at once (`max_concurrent_imports`, 1 to 100, editable live) | 4 |
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |

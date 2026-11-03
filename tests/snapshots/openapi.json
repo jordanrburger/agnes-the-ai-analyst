@@ -11031,6 +11031,34 @@
             "title": "Content",
             "type": "string"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Page links in the text with what each resolves to; absent when the text links to no page.",
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+            "title": "Links Omitted"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -16517,6 +16545,52 @@
           "reach"
         ],
         "title": "ArtifactPageContext",
+        "type": "object"
+      },
+      "ArtifactPageLink": {
+        "properties": {
+          "resolved_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Page Id"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "trashed",
+              "unpublished",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "title": "ArtifactPageLink",
         "type": "object"
       },
       "ArtifactPeopleSearchResponse": {
@@ -78471,6 +78545,32 @@
               }
             ],
             "title": "Kind"
+          },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links Omitted"
           },
           "next_offset": {
             "anyOf": [

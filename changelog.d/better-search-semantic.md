@@ -15,3 +15,4 @@
   A partial HNSW vector index, built by the index sweep without blocking writes, keeps the meaning ranking fast on
   large instances; the re-ranking model reads each result's title and best section (plus the second-best one when both
   fit in `search.reranker.passage_chars`, default 1,200 characters).
+- `agnes artifact list <query>` prints a `search:` line (semantic, re-ranked or word matching) and `--json --envelope` carries `search_mode`, `reranked` and `partial`; search snippets no longer show HTML comment markers from bilingual documents.

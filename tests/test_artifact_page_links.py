@@ -299,3 +299,214 @@ def test_extraction_uses_the_editor_switch_when_math_is_not_given(monkeypatch, o
     )
     md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
     assert page_links.extract_targets(md) == ([PAGE] if on else ["home", PAGE])
+
+
+def _dest(mapping):
+    return lambda target: mapping.get(target)
+
+
+def test_rewrite_markdown_touches_only_real_destinations():
+    source = (
+        "[a](agnes-page:home) [b][r] [c](agnes-page:%s \"T\")\n\n"
+        "`[x](agnes-page:home)` and agnes-page:home in text\n\n"
+        "    [y](agnes-page:home)\n\n"
+        "```\n[z](agnes-page:home)\n```\n\n"
+        "[r]: agnes-page:%s\n"
+    ) % (PAGE, PAGE)
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "My%20Page.md"}), math=False)
+    assert "[a](Home.md) [b][r] [c](My%20Page.md \"T\")" in out.text
+    assert "`[x](agnes-page:home)` and agnes-page:home in text" in out.text
+    assert "    [y](agnes-page:home)" in out.text and "```\n[z](agnes-page:home)\n```" in out.text
+    assert "[r]: My%20Page.md\n" in out.text and out.rewritten == sorted(["home", PAGE]) and out.left == []
+
+
+def test_rewrite_markdown_leaves_math_and_unresolved_targets_alone():
+    source = f"$[m](agnes-page:home)$ and [k](agnes-page:{PAGE}) and [u](agnes-page:{TRASHED})\n"
+    out = page_links.rewrite_markdown(source, _dest({PAGE: "k.md"}), math=True)
+    assert out.text == f"$[m](agnes-page:home)$ and [k](k.md) and [u](agnes-page:{TRASHED})\n"
+    assert out.rewritten == [PAGE] and out.left == [TRASHED]
+    same = page_links.rewrite_markdown(source, _dest({}), math=True)
+    assert same.text == source and same.left == sorted([PAGE, TRASHED])
+
+
+def test_rewrite_markdown_rewrites_canonical_forms_and_lists_the_rest():
+    source = (
+        "<agnes-page:home> [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](agnes-page:home)\n\n"
+        "[w][r] [v][s]\n\n[r]: <agnes-page:home>\n[s]: agnes-page:home\n"
+    )
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == (
+        "[Home.md](Home.md) [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](Home.md)\n\n"
+        "[w][r] [v][s]\n\n[r]: <Home.md>\n[s]: Home.md\n"
+    )
+    assert out.rewritten == ["home"] and out.left == ["home"]
+
+
+def test_rewrite_markdown_strips_unresolved_canonical_links_on_request():
+    source = (
+        f"see [gone *page*](agnes-page:{TRASHED} \"t\") and <agnes-page:home> and [ok](agnes-page:{PAGE}) "
+        "and [x][r]\n\n[r]: agnes-page:home\n"
+    )
+    out = page_links.rewrite_markdown(source, _dest({PAGE: "ok.md"}), math=False, strip_unresolved=True)
+    assert out.text == (
+        "see gone *page* and agnes-page:home and [ok](ok.md) and [x][r]\n\n[r]: agnes-page:home\n"
+    )
+    assert sorted(out.left) == sorted([TRASHED, "home"])
+
+
+def test_user_text_that_looks_like_a_marker_cannot_break_the_rewrite():
+    source = "[x](agnes-page:home) [evil](agnes-page:m9) [evil0](agnes-page:rw-0-0)\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == "[x](Home.md) [evil](agnes-page:m9) [evil0](agnes-page:rw-0-0)\n"
+
+
+def test_rewrite_markdown_has_no_link_count_cutoff():
+    source = "padding words " * 7000 + "\n\n" + "[x](agnes-page:home)\n" * 500 + "\n\n`[x](agnes-page:home)`"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text.count("[x](Home.md)") == 500 and out.text.endswith("`[x](agnes-page:home)`")
+
+
+def test_a_long_backslash_run_is_rewritten_without_error():
+    source = "[" + "\\" * 10000 + "](agnes-page:home)\n"
+    assert page_links.rewrite_markdown(source, _dest({}), math=False, strip_unresolved=True).text
+
+
+def test_an_autolink_inside_parentheses_is_rewritten_and_stripped():
+    source = "See (<agnes-page:home>) and [x](<agnes-page:home>).\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == "See ([Home.md](Home.md)) and [x](<agnes-page:home>).\n" and out.left == ["home"]
+    plain = page_links.rewrite_markdown("See (<agnes-page:home>).\n", _dest({}), math=False, strip_unresolved=True)
+    assert plain.text == "See (agnes-page:home).\n"
+
+
+
+def test_reader_rewriting_stops_exactly_over_the_size_limit(monkeypatch):
+    import app.instance_config as config
+
+    text = "[x](agnes-page:home)\n"
+    real = config.artifacts_limits
+    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": len(text.encode())})
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+
+    class Service:
+        def reader_urls(self, artifact):
+            return {"url": "https://r.example/p/s"}
+
+    artifact = {"id": "pub_1", "share_id": "s", "head_version": 1}
+    assert page_links.rewrite_for_reader(text, artifact, Service()) == "[x](https://r.example/p/s)\n"
+    assert page_links.rewrite_for_reader(text + " ", artifact, Service()) == text + " "
+
+
+def test_url_resolution_uses_the_supplied_page_repository(monkeypatch):
+    monkeypatch.setattr("src.artifacts.spaces.reader_enabled", lambda: True)
+
+    def boom():
+        raise AssertionError("the global page repository must not be used")
+
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", boom)
+    resolver = page_links.PageLinkResolver(
+        {"id": "pub_1", "share_id": "s", "head_version": 1}, base_url="https://r.example/p/s", repo=_Pages()
+    )
+    assert resolver(PAGE) == f"https://r.example/p/s/pages/{PAGE}"
+    assert resolver(TRASHED) is None
+
+
+def test_decisions_tied_on_every_visible_field_render_the_same_in_any_input_order():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from src.artifacts.transfer_projection import render_decisions
+
+    def decision(identifier, revision):
+        return SimpleNamespace(
+            id=identifier,
+            title="Same",
+            statement="Same",
+            rationale="",
+            outcome="accepted",
+            decided_by_name="CEO",
+            decided_at=datetime(2026, 11, 3, tzinfo=UTC),
+            target=SimpleNamespace(page_id="home", revision=revision),
+            supersedes=None,
+            source_thread_ids=[],
+        )
+
+    first, second = decision("ad_a", 1), decision("ad_b", 2)
+    render = lambda rows: render_decisions(pages={"home": "Home"}, decisions=rows, comments=[], link=None)
+    assert render([first, second]) == render([second, first])
+
+
+def test_a_report_over_the_file_limit_is_left_out_and_named_in_the_readme():
+    from types import SimpleNamespace
+
+    from src.artifacts.transfer_export import _Projector
+
+    writer = SimpleNamespace(max_file_bytes=4, add_bytes=None)
+    projector = _Projector(SimpleNamespace(writer=writer), rewrite=False)
+    projector._report("Comments.md", "comments", b"12345", "lists comments")
+    assert projector.entries == []
+    assert projector.extras[0][0] == "Comments.md" and "too large" in projector.extras[0][1]
+
+
+def test_an_unpublished_page_counts_as_known():
+    from types import SimpleNamespace
+
+    from src.artifacts.transfer_export import _Projector
+
+    projector = _Projector(SimpleNamespace(writer=None), rewrite=True)
+    projector.plan("ap_draft", "Draft", None, trashed=False, targets=["ap_draft"])
+    assert projector.unpublished == {"ap_draft"}
+
+
+def test_page_markdown_over_the_rewrite_limit_is_not_read_ahead_or_rewritten():
+    from app.api.artifacts_reader import _rewrite_within
+
+    read: list[bytes] = []
+
+    def chunks():
+        for chunk in (b"aa", b"bb", b"cc", b"dd"):
+            read.append(chunk)
+            yield chunk
+
+    stream = _rewrite_within(chunks(), 3, lambda text: "rewritten")
+    assert read == [b"aa", b"bb"]
+    assert b"".join(stream) == b"aabbccdd"
+
+
+def test_page_markdown_under_the_rewrite_limit_is_rewritten_and_invalid_utf8_passes_through():
+    from app.api.artifacts_reader import _rewrite_within
+
+    assert b"".join(_rewrite_within(iter([b"aa"]), 3, lambda text: "rewritten")) == b"rewritten"
+    assert b"".join(_rewrite_within(iter([b"\xff"]), 3, lambda text: "rewritten")) == b"\xff"
+
+
+def test_a_download_cancelled_while_queued_closes_its_store_iterator(monkeypatch):
+    import asyncio
+
+    from app.api import artifacts_reader as reader
+
+    closed: list[bool] = []
+
+    class Store:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            raise StopIteration
+
+        def close(self):
+            closed.append(True)
+
+    async def scenario():
+        semaphore = asyncio.Semaphore(1)
+        await semaphore.acquire()
+        monkeypatch.setattr(reader, "_stream_semaphore", lambda: semaphore)
+        task = asyncio.ensure_future(reader._bounded(Store()).__anext__())
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        semaphore.release()
+        assert semaphore.locked() is False
+
+    asyncio.run(scenario())
+    assert closed == [True]

@@ -167,7 +167,7 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     assert [v["number"] for v in _home(manifest)] == [1, 3]
     home_page = next(p for p in manifest["pages"] if p["id"] == "home")
     assert (home_page["displayed_revision"], home_page["latest_revision"], home_page["head_mode"]) == (3, 3, "latest")
-    assert manifest["schema"] == 3 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
+    assert manifest["schema"] == 3 and manifest["scope"] == "history" and manifest["link_rewrite"] == "projections"
     assert manifest["required_capabilities"] == [] and manifest["assets"] == []
     assert manifest["complete"] is False and "unavailable_reference:base_version:home:v3:2" in manifest["omissions"]
     with pg_engine.connect() as conn:
@@ -213,8 +213,8 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     )
     assert manifest["pages"][0]["id"] == "home"
     paths = {p["path"]: p for p in manifest["projections"]}
-    assert set(paths) == {"README.md", "Home.md", "Appendix.md", ".agnes/trash/Old.md"}
-    assert {p["kind"] for p in paths.values()} == {"readme", "page", "trash"}
+    assert set(paths) == {"README.md", "Comments.md", "Decisions.md", "Home.md", "Appendix.md", ".agnes/trash/Old.md"}
+    assert {p["kind"] for p in paths.values()} == {"readme", "comments", "decisions", "page", "trash"}
     for projection in manifest["projections"]:
         assert hashlib.sha256(zf.read(projection["path"])).hexdigest() == projection["sha256"]
     assert zf.read("Home.md") == zf.read(".agnes/history/home/v000003/source.md")
@@ -659,7 +659,7 @@ def test_reading_files_follow_the_pinned_revision_and_have_safe_unique_names(
     home_page = next(p for p in manifest["pages"] if p["id"] == "home")
     assert (home_page["head_mode"], home_page["displayed_revision"], home_page["latest_revision"]) == ("pinned", 1, 2)
     readme = zf.read("README.md").decode()
-    assert "link_rewrite: none" in readme and "schema" in readme.lower()
+    assert "link_rewrite: projections" in readme and "schema" in readme.lower()
     assert len({n.casefold() for n in zf.namelist()}) == len(zf.namelist())
 
 
@@ -695,7 +695,7 @@ def test_the_current_scope_carries_only_displayed_revisions_and_no_trash(
     assert [(r["page_id"], r["number"]) for r in manifest["revisions"]] == [("home", 3), (made["page_id"], 2)]
     assert [p["id"] for p in _sub_pages(manifest)] == [made["page_id"]]
     assert not [n for n in zf.namelist() if n.startswith(".agnes/trash/")]
-    assert sorted(p["kind"] for p in manifest["projections"]) == ["page", "page", "readme"]
+    assert sorted(p["kind"] for p in manifest["projections"]) == ["comments", "decisions", "page", "page", "readme"]
     assert len(manifest["comments"]) == 2 and len(manifest["decisions"]) == 1
     assert _home(manifest)[0]["base_revision"] is None
     assert not any(o.startswith("unavailable_reference:base_version") for o in manifest["omissions"])

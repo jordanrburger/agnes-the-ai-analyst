@@ -987,7 +987,7 @@ class _Replay:
                         original_id=_claim_id(f"{page.id}:v{pv.number}", pv.provenance),
                         aliases=tuple(
                             dict.fromkeys(
-                                [*([page.id] if transfer.ALIAS_FORMAT.fullmatch(page.id) else []), *page.aliases]
+                                [*page.aliases, *([page.id] if transfer.ALIAS_FORMAT.fullmatch(page.id) else [])]
                             )
                         ),
                         html_sha256=pv.files.html.sha256,

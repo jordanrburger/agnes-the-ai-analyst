@@ -3509,6 +3509,7 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_working_copy_bytes": 31457280,
     "max_transfer_bytes": 536870912,
     "max_transfer_manifest_bytes": 134217728,
+    "max_link_rewrite_bytes": 2097152,
     "max_concurrent_imports": 4,
     "max_pages_per_new_document": 30,
     "max_links_per_revision": 500,

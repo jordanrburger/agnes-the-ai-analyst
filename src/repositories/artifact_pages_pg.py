@@ -173,8 +173,8 @@ class ArtifactPagesPgRepository:
                 raise AliasCollision(f"page alias {alias} equals a page id of this artifact")
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) "
-                    "VALUES (:artifact, :alias, :page) ON CONFLICT DO NOTHING"
+                    "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id, created_at) "
+                    "VALUES (:artifact, :alias, :page, clock_timestamp()) ON CONFLICT DO NOTHING"
                 ),
                 {"artifact": artifact_id, "alias": alias, "page": page_id},
             )
