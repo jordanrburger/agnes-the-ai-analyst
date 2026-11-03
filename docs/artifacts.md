@@ -1673,6 +1673,13 @@ decision is searchable and its snippet may quote the decision; recording,
 editing or deleting a decision re-indexes the artifact. The same access filter
 as the list applies, so a body is never searchable by someone who cannot read the artifact.
 
+With the `better_search` switch on, a query with several words matches an artifact
+that contains any of them (a quoted phrase still matches as a phrase, and a query
+with a `-word` exclusion keeps requiring every word). Ranking stays weighted relevance
+(`ts_rank` over title A, summary and keywords B, body C, plus the title-match bonus), so
+one word in a title can outrank several words in the body. Snippets are taken only from
+the head version's indexed text.
+
 The index lives in `artifact_search_index` (one row per artifact, built from
 the head version) and is filled by the `artifacts-index` worker job, never by
 a migration: it is enqueued, idempotently per artifact, after a publish, a head

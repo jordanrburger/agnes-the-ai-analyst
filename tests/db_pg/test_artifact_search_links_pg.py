@@ -439,3 +439,22 @@ def test_body_snippet_is_a_short_window_with_the_match_near_the_start(state_back
     words = snippet.replace("<mark>", "").replace("</mark>", "").split()
     assert len(words) <= 16
     assert snippet.index("<mark>quokka</mark>") < 60
+
+
+def test_better_search_matches_any_word_only_when_on(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from app import switches
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _create(c, me, "Notes", "The marmoset budget was approved.")
+    _create(c, me, "Other", "Nothing relevant here.")
+    _index()
+    real = switches.switch_value
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "better_search" else real(name))
+    assert not _search(c, me, "marmoset zeppelin")
+
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
+    rows = _search(c, me, "marmoset zeppelin")
+    assert [r["id"] for r in rows] == [one["id"]]
+    assert "<mark>" in rows[0]["search_snippet"]

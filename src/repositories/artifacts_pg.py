@@ -236,6 +236,19 @@ _VERIFIABLE_NUMBERS_SQL = (
     "(CASE WHEN hv.state = 'live' THEN COALESCE(jsonb_array_length(hv.queries_metrics), 0) ELSE 0 END)"
 )
 
+
+def _search_tsquery(param: str) -> str:
+    base = f"websearch_to_tsquery('simple', :{param})"
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        return base
+    return (
+        f"(CASE WHEN {base}::text = '' OR position('!' in {base}::text) > 0 THEN {base} "
+        f"ELSE to_tsquery('simple', replace({base}::text, ' & ', ' | ')) END)"
+    )
+
+
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
 _ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
@@ -985,7 +998,7 @@ class ArtifactsPgRepository:
         if searching:
             search_join = _SEARCH_JOIN
             rank_col = (
-                "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
+                f"COALESCE(ts_rank(si.tsv, {_search_tsquery('qraw')}), 0) "
                 f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         sql = f"""
@@ -1430,7 +1443,7 @@ class ArtifactsPgRepository:
                 "OR hv.summary ILIKE :q ESCAPE '\\' OR EXISTS (SELECT 1 FROM "
                 "jsonb_array_elements_text(COALESCE(hv.keywords, '[]'::jsonb)) AS kw(k) "
                 "WHERE kw.k ILIKE :q ESCAPE '\\') "
-                "OR si.tsv @@ websearch_to_tsquery('simple', :qraw))"
+                f"OR si.tsv @@ {_search_tsquery('qraw')})"
             )
             params["q"] = f"%{_escape_like(q.strip())}%"
             params["qraw"] = q.strip()
@@ -3562,15 +3575,24 @@ class ArtifactsPgRepository:
     def search_snippets(self, artifact_ids: list[str], query: str) -> dict[str, str]:
         if not artifact_ids:
             return {}
+        tsq = _search_tsquery("q")
+        from app.switches import switch_value
+
+        head_join = (
+            "JOIN artifacts p ON p.id = si.artifact_id AND si.version_number = p.head_version "
+            if switch_value("better_search")
+            else ""
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT artifact_id, ts_headline('simple', body, websearch_to_tsquery('simple', :q), "
+                    f"SELECT si.artifact_id, ts_headline('simple', si.body, {tsq}, "
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
                     "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
-                    "FROM artifact_search_index "
-                    "WHERE artifact_id = ANY(:ids) "
-                    "AND to_tsvector('simple', body) @@ websearch_to_tsquery('simple', :q)"
+                    "FROM artifact_search_index si "
+                    f"{head_join}"
+                    "WHERE si.artifact_id = ANY(:ids) "
+                    f"AND to_tsvector('simple', si.body) @@ {tsq}"
                 ),
                 {"ids": list(artifact_ids), "q": query, "start": SNIPPET_START, "stop": SNIPPET_STOP},
             ).all()

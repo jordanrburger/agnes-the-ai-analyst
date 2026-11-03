@@ -1460,6 +1460,13 @@ ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
 
+Where your admin has turned on better search, a search with several words finds
+artifacts that contain any of them, not only those with every word, so a
+question in your own words still finds the document; the best match comes
+first. Put words in quotes to search for an exact phrase, and put a minus in
+front of a word (`-draft`) to leave out artifacts that contain it; a search with
+a minus still needs every other word.
+
 Artifacts can point at each other. The **Knowledge map** card on an artifact's
 page shows those relations two ways, switched with the **Map | List** control
 (Map is the default, and your last choice is remembered in this browser). The

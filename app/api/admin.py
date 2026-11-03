@@ -8241,6 +8241,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
+        "better_search": {
+            "kind": "bool",
+            "default": _flag_default("features", "better_search", False),
+            "hint": (
+                "Better artifact search: a query matches an artifact containing any of its words instead of "
+                "requiring all of them, ranked by weighted relevance (title over summary over text). Snippets come "
+                "from the current version. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_web_editor": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_web_editor", False),
