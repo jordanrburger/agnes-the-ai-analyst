@@ -973,6 +973,12 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
         assert moved.status_code == 302, tail
         assert moved.headers["location"] == f"/p/{share}/pages/{page['id']}{tail}{query}"
     assert client.get(f"/p/{share}/pages/{alias}/v/1", follow_redirects=True).status_code == 200
+    repo.trash(member["id"], page["id"], trashed=True)
+    assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 404
+    repo.trash(member["id"], page["id"], trashed=False)
+    with monkeypatch.context() as off:
+        off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
+        assert client.get(f"/p/{share}/pages/{alias}", follow_redirects=False).status_code == 404
     other = service.create(
         actor={"id": OWNER},
         title="Other",

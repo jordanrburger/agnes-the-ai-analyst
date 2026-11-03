@@ -2538,9 +2538,10 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
     return _Primed(first, iterator)
 
 
-def _canonical_page_redirect(request: Request, ref: Any, page_id: str) -> Response | None:
+def _canonical_page_redirect(request: Request, ctx: ReaderContext, ref: Any, page_id: str) -> Response | None:
     if ref.is_home or ref.canonical_id == page_id:
         return None
+    _reader_page(ctx, ref.canonical_id)
     marker = "/pages/" + quote(page_id, safe="")
     path = request.url.path.replace(marker, "/pages/" + quote(ref.canonical_id, safe=""), 1)
     response = RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=302)
@@ -2550,7 +2551,7 @@ def _canonical_page_redirect(request: Request, ref: Any, page_id: str) -> Respon
 
 def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
     ref = resolve_page(ctx.artifact_id, page_id)
-    moved = _canonical_page_redirect(request, ref, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id)
     if moved is not None:
         return moved
     if ref.is_home:
@@ -2733,7 +2734,7 @@ def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
 ) -> Response:
     ref = resolve_page(ctx.artifact_id, page_id)
-    moved = _canonical_page_redirect(request, ref, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id)
     if moved is not None:
         return moved
     if ref.is_home:
@@ -2760,7 +2761,7 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     from src.repositories import artifact_pages_repo
 
     ref = resolve_page(ctx.artifact_id, page_id)
-    moved = _canonical_page_redirect(request, ref, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id)
     if moved is not None:
         return moved
     if ref.is_home:
