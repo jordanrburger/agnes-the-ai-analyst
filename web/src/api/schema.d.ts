@@ -39996,6 +39996,11 @@ export interface components {
              */
             links?: components["schemas"]["ArtifactPageLink"][] | null;
             /**
+             * Links Omitted
+             * @description Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.
+             */
+            links_omitted?: "too_large" | null;
+            /**
              * Next Offset
              * @description Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).
              */
@@ -62895,6 +62900,8 @@ export interface components {
             kind?: ("home" | "page") | null;
             /** Links */
             links?: components["schemas"]["ArtifactPageLink"][] | null;
+            /** Links Omitted */
+            links_omitted?: "too_large" | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
