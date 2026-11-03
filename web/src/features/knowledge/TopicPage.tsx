@@ -24,7 +24,7 @@ import { pageActions, ReportFooter, type ReportOpener } from './panelParts'
 import type { ReportTarget } from './report'
 import { KNOWLEDGE_PATH } from './tabs'
 import { topicMark } from './topicParts'
-import { topicHref, type Disagreement, type Topic, type TopicSide } from './topics'
+import { familyLine, topicHref, type Disagreement, type Topic, type TopicSide } from './topics'
 import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
@@ -301,7 +301,14 @@ export function topicSections(
     id: 'agents-use',
     title: 'What agents use',
     frame: false,
-    body: t.agentsUse ? (
+    body: t.family ? (
+      <div className="topic-uses topic-uses--none">
+        <p className="topic-uses__text">{familyLine(t)}</p>
+        <p className="topic-uses__from">
+          Agents use each one by its own name. Open one to see what is agreed for it.
+        </p>
+      </div>
+    ) : t.agentsUse ? (
       <div className="topic-uses">
         <p className="topic-uses__text">{t.agentsUse.text}</p>
         <p className="topic-uses__from">From {t.agentsUse.from}.</p>
@@ -341,7 +348,7 @@ export function topicSections(
   if (t.definitions.length)
     sections.push({
       id: 'definitions',
-      title: t.definitions.length === 1 ? 'Definition' : 'Definitions',
+      title: t.family ? 'Measures' : t.definitions.length === 1 ? 'Definition' : 'Definitions',
       body: definitionRows(base, t.definitions),
     })
   if (t.decisions.length)

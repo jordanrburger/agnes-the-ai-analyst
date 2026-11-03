@@ -238,7 +238,7 @@ describe('topics', () => {
       { name: 'Sales', slug: 'sales', description: '' },
       { name: 'Product', slug: 'product', description: '' },
     ]
-    expect(areaFor('revenue', areas)).toBe('Finance')
+    expect(areaFor('revenue', areas)).toBeNull()
     expect(areaFor('sales_reporting', areas)).toBe('Sales')
     expect(areaFor('product_usage', areas)).toBe('Product')
     expect(areaFor('logistics', areas)).toBeNull()
@@ -248,7 +248,7 @@ describe('topics', () => {
       memory: [],
       areas,
     })
-    expect(topics.find((t) => t.name === 'Total Revenue')!.area).toBe('Finance')
+    expect(topics.find((t) => t.name === 'Total Revenue')!.area).toBeNull()
     expect(topics.find((t) => t.name === 'Enterprise')!.area).toBe('Organization-wide')
   })
 

@@ -18,7 +18,7 @@ import {
 import { askAgnes } from '../../patterns/askHandoff'
 import { knowledgeStatus } from './KnowledgeStatus'
 import { knowledgePath } from './tabs'
-import { topicHref, type Disagreement, type Topic } from './topics'
+import { familyLine, topicHref, type Disagreement, type Topic } from './topics'
 import { topicMark } from './topicParts'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
@@ -51,6 +51,7 @@ function countLine(t: Topic): string {
 }
 
 function lead(t: Topic): string {
+  if (t.family) return familyLine(t)
   if (t.agentsUse) return t.agentsUse.text
   const def = t.definitions[0]
   if (def) return def.glossary?.text || def.summary

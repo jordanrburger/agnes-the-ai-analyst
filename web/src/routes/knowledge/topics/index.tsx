@@ -18,7 +18,7 @@ import {
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
 import { topicMark } from '../../../features/knowledge/topicParts'
 import { NO_AREA } from '../../../features/knowledge/TopicPage'
-import { topicHref, type Topic } from '../../../features/knowledge/topics'
+import { familyLine, topicHref, type Topic } from '../../../features/knowledge/topics'
 import { useTopics } from '../../../features/knowledge/useTopics'
 
 interface TopicsSearch {
@@ -37,6 +37,7 @@ function itemsLine(t: Topic): string {
 }
 
 function lead(t: Topic): string {
+  if (t.family) return familyLine(t)
   return (
     t.agentsUse?.text ??
     t.definitions[0]?.glossary?.text ??
