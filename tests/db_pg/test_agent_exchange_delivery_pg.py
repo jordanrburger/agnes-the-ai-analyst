@@ -329,11 +329,10 @@ def test_a_refused_thread_wait_leaves_no_watch_that_could_resume_the_task(world)
     assert open_watches == 0
 
 
-def test_a_failed_handoff_releases_the_task_it_bound_for_the_unattended_run(world, monkeypatch):
+def test_a_failed_handoff_releases_the_task_it_bound_for_the_unattended_run(world):
     from src.agent_handoffs import service as handoffs
     from src.db_pg import get_engine
     from src.repositories import agent_runs_repo, agents_repo, chat_session_repo, users_repo
-    from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
     helper = str(uuid.uuid4())
     agents_repo().create(id=helper, owner_user_id=ASKER_ID, name="Helper", slug="helper", status="ready")
@@ -345,12 +344,28 @@ def test_a_failed_handoff_releases_the_task_it_bound_for_the_unattended_run(worl
         run_id, world.asker_agent, ASKER_ID, "schedule", "Weekly report.", status="running", session_id=session.id
     )
 
-    def _refused(*_a, **_k):
-        raise RuntimeError("handoff insert failed")
-
-    monkeypatch.setattr(AgentHandoffsPgRepository, "insert_on", staticmethod(_refused))
-    with pytest.raises(RuntimeError):
-        handoffs.hand_off(session_id=session.id, caller_user_id=ASKER_ID, agent_ref="helper", goal="Draft the report.")
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE FUNCTION agent_handoffs_refuse() RETURNS trigger AS "
+                "$$ BEGIN RAISE EXCEPTION 'handoff refused'; END $$ LANGUAGE plpgsql"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER agent_handoffs_refuse BEFORE INSERT ON agent_handoffs "
+                "FOR EACH ROW EXECUTE FUNCTION agent_handoffs_refuse()"
+            )
+        )
+    try:
+        with pytest.raises(sa.exc.DBAPIError):
+            handoffs.hand_off(
+                session_id=session.id, caller_user_id=ASKER_ID, agent_ref="helper", goal="Draft the report."
+            )
+    finally:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("DROP TRIGGER agent_handoffs_refuse ON agent_handoffs"))
+            conn.execute(sa.text("DROP FUNCTION agent_handoffs_refuse()"))
 
     with get_engine().connect() as conn:
         bound = conn.execute(
