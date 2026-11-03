@@ -100,7 +100,7 @@ import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './S
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
-import { NewCollectionDialog } from './NewCollectionDialog'
+import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { CollaboratorsEditor } from '../data-app-detail/collaborators'
@@ -268,7 +268,7 @@ export interface ArtifactsFiltersPageProps {
 }
 
 export interface ArtifactSettings {
-  collection_reader_enabled?: boolean
+  space_reader_enabled?: boolean
   web_editor?: boolean
   static_previews?: boolean
   public_links: boolean
@@ -784,7 +784,7 @@ export function ArtifactsFiltersPage({
     onError: (error) => toast.error(readableError(error)),
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
-  const [newCollectionOpen, setNewCollectionOpen] = useState(false)
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -811,9 +811,9 @@ export function ArtifactsFiltersPage({
     newArtifactOpener.current = dialogOpener()
     setNewArtifactOpen(true)
   }
-  const openNewCollectionDialog = () => {
+  const openNewSpaceDialog = () => {
     newArtifactOpener.current = dialogOpener()
-    setNewCollectionOpen(true)
+    setNewSpaceOpen(true)
   }
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
@@ -1165,9 +1165,9 @@ export function ArtifactsFiltersPage({
           <>
             <NewReportButton />
             <NewArtifactButton />
-            {instanceSettings?.collection_reader_enabled && !isLibrary && (
-              <Button variant="secondary" onClick={openNewCollectionDialog}>
-                New collection
+            {instanceSettings?.space_reader_enabled && !isLibrary && (
+              <Button variant="secondary" onClick={openNewSpaceDialog}>
+                New space
               </Button>
             )}
             {askToMake}
@@ -1189,9 +1189,9 @@ export function ArtifactsFiltersPage({
         <>
           <NewReportButton />
           <NewArtifactButton />
-          {instanceSettings?.collection_reader_enabled && !isLibrary && (
-            <Button variant="secondary" onClick={openNewCollectionDialog}>
-              New collection
+          {instanceSettings?.space_reader_enabled && !isLibrary && (
+            <Button variant="secondary" onClick={openNewSpaceDialog}>
+              New space
             </Button>
           )}
           {askToMake}
@@ -1890,11 +1890,11 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
-            ...(instanceSettings?.collection_reader_enabled && !isLibrary
+            ...(instanceSettings?.space_reader_enabled && !isLibrary
               ? [
                   {
-                    label: 'New collection',
-                    onClick: openNewCollectionDialog,
+                    label: 'New space',
+                    onClick: openNewSpaceDialog,
                   },
                 ]
               : []),
@@ -2329,15 +2329,15 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
-        {newCollectionOpen && instanceSettings?.collection_reader_enabled && (
-          <NewCollectionDialog
+        {newSpaceOpen && instanceSettings?.space_reader_enabled && (
+          <NewSpaceDialog
             client={client}
             onClose={() => {
-              setNewCollectionOpen(false)
+              setNewSpaceOpen(false)
               window.setTimeout(() => newArtifactOpener.current?.focus(), 0)
             }}
             onCreated={(artifact) => {
-              setNewCollectionOpen(false)
+              setNewSpaceOpen(false)
               window.location.assign(`/artifacts/${encodeURIComponent(artifact.id)}`)
             }}
           />

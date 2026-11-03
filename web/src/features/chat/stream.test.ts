@@ -294,6 +294,17 @@ describe('chat stream: close codes', () => {
     expect(t.sockets).toHaveLength(1)
   })
 
+  it('treats a 1012 close as a restart: shows the notice and keeps retrying past three attempts', async () => {
+    const t = await connected()
+    t.drop(CLOSE.serviceRestart)
+    expect(t.frames.some((f) => f.type === 'error' && f.kind === 'server_restarting')).toBe(true)
+    const mint = vi.mocked(t.deps.mintTicket)
+    mint.mockRejectedValue(new Error('down'))
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(mint.mock.calls.length).toBeGreaterThan(4)
+    expect(t.phase()).toBe('reconnecting')
+  })
+
   it('waits out a quiescing turn (1013) and reopens with its own backoff', async () => {
     const t = await connected()
     t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')

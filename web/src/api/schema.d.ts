@@ -14319,8 +14319,11 @@ export interface paths {
         };
         /**
          * Export Artifact
-         * @description Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),
-         *     all comments, replies and form responses, decisions, related links, the cover and the settings.
+         * @description Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`
+         *     and one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.
+         *     Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
+         *     replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
+         *     revision each page displays, with all comments and decisions.
          *
          *     Editor (``manage``) access or admin, because the archive carries every comment and form response.
          *     People appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent
@@ -14399,127 +14402,6 @@ export interface paths {
          *     ``409 code_review_in_progress`` while one is running).
          */
         post: operations["rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Collection */
-        put: operations["set_collection_api_artifacts__artifact_id__collection_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection-curation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Collection Curation */
-        get: operations["get_collection_curation_api_artifacts__artifact_id__collection_curation_get"];
-        /** Curate Collection */
-        put: operations["curate_collection_api_artifacts__artifact_id__collection_curation_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection-index": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Collection Index */
-        get: operations["collection_index_api_artifacts__artifact_id__collection_index_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection-map": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Collection Map */
-        get: operations["collection_map_api_artifacts__artifact_id__collection_map_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection-members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Collection Members */
-        get: operations["list_collection_members_api_artifacts__artifact_id__collection_members_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Put Collection Member */
-        put: operations["put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put"];
-        post?: never;
-        /** Remove Collection Member */
-        delete: operations["remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artifacts/{artifact_id}/collections": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Artifact Collections */
-        get: operations["list_artifact_collections_api_artifacts__artifact_id__collections_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15281,6 +15163,127 @@ export interface paths {
         put?: never;
         /** Rotate Link */
         post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Space */
+        put: operations["set_space_api_artifacts__artifact_id__space_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space-curation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Space Curation */
+        get: operations["get_space_curation_api_artifacts__artifact_id__space_curation_get"];
+        /** Curate Space */
+        put: operations["curate_space_api_artifacts__artifact_id__space_curation_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Space Index */
+        get: operations["space_index_api_artifacts__artifact_id__space_index_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Space Map */
+        get: operations["space_map_api_artifacts__artifact_id__space_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Space Members */
+        get: operations["list_space_members_api_artifacts__artifact_id__space_members_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/space-members/{member_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Space Member */
+        put: operations["put_space_member_api_artifacts__artifact_id__space_members__member_id__put"];
+        post?: never;
+        /** Remove Space Member */
+        delete: operations["remove_space_member_api_artifacts__artifact_id__space_members__member_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Artifact Spaces */
+        get: operations["list_artifact_spaces_api_artifacts__artifact_id__spaces_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -40485,49 +40488,6 @@ export interface components {
             /** Head Version */
             head_version?: number | null;
         };
-        /** ArtifactKnowledgeCollection */
-        ArtifactKnowledgeCollection: {
-            /** Home Mode */
-            home_mode?: ("authored" | "index") | null;
-            /** Index Cli */
-            index_cli?: string | null;
-            /**
-             * Index Error
-             * @description The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.
-             */
-            index_error?: "collection_index_too_large" | null;
-            /** Index Layout */
-            index_layout?: ("cards" | "compact" | "list") | null;
-            /** Index Mcp */
-            index_mcp?: string | null;
-            /** Is Collection */
-            is_collection: boolean;
-            /** Members */
-            members: components["schemas"]["ArtifactKnowledgeCollectionMember"][];
-            /** Navigation Enabled */
-            navigation_enabled?: boolean | null;
-            /** Next Offset */
-            next_offset?: number | null;
-            /** Partial */
-            partial: boolean;
-            /** Revision */
-            revision?: number | null;
-        };
-        /** ArtifactKnowledgeCollectionMember */
-        ArtifactKnowledgeCollectionMember: {
-            /** Cli */
-            cli: string;
-            /** Group Label */
-            group_label?: string | null;
-            /** Id */
-            id: string;
-            /** Mcp */
-            mcp: string;
-            /** Title */
-            title: string;
-            /** Url */
-            url?: string | null;
-        };
         /** ArtifactKnowledgeComment */
         ArtifactKnowledgeComment: {
             /** Addressed In Version */
@@ -40706,7 +40666,6 @@ export interface components {
         ArtifactKnowledgeResponse: {
             artifact: components["schemas"]["ArtifactKnowledgeArtifact"];
             as_of: components["schemas"]["ArtifactKnowledgeAsOf"];
-            collection: components["schemas"]["ArtifactKnowledgeCollection"];
             comments: components["schemas"]["ArtifactKnowledgeComments"];
             decisions: components["schemas"]["ArtifactKnowledgeDecisions"];
             links: components["schemas"]["ArtifactLinksResponse"];
@@ -40717,7 +40676,51 @@ export interface components {
             omitted: components["schemas"]["ArtifactKnowledgeOmitted"][];
             outline: components["schemas"]["ArtifactKnowledgeOutline"];
             pages: components["schemas"]["ArtifactKnowledgePages"];
+            space: components["schemas"]["ArtifactKnowledgeSpace"];
             versions: components["schemas"]["ArtifactKnowledgeVersions"];
+        };
+        /** ArtifactKnowledgeSpace */
+        ArtifactKnowledgeSpace: {
+            /** Home Mode */
+            home_mode?: ("authored" | "index") | null;
+            /** Index Cli */
+            index_cli?: string | null;
+            /**
+             * Index Error
+             * @description The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.
+             */
+            index_error?: "space_index_too_large" | null;
+            /** Index Layout */
+            index_layout?: ("cards" | "compact" | "list") | null;
+            /** Index Mcp */
+            index_mcp?: string | null;
+            /** Is Space */
+            is_space: boolean;
+            /** Members */
+            members: components["schemas"]["ArtifactKnowledgeSpaceMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Partial */
+            partial: boolean;
+            /** Revision */
+            revision?: number | null;
+        };
+        /** ArtifactKnowledgeSpaceMember */
+        ArtifactKnowledgeSpaceMember: {
+            /** Cli */
+            cli: string;
+            /** Group Label */
+            group_label?: string | null;
+            /** Id */
+            id: string;
+            /** Mcp */
+            mcp: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
         };
         /** ArtifactKnowledgeVersion */
         ArtifactKnowledgeVersion: {
@@ -41138,11 +41141,6 @@ export interface components {
              * @default false
              */
             chat_switch: boolean;
-            /**
-             * Collection Reader Enabled
-             * @default false
-             */
-            collection_reader_enabled: boolean;
             data_panel?: components["schemas"]["ArtifactDataPanel"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /**
@@ -41159,15 +41157,15 @@ export interface components {
             head_content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             /** @description The design system the head version was written with; null when it has none. */
             head_design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
-            /**
-             * Is Collection
-             * @default false
-             */
-            is_collection: boolean;
             /** Is Owner */
             is_owner: boolean;
             /** Is Page Admin */
             is_page_admin: boolean;
+            /**
+             * Is Space
+             * @default false
+             */
+            is_space: boolean;
             /**
              * Knowledge Spaces Enabled
              * @default false
@@ -41208,6 +41206,11 @@ export interface components {
              * @default 0
              */
             shared_people_count: number;
+            /**
+             * Space Reader Enabled
+             * @default false
+             */
+            space_reader_enabled: boolean;
             /** Summary Ai Available */
             summary_ai_available: boolean;
             /** Tags Link To List */
@@ -41921,11 +41924,6 @@ export interface components {
             /** Apps */
             apps: boolean;
             /**
-             * Collection Reader Enabled
-             * @default false
-             */
-            collection_reader_enabled: boolean;
-            /**
              * Default Visibility
              * @enum {string}
              */
@@ -41941,6 +41939,11 @@ export interface components {
             origin: string | null;
             /** Public Links */
             public_links: boolean;
+            /**
+             * Space Reader Enabled
+             * @default false
+             */
+            space_reader_enabled: boolean;
             /** Static Previews */
             static_previews: boolean;
             /** Web Editor */
@@ -45488,72 +45491,6 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** CollectionCuration */
-        CollectionCuration: {
-            /**
-             * Home Mode
-             * @enum {string}
-             */
-            home_mode: "authored" | "index";
-            /** Incarnation */
-            incarnation: string;
-            /**
-             * Index Layout
-             * @enum {string}
-             */
-            index_layout: "cards" | "compact" | "list";
-            /**
-             * Map Enabled
-             * @default false
-             */
-            map_enabled: boolean;
-            /**
-             * Map Initially Open
-             * @default false
-             */
-            map_initially_open: boolean;
-            /** Members */
-            members: components["schemas"]["CollectionCurationMember"][];
-            /**
-             * Navigation Enabled
-             * @default true
-             */
-            navigation_enabled: boolean;
-            /** Partial */
-            partial: boolean;
-            /** Revision */
-            revision: number;
-        };
-        /** CollectionCurationInput */
-        CollectionCurationInput: {
-            /** Base Incarnation */
-            base_incarnation: string;
-            /** Base Revision */
-            base_revision: number;
-            /**
-             * Home Mode
-             * @enum {string}
-             */
-            home_mode: "authored" | "index";
-            /**
-             * Index Layout
-             * @enum {string}
-             */
-            index_layout: "cards" | "compact" | "list";
-            /** Map Initially Open */
-            map_initially_open?: boolean | null;
-            /** Members */
-            members: components["schemas"]["CollectionCurationMember"][];
-            /** Navigation Enabled */
-            navigation_enabled?: boolean | null;
-        };
-        /** CollectionCurationMember */
-        CollectionCurationMember: {
-            /** Group Label */
-            group_label?: string | null;
-            /** Id */
-            id: string;
-        };
         /** CollectionFact */
         CollectionFact: {
             /** Claim Count */
@@ -45702,213 +45639,10 @@ export interface components {
             /** Up To Date As Of */
             up_to_date_as_of?: string | null;
         };
-        /** CollectionIndex */
-        CollectionIndex: {
-            /** Artifact Id */
-            artifact_id: string;
-            /** Groups */
-            groups: components["schemas"]["CollectionIndexGroup"][];
-            /**
-             * Home Mode
-             * @enum {string}
-             */
-            home_mode: "authored" | "index";
-            /**
-             * Index Layout
-             * @enum {string}
-             */
-            index_layout: "cards" | "compact" | "list";
-            /** Markdown */
-            markdown?: string | null;
-            /**
-             * Navigation Enabled
-             * @default true
-             */
-            navigation_enabled: boolean;
-            /** Next Offset */
-            next_offset: number | null;
-            /** Partial */
-            partial: boolean;
-            /** Revision */
-            revision: number;
-            /** Title */
-            title: string;
-        };
-        /** CollectionIndexGroup */
-        CollectionIndexGroup: {
-            /** Items */
-            items: components["schemas"]["CollectionIndexItem"][];
-            /** Label */
-            label: string | null;
-        };
-        /** CollectionIndexItem */
-        CollectionIndexItem: {
-            /** Cover Url */
-            cover_url?: string | null;
-            /** Group Label */
-            group_label?: string | null;
-            /** Id */
-            id: string;
-            /** Summary */
-            summary?: string | null;
-            /** Title */
-            title: string;
-            /** Url */
-            url?: string | null;
-        };
-        /** CollectionItem */
-        CollectionItem: {
-            /** Group Label */
-            group_label?: string | null;
-            /** Id */
-            id: string;
-            /** Position */
-            position?: number | null;
-            /** Share Id */
-            share_id?: string | null;
-            /** Status */
-            status?: string | null;
-            /** Title */
-            title: string;
-            /** Url */
-            url?: string | null;
-        };
-        /** CollectionItems */
-        CollectionItems: {
-            /** Data */
-            data: components["schemas"]["CollectionItem"][];
-            /**
-             * Partial
-             * @default false
-             */
-            partial: boolean;
-        };
         /** CollectionListOut */
         CollectionListOut: {
             /** Items */
             items: components["schemas"]["CollectionOut"][];
-        };
-        /** CollectionMapEdge */
-        CollectionMapEdge: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "membership" | "page" | "reference" | "related";
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-        };
-        /** CollectionMapNode */
-        CollectionMapNode: {
-            /** Access Reason */
-            access_reason?: string | null;
-            /** Access Url */
-            access_url?: string | null;
-            /** Action Label */
-            action_label?: string | null;
-            /** Ancestor */
-            ancestor: boolean;
-            /** Artifact Id */
-            artifact_id: string;
-            /** Current */
-            current: boolean;
-            /** Cycle */
-            cycle: boolean;
-            /** Explore Url */
-            explore_url?: string | null;
-            /** Group Label */
-            group_label?: string | null;
-            /** Has More */
-            has_more: boolean;
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "collection" | "artifact" | "page";
-            /** Locked */
-            locked: boolean;
-            /** Page Id */
-            page_id?: string | null;
-            /** Parent Id */
-            parent_id?: string | null;
-            /** Path */
-            path: string[];
-            /** Position */
-            position: number;
-            /** Request Access Url */
-            request_access_url?: string | null;
-            /** Role */
-            role?: ("Reader" | "Commenter" | "Editor" | "Owner") | null;
-            /** Settings Url */
-            settings_url?: string | null;
-            /** Share Id */
-            share_id: string;
-            /** Title */
-            title: string;
-            /** Url */
-            url: string;
-        };
-        /** CollectionMapResponse */
-        CollectionMapResponse: {
-            /** Current Id */
-            current_id: string;
-            /** Current Url */
-            current_url: string;
-            /** Edges */
-            edges: components["schemas"]["CollectionMapEdge"][];
-            /** Focus Path */
-            focus_path: string[];
-            /** Has More */
-            has_more: boolean;
-            /** Initially Open */
-            initially_open: boolean;
-            /** Limit */
-            limit: number;
-            /** Map Url */
-            map_url: string;
-            /** Next Url */
-            next_url?: string | null;
-            /** Nodes */
-            nodes: components["schemas"]["CollectionMapNode"][];
-            /** Offset */
-            offset: number;
-            /** Partial */
-            partial: boolean;
-            /** Previous Url */
-            previous_url?: string | null;
-            root: components["schemas"]["CollectionMapRoot"];
-            /**
-             * Source
-             * @default server
-             * @constant
-             */
-            source: "server";
-        };
-        /** CollectionMapRoot */
-        CollectionMapRoot: {
-            /** Artifact Id */
-            artifact_id: string;
-            /** Id */
-            id: string;
-            /** Settings Url */
-            settings_url?: string | null;
-            /** Share Id */
-            share_id: string;
-            /** Title */
-            title: string;
-            /** Url */
-            url: string;
-        };
-        /** CollectionMemberInput */
-        CollectionMemberInput: {
-            /** Position */
-            position?: number | null;
         };
         /** CollectionOut */
         CollectionOut: {
@@ -46022,11 +45756,6 @@ export interface components {
             status_counts: components["schemas"]["CollectionStatusCount"][];
             /** Visibility */
             visibility: string;
-        };
-        /** CollectionSettings */
-        CollectionSettings: {
-            /** Enabled */
-            enabled: boolean;
         };
         /** CollectionStatusCount */
         CollectionStatusCount: {
@@ -71287,6 +71016,280 @@ export interface components {
             mutating: boolean;
             /** Name */
             name: string;
+        };
+        /** SpaceCuration */
+        SpaceCuration: {
+            /**
+             * Home Mode
+             * @enum {string}
+             */
+            home_mode: "authored" | "index";
+            /** Incarnation */
+            incarnation: string;
+            /**
+             * Index Layout
+             * @enum {string}
+             */
+            index_layout: "cards" | "compact" | "list";
+            /**
+             * Map Enabled
+             * @default false
+             */
+            map_enabled: boolean;
+            /**
+             * Map Initially Open
+             * @default false
+             */
+            map_initially_open: boolean;
+            /** Members */
+            members: components["schemas"]["SpaceCurationMember"][];
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
+            /** Partial */
+            partial: boolean;
+            /** Revision */
+            revision: number;
+        };
+        /** SpaceCurationInput */
+        SpaceCurationInput: {
+            /** Base Incarnation */
+            base_incarnation: string;
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Home Mode
+             * @enum {string}
+             */
+            home_mode: "authored" | "index";
+            /**
+             * Index Layout
+             * @enum {string}
+             */
+            index_layout: "cards" | "compact" | "list";
+            /** Map Initially Open */
+            map_initially_open?: boolean | null;
+            /** Members */
+            members: components["schemas"]["SpaceCurationMember"][];
+            /** Navigation Enabled */
+            navigation_enabled?: boolean | null;
+        };
+        /** SpaceCurationMember */
+        SpaceCurationMember: {
+            /** Group Label */
+            group_label?: string | null;
+            /** Id */
+            id: string;
+        };
+        /** SpaceIndex */
+        SpaceIndex: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Groups */
+            groups: components["schemas"]["SpaceIndexGroup"][];
+            /**
+             * Home Mode
+             * @enum {string}
+             */
+            home_mode: "authored" | "index";
+            /**
+             * Index Layout
+             * @enum {string}
+             */
+            index_layout: "cards" | "compact" | "list";
+            /** Markdown */
+            markdown?: string | null;
+            /**
+             * Navigation Enabled
+             * @default true
+             */
+            navigation_enabled: boolean;
+            /** Next Offset */
+            next_offset: number | null;
+            /** Partial */
+            partial: boolean;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+        };
+        /** SpaceIndexGroup */
+        SpaceIndexGroup: {
+            /** Items */
+            items: components["schemas"]["SpaceIndexItem"][];
+            /** Label */
+            label: string | null;
+        };
+        /** SpaceIndexItem */
+        SpaceIndexItem: {
+            /** Cover Url */
+            cover_url?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /** Id */
+            id: string;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** SpaceItem */
+        SpaceItem: {
+            /** Group Label */
+            group_label?: string | null;
+            /** Id */
+            id: string;
+            /** Position */
+            position?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** SpaceItems */
+        SpaceItems: {
+            /** Data */
+            data: components["schemas"]["SpaceItem"][];
+            /**
+             * Partial
+             * @default false
+             */
+            partial: boolean;
+        };
+        /** SpaceMapEdge */
+        SpaceMapEdge: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "membership" | "page" | "reference" | "related";
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /** SpaceMapNode */
+        SpaceMapNode: {
+            /** Access Reason */
+            access_reason?: string | null;
+            /** Access Url */
+            access_url?: string | null;
+            /** Action Label */
+            action_label?: string | null;
+            /** Ancestor */
+            ancestor: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Current */
+            current: boolean;
+            /** Cycle */
+            cycle: boolean;
+            /** Explore Url */
+            explore_url?: string | null;
+            /** Group Label */
+            group_label?: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "space" | "artifact" | "page";
+            /** Locked */
+            locked: boolean;
+            /** Page Id */
+            page_id?: string | null;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Path */
+            path: string[];
+            /** Position */
+            position: number;
+            /** Request Access Url */
+            request_access_url?: string | null;
+            /** Role */
+            role?: ("Reader" | "Commenter" | "Editor" | "Owner") | null;
+            /** Settings Url */
+            settings_url?: string | null;
+            /** Share Id */
+            share_id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** SpaceMapResponse */
+        SpaceMapResponse: {
+            /** Current Id */
+            current_id: string;
+            /** Current Url */
+            current_url: string;
+            /** Edges */
+            edges: components["schemas"]["SpaceMapEdge"][];
+            /** Focus Path */
+            focus_path: string[];
+            /** Has More */
+            has_more: boolean;
+            /** Initially Open */
+            initially_open: boolean;
+            /** Limit */
+            limit: number;
+            /** Map Url */
+            map_url: string;
+            /** Next Url */
+            next_url?: string | null;
+            /** Nodes */
+            nodes: components["schemas"]["SpaceMapNode"][];
+            /** Offset */
+            offset: number;
+            /** Partial */
+            partial: boolean;
+            /** Previous Url */
+            previous_url?: string | null;
+            root: components["schemas"]["SpaceMapRoot"];
+            /**
+             * Source
+             * @default server
+             * @constant
+             */
+            source: "server";
+        };
+        /** SpaceMapRoot */
+        SpaceMapRoot: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Id */
+            id: string;
+            /** Settings Url */
+            settings_url?: string | null;
+            /** Share Id */
+            share_id: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** SpaceMemberInput */
+        SpaceMemberInput: {
+            /** Position */
+            position?: number | null;
+        };
+        /** SpaceSettings */
+        SpaceSettings: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** SpendDay */
         SpendDay: {
@@ -107323,7 +107326,10 @@ export interface operations {
     };
     export_artifact_api_artifacts__artifact_id__archive_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description `history` carries every retained revision and the trashed pages; `current` only each page's displayed revision. */
+                scope?: "history" | "current";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -107491,450 +107497,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactCodeReview"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_collection_api_artifacts__artifact_id__collection_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollectionSettings"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_collection_curation_api_artifacts__artifact_id__collection_curation_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionCuration"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    curate_collection_api_artifacts__artifact_id__collection_curation_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollectionCurationInput"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionCuration"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    collection_index_api_artifacts__artifact_id__collection_index_get: {
-        parameters: {
-            query?: {
-                representation?: "json" | "markdown";
-                limit?: number;
-                offset?: number;
-                q?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionIndex"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    collection_map_api_artifacts__artifact_id__collection_map_get: {
-        parameters: {
-            query?: {
-                focus_path?: string;
-                current_path?: string;
-                current_page_id?: string | null;
-                current_version?: number | null;
-                offset?: number;
-                limit?: number;
-                include_links?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionMapResponse"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_collection_members_api_artifacts__artifact_id__collection_members_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionItems"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-                member_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollectionMemberInput"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-                member_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_artifact_collections_api_artifacts__artifact_id__collections_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                artifact_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectionItems"];
                 };
             };
             /** @description Not authenticated */
@@ -110198,6 +109760,450 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_space_api_artifacts__artifact_id__space_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_space_curation_api_artifacts__artifact_id__space_curation_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceCuration"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    curate_space_api_artifacts__artifact_id__space_curation_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceCurationInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceCuration"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    space_index_api_artifacts__artifact_id__space_index_get: {
+        parameters: {
+            query?: {
+                representation?: "json" | "markdown";
+                limit?: number;
+                offset?: number;
+                q?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceIndex"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    space_map_api_artifacts__artifact_id__space_map_get: {
+        parameters: {
+            query?: {
+                focus_path?: string;
+                current_path?: string;
+                current_page_id?: string | null;
+                current_version?: number | null;
+                offset?: number;
+                limit?: number;
+                include_links?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceMapResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_space_members_api_artifacts__artifact_id__space_members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceItems"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_space_member_api_artifacts__artifact_id__space_members__member_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceMemberInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_space_member_api_artifacts__artifact_id__space_members__member_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+                member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifact_spaces_api_artifacts__artifact_id__spaces_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceItems"];
                 };
             };
             /** @description Not authenticated */

@@ -793,7 +793,7 @@ def author_ontology(
         response = GuardedClient(client, require_streams=False).messages.create(
             model=model,
             max_tokens=ONTOLOGY_MAX_TOKENS,
-            thinking={"type": "disabled"},
+            thinking={"type": "between_tools"},
             system=system,
             messages=[{"role": "user", "content": user}],
         )

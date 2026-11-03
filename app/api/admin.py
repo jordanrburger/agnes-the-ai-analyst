@@ -5524,6 +5524,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a restart. Remote engine limits can be shorter."
             ),
         },
+        "internal_max_concurrent": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Queries over built-in tables (agnes_audit and the like) that may hold a copy of "
+                "their rows at once. Each gives DuckDB up to query.internal_memory_limit_mb plus disk "
+                "spill, so raise it only together with the app's memory limit. Default 2; a non-positive or invalid value "
+                "uses the default. Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_memory_limit_mb": {
+            "kind": "int",
+            "default": 768,
+            "hint": (
+                "Megabytes of memory DuckDB may use for one query over built-in tables before it "
+                "spills to disk. Default 768; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_max_queued": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "Queries over built-in tables that may wait for a free slot. One more is refused "
+                "at once with 429. Default 8; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_queue_timeout_s": {
+            "kind": "float",
+            "default": 60,
+            "hint": (
+                "Seconds a query over built-in tables waits for a free slot before it is refused "
+                "with 429, never longer than query.timeout_s. Default 60; a non-positive or invalid value uses the default. Read on "
+                "every request; a save applies without a restart."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,
@@ -8370,22 +8407,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
-        "artifact_collection_reader": {
+        "artifact_space_reader": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_reader", False),
+            "default": _flag_default("features", "artifact_space_reader", False),
             "hint": (
-                "Publish Artifact Collection homepages with grouped cards or lists, contextual navigation "
+                "Publish Space homepages with grouped cards or lists, contextual navigation "
                 "and independently authorized Markdown indexes. Requires artifact_knowledge_spaces. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
-        "artifact_collection_map": {
+        "artifact_space_map": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_map", False),
+            "default": _flag_default("features", "artifact_space_map", False),
             "hint": (
-                "Show collection navigation trees and visual maps. Navigation titles, roles and structure "
+                "Show Space navigation trees and visual maps. Navigation titles, roles and structure "
                 "are available to authored scripts; document content and live data keep their access checks. "
-                "Requires artifact_knowledge_spaces and artifact_collection_reader. OFF by default. "
+                "Requires artifact_knowledge_spaces and artifact_space_reader. OFF by default. "
                 "Takes effect on the next request."
             ),
         },

@@ -248,7 +248,10 @@ def _failed(
 
 
 def _tables(catalog: dict[str, list[dict[str, str]]], cfg: dict[str, Any]) -> tuple[list[str], int]:
-    names = [rows.view_table_name(v) for v in catalog] + list(rows.INSTANCE_TABLES)
+    from connectors.llm.routing import routing_enabled
+
+    instance_tables = [t for t in rows.INSTANCE_TABLES if t != rows.ROUTING_TABLE or routing_enabled()]
+    names = [rows.view_table_name(v) for v in catalog] + instance_tables
     if cfg["include_recent"]:
         return names, 0
     kept = [n for n in names if not rows.is_recent_table(n)]

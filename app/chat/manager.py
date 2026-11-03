@@ -92,7 +92,7 @@ from app.chat.message_parts import (
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG, WORKFLOW_DESIGNER_SLUG, ChatProfile
-from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
+from app.chat.provider import RUNNER_UNREACHABLE_RC, SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.push_notify import ChatPushNotifier
 from app.chat.record_sources import attach_record_sources, declares_records
 from app.chat.replay import append_frame
@@ -950,6 +950,7 @@ class LiveSession:
     # chat activity per surface without a chat_sessions join.
     surface: str = Surface.WEB.value
     crash_count: int = 0
+    restart_count: int = 0
     turn_sandbox_restarts: dict[str, int] = field(default_factory=dict)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: list[asyncio.Task] = field(default_factory=list)
@@ -7924,7 +7925,22 @@ class ChatManager:
                 )
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
-            # Crash path
+            if self._shutting_down:
+                logger.info(
+                    "session %s: runner exited during server shutdown (rc=%s, sandbox=%s); not counted as a crash",
+                    live.chat_id,
+                    rc,
+                    getattr(live.handle, "sandbox_id", None),
+                )
+                await self._save_crashed_lifetime(live, reason=crash_recovery.RESTART_REASON)
+                self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON)
+                if live.turn_in_flight:
+                    await self._broadcast(live, {"type": "error", "kind": crash_recovery.RESTART_REASON})
+                    self._close_turn(live, {"type": "done"}, reason=crash_recovery.RESTART_REASON)
+                    live.turn_in_flight = False
+                    self._publish_status(live, state="idle")
+                return
+            runner_outage = rc == RUNNER_UNREACHABLE_RC
             logger.warning(
                 "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
                 live.chat_id,
@@ -7932,19 +7948,25 @@ class ChatManager:
                 getattr(live.handle, "sandbox_id", None),
                 live.crash_count + 1,
             )
-            await self._save_crashed_lifetime(live)
-            self._interrupt_bound_turns(live, "runner_gone")
-            live.crash_count += 1
+            await self._save_crashed_lifetime(
+                live, reason=crash_recovery.RESTART_REASON if runner_outage else crash_recovery.CRASH_REASON
+            )
+            self._interrupt_bound_turns(live, crash_recovery.RESTART_REASON if runner_outage else "runner_gone")
+            if runner_outage:
+                live.restart_count += 1
+            else:
+                live.crash_count += 1
             holds_repository_lease = await asyncio.to_thread(knowledge_repository_sandbox.ends_on_crash, live.chat_id)
+            will_respawn = max(live.crash_count, live.restart_count) < 3 and not holds_repository_lease
             await self._broadcast(
                 live,
                 {
                     "type": "error",
-                    "kind": "subprocess_crashed",
-                    "auto_respawn": live.crash_count < 3 and not holds_repository_lease,
+                    "kind": crash_recovery.RESTART_REASON if runner_outage and will_respawn else "subprocess_crashed",
+                    "auto_respawn": will_respawn,
                 },
             )
-            if live.crash_count >= 3 or holds_repository_lease:
+            if not will_respawn:
                 live.state = SessionState.DEAD
                 if holds_repository_lease:
                     await asyncio.to_thread(knowledge_repository_sandbox.release_after_crash, live.chat_id)
@@ -8011,6 +8033,8 @@ class ChatManager:
                 # is closed by the next delivery exactly as any other
                 # mid-turn respawn's is.
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
+                if runner_outage:
+                    await self._broadcast(live, {"type": "error", "kind": "subprocess_crashed", "auto_respawn": False})
                 raise
             await self._install_runner(live, new_handle)
             live.tool_set_fingerprint = tool_fingerprint
@@ -10936,7 +10960,7 @@ class ChatManager:
             marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
         )
 
-    async def _save_crashed_lifetime(self, live: LiveSession) -> None:
+    async def _save_crashed_lifetime(self, live: LiveSession, *, reason: str = crash_recovery.CRASH_REASON) -> None:
         if not live.turn_in_flight and not live.turn_buffer:
             return
         pump = live.current_pump
@@ -10955,7 +10979,7 @@ class ChatManager:
             if not live.turn_buffer:
                 return
         partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
-        if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
+        if await self._persist_interrupted_message(live, reason=reason, content=partial):
             live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:

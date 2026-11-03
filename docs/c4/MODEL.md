@@ -207,7 +207,7 @@ Artifacts list, filters, preview and access requests, design- and content-system
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Space membership [HTTPS]
   - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
@@ -563,7 +563,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -1117,7 +1117,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
 - Used by:
@@ -1170,20 +1170,20 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI, Python*
 
-Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Artifact Collection membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Artifact Collection reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
+Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - → `apiAccess` Access gates — Current parent permissions, independent member access and human-owner delegation checks [in-process]
-  - → `apiRepositories` App-state repositories — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - ← `apiArtifacts` Artifacts API — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - ← `apiArtifactsService` Artifacts service — Checks explicit content editing grants and publishes additional page versions [in-process]
-  - ← `apiMcp` MCP server — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - ← `apiMcp` MCP server — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - ← `apiArtifactsReader` Artifacts reader host — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
-  - ← `cliPublish` Publishing commands — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
-  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - ← `cliPublish` Publishing commands — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
+  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Space membership [HTTPS]
 
 ##### Artifacts API — `apiArtifacts`
 
@@ -1194,7 +1194,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
   - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
@@ -3619,7 +3619,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Publishes content systems as Store entities [HTTPS]

@@ -309,7 +309,7 @@ html.agnes-presenting .pubmenu { display: none; }
   .pubmenu-foot a { color: #8e9cae; }
 }
 
-.pubcollection-return .pubmenu-btn {
+.pubspace-return .pubmenu-btn {
   position: static;
   width: 44px;
   height: 44px;
@@ -321,7 +321,7 @@ html.agnes-presenting .pubmenu { display: none; }
     bottom: auto;
   }
 }
-html.agnes-presenting .pubcollection-return { display: none; }
+html.agnes-presenting .pubspace-return { display: none; }
 `;
   /* --- end menu.css --- */
 
@@ -393,14 +393,14 @@ html.agnes-presenting .pubcollection-return { display: none; }
     editUrl = "";
   }
   if (!share) { return; }
-  var collectionTitle = script.getAttribute("data-collection-title") || "";
-  var collectionReturn = script.getAttribute("data-collection-return") || "";
-  if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\?|$)/.test(collectionReturn)) {
-    collectionReturn = "";
-    collectionTitle = "";
+  var spaceTitle = script.getAttribute("data-space-title") || "";
+  var spaceReturn = script.getAttribute("data-space-return") || "";
+  if (!/^\/p\/[A-Za-z0-9_-]{1,128}(?:\?|$)/.test(spaceReturn)) {
+    spaceReturn = "";
+    spaceTitle = "";
   }
-  var collectionHome = script.getAttribute("data-collection-home") === "1";
-  var menuLabel = collectionHome ? "Collection menu" : "Document menu";
+  var spaceHome = script.getAttribute("data-space-home") === "1";
+  var menuLabel = spaceHome ? "Space menu" : "Document menu";
 
   /* "Available until {date}" (status bars design 2026-09-25 §2): the ONE
      place an artifact's expiry date is always shown, regardless of the
@@ -520,19 +520,19 @@ html.agnes-presenting .pubcollection-return { display: none; }
   if (viewAs) {
     statusLine("Viewing as another person · read-only");
   }
-  if (collectionReturn || collectionHome) {
-    var collectionNav = group("Collection");
-    collectionNav.setAttribute("role", "navigation");
-    collectionNav.setAttribute("aria-label", "Collection navigation");
-    if (collectionHome) {
-      groupRow(collectionNav, el("span", "pubmenu-row-title", "Collection homepage"));
+  if (spaceReturn || spaceHome) {
+    var spaceNav = group("Space");
+    spaceNav.setAttribute("role", "navigation");
+    spaceNav.setAttribute("aria-label", "Space navigation");
+    if (spaceHome) {
+      groupRow(spaceNav, el("span", "pubmenu-row-title", "Space homepage"));
     }
-    if (collectionReturn) {
-      var collectionLink = el("a", "pubmenu-row-title", "Back to " + collectionTitle);
-      collectionLink.href = collectionReturn;
-      groupRow(collectionNav, collectionLink);
+    if (spaceReturn) {
+      var spaceLink = el("a", "pubmenu-row-title", "Back to " + spaceTitle);
+      spaceLink.href = spaceReturn;
+      groupRow(spaceNav, spaceLink);
     }
-    panel.appendChild(collectionNav);
+    panel.appendChild(spaceNav);
   }
 
   /* --- live data: freshness in the TRUSTED chrome (wave 2 §2.4, §2.5) ---

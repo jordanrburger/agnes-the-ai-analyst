@@ -15,6 +15,7 @@
 # metadata lives in this same Postgres instance, so this pg_dump already
 # covers it — no separate backup path will be needed then.
 set -u
+cd /
 MODE="${1:---daily}"
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
@@ -41,6 +42,32 @@ case "$STAGE" in
   *)     EMOJI=$(printf '\xe2\x9a\xaa'); STAGE="${STAGE:-unknown}";;
 esac
 LABEL="${ENV_LABEL:-$EMOJI ${STAGE^^} ($HOST)}"
+APP_UID=999
+
+as_app_uid() {
+    setpriv --reuid="$APP_UID" --regid="$APP_UID" --clear-groups -- "$@"
+}
+
+write_as_app_uid() {
+    as_app_uid sh -c 'rm -f "$1.partial"; dd of="$1.partial" conv=excl bs=1M status=none && mv -fT "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
+}
+
+run_logged_as_app_uid() {
+    local log="$1"
+    shift
+    "$@" 2>&1 | write_as_app_uid "$log"
+    local -a statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ]
+}
+
+copy_from_app_container() {
+    docker exec agnes-app-1 cat "$1" | write_as_app_uid "$2"
+    local -a statuses=("${PIPESTATUS[@]}")
+    if [ "${statuses[0]}" -ne 0 ] || [ "${statuses[1]}" -ne 0 ]; then
+        as_app_uid rm -f "$2"
+        return 1
+    fi
+}
 
 # --- Postgres side-car detection + pg_dump/restore-canary helpers ---------
 #
@@ -170,7 +197,7 @@ agnes_send_alert() {
 agnes_sweep_old_backups() {
     local root="$1" skip_name="$2" keep="$3" listing sorted name rc=0 kept=0
     local -a names
-    listing=$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
+    listing=$(as_app_uid find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
     sorted=$(printf '%s\n' "$listing" | sort -r) || return 1
     mapfile -t names <<< "$sorted"
     for name in "${names[@]}"; do
@@ -180,7 +207,7 @@ agnes_sweep_old_backups() {
             kept=$((kept + 1))
             continue
         fi
-        rm -rf -- "${root:?}/$name" || rc=1
+        as_app_uid rm -rf -- "${root:?}/$name" || rc=1
     done
     return "$rc"
 }
@@ -197,13 +224,27 @@ pg_backend_active() {
 # binary; no host-side postgres client is required. See the header comment
 # for why no password is passed.
 pg_dump_backup() {
-    local dest="$1"
-    docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes \
-        > "$dest/agnes-postgres.dump.partial" 2> "$dest/pg-backup.log" \
-        && mv -f "$dest/agnes-postgres.dump.partial" "$dest/agnes-postgres.dump" \
-        && return 0
-    rm -f "$dest/agnes-postgres.dump.partial"
-    return 1
+    local dest="$1" stderr_file dump_rc write_rc log_rc
+    stderr_file=$(mktemp -p /tmp) || return 1
+    docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes 2> "$stderr_file" \
+        | write_as_app_uid "$dest/agnes-postgres.dump"
+    dump_rc=${PIPESTATUS[0]} write_rc=${PIPESTATUS[1]}
+    write_as_app_uid "$dest/pg-backup.log" < "$stderr_file"
+    log_rc=$?
+    rm -f "$stderr_file"
+    if [ "$dump_rc" -ne 0 ] || [ "$write_rc" -ne 0 ]; then
+        as_app_uid rm -f "$dest/agnes-postgres.dump"
+        return 1
+    fi
+    [ "$log_rc" -eq 0 ]
+}
+
+pg_restore_from_dump() {
+    local dump_file="$1"
+    shift
+    as_app_uid cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore "$@"
+    local -a statuses=("${PIPESTATUS[@]}")
+    [ "${statuses[1]}" -eq 0 ] && { [ "${statuses[0]}" -eq 0 ] || [ "${statuses[0]}" -eq 141 ]; }
 }
 
 pg_restore_canary() {
@@ -217,7 +258,7 @@ pg_restore_canary() {
         return 1
     fi
 
-    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner "$@" < "$dump_file"; then
+    if ! pg_restore_from_dump "$dump_file" -U agnes -d "$canary_db" --no-owner "$@"; then
         docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
         return 1
     fi
@@ -235,10 +276,10 @@ pg_restore_canary() {
 pg_quick_check() {
     local dump_file="$1" list_host list_container="/tmp/agnes-quick-check.list" rc=0
 
-    docker exec -i "$POSTGRES_CONTAINER" pg_restore -f /dev/null < "$dump_file" || return 1
+    pg_restore_from_dump "$dump_file" -f /dev/null || return 1
 
     list_host=$(mktemp) || return 1
-    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore --list < "$dump_file" > "$list_host"; then
+    if ! pg_restore_from_dump "$dump_file" --list > "$list_host"; then
         rm -f "$list_host"
         return 1
     fi
@@ -258,12 +299,12 @@ pg_quick_check() {
 agnes_newest_verified_dump_dir() {
     local name
     while read -r name; do
-        if grep -q '^OK ' "$ROOT/$name/PG_STATUS" 2>/dev/null \
-            && [ ! -L "$ROOT/$name/agnes-postgres.dump" ] && [ -s "$ROOT/$name/agnes-postgres.dump" ]; then
+        if as_app_uid grep -q '^OK ' "$ROOT/$name/PG_STATUS" 2>/dev/null \
+            && ! as_app_uid test -L "$ROOT/$name/agnes-postgres.dump" && as_app_uid test -s "$ROOT/$name/agnes-postgres.dump"; then
             echo "$ROOT/$name"
             return 0
         fi
-    done < <(find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n' | sort -r)
+    done < <(as_app_uid find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n' | sort -r)
     return 1
 }
 
@@ -359,7 +400,7 @@ esac
 TS=$(date -u +%Y%m%d)
 RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" "$STATIC_INSTANCE_YAML")
 DEST=$ROOT/$TS
-mkdir -p "$DEST"
+as_app_uid mkdir -p "$DEST"
 if agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"; then
     SWEEP_STATUS=OK
 else
@@ -369,9 +410,12 @@ fi
 # Postgres, or the frozen post-migration snapshot was retired. Nothing to
 # back up is not a failed backup: skip the copy (and the verify below picks
 # SKIPPED); the pg_dump + restore-canary half still runs.
+DUCKDB_COPY_STATUS=OK
 if [ -f /data/state/system.duckdb ]; then
-    cp /data/state/system.duckdb "$DEST/system.duckdb"
-    [ -f /data/state/system.duckdb.wal ] && cp /data/state/system.duckdb.wal "$DEST/system.duckdb.wal"
+    copy_from_app_container /data/state/system.duckdb "$DEST/system.duckdb" || DUCKDB_COPY_STATUS=FAILED
+    if [ -f /data/state/system.duckdb.wal ]; then
+        copy_from_app_container /data/state/system.duckdb.wal "$DEST/system.duckdb.wal" || DUCKDB_COPY_STATUS=FAILED
+    fi
 fi
 # Postgres pg_dump + restore-canary — only when the side-car backend is
 # active; DuckDB-backend and cloud-backend deployments skip this entirely
@@ -380,19 +424,18 @@ fi
 PG_STATUS=""
 if pg_backend_active; then
     agnes_drop_orphaned_full_restore_db
-    if pg_dump_backup "$DEST" && pg_quick_check "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
+    if pg_dump_backup "$DEST" && run_logged_as_app_uid "$DEST/pg-verify.log" pg_quick_check "$DEST/agnes-postgres.dump"; then
         PG_STATUS=OK
     else
         PG_STATUS=FAILED
     fi
-    echo "$PG_STATUS $(date -u +%FT%TZ)" > "$DEST/PG_STATUS"
+    echo "$PG_STATUS $(date -u +%FT%TZ)" | write_as_app_uid "$DEST/PG_STATUS" || PG_STATUS=FAILED
 fi
 
-# uid:gid 999:999 = the container's non-root user; the verify step runs
-# inside the app container (where a known-good duckdb is installed).
-chown -R 999:999 "$ROOT"
-
-if [ ! -f "$DEST/system.duckdb" ]; then
+if [ "$DUCKDB_COPY_STATUS" = "FAILED" ]; then
+    STATUS=FAILED
+    echo "could not copy /data/state/system.duckdb out of the app container" | write_as_app_uid "$DEST/verify.log"
+elif [ ! -f "$DEST/system.duckdb" ]; then
     # No source file was copied above. Whether that is legitimate depends on
     # the BACKEND, not on the file's absence alone:
     #
@@ -411,24 +454,24 @@ if [ ! -f "$DEST/system.duckdb" ]; then
     else
         STATUS=FAILED
         echo "system.duckdb missing at /data/state/system.duckdb and no Postgres side-car is active" \
-            > "$DEST/verify.log"
+            | write_as_app_uid "$DEST/verify.log"
     fi
-elif docker exec agnes-app-1 python /data/backups/agnes-db-verify.py \
-        "$DEST/system.duckdb" > "$DEST/verify.log" 2>&1; then
+elif run_logged_as_app_uid "$DEST/verify.log" docker exec agnes-app-1 python /data/backups/agnes-db-verify.py \
+        "$DEST/system.duckdb"; then
     STATUS=OK
 else
     STATUS=FAILED
 fi
-echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"
+echo "$STATUS $(date -u +%FT%TZ)" | write_as_app_uid "$DEST/STATUS" || STATUS=FAILED
 
 if { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && { [ -z "$PG_STATUS" ] || [ "$PG_STATUS" = "OK" ]; }; then
     agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))" || SWEEP_STATUS=FAILED
 fi
 
 if [ -n "$PG_STATUS" ]; then
-    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(du -sh "$DEST" | cut -f1)"
+    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(as_app_uid du -sh "$DEST" | cut -f1)"
 else
-    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS size=$(du -sh "$DEST" | cut -f1)"
+    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS size=$(as_app_uid du -sh "$DEST" | cut -f1)"
 fi
 if [ "$SWEEP_STATUS" = "FAILED" ]; then
     MSG="$MSG sweep=FAILED"

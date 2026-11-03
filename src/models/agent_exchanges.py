@@ -88,6 +88,7 @@ class AgentExchange(Base):
     asker_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     checkin_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     checkins: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
+    approval: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), nullable=False)
 

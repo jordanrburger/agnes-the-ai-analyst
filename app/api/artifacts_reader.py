@@ -85,7 +85,7 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderChallenge,
     ReaderContext,
-    collection_reader_enabled,
+    space_reader_enabled,
     cookie_name,
     csrf_ok,
     data_token_ttl,
@@ -95,7 +95,7 @@ from app.artifacts.reader_auth import (
     mint_csrf,
     mint_data_token,
     renew_data_token,
-    resolve_collection_context,
+    resolve_space_context,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -150,8 +150,8 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "anime.umd.min.js": ("vendor/anime.umd.min.js", "application/javascript; charset=utf-8"),
     "rough.min.js": ("vendor/rough.min.js", "application/javascript; charset=utf-8"),
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
-    "collection-map.js": ("artifacts/collection-map.js", "application/javascript; charset=utf-8"),
-    "collection-reader.js": ("artifacts/collection-reader.js", "application/javascript; charset=utf-8"),
+    "space-map.js": ("artifacts/space-map.js", "application/javascript; charset=utf-8"),
+    "space-reader.js": ("artifacts/space-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
     "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
@@ -212,12 +212,12 @@ def _wants_html(request: Request) -> bool:
 #: did not ask for JSON with Markdown instructions; a JSON route keeps its
 #: JSON error for any client that did not ask for HTML, so ``fetch`` callers
 #: (the reader menu, the review page) and API clients see no change.
-_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page", "reader_collection_map"})
+_ACCESS_REQUEST_ENDPOINTS = frozenset({"head_document", "review", "reader_page", "reader_space_map"})
 
 _DOCUMENT_ENDPOINTS = frozenset(
     {
         "head_document",
-        "reader_collection_map",
+        "reader_space_map",
         "raw_document",
         "one_version",
         "version_embed",
@@ -573,7 +573,7 @@ def _password_response(request: Request, challenge: PasswordChallenge, *, docume
         return response
     token = mint_csrf(request)
     next_path = ""
-    if collection_reader_enabled():
+    if space_reader_enabled():
         path = request.scope.get("agnes_artifacts_original_path", request.url.path)
         candidate = (
             getattr(request.state, "artifact_unlock_next", None) or request.query_params.get("next")
@@ -921,17 +921,17 @@ def _meta_payload(ctx: ReaderContext) -> dict:
         "your_level": ctx.level,
         "your_role": role_name(ctx.level) if ctx.actor is not None else None,
     }
-    if collection_reader_enabled():
-        from src.repositories import artifact_collections_repo
+    if space_reader_enabled():
+        from src.repositories import artifact_spaces_repo
 
-        collection = artifact_collections_repo().get(ctx.artifact_id)
-        if collection is not None:
-            payload["collection"] = {
-                "home_mode": collection["home_mode"],
-                "index_layout": collection["index_layout"],
-                "revision": collection["revision"],
+        space = artifact_spaces_repo().get(ctx.artifact_id)
+        if space is not None:
+            payload["space"] = {
+                "home_mode": space["home_mode"],
+                "index_layout": space["index_layout"],
+                "revision": space["revision"],
                 "effective_markdown_url": (
-                    f"/p/{pub['share_id']}?representation=markdown" if collection["home_mode"] == "index" else None
+                    f"/p/{pub['share_id']}?representation=markdown" if space["home_mode"] == "index" else None
                 ),
             }
     return payload
@@ -1799,8 +1799,8 @@ def _menu_tail(
     number: int | None = None,
     *,
     head: bool = False,
-    collection_parent: dict | None = None,
-    collection_home: bool = False,
+    space_parent: dict | None = None,
+    space_home: bool = False,
     copy_path: str | None = None,
     presentation: str | None = None,
     page: dict | None = None,
@@ -1891,7 +1891,7 @@ def _menu_tail(
                     edit_label = (
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
-    context_query = pages.collection_context_query(collection_parent) if collection_parent else {}
+    context_query = pages.space_context_query(space_parent) if space_parent else {}
     if manage_url:
         manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
         if number is not None and not head:
@@ -1902,8 +1902,8 @@ def _menu_tail(
         copy_path = "/p/" + quote(str(pub["share_id"]), safe="")
         if number is not None and not head:
             copy_path += f"/v/{int(number)}"
-        if collection_parent is not None:
-            copy_path += "?" + urlencode(pages.collection_context_query(collection_parent))
+        if space_parent is not None:
+            copy_path += "?" + urlencode(pages.space_context_query(space_parent))
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1922,8 +1922,8 @@ def _menu_tail(
         edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx) if page is None else False,
-        collection_parent=collection_parent,
-        collection_home=collection_home,
+        space_parent=space_parent,
+        space_home=space_home,
         copy_path=copy_path,
         page_id=str(page["id"]) if page is not None else None,
         pages_url=(
@@ -1932,7 +1932,7 @@ def _menu_tail(
             + "/pages"
             + ("?" + urlencode(context_query) if context_query else "")
         )
-        if collection_reader_enabled()
+        if space_reader_enabled()
         else None,
     )
     return ("\n" + tag).encode("utf-8")
@@ -2288,17 +2288,17 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     ``head`` marks the head route ``/p/{s}``, the only one where
     ``presentation="start"`` auto-enters.
     """
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_spaces_repo
 
-    enabled = collection_reader_enabled()
-    parent = resolve_collection_context(request, ctx) if enabled else None
-    home = artifact_collections_repo().get(ctx.artifact_id) if enabled else None
+    enabled = space_reader_enabled()
+    parent = resolve_space_context(request, ctx) if enabled else None
+    home = artifact_spaces_repo().get(ctx.artifact_id) if enabled else None
     parts = [
         part
         for part in (
-            _collection_tail(ctx, parent=parent, home=home),
+            _space_tail(ctx, parent=parent, home=home),
             _map_tail(ctx, request, version=number),
-            _menu_tail(ctx, request, number, head=head, collection_parent=parent, collection_home=home is not None),
+            _menu_tail(ctx, request, number, head=head, space_parent=parent, space_home=home is not None),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),
@@ -2309,20 +2309,20 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
 
 
 def _map_tail(ctx: ReaderContext, request: Request, *, page_id: str | None = None, version: int | None = None) -> bytes:
-    from app.artifacts.collection_map_reader import script
+    from app.artifacts.space_map_reader import script
 
     return script(request, ctx, page_id=page_id, version=version)
 
 
-def _collection_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -> bytes | None:
+def _space_tail(ctx: ReaderContext, *, parent: dict | None, home: dict | None) -> bytes | None:
     if parent is None and home is None:
         return None
-    tag = pages.collection_reader_script_tag(
+    tag = pages.space_reader_script_tag(
         str(ctx.artifact["share_id"]),
         parent=parent,
         authored_home=home is not None and home.get("home_mode", "authored") == "authored",
-        collection_scope=home is not None,
-        home_title=str(ctx.artifact.get("title") or "Collection") if home is not None else None,
+        space_scope=home is not None,
+        home_title=str(ctx.artifact.get("title") or "Space") if home is not None else None,
         current_title=str(ctx.artifact.get("title") or "Document"),
         navigation_enabled=bool(
             parent.get("navigation_enabled", True) if parent else (home or {}).get("navigation_enabled", True)
@@ -2349,7 +2349,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     pub = ctx.artifact
     if pub.get("head_version") is None:
         raise NotFound("this artifact has no live version")
-    index = _collection_index_response(request, ctx)
+    index = _space_index_response(request, ctx)
     if index is not None:
         return index
     stream = _open_document(ctx, pub["head_version"], source="page")
@@ -2362,22 +2362,22 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     )
 
 
-def _collection_index_response(request: Request, ctx: ReaderContext) -> Response | None:
-    if not collection_reader_enabled():
+def _space_index_response(request: Request, ctx: ReaderContext) -> Response | None:
+    if not space_reader_enabled():
         return None
-    from app.artifacts.collection_reader import index_url, project_reader_index
-    from src.artifacts.collection_index import index_markdown
+    from app.artifacts.space_reader import index_url, project_reader_index
+    from src.artifacts.space_index import index_markdown
     from src.artifacts.errors import InvalidContent
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_spaces_repo
 
-    collection, memberships = artifact_collections_repo().index_state(ctx.artifact_id)
+    space, memberships = artifact_spaces_repo().index_state(ctx.artifact_id)
     representations = request.query_params.getlist("representation")
     representation = representations[0] if representations else "html"
     if len(representations) > 1 or representation not in {"html", "markdown"}:
         raise InvalidContent("Use representation html or markdown")
-    if collection is None or collection["home_mode"] != "index":
+    if space is None or space["home_mode"] != "index":
         if representations:
-            raise NotFound("this artifact has no effective collection index")
+            raise NotFound("this artifact has no effective space index")
         return None
     _require_version_visibility(ctx, int(ctx.artifact["head_version"]))
     queries = request.query_params.getlist("q")
@@ -2392,9 +2392,9 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             raise InvalidContent("Use a bounded numeric limit and offset")
         values[name] = int(value)
     projection = project_reader_index(
-        request, ctx, collection, memberships, limit=values["limit"], offset=values["offset"], q=q
+        request, ctx, space, memberships, limit=values["limit"], offset=values["offset"], q=q
     )
-    parent = resolve_collection_context(request, ctx)
+    parent = resolve_space_context(request, ctx)
 
     def url(offset: int, mode: str = representation, query: str = q) -> str:
         return index_url(
@@ -2417,7 +2417,7 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             body += f"\n[Next documents](<{following}>)\n"
         response: Response = PlainTextResponse(body, media_type="text/markdown; charset=utf-8")
     else:
-        body = pages.collection_index_page(
+        body = pages.space_index_page(
             projection,
             share_id=str(ctx.artifact["share_id"]),
             previous=previous,
@@ -2432,8 +2432,8 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
             request,
             ctx.artifact["head_version"],
             head=True,
-            collection_parent=parent,
-            collection_home=True,
+            space_parent=parent,
+            space_home=True,
             copy_path=url(values["offset"], "html"),
             presentation="off",
         )
@@ -2453,7 +2453,7 @@ def _collection_index_response(request: Request, ctx: ReaderContext) -> Response
 def _reader_page(ctx: ReaderContext, page_id: str, number: int | None = None) -> tuple[dict, dict]:
     from src.repositories import artifact_pages_repo
 
-    if not collection_reader_enabled():
+    if not space_reader_enabled():
         raise NotFound("Page not found")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", page_id):
         raise NotFound("Page not found")
@@ -2477,17 +2477,17 @@ def _page_path(ctx: ReaderContext, page_id: str, number: int | None = None) -> s
 
 
 def _context_path(path: str, parent: dict | None) -> str:
-    return path + ("?" + urlencode(pages.collection_context_query(parent)) if parent else "")
+    return path + ("?" + urlencode(pages.space_context_query(parent)) if parent else "")
 
 
 def _page_home(request: Request, ctx: ReaderContext, number: int | None = None, suffix: str = "") -> Response:
-    if not collection_reader_enabled():
+    if not space_reader_enabled():
         raise NotFound("Page not found")
     path = "/p/" + quote(ctx.share_id, safe="")
     if number is not None:
         path += f"/v/{number}"
     path += suffix
-    response = RedirectResponse(_context_path(path, resolve_collection_context(request, ctx)), status_code=302)
+    response = RedirectResponse(_context_path(path, resolve_space_context(request, ctx)), status_code=302)
     apply_chrome_headers(response)
     return response
 
@@ -2515,33 +2515,33 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
     stream = _page_stream(ctx, row)
     if raw:
         return _document_response(stream, request=request)
-    parent = resolve_collection_context(request, ctx)
+    parent = resolve_space_context(request, ctx)
     path = _context_path(_page_path(ctx, page_id, number), parent)
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_spaces_repo
 
-    collection = artifact_collections_repo().get(ctx.artifact_id)
+    space = artifact_spaces_repo().get(ctx.artifact_id)
     navigation = bool(
         parent.get("navigation_enabled", True)
         if parent
-        else collection.get("navigation_enabled", True)
-        if collection
+        else space.get("navigation_enabled", True)
+        if space
         else ctx.artifact.get("reader_menu")
     )
-    collection_scope = bool(collection)
-    header = pages.collection_reader_script_tag(
+    space_scope = bool(space)
+    header = pages.space_reader_script_tag(
         ctx.share_id,
         parent=parent,
         authored_home=False,
         navigation_enabled=navigation,
         current_title=str(ctx.artifact.get("title") or "Artifact"),
         page_title=str(row["title"]),
-        collection_scope=collection_scope,
+        space_scope=space_scope,
     ).encode("utf-8")
     menu = _menu_tail(
         ctx,
         request,
         int(row["number"]),
-        collection_parent=parent,
+        space_parent=parent,
         copy_path=path,
         page=page,
         presentation="available",
@@ -2563,14 +2563,14 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
 
 
 @router.get("/p/{share_id}/map", dependencies=[Depends(_require_host_scope)])
-def reader_collection_map(request: Request, ctx: ReaderContext = _READ) -> Response:
-    from app.artifacts.collection_map_reader import native_html, project
-    from src.artifacts.collection_map import require_map_enabled
+def reader_space_map(request: Request, ctx: ReaderContext = _READ) -> Response:
+    from app.artifacts.space_map_reader import native_html, project
+    from src.artifacts.space_map import require_map_enabled
 
     require_map_enabled()
     value = project(request, ctx, native=True)
     if value is None:
-        raise NotFound("Collection map not found")
+        raise NotFound("Space map not found")
     response = HTMLResponse(native_html(value))
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
@@ -2579,8 +2579,8 @@ def reader_collection_map(request: Request, ctx: ReaderContext = _READ) -> Respo
 
 @router.get("/static/spa/{asset:path}", dependencies=[Depends(_require_host_scope)])
 def reader_map_asset(asset: str) -> Response:
-    from app.artifacts.collection_map_reader import STATIC, bundle
-    from src.artifacts.collection_map import require_map_enabled
+    from app.artifacts.space_map_reader import STATIC, bundle
+    from src.artifacts.space_map import require_map_enabled
 
     require_map_enabled()
     _, allowed = bundle()
@@ -2599,13 +2599,13 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
 
-    if not collection_reader_enabled():
+    if not space_reader_enabled():
         raise NotFound("Pages not found")
     offsets = request.query_params.getlist("offset")
     offset = offsets[0] if offsets else "0"
     if len(offsets) > 1 or not re.fullmatch(r"[0-9]{1,6}", offset) or int(offset) > 100000:
         raise InvalidContent("Use a bounded page offset")
-    parent = resolve_collection_context(request, ctx)
+    parent = resolve_space_context(request, ctx)
     head = ctx.artifact.get("head_version")
     if head is None:
         raise NotFound("Artifact has no live version")
@@ -2632,7 +2632,7 @@ def reader_pages(request: Request, ctx: ReaderContext = _READ) -> Response:
         if page.get("trashed_at") is None and page.get("head_version") is not None:
             items.append({"title": page["title"], "url": _context_path(_page_path(ctx, page["id"]), parent)})
     base = "/p/" + quote(ctx.share_id, safe="") + "/pages"
-    query = pages.collection_context_query(parent) if parent else {}
+    query = pages.space_context_query(parent) if parent else {}
     filter_url = base + ("?" + urlencode(query) if query else "")
     if q:
         query["q"] = q
@@ -2710,7 +2710,7 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     if page_id == "home":
         return _page_home(request, ctx, suffix="/versions")
     page, _ = _reader_page(ctx, page_id)
-    parent = resolve_collection_context(request, ctx)
+    parent = resolve_space_context(request, ctx)
     formats = request.query_params.getlist("format")
     if len(formats) > 1 or (formats and formats[0] not in {"html", "json"}):
         raise InvalidContent("Use format html or json")
@@ -2753,7 +2753,7 @@ def cover(request: Request, share_id: str, ext: str) -> Response:
     except ReaderChallenge as denied:
         raise NotFound("no such cover") from denied
     data, content_type = _service().cover_bytes(ctx.artifact)
-    if collection_reader_enabled():
+    if space_reader_enabled():
         from src.images.variants import coerce_width, variant_bytes
 
         widths = request.query_params.getlist("w")
@@ -4324,7 +4324,7 @@ def unlock(
     charge_password_attempt(request, str(artifact["id"]))
 
     destination = (
-        safe_return_path(next_form or next_path, share_id) if collection_reader_enabled() else None
+        safe_return_path(next_form or next_path, share_id) if space_reader_enabled() else None
     ) or f"/p/{share_id}"
     request.state.artifact_unlock_next = destination
 
