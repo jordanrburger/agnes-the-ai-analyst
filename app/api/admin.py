@@ -8043,6 +8043,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "default: new agent behavior on an existing managed surface."
             ),
         },
+        "unsaved_changes_guard": {
+            "kind": "bool",
+            "default": _flag_default("features", "unsaved_changes_guard", False),
+            "hint": (
+                "A dialog or side panel with something typed into it asks before Escape, a click "
+                "outside or its close button discards the input, and before the browser tab closes. "
+                "OFF: dialogs and side panels close at once."
+            ),
+        },
         "product_events_unfinished_turns": {
             "kind": "bool",
             "default": _flag_default("features", "product_events_unfinished_turns", False),
