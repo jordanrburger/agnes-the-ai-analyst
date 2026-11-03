@@ -109,15 +109,29 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
   })
 
-  it('opens a numbered-list display formula as plain text and, as without formula support, gains one indentation space per save', () => {
-    const opened = open('1. item\n\n   $$\n   x\n   $$\n')
+  it('opens a numbered-list display formula as plain text and writes it back byte for byte, save after save', () => {
+    const input = '1. item\n\n   $$\n   x\n   $$\n'
+    const opened = open(input)
     if ('refusal' in opened) throw new Error(opened.refusal)
     expect(JSON.stringify(opened.editor.getJSON())).not.toContain('math')
     const written = serializeBody(opened.editor)
     opened.editor.destroy()
     expect(written).not.toContain('\\$')
-    expect(written).toBe('1. item\n\n   $$\n    x\n    $$\n')
-    expect(() => save(written)).not.toThrow()
+    expect(written).toBe(input)
+    expect(save(written)).toBe(written)
+  })
+
+  it.each([
+    '1. item\n   ```\n   x\n   1. command\n   y\n   ```\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n    ```\n2. next\n',
+    '1. item\n   - sub\n    ~~~\n    x\n    y\n    ~~~\n2. next\n',
+    '1. item\n   - sub\n    ```\n    x\n    y\n2. next\n',
+    '1. item\n   1. sub\n\n   ```\n   x\n   y\n   ```\n2. next\n',
+    '    1. item\n    ```\n    x\n    1. command\n    y\n    ```\n2. next\n',
+  ])('refuses a numbered list with a fence that the library reads differently: %j', (input) => {
+    const opened = open(input)
+    expect('refusal' in opened).toBe(true)
+    if ('editor' in opened) opened.editor.destroy()
   })
 
   it('applies the numbered-list fallback only to that formula, not to the same text elsewhere', () => {
