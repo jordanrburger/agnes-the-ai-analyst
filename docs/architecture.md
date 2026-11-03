@@ -727,11 +727,15 @@ Every page is React (decision D66). One catch-all `GET` (`spa_catch_all` in
 `_catch_all_404` in `app/web/server_routes.py`) matches the path against the
 `route` records in `web/pages/` and renders the SPA document:
 `spa_document.html` for the app and admin chrome, `spa_document_bare.html` for
-the sign-in pages. A path that another server route would claim gets the same
-handler registered ahead of it. The server keeps only what the document needs
-before the client starts: whether the route is public or session-only, its
-server redirect, its title and chrome, and the bootstrap JSON. Guards, access
-checks and missing-entity 404s belong to the API the page calls (D52); the
+the bare chrome (sign-in and other public pages). A path that another server
+route would claim gets the same handler registered ahead of it, unless that
+route renders the shell itself (`_serves_its_own_shell`, today `/admin/chat`).
+The server keeps only what the document needs before the client starts:
+whether the route is public or session-only, a signed-out caller on a
+non-public route sent to `/login?next=…`, the admin `requires` gate of an
+admin route (`_requires_refusal`, 403 before the document is served), its
+server redirect, its title and chrome, and the bootstrap JSON. Guards, other
+access checks and missing-entity 404s belong to the API the page calls (D52); the
 React router, rail and admin navigation take it from there with no document
 reload. A first document load is labelled with the matched route's path in the
 HTTP metrics (`PAGE_TEMPLATE_SCOPE_KEY`, `path_template_of` in

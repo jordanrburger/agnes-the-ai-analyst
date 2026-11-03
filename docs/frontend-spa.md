@@ -4,13 +4,18 @@ Every page Agnes serves on the main host is React (decision D66). One
 catch-all (`spa_catch_all` in `app/web/spa.py`) matches the path against the
 `route` records in `web/pages/`, one JSON file per page, and serves the SPA
 document: `spa_document.html` for the app and admin chrome,
-`spa_document_bare.html` for the sign-in pages. The document carries the
+`spa_document_bare.html` for the bare chrome (sign-in and other public
+pages). The document carries the
 theme, the CSRF cookie and the bootstrap, and mounts the React app inside
 `<div id="agnes-spa">`; the client router resolves the page and the rail and
 admin navigation are React components. On the server the catch-all decides
-only whether the route is public or session-only, follows its server
-redirect, and sets its title and chrome; every other check is the API's
-(decision D52). There is no Jinja page and no switch-off path.
+whether the route is public or session-only, sends a signed-out caller on a
+non-public route to `/login?next=…`, enforces the admin `requires` gate of an
+admin route (`_requires_refusal`, a 403 before the document is served),
+follows its server redirect, and sets its title and chrome; every other check
+is the API's (decision D52). A route that renders the shell itself
+(`_serves_its_own_shell`, today `/admin/chat`) keeps its own handler instead
+of the catch-all. There is no Jinja page and no switch-off path.
 
 The Artifacts reader host (`artifacts.<host>`) is not part of this: its pages are
 self-contained documents built in `app/artifacts/pages.py` under their own
