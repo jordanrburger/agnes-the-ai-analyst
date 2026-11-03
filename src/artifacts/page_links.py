@@ -271,8 +271,9 @@ def rewrite_markdown(
 
 
 class PageLinkResolver:
-    def __init__(self, artifact: dict | None, *, base_url: str | None) -> None:
+    def __init__(self, artifact: dict | None, *, base_url: str | None, repo: Any = None) -> None:
         self._artifact = artifact
+        self._repo = repo
         self._base = (base_url or "").rstrip("/") or None
         self._seen: dict[str, str | None] = {}
 
@@ -289,8 +290,6 @@ class PageLinkResolver:
             return None
         from src.artifacts.errors import NotFound
         from src.artifacts.pages import resolve_page
-        from src.repositories import artifact_pages_repo
-
         try:
             ref = resolve_page(artifact["id"], target, verify=False)
         except NotFound:
@@ -301,7 +300,11 @@ class PageLinkResolver:
 
         if not reader_enabled():
             return None
-        repo = artifact_pages_repo()
+        repo = self._repo
+        if repo is None:
+            from src.repositories import artifact_pages_repo
+
+            repo = artifact_pages_repo()
         try:
             ref = resolve_page(artifact["id"], target, repo=repo)
         except NotFound:
@@ -318,11 +321,11 @@ class PageLinkResolver:
         return f"{self._base}/pages/{target}"
 
 
-def resolver_for(artifact: dict | None, service: Any) -> PageLinkResolver:
+def resolver_for(artifact: dict | None, service: Any, repo: Any = None) -> PageLinkResolver:
     base = None
     if artifact is not None:
         base = service.reader_urls(artifact).get("url")
-    return PageLinkResolver(artifact, base_url=base)
+    return PageLinkResolver(artifact, base_url=base, repo=repo)
 
 
 def too_large(markdown: str) -> bool:
@@ -348,8 +351,8 @@ def describe_links(artifact: dict, service: Any, markdown: str, *, detailed: boo
     targets = extract_targets(markdown)
     if not targets:
         return []
-    resolver = resolver_for(artifact, service)
     repo = repo if repo is not None else artifact_pages_repo()
+    resolver = resolver_for(artifact, service, repo)
     described: list[dict[str, Any]] = []
     for target in targets:
         entry: dict[str, Any] = {"target": target, "resolved_page_id": None, "url": None, "status": "unknown"}

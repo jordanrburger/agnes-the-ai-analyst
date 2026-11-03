@@ -689,6 +689,10 @@ class ArtifactContentResponse(_Out):
         default=None,
         description="Page links in the text with what each resolves to; absent when the text links to no page.",
     )
+    links_omitted: Literal["too_large"] | None = Field(
+        default=None,
+        description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+    )
 
 
 class ArtifactQueryResult(_Out):

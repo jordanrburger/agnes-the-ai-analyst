@@ -6758,6 +6758,7 @@ the table below except the form response cap, are set in
 | exports per artifact per client per hour | 20 |
 | size of one whole-artifact ZIP export (`max_transfer_bytes`, 1 MiB to 4 GiB, editable live) | 512 MiB |
 | metadata part of one ZIP export (`max_transfer_manifest_bytes`, 1 MiB to 1 GiB, editable live) | 128 MiB |
+| Markdown size whose page links are rewritten and listed (`max_link_rewrite_bytes`, 64 KiB to 32 MiB, editable live; over it the text is left as written and agent reads say `links_omitted: too_large`) | 2 MiB |
 | artifact ZIP imports running at once (`max_concurrent_imports`, 1 to 100, editable live) | 4 |
 | diff size per side | 2 MiB |
 | one form response (`form_response_max_bytes`) | 32768 bytes |

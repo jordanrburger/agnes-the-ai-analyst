@@ -222,26 +222,61 @@ def test_identical_pages_keep_their_names_across_an_import(state_backend, seeded
     assert first.read("Home.md") == second.read("Home.md")
 
 
+class _Ids:
+    def __init__(self, hexes):
+        self.hexes = list(hexes)
+
+    def next(self):
+        import types
+
+        return types.SimpleNamespace(hex=self.hexes.pop(0))
+
+
+def _force_ids(monkeypatch, creation, hop1, hop2):
+    import sys
+    import types
+    import uuid as real
+
+    queues = {"create": _Ids(creation), "hops": [_Ids(hop1), _Ids(hop2)]}
+    monkeypatch.setattr("src.artifacts.pages.uuid4", lambda: queues["create"].next())
+
+    def shim():
+        if sys._getframe(1).f_code.co_name == "pages" and queues["hops"] and queues["hops"][0].hexes:
+            return queues["hops"][0].next()
+        return real.uuid4()
+
+    proxy = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
+    proxy.uuid4 = shim
+    monkeypatch.setattr("src.artifacts.transfer_import.uuid", proxy)
+    return queues
+
+
 def test_names_survive_two_import_hops(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     c = seeded_app_both["client"]
     owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    queues = _force_ids(
+        monkeypatch, ["a" * 32, "b" * 32], ["f" * 32, "0" * 32], ["e" * 32, "1" * 32]
+    )
     aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=owner).json()["id"]
     ids = [
         c.post(f"/api/artifacts/{aid}/pages", json={"title": "Same", "markdown": "# Same"}, headers=owner).json()["id"]
         for _ in range(2)
     ]
+    assert ids == ["ap_" + "a" * 32, "ap_" + "b" * 32]
     home = f"# Plan\n\n[A](agnes-page:{ids[0]}) [B](agnes-page:{ids[1]})\n"
     assert c.post(f"/api/artifacts/{aid}/versions", json={"markdown": home, "base_version": 1}, headers=owner).status_code == 201
     first, _ = _zip(_export(c, owner, aid))
     hop1 = _import_now(c, importer, _export(c, owner, aid))
+    queues["hops"].pop(0)
     hop2 = _import_now(c, importer, _export(c, importer, hop1))
-    third, _ = _zip(_export(c, importer, hop2))
+    third, manifest = _zip(_export(c, importer, hop2))
+    assert {p["id"] for p in manifest["pages"] if p["id"] != "home"} == {"ap_" + "e" * 32, "ap_" + "1" * 32}
     assert first.read("Home.md") == third.read("Home.md")
 
 
-def test_readme_gives_distinct_reasons_and_oversized_text_is_left(state_backend, seeded_app_both, monkeypatch):
+def test_readme_gives_distinct_reasons(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -252,9 +287,32 @@ def test_readme_gives_distinct_reasons_and_oversized_text_is_left(state_backend,
     assert "agnes-page:home (unsupported syntax)" in zf.read("README.md").decode()
     assert zf.read("Odd.md").decode() == body
 
+
+def test_the_size_limit_holds_at_the_byte_boundary_in_zip_and_agent_reads(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=tok).json()["id"]
+    body = "[h](agnes-page:home)\n"
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Lim", "markdown": body}, headers=tok).json()["id"]
+
     import app.instance_config as config
 
     real = config.artifacts_limits
-    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": 5})
+    size = len(body.encode())
+
+    def limit(value):
+        monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": value})
+
+    limit(size)
+    zf, _ = _zip(_export(c, tok, aid))
+    assert zf.read("Lim.md").decode() == "[h](Home.md)\n" and "too large" not in zf.read("README.md").decode()
+    read = c.get(f"/api/artifacts/{aid}/pages/{page}/content", headers=tok).json()
+    assert read["links"][0]["status"] == "resolved" and read.get("links_omitted") is None
+
+    limit(size - 1)
     big, _ = _zip(_export(c, tok, aid))
-    assert "agnes-page:* (too large)" in big.read("README.md").decode()
+    assert big.read("Lim.md").decode() == body and "agnes-page:* (too large)" in big.read("README.md").decode()
+    read = c.get(f"/api/artifacts/{aid}/pages/{page}/content", headers=tok).json()
+    assert read["links_omitted"] == "too_large" and not read.get("links")
+    assert read["content"] == body

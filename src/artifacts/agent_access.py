@@ -189,7 +189,7 @@ def page_link_fields(
     from src.artifacts.page_links import describe_links, too_large
 
     if too_large(text):
-        return {}
+        return {"links_omitted": "too_large"}
 
     from app.artifacts.access import at_least
 

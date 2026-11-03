@@ -77,6 +77,7 @@ class PageContent(BaseModel):
     next_offset: int | None = None
     content: str
     links: list[ArtifactPageLink] | None = None
+    links_omitted: Literal["too_large"] | None = None
 
 
 def _pages(svc: Any = Depends(_service)) -> Any:

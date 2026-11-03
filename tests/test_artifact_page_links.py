@@ -387,9 +387,33 @@ def test_an_autolink_inside_parentheses_is_rewritten_and_stripped():
     assert plain.text == "See (agnes-page:home).\n"
 
 
-def test_text_over_the_configured_size_is_not_rewritten(monkeypatch):
+
+def test_reader_rewriting_stops_exactly_over_the_size_limit(monkeypatch):
     import app.instance_config as config
 
+    text = "[x](agnes-page:home)\n"
     real = config.artifacts_limits
-    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": 10})
-    assert page_links.too_large("x" * 11) and not page_links.too_large("x" * 10)
+    monkeypatch.setattr(config, "artifacts_limits", lambda: {**real(), "max_link_rewrite_bytes": len(text.encode())})
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
+
+    class Service:
+        def reader_urls(self, artifact):
+            return {"url": "https://r.example/p/s"}
+
+    artifact = {"id": "pub_1", "share_id": "s", "head_version": 1}
+    assert page_links.rewrite_for_reader(text, artifact, Service()) == "[x](https://r.example/p/s)\n"
+    assert page_links.rewrite_for_reader(text + " ", artifact, Service()) == text + " "
+
+
+def test_url_resolution_uses_the_supplied_page_repository(monkeypatch):
+    monkeypatch.setattr("src.artifacts.spaces.reader_enabled", lambda: True)
+
+    def boom():
+        raise AssertionError("the global page repository must not be used")
+
+    monkeypatch.setattr("src.repositories.artifact_pages_repo", boom)
+    resolver = page_links.PageLinkResolver(
+        {"id": "pub_1", "share_id": "s", "head_version": 1}, base_url="https://r.example/p/s", repo=_Pages()
+    )
+    assert resolver(PAGE) == f"https://r.example/p/s/pages/{PAGE}"
+    assert resolver(TRASHED) is None
