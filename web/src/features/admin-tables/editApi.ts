@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { registerApi } from './registerApi'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { TablePackage } from './editForm'
@@ -76,7 +77,10 @@ function testText(body: unknown, ok: boolean): string {
 }
 
 export function editApi(api: ApiClient) {
+  const discovery = registerApi(api)
   return {
+    bigqueryDatasets: discovery.bigqueryDatasets,
+    bigqueryTables: discovery.bigqueryTables,
     update: (table_id: string, payload: EditPayload, confirm_widen = false) =>
       unwrap(
         api.PUT('/api/admin/registry/{table_id}', {
