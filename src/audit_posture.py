@@ -2736,6 +2736,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /_pub/p/{share_id}/pages/{page_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/pages/{page_id}/export/markdown": "artifact.read",
     "GET /_pub/p/{share_id}/pages/{page_id}/versions": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/v/{number}/review": "exempt:noise",
+    "GET /_pub/p/{share_id}/pages/{page_id}/review/frame": "exempt:noise",
     "GET /_pub/p/{share_id}/raw": "exempt:noise",
     "GET /_pub/p/{share_id}/v/{number}": "exempt:noise",
     # The read-only preview the main origin's compare modal frames: the same

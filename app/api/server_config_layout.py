@@ -4159,6 +4159,16 @@ FIELDS: dict[str, _Field] = {
         "unit": "milliseconds",
         "control": "number",
     },
+    "search.memory_max_sections": {
+        "label": "Sections kept in memory",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "On a database without pgvector, the most artifact sections kept in memory for search by meaning. "
+        "Above it the search answers with word matching only.",
+        "unit": "sections",
+        "control": "number",
+    },
     "features.artifact_space_map": {
         "label": "Space maps",
         "area": "integrations",

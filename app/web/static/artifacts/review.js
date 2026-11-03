@@ -34,6 +34,11 @@
   var SHARE = script ? String(script.getAttribute("data-share") || "") : "";
   if (!SHARE) { return; }
   var PATH = "/p/" + encodeURIComponent(SHARE);
+  var PAGE = String(script.getAttribute("data-page") || "");
+  var REVISION = parseInt(script.getAttribute("data-revision") || "", 10);
+  var PAGE_HEAD = parseInt(script.getAttribute("data-head") || "", 10);
+  var PAGE_MODE = /^[A-Za-z0-9_-]{1,128}$/.test(PAGE) && REVISION > 0;
+  var REVIEW_PATH = PAGE_MODE ? PATH + "/pages/" + encodeURIComponent(PAGE) : PATH;
 
   var MAX_QUOTE = 2000;
   var MAX_BODY = 20000;
@@ -216,7 +221,7 @@
     function retry() {
       stopIfCancelled();
       if (!hooks.landed) { return attempt(); }
-      return call("/comments").then(function (data) {
+      return call(commentsPath()).then(function (data) {
         stopIfCancelled();
         if (hooks.landed((data && data.threads) || [])) { return data; }
         if (expired()) { throw new Error(RESTARTING); }
@@ -247,11 +252,21 @@
   }
 
   function threadLink(threadId) {
-    return location.origin + PATH + "/review#rv-thread-" + threadId;
+    return location.origin + REVIEW_PATH + "/review#rv-thread-" + threadId;
   }
 
   function replyLink(replyId) {
-    return location.origin + PATH + "/review#rv-reply-" + replyId;
+    return location.origin + REVIEW_PATH + "/review#rv-reply-" + replyId;
+  }
+
+  function commentsPath() {
+    if (!PAGE_MODE) { return "/comments"; }
+    return "/comments?page_id=" + encodeURIComponent(PAGE) + "&revision=" + REVISION;
+  }
+
+  function withPage(body) {
+    if (PAGE_MODE) { body.page_id = PAGE; body.revision = REVISION; }
+    return body;
   }
 
   function copyText(text) {
@@ -790,6 +805,25 @@
     return selection.getRangeAt(0).intersectsNode(node);
   }
 
+  function anchorNote(thread) {
+    if (!PAGE_MODE) {
+      return anchored[String(thread.id)] ? null : { cls: "rv-orphan", text: "quote not found on this version" };
+    }
+    var resolution = thread.resolution;
+    var madeOn = thread.anchor ? thread.anchor.revision : thread.version_number;
+    if (!resolution) { return null; }
+    if (resolution.state === "missing") {
+      return { cls: "rv-orphan", text: "quote not found in v" + resolution.revision + " (made on v" + madeOn + ")" };
+    }
+    if (resolution.state === "ambiguous") {
+      return { cls: "rv-orphan", text: "quote appears more than once in v" + resolution.revision + " (made on v" + madeOn + ")" };
+    }
+    if (madeOn !== resolution.revision) {
+      return { cls: "rv-hint", text: "quote still in v" + resolution.revision + " (made on v" + madeOn + ")" };
+    }
+    return null;
+  }
+
   function threadCard(thread) {
     var item = el("li", "rv-thread");
     item.id = "rv-thread-" + thread.id;
@@ -814,9 +848,8 @@
     } else {
       var selector = thread.selector || {};
       item.appendChild(el("div", "rv-quote", selector.exact || ""));
-      if (!anchored[String(thread.id)]) {
-        item.appendChild(el("div", "rv-orphan", "quote not found on this version"));
-      }
+      var note = anchorNote(thread);
+      if (note) { item.appendChild(el("div", note.cls, note.text)); }
     }
     if (thread.status_note) { item.appendChild(el("p", "rv-hint", "Note: " + thread.status_note)); }
     item.appendChild(markdownBody(thread.body));
@@ -929,7 +962,7 @@
 
     function setStatus(node, body) {
       run(node, function () {
-        return send(base + "/status", { method: "POST", body: body }, threadHooks).then(loadThreads);
+        return send(base + "/status", { method: "POST", body: withPage(body) }, threadHooks).then(loadThreads);
       });
     }
 
@@ -943,7 +976,7 @@
         run(node, function () {
           return send(base + "/replies", {
             method: "POST",
-            body: { body: replyBody, mentions: replyMentions.collect() }
+            body: withPage({ body: replyBody, mentions: replyMentions.collect() })
           }, {
             onWait: threadHooks.onWait,
             landed: function (list) { return countReplies(list, thread.id, replyBody) > repliesBefore; }
@@ -959,9 +992,10 @@
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
       if (thread.status === "open") {
-        if (headVersion) {
-          button("Addressed in v" + headVersion, "", function (node) {
-            setStatus(node, { status: "addressed", addressed_in_version: headVersion });
+        var addressVersion = headVersion;
+        if (addressVersion) {
+          button("Addressed in v" + addressVersion, "", function (node) {
+            setStatus(node, { status: "addressed", addressed_in_version: addressVersion });
           });
         }
         button("Dismiss", "", function (node) { setStatus(node, { status: "dismissed" }); });
@@ -1066,14 +1100,14 @@
     setError($("rv-composer-error"), "");
     send("/comments", {
       method: "POST",
-      body: {
+      body: withPage({
         version: headVersion,
         exact: selection.exact,
         prefix: selection.prefix,
         suffix: selection.suffix,
         body: body,
         mentions: passageMentions.collect()
-      }
+      })
     }, {
       onWait: function () { if (current()) { setWaiting($("rv-composer-error")); } },
       cancelled: function () { return !current(); },
@@ -1103,7 +1137,7 @@
     var before = countMyThreads(threads, text);
     send("/comments", {
       method: "POST",
-      body: { version: headVersion, body: text, mentions: documentMentions.collect() }
+      body: withPage({ version: headVersion, body: text, mentions: documentMentions.collect() })
     }, {
       onWait: function () { setWaiting(errBox); },
       landed: function (list) { return countMyThreads(list, text) > before; }
@@ -1121,7 +1155,7 @@
   /* ------------------------------------------------------------ loads */
 
   function loadThreads() {
-    return call("/comments").then(function (data) {
+    return call(commentsPath()).then(function (data) {
       threads = (data && data.threads) || [];
       canComment = !!(data && data.may_comment);
       canModerate = !!(data && data.may_moderate);
@@ -1141,6 +1175,13 @@
   }
 
   function loadVersions() {
+    if (PAGE_MODE) {
+      headVersion = REVISION;
+      $("rv-head").textContent = REVISION < PAGE_HEAD
+        ? "commenting on page v" + REVISION + " (latest is v" + PAGE_HEAD + ")"
+        : "commenting on page v" + REVISION;
+      return Promise.resolve();
+    }
     return call("/versions").then(function (data) {
       headVersion = data ? data.head_version : null;
       $("rv-head").textContent = headVersion ? "commenting on v" + headVersion : "no live version";
@@ -1153,7 +1194,10 @@
     var frame = $("rv-frame");
     if (!frame || !frame.contentWindow) { return; }
     /* Only passage comments have a quote to highlight. */
-    var list = visibleThreads().filter(function (thread) { return thread.kind !== "document"; }).map(function (thread) {
+    var list = visibleThreads().filter(function (thread) {
+      if (thread.kind === "document") { return false; }
+      return !(PAGE_MODE && thread.resolution && thread.resolution.state !== "found");
+    }).map(function (thread) {
       var selector = thread.selector || {};
       return {
         tid: thread.id,
@@ -1198,7 +1242,7 @@
     var frame = $("rv-frame");
     frameDirty = false;
     if (frame) {
-      frame.src = PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
+      frame.src = REVIEW_PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
       docScrollY = null;
       docLoadedAt = Date.now();
     }
@@ -1215,7 +1259,7 @@
       if (liveSnapshot === null) { liveSnapshot = next; return; }
       if (next === liveSnapshot) { return; }
       if (selectionWithin($("rv-threads"))) { return; }
-      var headMoved = !data || String(data.head_version) !== String(headVersion);
+      var headMoved = !PAGE_MODE && (!data || String(data.head_version) !== String(headVersion));
       liveSnapshot = next;
       loadThreads();
       if (!headMoved) { return; }

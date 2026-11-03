@@ -691,7 +691,7 @@ html.agnes-presenting .pubspace-return { display: none; }
   }
   if (mayComment && !isHidden("comment")) {
     var commentLink = el("a", "pubmenu-action", "Comment");
-    commentLink.href = base + "/review";
+    commentLink.href = base + (pageId && /^[1-9][0-9]{0,8}$/.test(version) ? "/v/" + version : "") + "/review";
     actions.appendChild(commentLink);
   }
   if (actions.childNodes.length) {

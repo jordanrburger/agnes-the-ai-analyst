@@ -305,10 +305,7 @@ def semantic_indexing() -> EmbeddingsConfig | None:
 
     if not switch_value("better_search"):
         return None
-    config = embeddings_config()
-    if config is None or not _sections_repo().vector_enabled():
-        return None
-    return config
+    return embeddings_config()
 
 
 def _current_fingerprint() -> str | None:
@@ -324,8 +321,10 @@ def repair_vector_column() -> None:
         return
     if not _sections_repo().vector_enabled():
         if not _sections_repo().enable_vector():
-            log.info("artifacts: semantic search waits for the Postgres vector extension")
             return
+        from src.artifacts import section_vectors
+
+        section_vectors.reset()
         log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
     try:
         _sections_repo().ensure_vector_index(config.dimensions)
