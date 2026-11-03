@@ -24,9 +24,6 @@
 #     environment, and a tag is not maskable.
 #   * logs_config.processing_rules below mask the credential shapes that can
 #     still reach a line through an error string.
-#
-# None of that can mask what nobody anticipated. Every log line added from here
-# on is a line that leaves the host.
 api_key: "@@DD_API_KEY@@"
 site: ${site}
 env: ${env}
@@ -117,13 +114,6 @@ config_providers:
     polling: true
 
 logs_config:
-  # Every container, not an allowlist. An allowlist is precisely how
-  # docker-compose.gcp-logging.yml lost extraction-worker, apps-runner,
-  # egress-proxy and kai-agent-stub for months (see its header): a per-service
-  # list drifts from the compose file, and the drift is invisible until an
-  # operator goes looking for logs that were never shipped. Default-on makes a
-  # new service loud instead of silent. Volume is controlled where it is
-  # actually billed — an exclusion filter on the caller's log index.
   container_collect_all: true
 
   # Read through the Docker API, not /var/lib/docker/containers/<id>/*-json.log.

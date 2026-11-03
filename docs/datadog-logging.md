@@ -183,8 +183,8 @@ integration-level log config completely overrides the global
 `processing_rules` for that container, i.e. it un-redacts it. A test guards
 this.
 
-Nothing here can mask what nobody anticipated. Every log line added from now on
-is a line that leaves the host.
+Nothing here can mask what nobody anticipated. Every log line added to a
+collected container from now on is a line that leaves the host.
 
 **And leaves the cloud.** Cloud Logging keeps entries inside the deployment's own
 GCP project; Datadog is a third-party SaaS, in whatever region `datadog_site`
