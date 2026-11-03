@@ -278,12 +278,12 @@ def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
 
         table = access.INTERNAL_TABLES_BY_ID["agnes_audit"]
         local = access._local_table(table)
-        for fetch_rows, batch_rows in ((1, 2), (2, 2), (1, 1), (10, 1000)):
-            monkeypatch.setattr(access, "_PG_COPY_FETCH_ROWS", fetch_rows)
+        for batch_rows, batch_bytes in ((2, 10**9), (1, 10**9), (1000, 1), (1000, 10**9)):
             monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
+            monkeypatch.setattr(access, "_PG_COPY_BATCH_BYTES", batch_bytes)
             batched = access.duckdb.connect()
             access._copy_rows_from_pg(pg, batched, table, source)
-            assert snapshot(batched, local) == snapshot(reference, "copied"), (fetch_rows, batch_rows)
+            assert snapshot(batched, local) == snapshot(reference, "copied"), (batch_rows, batch_bytes)
 
 
 def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):

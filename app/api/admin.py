@@ -5497,9 +5497,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 2,
             "hint": (
                 "Queries over built-in tables (agnes_audit and the like) that may hold a copy of "
-                "their rows at once. Each gives DuckDB up to 768 MB plus disk spill, so raise it only "
-                "together with the app's memory limit. Default 2; a non-positive or invalid value "
+                "their rows at once. Each gives DuckDB up to query.internal_memory_limit_mb plus disk "
+                "spill, so raise it only together with the app's memory limit. Default 2; a non-positive or invalid value "
                 "uses the default. Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_memory_limit_mb": {
+            "kind": "int",
+            "default": 768,
+            "hint": (
+                "Megabytes of memory DuckDB may use for one query over built-in tables before it "
+                "spills to disk. Default 768; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
             ),
         },
         "internal_max_queued": {
@@ -5516,7 +5525,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 60,
             "hint": (
                 "Seconds a query over built-in tables waits for a free slot before it is refused "
-                "with 429. Default 60; a non-positive or invalid value uses the default. Read on "
+                "with 429, never longer than query.timeout_s. Default 60; a non-positive or invalid value uses the default. Read on "
                 "every request; a save applies without a restart."
             ),
         },

@@ -294,7 +294,16 @@ FIELDS: dict[str, _Field] = {
         "group": "Query limits",
         "tier": "advanced",
         "control": "number",
-        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to 768 MB, so raise it only together with the app's memory limit.",
+        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to its memory limit, so raise it only together with the app's memory limit.",
+    },
+    "query.internal_memory_limit_mb": {
+        "label": "Built-in table query memory",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MB",
+        "control": "number",
+        "help": "Memory DuckDB may use for one query over built-in tables before it spills to disk.",
     },
     "query.internal_max_queued": {
         "label": "Built-in table queries waiting",
@@ -311,7 +320,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "control": "number",
-        "help": "How long a query over built-in tables waits for a free slot before it is refused with 429.",
+        "help": "How long a query over built-in tables waits for a free slot before it is refused with 429, never longer than the query timeout.",
     },
     "chat.enabled": {
         "label": "Web chat",

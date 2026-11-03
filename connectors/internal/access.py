@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sys
 import threading
 import time
 from collections.abc import Mapping
@@ -1550,9 +1551,10 @@ def find_internal_refs(sql: str) -> list[str]:
 # raises rather than risking an OOM — the one accepted behavioural divergence
 # from DuckDB, and only at extreme scale.
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
-_PG_COPY_FETCH_ROWS = 1_000
+_PG_COPY_FETCH_ROWS = 200
 _PG_COPY_BATCH_ROWS = 20_000
-_PG_COPY_BATCH_BYTES = 32 * 1024 * 1024
+_PG_COPY_BATCH_BYTES = 64 * 1024 * 1024
+_INTERNAL_COPY_MEMORY_MB_DEFAULT = 768
 _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT = 2
 _INTERNAL_COPY_MAX_QUEUED_DEFAULT = 8
 _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT = 60.0
@@ -1586,10 +1588,12 @@ class _InternalCopySlots:
         self._active = 0
         self._waiting = 0
 
-    def acquire(self) -> None:
+    def acquire(self, query_timeout_s: float | None = None) -> None:
         limit = _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
         timeout_s = _positive_query_setting("internal_queue_timeout_s", _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT, float)
         retry_after_s = math.ceil(timeout_s)
+        if query_timeout_s and query_timeout_s > 0:
+            timeout_s = min(timeout_s, query_timeout_s)
         with self._changed:
             if self._active < limit:
                 self._active += 1
@@ -1619,10 +1623,11 @@ _internal_copy_slots = _InternalCopySlots()
 
 
 def _open_internal_copy_duckdb():
-    from src.db import _INTERNAL_QUERY_MEMORY_LIMIT, _apply_memory_caps, _open_duckdb
+    from src.db import _apply_memory_caps, _open_duckdb
 
+    memory_mb = _positive_query_setting("internal_memory_limit_mb", _INTERNAL_COPY_MEMORY_MB_DEFAULT, int)
     conn = _open_duckdb(":memory:")
-    _apply_memory_caps(conn, _INTERNAL_QUERY_MEMORY_LIMIT, label="internal-query")
+    _apply_memory_caps(conn, f"{memory_mb}MB", label="internal-query")
     conn.execute("SET preserve_insertion_order=true")
     return conn
 
@@ -1756,11 +1761,30 @@ def _create_empty_copy_from_pg(
     return True
 
 
-def _approximate_row_bytes(row: Mapping[str, Any]) -> int:
-    return sum(len(value) if isinstance(value, str | bytes) else 16 for value in row.values())
+def _held_bytes(value: Any) -> int:
+    if isinstance(value, list):
+        return sys.getsizeof(value) + sum(_held_bytes(item) for item in value)
+    return sys.getsizeof(value)
 
 
-def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
+def _copy_give_up_at(timeout_s: float | None) -> float | None:
+    return time.monotonic() + timeout_s if timeout_s and timeout_s > 0 else None
+
+
+def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
+    _raise_if_query_cancelled()
+    remaining = None if give_up_at is None else give_up_at - time.monotonic()
+    if remaining is not None and remaining <= 0:
+        raise duckdb.InterruptException(interrupted_reason())
+    deadline = arm_query_deadline(conn, remaining)
+    try:
+        conn.execute(statement)
+    finally:
+        if deadline is not None:
+            deadline.cancel()
+
+
+def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str, give_up_at: float | None = None) -> None:
     import pandas as pd
 
     target = quote_ident(_local_table(table))
@@ -1772,7 +1796,7 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
         frame = pd.DataFrame(rows)
         batch = quote_ident(f"_pg_batch_{len(batches)}")
         conn.register("_pg_src_df", frame)
-        conn.execute(f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df")
+        _execute_copy_statement(conn, f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df", give_up_at)
         conn.unregister("_pg_src_df")
         batches.append((batch, {name for name in col_names if frame[name].isna().all()}))
 
@@ -1783,12 +1807,12 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
         integer_cols = {column[0] for column in result.cursor.description if column[1] in _PG_INTEGER_OIDS}
         pending: list = []
         pending_bytes = 0
-        for rows in result.mappings().partitions(_PG_COPY_FETCH_ROWS):
-            copied += len(rows)
+        for row in result.mappings():
+            copied += 1
             if copied > _PG_MATERIALIZE_ROW_CAP:
                 raise _pg_materialisation_cap_error(table)
-            pending.extend(rows)
-            pending_bytes += sum(_approximate_row_bytes(row) for row in rows)
+            pending.append(row)
+            pending_bytes += sum(_held_bytes(value) for value in row.values())
             if len(pending) >= _PG_COPY_BATCH_ROWS or pending_bytes >= _PG_COPY_BATCH_BYTES:
                 stage(pending)
                 pending = []
@@ -1811,7 +1835,7 @@ def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
     selects = [
         f"SELECT {', '.join(projected(name, nulls) for name in col_names)} FROM {batch}" for batch, nulls in batches
     ]
-    conn.execute(f"CREATE TABLE {target} AS {' UNION ALL '.join(selects)}")
+    _execute_copy_statement(conn, f"CREATE TABLE {target} AS {' UNION ALL '.join(selects)}", give_up_at)
     for batch, _ in batches:
         conn.execute(f"DROP TABLE {batch}")
 
@@ -1840,8 +1864,6 @@ def _materialized_internal_duckdb(
 
     def source_of(pg, table_id: str):
         table = INTERNAL_TABLES_BY_ID[table_id]
-        # source_table values are trusted registry constants, never
-        # user input — safe to interpolate into the catalog lookup.
         phys_cols = [
             r[0]
             for r in pg.exec_driver_sql(
@@ -1857,7 +1879,6 @@ def _materialized_internal_duckdb(
 
     holds_slot = False
     conn = None
-    deadline = None
 
     def release() -> None:
         try:
@@ -1881,9 +1902,9 @@ def _materialized_internal_duckdb(
                     ):
                         to_copy.append(table_id)
         if to_copy:
-            _internal_copy_slots.acquire()
+            _internal_copy_slots.acquire(timeout_s)
             holds_slot = True
-            deadline = arm_query_deadline(conn, timeout_s)
+            give_up_at = _copy_give_up_at(timeout_s)
             with engine.connect() as pg:
                 for table_id in to_copy:
                     table, _, _, select_list = source_of(pg, table_id)
@@ -1893,19 +1914,19 @@ def _materialized_internal_duckdb(
                         table,
                         f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
                         f"{where_clauses[table_id]} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
+                        give_up_at,
                     )
     except BaseException:
-        if deadline is not None:
-            deadline.cancel()
         release()
         raise
-    if deadline is not None:
-        deadline.cancel()
     return conn, release
 
 
 def _materialized_internal_duckdb_from_duckdb(
-    refs, where_clauses: Mapping[str, str], column_masks: Mapping[str, Mapping[str, str]] | None = None
+    refs,
+    where_clauses: Mapping[str, str],
+    column_masks: Mapping[str, Mapping[str, str]] | None = None,
+    timeout_s: float | None = None,
 ):
     """DuckDB-backend analog of :func:`_materialized_internal_duckdb`.
 
@@ -1930,35 +1951,39 @@ def _materialized_internal_duckdb_from_duckdb(
     """
     from src.db import get_system_db
 
-    _internal_copy_slots.acquire()
-    src = None
+    _internal_copy_slots.acquire(timeout_s)
     mem = None
     try:
         src = get_system_db()
-        mem = _open_internal_copy_duckdb()
-        for table_id in refs:
-            table = INTERNAL_TABLES_BY_ID[table_id]
-            where_clause = where_clauses[table_id]
-            phys_cols = [
-                r[0]
-                for r in src.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
-                    [table.source_table],
-                ).fetchall()
-            ]
-            masks = (column_masks or {}).get(table_id)
-            select_list = _select_list_with_json_as_text(table.source_table, _visible_columns(table, phys_cols), masks)
-            q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
-            src_df = src.execute(q).fetch_df()
-            if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
-                raise InternalAccessError(
-                    f"internal query over {table.source_table!r} exceeds the "
-                    f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap; "
-                    f"add a more selective WHERE clause"
+        try:
+            mem = _open_internal_copy_duckdb()
+            for table_id in refs:
+                table = INTERNAL_TABLES_BY_ID[table_id]
+                where_clause = where_clauses[table_id]
+                phys_cols = [
+                    r[0]
+                    for r in src.execute(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = ? ORDER BY ordinal_position",
+                        [table.source_table],
+                    ).fetchall()
+                ]
+                masks = (column_masks or {}).get(table_id)
+                select_list = _select_list_with_json_as_text(
+                    table.source_table, _visible_columns(table, phys_cols), masks
                 )
-            mem.register("_src_df", src_df)
-            mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
-            mem.unregister("_src_df")
+                q = f"SELECT {select_list} FROM {table.source_table} {where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}"
+                src_df = src.execute(q).fetch_df()
+                if len(src_df) > _PG_MATERIALIZE_ROW_CAP:
+                    raise InternalAccessError(
+                        f"internal query over {table.source_table!r} exceeds the "
+                        f"{_PG_MATERIALIZE_ROW_CAP}-row materialisation cap; "
+                        f"add a more selective WHERE clause"
+                    )
+                mem.register("_src_df", src_df)
+                mem.execute(f"CREATE TABLE {quote_ident(_local_table(table))} AS SELECT * FROM _src_df")
+                mem.unregister("_src_df")
+        finally:
+            src.close()
     except BaseException:
         try:
             if mem is not None:
@@ -1966,12 +1991,6 @@ def _materialized_internal_duckdb_from_duckdb(
         finally:
             _internal_copy_slots.release()
         raise
-    finally:
-        # The shared-singleton cursor is only needed for the copy above; close
-        # it so a non-admin internal query doesn't leak one handle per call
-        # (the returned :memory: connection stays open for the caller).
-        if src is not None:
-            src.close()
 
     def close() -> None:
         try:
@@ -2138,7 +2157,7 @@ def execute_internal_query(
         # PRIMARY defense against the SQL-lexer desync class (dollar-quoted / E''
         # escape strings smuggling a base-table reference past the regex
         # denylist above, which is kept only as defense-in-depth).
-        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks)
+        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses, column_masks, timeout_s)
     else:
         # DuckDB backend, admin: read directly against the shared system.duckdb
         # singleton (authorised to read raw rows; no row-cap materialisation).
