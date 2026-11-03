@@ -150,7 +150,7 @@ pg_backend_active() {
 # for why no password is passed.
 pg_dump_backup() {
     local dest="$1" stderr_file dump_rc write_rc log_rc
-    stderr_file=$(mktemp) || return 1
+    stderr_file=$(mktemp -p /tmp) || return 1
     docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes 2> "$stderr_file" \
         | write_as_app_uid "$dest/agnes-postgres.dump"
     dump_rc=${PIPESTATUS[0]} write_rc=${PIPESTATUS[1]}
