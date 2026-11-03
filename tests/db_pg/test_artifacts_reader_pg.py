@@ -954,6 +954,25 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     assert canonical_home.status_code == home.status_code and canonical_home.headers["location"] == home.headers["location"]
     canonical_raw = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/raw", follow_redirects=False)
     assert canonical_raw.headers["location"] == f"/p/{member['share_id']}/raw"
+    from src.db_pg import get_engine
+    from src.repositories import artifact_pages_repo
+
+    alias = "ap_" + "c" * 32
+    with get_engine().begin() as conn:
+        artifact_pages_repo().add_aliases(conn, member["id"], page["id"], [alias])
+    share = member["share_id"]
+    for tail, query in (
+        ("", ""),
+        ("/v/1", ""),
+        ("/raw", "?version=1"),
+        ("/v/1/raw", ""),
+        ("/export/markdown", "?version=1"),
+        ("/versions", "?format=json"),
+    ):
+        moved = client.get(f"/p/{share}/pages/{alias}{tail}{query}", follow_redirects=False)
+        assert moved.status_code == 302, tail
+        assert moved.headers["location"] == f"/p/{share}/pages/{page['id']}{tail}{query}"
+    assert client.get(f"/p/{share}/pages/{alias}/v/1", follow_redirects=True).status_code == 200
     other = service.create(
         actor={"id": OWNER},
         title="Other",

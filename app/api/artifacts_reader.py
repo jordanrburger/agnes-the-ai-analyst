@@ -2538,8 +2538,22 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
     return _Primed(first, iterator)
 
 
+def _canonical_page_redirect(request: Request, ref: Any, page_id: str) -> Response | None:
+    if ref.is_home or ref.canonical_id == page_id:
+        return None
+    marker = "/pages/" + quote(page_id, safe="")
+    path = request.url.path.replace(marker, "/pages/" + quote(ref.canonical_id, safe=""), 1)
+    response = RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=302)
+    apply_chrome_headers(response)
+    return response
+
+
 def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ref, page_id)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         response = _page_home(request, ctx, number, suffix="/raw" if raw and number is None else "")
         if raw and number is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
@@ -2718,7 +2732,11 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
 def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
 ) -> Response:
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ref, page_id)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         response = _page_home(request, ctx, suffix="/export/markdown")
         if version is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode(
@@ -2741,7 +2759,11 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
 
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ref, page_id)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         return _page_home(request, ctx, suffix="/versions")
     page, _ = _reader_page(ctx, page_id)
     parent = resolve_space_context(request, ctx)
