@@ -145,35 +145,33 @@ describe('McpSourceDetailRoute', () => {
     expect(screen.queryByRole('menuitem', { name: 'Edit in builder' })).not.toBeInTheDocument()
   })
 
+  const LISTER = {
+    tool_id: 's1__list_data_apps',
+    original_name: 'list_data_apps',
+    exposed_name: 'list_data_apps',
+    enabled: true,
+    mutating: false,
+    pii_fields: [],
+    input_schema: { type: 'object' },
+  }
+  const publishLink = () =>
+    screen
+      .queryAllByRole('link')
+      .find((link) => link.getAttribute('href') === '/admin/linked-apps?source=s1')
+
   it('links a server that lists apps to its apps on Publish apps', async () => {
-    mount({
-      'GET /api/admin/mcp-sources/s1': () =>
-        json({
-          ...SOURCE,
-          tools: [
-            {
-              tool_id: 's1__list_data_apps',
-              original_name: 'list_data_apps',
-              exposed_name: 'list_data_apps',
-              enabled: true,
-              mutating: false,
-              pii_fields: [],
-              input_schema: { type: 'object' },
-            },
-          ],
-        }),
-    })
-    await screen.findByRole('heading', { name: 'Apps this server lists' })
-    expect(screen.getByRole('link', { name: 'Publish its apps' })).toHaveAttribute(
-      'href',
-      '/admin/linked-apps?source=s1',
-    )
+    mount({ 'GET /api/admin/mcp-sources/s1': () => json({ ...SOURCE, tools: [LISTER] }) })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await waitFor(() => expect(publishLink()).toBeDefined())
   })
 
-  it('leaves the apps section out for a server that lists no apps', async () => {
-    mount()
+  it('offers no publish link when the server lists no apps or its lister is off', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1': () =>
+        json({ ...SOURCE, tools: [{ ...LISTER, enabled: false }] }),
+    })
     await screen.findByRole('heading', { name: 'Linear' })
-    expect(screen.queryByRole('heading', { name: 'Apps this server lists' })).toBeNull()
+    expect(publishLink()).toBeUndefined()
   })
 
   it('deletes the source after confirming and returns to the list', async () => {

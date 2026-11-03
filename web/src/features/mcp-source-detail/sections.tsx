@@ -672,7 +672,7 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
   sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
-  if (listerCandidates(source.tools, true).length > 0) sections.push(linkedAppsSection(source))
+  if (listerCandidates(source.tools).length > 0) sections.push(linkedAppsSection(source))
   if (source.instructions) {
     sections.push(instructionsSection(source, source.instructions, ctx.instructions))
   }
