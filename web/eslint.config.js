@@ -204,7 +204,7 @@ const nativeElementFiles = Object.keys(baseline.native_elements)
 
 const rawErrorToast = {
   selector:
-    "CallExpression[callee.name='toast'] MemberExpression[property.name='message']:matches([object.name=/^(e|err|error)$/], [object.property.name='error'])",
+    ":matches(CallExpression[callee.name='toast'], CallExpression[callee.object.name='toast']) MemberExpression[property.name='message']:matches([object.name=/^(e|err|error)$/], [object.property.name='error'])",
   message:
     'A toast shows humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/mutation-feedback.md).',
 }

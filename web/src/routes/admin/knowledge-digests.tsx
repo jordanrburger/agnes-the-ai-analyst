@@ -15,7 +15,7 @@ import type {
   DigestFormValues,
   DigestPreview,
 } from '../../features/knowledge-digests/types'
-import { humanError } from '../../api/errorMessages'
+import { apiErrorCode, humanError } from '../../api/errorMessages'
 
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
@@ -109,7 +109,14 @@ function KnowledgeDigestsRoute() {
     },
     meta: { errorShownInline: true },
     onError: (e: Error, { claim }: SaveRequest) => {
-      if (claim !== openRequest.current) toast('Save failed: ' + humanError(e), 'error')
+      if (claim !== openRequest.current)
+        toast(
+          'Save failed: ' +
+            (apiErrorCode(e) === 'slug_exists'
+              ? 'A digest with this slug already exists. Pick another slug.'
+              : humanError(e)),
+          'error',
+        )
     },
   })
 
