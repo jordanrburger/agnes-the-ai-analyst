@@ -293,6 +293,7 @@ __all__ = [
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "artifact_pages_repo",
+    "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
     "artifact_spaces_repo",
     "product_events_repo",
@@ -1167,6 +1168,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_agent_content_grants_pg", "ArtifactAgentContentGrantsPgRepository")
     },
     "artifact_pages": {PG: ("src.repositories.artifact_pages_pg", "ArtifactPagesPgRepository")},
+    "artifact_search_sections": {
+        PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
+    },
     "artifact_spaces": {PG: ("src.repositories.artifact_spaces_pg", "ArtifactSpacesPgRepository")},
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
@@ -2653,6 +2657,10 @@ def voice_dtmf_failures_repo() -> Any:
 
 def artifact_pages_repo() -> Any:
     return _build("artifact_pages")
+
+
+def artifact_search_sections_repo() -> Any:
+    return _build("artifact_search_sections")
 
 
 def artifact_spaces_repo() -> Any:

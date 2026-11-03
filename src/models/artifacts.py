@@ -27,6 +27,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -42,7 +43,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import BYTEA, JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -900,6 +901,21 @@ class ArtifactSearchIndex(Base):
     indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
     __table_args__ = (Index("ix_artifact_search_index_tsv", "tsv", postgresql_using="gin"),)
+
+
+class ArtifactSearchSection(Base):
+    __tablename__ = "artifact_search_sections"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    page_id: Mapped[str] = mapped_column(String, primary_key=True, server_default=text("''"))
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    section_text: Mapped[str] = mapped_column("text", Text, nullable=False)
+    embedding: Mapped[Any] = mapped_column(ARRAY(REAL()), nullable=True)
+    model_fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    indexed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class ArtifactLink(Base):

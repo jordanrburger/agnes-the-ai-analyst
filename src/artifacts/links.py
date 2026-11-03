@@ -3,12 +3,15 @@ from __future__ import annotations
 import html as html_lib
 import logging
 import re
+import time
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
 from src.artifacts.errors import NotFound
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+from src.artifacts.search_models import EmbeddingsConfig, SearchModelError, embed, embeddings_config
+from src.artifacts.search_sections import split_sections
 from src.artifacts.selectors import text_of_html
 
 log = logging.getLogger(__name__)
@@ -22,6 +25,8 @@ MAX_REFERENCES = 50
 MAX_CANDIDATES = 200
 SWEEP_BATCH = 100
 SWEEP_BATCHES_PER_RUN = 10
+INDEX_EMBED_TIMEOUT_S = 60.0
+SECTION_SWEEP_BUDGET_S = 120.0
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -138,8 +143,10 @@ def referenced_artifact_ids(repo: Any, *texts: str | None, imported: bool = Fals
     return found
 
 
-def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
+def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sections: bool = False) -> str:
     repo = svc.repo
+    config = semantic_indexing()
+    generation = _sections_repo().next_generation() if config is not None else 0
     artifact = repo.get(artifact_id)
     if artifact is None:
         return "gone"
@@ -148,6 +155,8 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
     if version is None or version.get("state") != "live":
         repo.delete_search_index(artifact_id)
         repo.replace_reference_links(artifact_id, None, [])
+        if config is not None:
+            _sections_repo().delete(artifact_id)
         return "cleared"
     number = int(version["number"])
     try:
@@ -162,12 +171,13 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
     decision_text = svc.decisions.repo.index_text(
         artifact_id, field_chars=MAX_DECISION_FIELD_CHARS, limit=MAX_DECISIONS_INDEXED
     )[:MAX_DECISION_CHARS]
+    body_text = text_of_html(html_text)[:MAX_BODY_CHARS]
     repo.upsert_search_index(
         artifact_id,
         number,
         title=artifact.get("title") or "",
         meta=meta,
-        body=(decision_text + " " + text_of_html(html_text)[:MAX_BODY_CHARS]).strip(),
+        body=(decision_text + " " + body_text).strip(),
     )
     targets = [
         t
@@ -175,9 +185,101 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1) -> str:
         if t != artifact_id
     ]
     repo.replace_reference_links(artifact_id, number, targets)
+    if config is not None:
+        try:
+            _write_sections(
+                artifact_id,
+                number,
+                config,
+                generation,
+                title=artifact.get("title") or "",
+                markdown=markdown,
+                text=body_text,
+                decisions=decision_text,
+            )
+        except SearchModelError as exc:
+            if strict_sections:
+                raise
+            log.warning("artifacts: section embeddings for %s skipped: %s", artifact_id, exc)
     if svc.decisions.repo.index_stamp(artifact_id) != stamp:
-        return index_artifact(svc, artifact_id, _attempt + 1) if _attempt < MAX_INDEX_ATTEMPTS else "indexed"
+        return (
+            index_artifact(svc, artifact_id, _attempt + 1, strict_sections=strict_sections)
+            if _attempt < MAX_INDEX_ATTEMPTS
+            else "indexed"
+        )
     return "indexed"
+
+
+def _sections_repo() -> Any:
+    from src.repositories import artifact_search_sections_repo
+
+    return artifact_search_sections_repo()
+
+
+def semantic_indexing() -> EmbeddingsConfig | None:
+    from app.switches import switch_value
+
+    if not switch_value("better_search"):
+        return None
+    config = embeddings_config()
+    if config is None or not _sections_repo().vector_enabled():
+        return None
+    return config
+
+
+def _write_sections(
+    artifact_id: str,
+    number: int,
+    config: EmbeddingsConfig,
+    generation: int,
+    *,
+    title: str,
+    markdown: str | None,
+    text: str,
+    decisions: str,
+) -> bool:
+    from src.repositories.artifact_search_sections_pg import SectionRow
+
+    sections = split_sections(title, markdown=markdown, text=text, decisions=decisions)
+    vectors = (
+        embed(config, [s.text for s in sections], timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
+        if sections
+        else []
+    )
+    rows = [
+        SectionRow(page_id=s.page_id, ordinal=s.ordinal, heading_path=s.heading_path, text=s.text, embedding=v)
+        for s, v in zip(sections, vectors, strict=True)
+    ] or [SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None)]
+    return bool(
+        _sections_repo().replace(
+            artifact_id, version_number=number, fingerprint=config.fingerprint, generation=generation, sections=rows
+        )
+    )
+
+
+def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
+    attempted: set[str] = set()
+    done = errors = 0
+    started = time.monotonic()
+    for _ in range(SWEEP_BATCHES_PER_RUN):
+        ids = _sections_repo().stale_ids(config.fingerprint, SWEEP_BATCH, exclude=attempted)
+        if not ids:
+            break
+        for one in ids:
+            if time.monotonic() - started > SECTION_SWEEP_BUDGET_S:
+                return done, errors
+            attempted.add(one)
+            try:
+                index_artifact(svc, one, strict_sections=True)
+            except SearchModelError as exc:
+                log.warning("artifacts: section backfill stopped at %s: %s", one, exc)
+                return done, errors + 1
+            except Exception:
+                errors += 1
+                log.exception("artifacts: indexing %s failed", one)
+                continue
+            done += 1
+    return done, errors
 
 
 def run_index_job(payload: dict) -> dict:
@@ -190,10 +292,12 @@ def run_index_job(payload: dict) -> dict:
     attempted: set[str] = set()
     errors = 0
     indexed = 0
+    exhausted = False
     for _ in range(SWEEP_BATCHES_PER_RUN):
         ids = svc.repo.stale_index_ids(SWEEP_BATCH, exclude=attempted)
         if not ids:
-            return {"status": "swept", "artifacts": len(attempted), "errors": errors}
+            exhausted = True
+            break
         for one in ids:
             attempted.add(one)
             try:
@@ -202,6 +306,15 @@ def run_index_job(payload: dict) -> dict:
             except Exception:
                 errors += 1
                 log.exception("artifacts: indexing %s failed", one)
+    config = semantic_indexing() if exhausted else None
+    if config is not None:
+        sectioned, section_errors = _sweep_sections(svc, config)
+        errors += section_errors
+        indexed += sectioned
+        if not sectioned:
+            return {"status": "swept", "artifacts": len(attempted), "errors": errors}
+    elif exhausted:
+        return {"status": "swept", "artifacts": len(attempted), "errors": errors}
     if indexed:
         enqueue_index(continuation=True)
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
