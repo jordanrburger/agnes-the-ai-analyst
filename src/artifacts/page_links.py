@@ -75,18 +75,22 @@ def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
     return found
 
 
-_CANDIDATE = re.compile(r"(?<![\w:/.-])agnes-page:(" + TARGET + r")(?=[\s)>\]]|$)")
-_MAX_CANDIDATES = 400
+_COLON = r"(?::|\\:|&#0*58;|&#[xX]0*3[aA];|&colon;)"
+_CANDIDATE = re.compile(r"(?<![\w:/.-])agnes-page" + _COLON + "(" + TARGET + r")(?=[\s)>\]]|$)")
+_MARKED = re.compile(r"agnes-page:m(\d+)")
+_INLINE_TAIL = re.compile(
+    r"""[>]?(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)"""
+)
 
 
-def _signature(md: Any, markdown: str) -> list[tuple]:
-    out: list[tuple] = []
+def _signature(md: Any, markdown: str) -> list[list[Any]]:
+    out: list[list[Any]] = []
 
     def visit(token: Any) -> None:
         attrs = tuple(sorted((k, str(v)) for k, v in (token.attrs or {}).items() if k != "href"))
         href = str(token.attrGet("href") or "") if token.type == "link_open" else None
         content = "" if token.type == "inline" else token.content
-        out.append((token.type, content, token.markup, attrs, href))
+        out.append([token.type, content, token.markup, attrs, href])
         for child in token.children or ():
             visit(child)
 
@@ -95,66 +99,193 @@ def _signature(md: Any, markdown: str) -> list[tuple]:
     return out
 
 
-def _only_page_hrefs_changed(before: list[tuple], after: list[tuple], md: Any, destinations: dict[str, str]) -> bool:
-    if len(before) != len(after):
-        return False
-    changed = 0
-    for old, new in zip(before, after):
-        if old[:4] == new[:4] and old[4] == new[4]:
+def _coalesce(entries: list[list[Any]]) -> list[tuple]:
+    merged: list[list[Any]] = []
+    for entry in entries:
+        if merged and entry[0] == "text" and merged[-1][0] == "text":
+            merged[-1] = [*merged[-1][:1], merged[-1][1] + entry[1], *merged[-1][2:]]
+        else:
+            merged.append(list(entry))
+    return [tuple(e) for e in merged]
+
+
+def _expected(before: list[list[Any]], actions: dict[int, tuple], md: Any) -> list[tuple]:
+    out: list[list[Any]] = []
+    index = -1
+    skipping = False
+    drop_close = False
+    for entry in before:
+        if skipping:
+            if entry[0] == "link_close":
+                skipping = False
+                out.append(entry)
             continue
-        if old[:4] != new[:4] or old[0] != "link_open":
-            return False
-        target = parse_target(old[4])
-        if target is None or target not in destinations or new[4] != md.normalizeLink(destinations[target]):
-            return False
-        changed += 1
-    return changed > 0
+        if entry[0] == "link_open":
+            index += 1
+            action = actions.get(index)
+            if action is None:
+                out.append(entry)
+            elif action[0] == "href":
+                out.append([*entry[:4], md.normalizeLink(action[1])])
+            elif action[0] == "auto":
+                out.append([*entry[:4], md.normalizeLink(action[1])])
+                out.append(["text", action[2], "", (), None])
+                skipping = True
+            else:
+                drop_close = True
+            continue
+        if entry[0] == "link_close" and drop_close:
+            drop_close = False
+            continue
+        out.append(entry)
+    return _coalesce(out)
+
+
+def _link_start(text: str, close: int) -> int | None:
+    depth = 1
+    j = close - 1
+    while j >= 0:
+        ch = text[j]
+        slashes = 0
+        k = j - 1
+        while k >= 0 and text[k] == "\\":
+            slashes += 1
+            k -= 1
+        if slashes % 2 == 0:
+            if ch == "]":
+                depth += 1
+            elif ch == "[":
+                depth -= 1
+                if depth == 0:
+                    return j
+        j -= 1
+    return None
+
+
+class Rewrite:
+    def __init__(self, text: str, rewritten: list[str], left: list[str]) -> None:
+        self.text = text
+        self.rewritten = rewritten
+        self.left = left
 
 
 def rewrite_markdown(
-    markdown: str, destination: Callable[[str], str | None], *, math: bool | None = None
-) -> tuple[str, list[str]]:
+    markdown: str,
+    destination: Callable[[str], str | None],
+    *,
+    math: bool | None = None,
+    strip_unresolved: bool = False,
+) -> Rewrite:
     from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
     if math is None:
         math = bool(switch_value("artifact_web_editor"))
-    candidates = [m for m in _CANDIDATE.finditer(markdown)]
-    if not candidates or len(candidates) > _MAX_CANDIDATES:
-        return markdown, []
+    candidates = list(_CANDIDATE.finditer(markdown))
+    if not candidates:
+        return Rewrite(markdown, [], [])
     md = make_markdown(math=math)
-    destinations: dict[str, str] = {}
-    for match in candidates:
-        target = match.group(1)
-        if target not in destinations:
-            dest = destination(target)
-            if dest is not None:
-                destinations[target] = dest
-    chosen = [m for m in candidates if m.group(1) in destinations]
-    if not chosen:
-        return markdown, []
-
-    def apply(matches: list[re.Match[str]]) -> str:
-        out = markdown
-        for m in sorted(matches, key=lambda x: x.start(), reverse=True):
-            out = out[: m.start()] + destinations[m.group(1)] + out[m.end() :]
-        return out
-
     before = _signature(md, markdown)
-    result = apply(chosen)
-    if _only_page_hrefs_changed(before, _signature(md, result), md, destinations):
-        return result, sorted({m.group(1) for m in chosen})
-    accepted: list[re.Match[str]] = []
-    for match in chosen:
-        trial = apply([match])
-        if _only_page_hrefs_changed(before, _signature(md, trial), md, destinations):
-            accepted.append(match)
-    if not accepted:
-        return markdown, []
-    result = apply(accepted)
-    if not _only_page_hrefs_changed(before, _signature(md, result), md, destinations):
-        return markdown, []
-    return result, sorted({m.group(1) for m in accepted})
+    before_links = [e for e in before if e[0] == "link_open"]
+    page_links = [parse_target(str(e[4])) for e in before_links]
+    everything = sorted({t for t in page_links if t})
+    if not everything:
+        return Rewrite(markdown, [], [])
+    marked = []
+    cursor = 0
+    for k, m in enumerate(candidates):
+        marked.append(markdown[cursor : m.start()])
+        marked.append(f"agnes-page:m{k}")
+        cursor = m.end()
+    marked.append(markdown[cursor:])
+    marker_links = [e for e in _signature(md, "".join(marked)) if e[0] == "link_open"]
+    if len(marker_links) != len(before_links):
+        return Rewrite(markdown, [], everything)
+
+    cache: dict[str, str | None] = {}
+
+    def dest_of(target: str) -> str | None:
+        if target not in cache:
+            cache[target] = destination(target)
+        return cache[target]
+
+    located: dict[int, int] = {}
+    link_candidate: dict[int, int] = {}
+    for i, entry in enumerate(marker_links):
+        found = _MARKED.fullmatch(str(entry[4]))
+        if found:
+            k = int(found.group(1))
+            link_candidate[i] = k
+            located.setdefault(k, i)
+        elif page_links[i] and dest_of(page_links[i]) is not None:
+            return Rewrite(markdown, [], everything)
+
+    edits: dict[int, tuple[int, int, str]] = {}
+    strips: set[int] = set()
+    autos: dict[int, str] = {}
+    for k in located:
+        m = candidates[k]
+        target = m.group(1)
+        dest = dest_of(target)
+        before_two = markdown[max(0, m.start() - 2) : m.start()]
+        before_three = markdown[max(0, m.start() - 3) : m.start()]
+        inline = before_two == "](" or before_three == "](<"
+        autolink = (not inline) and markdown[m.start() - 1 : m.start()] == "<" and markdown[m.end() : m.end() + 1] == ">"
+        if dest is not None:
+            if autolink:
+                edits[k] = (m.start() - 1, m.end() + 1, f"[{dest}]({dest})")
+                autos[k] = dest
+            else:
+                edits[k] = (m.start(), m.end(), dest)
+        elif strip_unresolved and autolink:
+            edits[k] = (m.start() - 1, m.end() + 1, markdown[m.start() : m.end()])
+            strips.add(k)
+        elif strip_unresolved and inline:
+            close = m.start() - (2 if before_two == "](" else 3)
+            start = _link_start(markdown, close)
+            tail = _INLINE_TAIL.match(markdown, m.end())
+            if start is not None and tail is not None:
+                edits[k] = (start, tail.end(), markdown[start + 1 : close])
+                strips.add(k)
+
+    def build(use: dict[int, tuple[int, int, str]]) -> str | None:
+        out = []
+        pos = 0
+        for start, end, text in sorted(use.values()):
+            if start < pos:
+                return None
+            out.append(markdown[pos:start])
+            out.append(text)
+            pos = end
+        out.append(markdown[pos:])
+        return "".join(out)
+
+    def attempt(use_strips: bool) -> Rewrite | None:
+        use = {k: v for k, v in edits.items() if use_strips or k not in strips}
+        text = build(use)
+        if text is None:
+            return None
+        actions: dict[int, tuple] = {}
+        for i, k in link_candidate.items():
+            if k not in use:
+                continue
+            dest = dest_of(candidates[k].group(1))
+            if k in strips:
+                actions[i] = ("strip",)
+            elif k in autos:
+                actions[i] = ("auto", dest, dest)
+            else:
+                actions[i] = ("href", dest)
+        if _coalesce(_signature(md, text)) != _expected(before, actions, md):
+            return None
+        done = sorted({page_links[i] for i in actions if actions[i][0] != "strip"})
+        left = sorted(set(everything) - set(done))
+        return Rewrite(text, done, left)
+
+    result = attempt(True)
+    if result is None and strips:
+        result = attempt(False)
+    return result or Rewrite(markdown, [], everything)
 
 
 class PageLinkResolver:
@@ -218,10 +349,10 @@ def rewrite_for_reader(markdown: str, artifact: dict | None, service: Any) -> st
     if artifact is None or "agnes-page:" not in markdown or not enabled():
         return markdown
     resolver = resolver_for(artifact, service)
-    return rewrite_markdown(markdown, resolver)[0]
+    return rewrite_markdown(markdown, resolver, strip_unresolved=True).text
 
 
-def describe_links(artifact: dict, service: Any, markdown: str) -> list[dict[str, Any]]:
+def describe_links(artifact: dict, service: Any, markdown: str, *, detailed: bool = False) -> list[dict[str, Any]]:
     from src.artifacts.errors import NotFound
     from src.artifacts.pages import resolve_page
     from src.repositories import artifact_pages_repo
@@ -240,18 +371,19 @@ def describe_links(artifact: dict, service: Any, markdown: str) -> list[dict[str
             entry.update(resolved_page_id="home", url=resolver(target), status="resolved")
             described.append(entry)
             continue
-        entry["resolved_page_id"] = ref.canonical_id
         page = repo.get(artifact["id"], ref.canonical_id)
         if page is None:
-            entry["resolved_page_id"] = None
-        elif page.get("trashed_at") is not None:
-            entry["status"] = "trashed"
+            described.append(entry)
+            continue
+        if page.get("trashed_at") is not None:
+            status = "trashed"
         else:
             version = repo.version(ref.canonical_id, int(page["head_version"])) if page.get("head_version") else None
-            if version is None or version.get("state") != "live":
-                entry["status"] = "unpublished"
-            else:
-                entry.update(status="resolved", url=resolver(target))
+            status = "resolved" if version is not None and version.get("state") == "live" else "unpublished"
+        if status == "resolved":
+            entry.update(resolved_page_id=ref.canonical_id, status="resolved", url=resolver(target))
+        elif detailed:
+            entry.update(resolved_page_id=ref.canonical_id, status=status)
         described.append(entry)
     return described
 

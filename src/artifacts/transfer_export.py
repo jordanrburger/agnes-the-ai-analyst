@@ -530,11 +530,10 @@ class _Projector:
                 return None
             return quote(posixpath.relpath(path, here), safe="/")
 
-        rewritten, done = page_links.rewrite_markdown(text, destination)
-        for target in page_links.extract_targets(text):
-            if target not in done:
-                self.unresolved.append((item.path, target, "trashed or unpublished" if target in known else "unknown"))
-        return self.builder.writer.add_bytes(item.path, rewritten.encode("utf-8"))
+        result = page_links.rewrite_markdown(text, destination)
+        for target in result.left:
+            self.unresolved.append((item.path, target, "trashed or unpublished" if target in known else "unknown"))
+        return self.builder.writer.add_bytes(item.path, result.text.encode("utf-8"))
 
     def readme(
         self, *, title: str, scope: str, exported_at: datetime, source: SourceInfo, link_rewrite: str
@@ -639,8 +638,11 @@ def _build_manifest(
         targets=[HOME_PAGE_ID, home_canonical, *aliases.get(home_canonical, [])],
     )
     for entry, row, trashed in page_slots:
-        projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
         pages.append(entry)
+    for entry, row, trashed in sorted(
+        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].id)
+    ):
+        projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
     written = projector.write()
     for entry in pages:
         entry.projection = written.get(entry.id)

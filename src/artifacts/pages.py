@@ -265,8 +265,9 @@ class ArtifactPagesService:
         end = min(len(content), offset + limit)
         from src.artifacts.agent_access import page_link_fields
 
+        parent = self._parent(actor, artifact_id)
         link_fields = page_link_fields(
-            self.artifacts, self._parent(actor, artifact_id), content, representation
+            self.artifacts, parent, content, representation, self.artifacts._level(actor, parent)
         )
         return {
             **link_fields,

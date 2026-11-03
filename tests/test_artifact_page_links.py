@@ -313,17 +313,46 @@ def test_rewrite_markdown_touches_only_real_destinations():
         "```\n[z](agnes-page:home)\n```\n\n"
         "[r]: agnes-page:%s\n"
     ) % (PAGE, PAGE)
-    out, done = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "My%20Page.md"}), math=False)
-    assert "[a](Home.md) [b][r] [c](My%20Page.md \"T\")" in out
-    assert "`[x](agnes-page:home)` and agnes-page:home in text" in out
-    assert "    [y](agnes-page:home)" in out and "```\n[z](agnes-page:home)\n```" in out
-    assert "[r]: My%20Page.md\n" in out and done == sorted(["home", PAGE])
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "My%20Page.md"}), math=False)
+    assert "[a](Home.md) [b][r] [c](My%20Page.md \"T\")" in out.text
+    assert "`[x](agnes-page:home)` and agnes-page:home in text" in out.text
+    assert "    [y](agnes-page:home)" in out.text and "```\n[z](agnes-page:home)\n```" in out.text
+    assert "[r]: My%20Page.md\n" in out.text and out.rewritten == sorted(["home", PAGE]) and out.left == []
 
 
 def test_rewrite_markdown_leaves_math_and_unresolved_targets_alone():
     source = f"$[m](agnes-page:home)$ and [k](agnes-page:{PAGE}) and [u](agnes-page:{TRASHED})\n"
-    out, done = page_links.rewrite_markdown(source, _dest({PAGE: "k.md"}), math=True)
-    assert out == f"$[m](agnes-page:home)$ and [k](k.md) and [u](agnes-page:{TRASHED})\n"
-    assert done == [PAGE]
-    same, none = page_links.rewrite_markdown(source, _dest({}), math=True)
-    assert same == source and none == []
+    out = page_links.rewrite_markdown(source, _dest({PAGE: "k.md"}), math=True)
+    assert out.text == f"$[m](agnes-page:home)$ and [k](k.md) and [u](agnes-page:{TRASHED})\n"
+    assert out.rewritten == [PAGE] and out.left == [TRASHED]
+    same = page_links.rewrite_markdown(source, _dest({}), math=True)
+    assert same.text == source and same.left == [TRASHED]
+
+
+def test_rewrite_markdown_handles_autolinks_escapes_and_entities():
+    source = "<agnes-page:home> [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](agnes-page:home)\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == "[Home.md](Home.md) [x](Home.md) [y](Home.md) [z](Home.md)\n" and out.left == []
+
+
+def test_rewrite_markdown_strips_unresolved_links_to_their_text_on_request():
+    source = f"see [gone *page*](agnes-page:{TRASHED} \"t\") and <agnes-page:home> and [ok](agnes-page:{PAGE})\n"
+    out = page_links.rewrite_markdown(source, _dest({PAGE: "ok.md"}), math=False, strip_unresolved=True)
+    assert out.text == "see gone *page* and agnes-page:home and [ok](ok.md)\n"
+    assert sorted(out.left) == sorted([TRASHED, "home"])
+
+
+def test_rewrite_markdown_never_reports_a_partial_rewrite():
+    source = f"[x](agnes-page:home) [e](agnes-page:ap\\_{'a' * 32})\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "p.md"}), math=False)
+    assert out.text == source and out.rewritten == []
+
+
+def test_rewrite_markdown_has_no_link_count_cutoff_and_stays_fast():
+    import time
+
+    source = "padding words " * 7000 + "\n\n" + "[x](agnes-page:home)\n" * 500 + "\n\n`[x](agnes-page:home)`"
+    started = time.monotonic()
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert time.monotonic() - started < 0.5
+    assert out.text.count("[x](Home.md)") == 500 and out.text.endswith("`[x](agnes-page:home)`")

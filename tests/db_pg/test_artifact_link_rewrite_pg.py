@@ -182,3 +182,23 @@ def test_the_link_list_is_absent_with_the_switch_off(state_backend, seeded_app_b
     _knowledge(monkeypatch, False)
     body = c.get(f"/api/artifacts/{made['id']}/content", headers=tok).json()
     assert body["content"] == made["home"] and "links" not in body
+
+
+def test_a_reader_cannot_tell_a_trashed_page_from_an_unknown_one(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = _linked_artifact(c, tok)
+    from tests.db_pg.test_artifact_export_pg import _reader_token
+
+    reader = _auth(_reader_token())
+    shared = c.put(
+        f"/api/sharing/artifact/{made['id']}", json={"users": [{"email": "reader1@test.com", "level": "read"}]}, headers=tok
+    )
+    assert shared.status_code == 200, shared.text
+    body = c.get(f"/api/artifacts/{made['id']}/content", headers=reader).json()
+    by_target = {item["target"]: item for item in body["links"]}
+    hidden = {"resolved_page_id": None, "url": None, "status": "unknown"}
+    assert by_target[made["old"]] == {"target": made["old"], **hidden}
+    assert by_target[UNKNOWN] == {"target": UNKNOWN, **hidden}
+    assert by_target[made["one"]]["status"] == "resolved"
