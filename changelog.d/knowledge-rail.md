@@ -18,3 +18,8 @@
 
 ### Changed
 - **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.
+- **Curators review in Knowledge.** With the `knowledge` switch on, a memory curator approves or rejects what
+  Agnes proposes right where the item lives: the Memory panel, a topic's disagreement card and the All list open
+  the same review dialogs as Improvement, and new items waiting for review are listed at the top of Memory. For a
+  curator who is not an admin and owns no metrics, Improvement leaves the menu and its lists open Knowledge ›
+  Memory; a proposal's full review page stays one click away. Admins and metric owners keep Improvement.
