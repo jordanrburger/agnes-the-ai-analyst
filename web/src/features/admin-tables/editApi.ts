@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { registerApi } from './registerApi'
-import { ApiError, unwrap } from '../../api/errors'
+import { ApiError, rawDetail, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { TablePackage } from './editForm'
 
@@ -76,11 +76,30 @@ function testText(body: unknown, ok: boolean): string {
   return typeof error === 'string' && error ? error : 'The connection test failed.'
 }
 
+export function discoveryFailure(error: unknown): unknown {
+  const detail = rawDetail(error)
+  const reason =
+    detail && typeof detail === 'object' && 'error' in detail ? detail.error : undefined
+  return typeof reason === 'string' && reason.trim()
+    ? new Error(reason.split(' [{')[0]?.trim() ?? reason)
+    : error
+}
+
+function explained<A extends unknown[], R>(call: (...args: A) => Promise<R>) {
+  return async (...args: A): Promise<R> => {
+    try {
+      return await call(...args)
+    } catch (error) {
+      throw discoveryFailure(error)
+    }
+  }
+}
+
 export function editApi(api: ApiClient) {
   const discovery = registerApi(api)
   return {
-    bigqueryDatasets: discovery.bigqueryDatasets,
-    bigqueryTables: discovery.bigqueryTables,
+    bigqueryDatasets: explained(discovery.bigqueryDatasets),
+    bigqueryTables: explained(discovery.bigqueryTables),
     update: (table_id: string, payload: EditPayload, confirm_widen = false) =>
       unwrap(
         api.PUT('/api/admin/registry/{table_id}', {
