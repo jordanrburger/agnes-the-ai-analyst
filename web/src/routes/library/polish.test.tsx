@@ -151,12 +151,16 @@ describe('Library polish behind the knowledge switch', () => {
     expect(screen.queryByRole('button', { name: /See all/ })).not.toBeInTheDocument()
   })
 
-  it('shows the map card on All only', async () => {
+  it('leaves the map to the Knowledge home and links back to it', async () => {
     mount('/library', true)
-    expect(await screen.findByText('What Agnes knows')).toBeInTheDocument()
-    await userEvent.click(screen.getAllByRole('link', { name: /^Files/ })[0]!)
-    await screen.findByText('Report 6')
+    expect(await screen.findByRole('heading', { name: 'Data and documents' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Knowledge/ })).toHaveAttribute('href', '/knowledge')
     expect(screen.queryByText('What Agnes knows')).not.toBeInTheDocument()
+  })
+
+  it('keeps the map card on the Library with the switch off', async () => {
+    mount('/library', false)
+    expect(await screen.findByText('What Agnes knows')).toBeInTheDocument()
   })
 
   it('lists the tables of an open data package', async () => {

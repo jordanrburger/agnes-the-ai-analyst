@@ -46,12 +46,12 @@ def _set(monkeypatch):
 
 
 @pytest.mark.parametrize("named", [False, True])
-def test_knowledge_row_follows_library_and_replaces_decisions(seeded_app, _set, named):
+def test_knowledge_row_replaces_library_and_decisions(seeded_app, _set, named):
     _set(True, named)
     rail = _rail_at(seeded_app, "/library")
     assert _row(rail, "nav-knowledge") is not None
     assert _row(rail, "nav-decisions") is None
-    assert rail.index('id="nav-artefacts"') < rail.index('id="nav-knowledge"')
+    assert _row(rail, "nav-artefacts") is None
     assert _row(rail, "nav-memory") is None
 
 
@@ -75,16 +75,15 @@ def test_knowledge_row_lights_for_its_pages(seeded_app, _set, named, path):
     assert r.status_code == 200, path
     rail = _rail(r.text)
     assert _is_on(_row(rail, "nav-knowledge"))
-    assert not _is_on(_row(rail, "nav-artefacts"))
+    assert _row(rail, "nav-artefacts") is None
     data = _row(rail, "nav-data-packages")
     assert data is None or not _is_on(data)
 
 
-def test_library_stays_lit_for_its_own_page(seeded_app, _set):
+def test_library_lights_knowledge(seeded_app, _set):
     _set(True, False)
     rail = _rail_at(seeded_app, "/library")
-    assert _is_on(_row(rail, "nav-artefacts"))
-    assert not _is_on(_row(rail, "nav-knowledge"))
+    assert _is_on(_row(rail, "nav-knowledge"))
 
 
 def test_palette_points_decisions_at_the_knowledge_tab(seeded_app, _set):
