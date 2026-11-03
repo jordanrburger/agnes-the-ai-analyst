@@ -1689,12 +1689,29 @@ ordinal`; `page_id` `''` is the home document). A section is the text under a `#
 section of its text), prefixed with `title > heading path`; a section over 3,200
 characters is windowed with 400 overlap (`src/ingest/chunking.py`, the Collections
 windows), and the artifact's recorded decisions are one more section, `Decisions`.
-Each write replaces all of an artifact's rows in one transaction and only when the
-stored `generation` is older than the job's (a database clock read before the job reads
-the artifact), so a late job cannot overwrite newer sections. A non-live head deletes
-the rows. The sweep also backfills artifacts whose rows are missing, belong to an
-older head or to another model (`model_fingerprint` = model and dimensions), and stops
-at the first model failure. Pages are not indexed yet.
+Each job takes a `generation` (a database clock read before it reads the artifact).
+A write and a clear both hold the artifact's advisory lock
+(`artifact_search_sections:<id>`) for their transaction. A write replaces all of the
+artifact's rows only when the stored generation is older than the job's, the artifact's
+head is still the version it indexed and still live, and the configured model still has
+the fingerprint it embedded with. A non-live head clears the rows and leaves one
+tombstone row (no embedding, empty fingerprint) carrying the clearing job's generation,
+so a late write from an older job cannot bring them back, and a clear older than the
+stored rows is skipped. The sweep also backfills artifacts whose rows are missing, belong
+to an older head or to another model (`model_fingerprint` = model, dimensions, the
+normalized endpoint address and the optional `search.embeddings.model_revision`), and
+stops at the first model failure. Pages are not indexed yet.
+
+**The `vector` extension added later.** Migration 0470 creates the `embedding` column as
+`vector` when it can create the extension and as `real[]` otherwise, and search stays on
+word matching while it is `real[]`. To turn semantic search on afterwards, install
+pgvector on the Postgres server (and run `CREATE EXTENSION vector` as a database owner
+when the Agnes role may not create it). The next index sweep with the switch on and an
+embedding model configured converts the column under the
+`artifact_search_sections:schema` advisory lock: it creates the extension when it can,
+deletes the section rows (they are derived data) and changes the column to `vector`, and
+the same sweep starts filling it again. Until the extension exists the sweep logs that
+search waits for it and changes nothing.
 
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
 relevance then: embeds the query (`search.embeddings.timeout_ms`), takes the 100
@@ -1705,9 +1722,16 @@ above, and fuses both lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.
 words). With `search.reranker.*` set, the best `top_n` are re-ranked on their title and
 two best sections (2,500 characters each), all of them from artifacts the caller may
 read. Paging covers at most 200 results. Each row may carry `best_section {heading,
-snippet}`, and the response says `search_mode: semantic`. Any model failure, missing
-configuration, missing `vector` extension or a search slower than `search.deadline_ms`
-answers the word-matching list above with `search_mode: degraded`. The models get the
+snippet}` (only when the section belongs to the head version the row shows), and the
+response says `search_mode: semantic` with `reranked: true` when the re-ranking model
+reordered the results, `false` when it is not configured, failed or ran out of time and
+the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a
+monotonic start: each model call gets the smaller of its own timeout and the time left
+and is abandoned when that runs out (a slowly trickling answer included), each database
+step runs under a `statement_timeout` of the time left, and re-ranking leaves 150 ms for
+fetching the page. An embedding failure, missing configuration, missing `vector`
+extension, or a candidate query or page fetch that runs past the deadline answers the
+word-matching list above with `search_mode: degraded`. The models get the
 optional vault row `search/api_key` as a bearer token, and their hosts must be in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist of the AI base URL.
 

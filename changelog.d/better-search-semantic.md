@@ -3,5 +3,7 @@
   model configured under `search.embeddings` in `/admin/server-config` (an optional re-ranking model under
   `search.reranker`, an optional API key through `agnes admin search-key set`) and the Postgres `vector` extension,
   artifacts are indexed by heading section, a search ranks them by meaning, each result names the section that matched
-  best and the list says `search_mode: semantic`. When the model is not reachable the search falls back to word
-  matching and says `search_mode: degraded`.
+  best and the list says `search_mode: semantic` (with `reranked: false` when the re-ranking model failed or ran out
+  of time and the results keep the combined meaning and word order). When the embedding model is not reachable or the
+  search runs past `search.deadline_ms`, it falls back to word matching and says `search_mode: degraded`. An instance
+  that gains the `vector` extension later switches its section index over on the next index sweep.

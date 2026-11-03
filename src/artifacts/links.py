@@ -156,7 +156,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
         repo.delete_search_index(artifact_id)
         repo.replace_reference_links(artifact_id, None, [])
         if config is not None:
-            _sections_repo().delete(artifact_id)
+            _sections_repo().delete(artifact_id, generation=generation)
         return "cleared"
     number = int(version["number"])
     try:
@@ -227,6 +227,22 @@ def semantic_indexing() -> EmbeddingsConfig | None:
     return config
 
 
+def _current_fingerprint() -> str | None:
+    config = embeddings_config()
+    return config.fingerprint if config is not None else None
+
+
+def repair_vector_column() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("better_search") or embeddings_config() is None or _sections_repo().vector_enabled():
+        return
+    if _sections_repo().enable_vector():
+        log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
+    else:
+        log.info("artifacts: semantic search waits for the Postgres vector extension")
+
+
 def _write_sections(
     artifact_id: str,
     number: int,
@@ -252,7 +268,12 @@ def _write_sections(
     ] or [SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None)]
     return bool(
         _sections_repo().replace(
-            artifact_id, version_number=number, fingerprint=config.fingerprint, generation=generation, sections=rows
+            artifact_id,
+            version_number=number,
+            fingerprint=config.fingerprint,
+            generation=generation,
+            sections=rows,
+            current_fingerprint=_current_fingerprint,
         )
     )
 
@@ -306,6 +327,8 @@ def run_index_job(payload: dict) -> dict:
             except Exception:
                 errors += 1
                 log.exception("artifacts: indexing %s failed", one)
+    if exhausted:
+        repair_vector_column()
     config = semantic_indexing() if exhausted else None
     if config is not None:
         sectioned, section_errors = _sweep_sections(svc, config)

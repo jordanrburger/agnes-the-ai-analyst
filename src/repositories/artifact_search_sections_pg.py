@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
 import sqlalchemy as sa
@@ -20,26 +20,60 @@ def vector_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
+_ARTIFACT_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"
+_SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:schema'))"
+_EMBEDDING_TYPE = (
+    "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
+    "WHERE a.attrelid = to_regclass('artifact_search_sections') AND a.attname = 'embedding' "
+    "AND NOT a.attisdropped"
+)
+
+
+def _is_vector(kind: object) -> bool:
+    return bool(kind) and str(kind).startswith("vector")
+
+
 class ArtifactSearchSectionsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
     def vector_enabled(self) -> bool:
         with self._engine.connect() as conn:
-            kind = conn.execute(
-                sa.text(
-                    "SELECT format_type(a.atttypid, a.atttypmod) FROM pg_attribute a "
-                    "WHERE a.attrelid = to_regclass('artifact_search_sections') AND a.attname = 'embedding' "
-                    "AND NOT a.attisdropped"
-                )
-            ).scalar()
-        return bool(kind) and str(kind).startswith("vector")
+            return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
+
+    def enable_vector(self) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(_SCHEMA_LOCK))
+            kind = conn.execute(sa.text(_EMBEDDING_TYPE)).scalar()
+            if kind is None:
+                return False
+            if _is_vector(kind):
+                return True
+            if not conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first():
+                try:
+                    with conn.begin_nested():
+                        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+                except sa.exc.DBAPIError:
+                    return False
+            conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+            conn.execute(
+                sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
+            )
+        return True
 
     def next_generation(self) -> int:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(sa.text("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")).scalar_one()
             )
+
+    @staticmethod
+    def _newer_than(conn: sa.Connection, artifact_id: str, generation: int) -> bool:
+        stored = conn.execute(
+            sa.text("SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id"),
+            {"id": artifact_id},
+        ).scalar()
+        return stored is not None and int(stored) > generation
 
     def replace(
         self,
@@ -49,22 +83,23 @@ class ArtifactSearchSectionsPgRepository:
         fingerprint: str,
         generation: int,
         sections: Sequence[SectionRow],
+        current_fingerprint: Callable[[], str | None],
     ) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"),
-                {"id": artifact_id},
-            )
-            stored = conn.execute(
-                sa.text("SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :id"),
-                {"id": artifact_id},
-            ).scalar()
-            if stored is not None and int(stored) >= generation:
+            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+            if self._newer_than(conn, artifact_id, generation - 1):
                 return False
-            live = conn.execute(
-                sa.text("SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"), {"id": artifact_id}
+            head = conn.execute(
+                sa.text(
+                    "SELECT p.head_version, hv.state FROM artifacts p "
+                    "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version "
+                    "WHERE p.id = :id FOR KEY SHARE OF p"
+                ),
+                {"id": artifact_id},
             ).first()
-            if live is None:
+            if head is None or head[0] != version_number or head[1] != "live":
+                return False
+            if current_fingerprint() != fingerprint:
                 return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
             rows = [
@@ -93,9 +128,25 @@ class ArtifactSearchSectionsPgRepository:
                 )
         return True
 
-    def delete(self, artifact_id: str) -> None:
+    def delete(self, artifact_id: str, *, generation: int) -> bool:
         with self._engine.begin() as conn:
+            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+            if self._newer_than(conn, artifact_id, generation):
+                return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
+            live = conn.execute(
+                sa.text("SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"), {"id": artifact_id}
+            ).first()
+            if live is not None:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
+                        "heading_path, text, embedding, model_fingerprint, generation, indexed_at) "
+                        "VALUES (:id, '', 0, 0, '', '', NULL, '', :gen, now())"
+                    ),
+                    {"id": artifact_id, "gen": generation},
+                )
+        return True
 
     def stale_ids(self, fingerprint: str, limit: int, exclude: Collection[str] = ()) -> list[str]:
         with self._engine.connect() as conn:
