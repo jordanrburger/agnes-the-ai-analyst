@@ -133,7 +133,7 @@ def test_links_written_against_the_first_generation_resolve_after_two_import_cyc
     assert [p["aliases"] for p in manifest_b["pages"] if p["id"] == page_b] == [[a["page"]]]
 
     cid = _import_now(c, tok, second)
-    page_c = next(p for p in _sql("SELECT id FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=cid))["id"]
+    page_c = _only_page(cid)
     for ref in (a["page"], page_b, page_c):
         assert resolve_page(cid, ref).canonical_id == page_c
         status, body = _page_status(c, tok, cid, ref)
@@ -262,9 +262,7 @@ def test_switch_off_and_a_reader_without_access_never_resolve_an_alias(
     assert _page_status(c, owner, new, _home_id(a["id"]))[0] == 404
 
 
-def test_deleting_an_artifact_with_aliases_removes_them(
-    state_backend, seeded_app_both, monkeypatch, _artifacts_env
-):
+def test_deleting_an_artifact_with_aliases_removes_them(state_backend, seeded_app_both, monkeypatch, _artifacts_env):
     if state_backend != "pg":
         pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
     _knowledge(monkeypatch, True)
@@ -300,9 +298,7 @@ def test_the_downgrade_refuses_while_alias_rows_exist_and_runs_without_them(pg_e
             )
         )
         conn.execute(
-            sa.text(
-                "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) VALUES ('art1', :alias, :home)"
-            ),
+            sa.text("INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) VALUES ('art1', :alias, :home)"),
             {"alias": "ap_" + "a" * 32, "home": _home_id("art1")},
         )
     with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
@@ -371,9 +367,11 @@ def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
     monkeypatch.setattr(
         switches,
         "switch_value",
-        lambda name, **kw: True
-        if name in {"artifact_knowledge_spaces", "artifact_space_map", "artifact_space_reader"}
-        else real(name, **kw),
+        lambda name, **kw: (
+            True
+            if name in {"artifact_knowledge_spaces", "artifact_space_map", "artifact_space_reader"}
+            else real(name, **kw)
+        ),
     )
     from src.repositories import artifact_spaces_repo
 
@@ -420,7 +418,9 @@ def test_256_aliases_import_and_re_export_and_257_are_refused(
     assert len(again["pages"][1]["aliases"]) == 256
 
 
-def test_a_legacy_page_id_replays_without_becoming_an_alias(state_backend, seeded_app_both, monkeypatch, _artifacts_env):
+def test_a_legacy_page_id_replays_without_becoming_an_alias(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
     if state_backend != "pg":
         pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
     _knowledge(monkeypatch, True)
@@ -438,7 +438,7 @@ def test_a_legacy_page_id_replays_without_becoming_an_alias(state_backend, seede
     for revision in manifest["revisions"]:
         if revision["page_id"] == source:
             revision["page_id"] = legacy
-            for key, ref in revision["files"].items():
+            for ref in revision["files"].values():
                 if isinstance(ref, dict) and ref.get("path", "").startswith(f".agnes/history/{source}/"):
                     new_path = ref["path"].replace(f"/{source}/", f"/{legacy}/")
                     files[new_path] = files.pop(ref["path"])

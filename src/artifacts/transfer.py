@@ -878,7 +878,9 @@ def _check_aliases(pages: list[PageEntry]) -> None:
                 raise ArchiveInvalid("a page alias is not a page id", reason="inconsistent_manifest", member=where)
             if alias in page_ids or alias in seen:
                 raise ArchiveInvalid(
-                    "a page alias collides with a page id or another alias", reason="inconsistent_manifest", member=where
+                    "a page alias collides with a page id or another alias",
+                    reason="inconsistent_manifest",
+                    member=where,
                 )
             seen.add(alias)
 

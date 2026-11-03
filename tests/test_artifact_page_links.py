@@ -294,6 +294,8 @@ def test_extraction_uses_the_editor_switch_when_math_is_not_given(monkeypatch, o
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name, **kw: on if name == "artifact_web_editor" else real(name, **kw))
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name, **kw: on if name == "artifact_web_editor" else real(name, **kw)
+    )
     md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
     assert page_links.extract_targets(md) == ([PAGE] if on else ["home", PAGE])
