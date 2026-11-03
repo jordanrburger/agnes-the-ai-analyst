@@ -53,7 +53,7 @@ as_app_uid() {
 }
 
 write_as_app_uid() {
-    as_app_uid sh -c 'rm -f "$1.partial"; (set -C; cat > "$1.partial") && mv -fT "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
+    as_app_uid sh -c 'rm -f "$1.partial"; dd of="$1.partial" conv=excl bs=1M status=none && mv -fT "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
 }
 
 run_logged_as_app_uid() {
