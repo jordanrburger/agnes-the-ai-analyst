@@ -16,6 +16,7 @@ import {
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
 import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { pluralize } from '../../patterns/pluralize'
 
 interface AppsSearch {
   q?: string
@@ -40,10 +41,6 @@ function validateSearch(raw: Record<string, unknown>): AppsSearch {
 
 function split(value: string | undefined): string[] {
   return value ? value.split(',').filter(Boolean) : []
-}
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
 }
 
 export const Route = createFileRoute('/admin/apps')({
@@ -197,24 +194,24 @@ function AdminAppsRoute() {
           onDeleted={(result) => {
             setCleaning(false)
             setCleaned(result)
-            toast.success(`Deleted ${plural(result.deleted.length, 'app', 'apps')}`)
+            toast.success(`Deleted ${pluralize(result.deleted.length, 'app', 'apps')}`)
             void refresh()
           }}
         />
       )}
       {cleaned && (
         <ResultDialog title="Unused apps removed" onClose={() => setCleaned(null)}>
-          <p>Deleted {plural(cleaned.deleted.length, 'app', 'apps')}.</p>
+          <p>Deleted {pluralize(cleaned.deleted.length, 'app', 'apps')}.</p>
           {cleaned.tables_deleted > 0 && (
             <p>
-              Also deleted the {plural(cleaned.tables_deleted, 'table', 'tables')} these apps
+              Also deleted the {pluralize(cleaned.tables_deleted, 'table', 'tables')} these apps
               collected.
             </p>
           )}
           {cleaned.tables_kept > 0 && (
             <p>
-              Kept the {plural(cleaned.tables_kept, 'table', 'tables')} these apps collected; they
-              stay in the catalog.
+              Kept the {pluralize(cleaned.tables_kept, 'table', 'tables')} these apps collected;
+              they stay in the catalog.
             </p>
           )}
           {(cleaned.skipped ?? []).length > 0 && (
@@ -225,7 +222,7 @@ function AdminAppsRoute() {
           )}
           {cleaned.failed.length > 0 && (
             <>
-              <p>{plural(cleaned.failed.length, 'app', 'apps')} could not be deleted:</p>
+              <p>{pluralize(cleaned.failed.length, 'app', 'apps')} could not be deleted:</p>
               <ul>
                 {cleaned.failed.map((entry) => (
                   <li key={entry.slug}>

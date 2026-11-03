@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
 import { RowActions, StatusMark, Timestamp, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function searchText(s: SemanticSource): string[] {
   return [s.name ?? '', s.kind ?? '', s.adapter ?? '']
@@ -58,7 +59,7 @@ function fmtOwnedModels(s: SemanticSource) {
         : 'Not reported by this server.'
     return <span title={why}>—</span>
   }
-  const label = `${n} model${n === 1 ? '' : 's'}`
+  const label = pluralize(n, 'model')
   if (n === 0 && s.last_sync_status === 'ok') {
     return (
       <span title="Synced, but imported nothing — check this source's scope/config.">

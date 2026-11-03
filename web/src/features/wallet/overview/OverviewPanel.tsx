@@ -10,6 +10,7 @@ import { PENDING_HREF, RECONCILIATION_PATH, SIGNED_HREF, settledHrefs } from './
 import { SpendTrendSection } from './SpendChart'
 import { useSpendPeriod } from './spend'
 import { TopLists } from './TopLists'
+import { pluralize } from '../../../patterns/pluralize'
 
 const LEDGER_UNKNOWN_TEXT: Record<string, string> = {
   no_journal_entries: 'no ledger entries yet',
@@ -30,7 +31,7 @@ function haltedReasonText(reason: string): string {
 }
 
 function purchasesText(count: number): string {
-  return count === 1 ? '1 purchase' : `${count} purchases`
+  return pluralize(count, 'purchase')
 }
 
 function unknownText(reason: string | null | undefined, texts: Record<string, string> = {}) {

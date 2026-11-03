@@ -16,6 +16,7 @@ import {
 } from './api'
 import { RULES, reachChoices, reachOf, roleLabel, rulesOf } from './access'
 import { peopleCount as peopleCountText } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface AccessSectionProps {
   api: ApiClient
@@ -32,7 +33,7 @@ export interface AccessSectionProps {
 }
 
 const membersText = (members: number | null | undefined) =>
-  members == null ? '' : ` · ${members} ${members === 1 ? 'member' : 'members'}`
+  members == null ? '' : ` · ${pluralize(members, 'member')}`
 
 export function AccessSection({
   api,

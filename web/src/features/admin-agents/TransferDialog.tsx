@@ -5,6 +5,7 @@ import { ConfirmAction } from '../../patterns'
 import { OwnerPicker, type OwnerChoice } from '../owner-picker/OwnerPicker'
 import { firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow } from './types'
+import { pluralWord } from '../../patterns/pluralize'
 
 export interface TransferDialogProps {
   api: ApiClient
@@ -28,7 +29,7 @@ function consequences(row: AdminAgentRow, next: string): string[] {
   }
   if (row.live_tokens > 0) {
     lines.push(
-      `Its ${row.live_tokens} live agent token${row.live_tokens === 1 ? '' : 's'} stop${row.live_tokens === 1 ? 's' : ''} working. ${next} can make new ones.`,
+      `Its ${row.live_tokens} live agent ${pluralWord(row.live_tokens, 'token')} ${pluralWord(row.live_tokens, 'stops', 'stop')} working. ${next} can make new ones.`,
     )
   }
   lines.push(`If a connection signs in as the owner, it uses ${next}'s sign-in from now on.`)

@@ -1,8 +1,7 @@
 import { Badge } from '@keboola/design'
 import { ListRow, Pager, StatusMark } from '../../patterns'
 import type { CollectionFactsSection } from './types'
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+import { pluralize } from '../../patterns/pluralize'
 
 export const FactsBody = ({ section }: { section: CollectionFactsSection }) => (
   <div className="tw:flex tw:flex-col tw:gap-3">
@@ -22,7 +21,7 @@ export const FactsBody = ({ section }: { section: CollectionFactsSection }) => (
             interactive={false}
             title={fact.name}
             sub={fact.type_label}
-            meta={`${plural(fact.claim_count, 'claim')} · ${plural(fact.quote_count, 'quote')}${
+            meta={`${pluralize(fact.claim_count, 'claim')} · ${pluralize(fact.quote_count, 'quote')}${
               fact.revealed ? ' · corrected by an admin' : ''
             }`}
           />

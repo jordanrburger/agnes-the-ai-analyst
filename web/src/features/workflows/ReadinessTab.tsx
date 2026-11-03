@@ -7,11 +7,12 @@ import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { isForbidden, workflowError } from './errors'
 import { READINESS_ALL, READINESS_KEY } from './keys'
-import { checkStats, checkStatus, checkTitle, plural } from './present'
+import { checkStats, checkStatus, checkTitle } from './present'
 import { CheckFix } from './ReadinessFix'
 import { isDisclosureRow, readinessBanner } from './readiness'
 import type { WorkflowCheck, WorkflowShow } from './types'
 import { useNow } from './useNow'
+import { pluralize } from '../../patterns/pluralize'
 
 const ALL_COLUMNS: Column<WorkflowCheck>[] = [
   { id: 'check', header: 'Check', cell: (check) => checkTitle(check) },
@@ -95,7 +96,7 @@ export function ReadinessTab({
         title={report?.version_number ? `Version ${report.version_number}` : 'Readiness'}
         meta={
           report
-            ? `${plural(stats.ok, 'check')} passed${live && probed.data ? ', connections asked' : ''}${checkedAt > 0 ? ` · checked ${relativeAgo(checkedAt, now)}` : ''}`
+            ? `${pluralize(stats.ok, 'check')} passed${live && probed.data ? ', connections asked' : ''}${checkedAt > 0 ? ` · checked ${relativeAgo(checkedAt, now)}` : ''}`
             : undefined
         }
         actions={

@@ -15,6 +15,7 @@ import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS, TABLES_QUERY_KEY 
 import { canOpenApp } from '../artifacts-filters/appRows'
 import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -199,8 +200,8 @@ export function useDataAppHeaderActions(
         />
         {tableCount > 0 && (
           <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
-            Also delete the {tableCount} {tableCount === 1 ? 'table' : 'tables'} this app collected.
-            Left unchecked, they stay in the catalog.
+            Also delete the {pluralize(tableCount, 'table')} this app collected. Left unchecked,
+            they stay in the catalog.
           </Checkbox>
         )}
       </ConfirmAction>

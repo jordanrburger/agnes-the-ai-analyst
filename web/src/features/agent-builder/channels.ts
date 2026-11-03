@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { pluralWord } from '../../patterns/pluralize'
 
 export type ChannelAllowance = components['schemas']['ChatChannelAllowAgentOut']
 
@@ -40,7 +41,7 @@ export function channelsError(failure: unknown): string {
 export const channelsHidden = (failure: unknown): boolean =>
   failure instanceof ApiError && (failure.status === 404 || failure.status === 501)
 
-const channelWord = (n: number) => (n === 1 ? 'channel' : 'channels')
+const channelWord = (n: number) => pluralWord(n, 'channel')
 
 export function channelsSummary(data: ChannelAllowance | null | undefined): string {
   if (data === undefined) return '…'
