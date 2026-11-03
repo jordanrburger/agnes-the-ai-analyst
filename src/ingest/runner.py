@@ -20,7 +20,7 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
-from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, UnsupportedDocument, extract_text
+from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument, extract_text
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
 logger = logging.getLogger(__name__)
@@ -210,6 +210,27 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
     return status
 
 
+class ScanOcrFailed(Exception):
+    pass
+
+
+def _upload_scan_ocr_enabled() -> bool:
+    from app.switches import switch_value
+    from src.ingest import scan_ocr
+
+    return bool(switch_value("library_upload_scan_ocr")) and scan_ocr.scan_ocr_enabled()
+
+
+def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
+    from src.ingest import scan_ocr
+
+    try:
+        text = scan_ocr.transcribe_scan(storage_path, source_path=filename)
+    except scan_ocr.ScanOcrUnavailable as exc:
+        raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
+    return ExtractResult(full_text=text)
+
+
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
     """Ingest one uploaded file. Returns the final ``processing_status``.
 
@@ -332,10 +353,17 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # other extension still needs its real transform (e.g. HTML's
         # `_strip_html`), so a mismatched `preloaded_text` there is ignored
         # rather than risking un-transformed content reaching storage.
+        scan_ocr_used = False
         if preloaded_text is not None and (ext in _PLAIN_EXTS or ext == ""):
             result: ExtractResult | str = ExtractResult(full_text=preloaded_text, image_count=image_count)
         else:
-            result = extract_text(storage_path, file_type)
+            try:
+                result = extract_text(storage_path, file_type)
+            except ScannedPdf:
+                if not _upload_scan_ocr_enabled():
+                    raise
+                result = _transcribe_scanned_pdf(storage_path, filename)
+                scan_ocr_used = True
         # 0 for every non-office reader (plain text, HTML, .eml, .epub, PDF)
         # — none of them can ever embed a picture markitdown drops; see
         # `ExtractResult.image_count`'s docstring for why this is the one
@@ -352,6 +380,8 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
         detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        if scan_ocr_used:
+            detail["scan_ocr"] = True
         if notes:
             detail["note"] = " ".join(notes)
         cf_repo.set_status(file_id, status="indexed", detail=detail)
@@ -359,6 +389,13 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
 
     except (UnsupportedTabular, UnsupportedDocument) as exc:
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": str(exc)})
+    except ScanOcrFailed as exc:
+        return _set_unsearchable_status(
+            cf_repo,
+            row,
+            status="needs_review",
+            detail={"tier": 1, "kind": "document", "reason": f"{exc}; reingest the file to try again"},
+        )
     except EmptyExtraction as exc:
         return _set_unsearchable_status(
             cf_repo,
