@@ -1557,6 +1557,50 @@ def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
     assert not source_dir.exists()
 
 
+def test_ingest_reingest_and_replace_succeed_while_a_reader_holds_the_extract(seeded_app):
+    from pathlib import Path
+
+    import duckdb
+
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    corpus_id = c.post(
+        "/api/collections", json={"name": "Attached During Ingest"}, headers=_auth(seeded_app["analyst_token"])
+    ).json()["id"]
+    _seed_collection_grant(corpus_id, "analyst1")
+
+    def upload(name: str, body: bytes) -> str:
+        resp = _upload_csv(seeded_app, corpus_id, name, body, paths=f"data/{name}")
+        assert resp.status_code == 201, resp.text
+        return resp.json()[0]["file_id"]
+
+    first = upload("a.csv", b"a,b\n1,2")
+    extract = Path(seeded_app["env"]["data_dir"]) / "extracts" / f"collection_{corpus_id}" / "extract.duckdb"
+    held = duckdb.connect(":memory:")
+    held.execute(f"ATTACH '{extract}' AS held (READ_ONLY)")
+    try:
+        second = upload("b.csv", b"a,b\n1,2\n3,4")
+        reingest = c.post(
+            f"/api/collections/{corpus_id}/files/{first}/reingest", headers=_auth(seeded_app["admin_token"])
+        )
+        assert reingest.status_code == 202, reingest.text
+        assert upload("a.csv", b"a,b\n1,2\n3,4\n5,6") == first
+    finally:
+        held.close()
+
+    tables = {}
+    for file_id in (first, second):
+        row = corpus_files_repo().get(file_id)
+        assert row["processing_status"] == "indexed", row.get("processing_detail")
+        tables[file_id] = row["processing_detail"]["derived_table_id"]
+    reader = duckdb.connect(":memory:")
+    reader.execute(f"ATTACH '{extract}' AS fresh (READ_ONLY)")
+    meta = dict(reader.execute("SELECT table_name, rows FROM fresh._meta").fetchall())
+    reader.close()
+    assert meta == {tables[first]: 3, tables[second]: 2}
+
+
 def test_reingest_resets_status_and_reruns(seeded_app, tmp_path):
     """needs_review file + fixed content -> reingest -> indexed."""
     from src.repositories import corpus_files_repo, file_corpora_repo

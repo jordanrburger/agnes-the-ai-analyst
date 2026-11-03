@@ -252,7 +252,7 @@ dispatch on the configured [analytics backend](#analytics-data-plane-legacy-vs-d
 
 ### rebuild() — legacy backend
 
-1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). An edit to an extract replaces the file with an edited copy (`drop_extract_tables`), because DuckDB refuses to open a file for writing while any reader has it attached.
+1. Sweep `collection_*` extracts: drop `_meta` rows whose parquet is gone, and remove a source left with no rows and no files once its collection is deleted. Both backends do this (`ducklake` only for the rebuilt source on a per-source rebuild). Every edit to a collection extract, this cleanup and the `_meta` row and view a tabular upload, reingest or replace writes alike, replaces the file with an edited copy (`src/extract_edit.py`, the helper data app tables use too; the caller holds `rebuild_mutex`), because DuckDB refuses to open a file for writing while any reader has it attached, in the same process (`Unique file handle conflict`) or another one (`Could not set lock`). A WAL left by an interrupted in-place write is replayed into the copy, and the copy replaces both.
 2. Open a **temporary** DuckDB file (`analytics.duckdb.tmp`).
 3. Scan `/data/extracts/*/extract.duckdb` (sorted, skips non-directories and missing files).
 4. Validate each directory name as a safe SQL identifier (`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`).
