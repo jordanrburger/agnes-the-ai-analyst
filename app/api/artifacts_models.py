@@ -659,6 +659,13 @@ class ArtifactCodeReview(_Out):
 # ---------------------------------------------------------------------------
 # Ask Agnes in Artifacts, phase 1 — agent read surface
 # ---------------------------------------------------------------------------
+class ArtifactPageLink(_Out):
+    target: str
+    resolved_page_id: str | None = None
+    url: str | None = None
+    status: Literal["resolved", "trashed", "unpublished", "unknown"]
+
+
 class ArtifactContentResponse(_Out):
     artifact_id: str
     title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
@@ -678,6 +685,14 @@ class ArtifactContentResponse(_Out):
         ),
     )
     content: str
+    links: list[ArtifactPageLink] | None = Field(
+        default=None,
+        description="Page links in the text with what each resolves to; absent when the text links to no page.",
+    )
+    links_omitted: Literal["too_large"] | None = Field(
+        default=None,
+        description="Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+    )
 
 
 class ArtifactQueryResult(_Out):

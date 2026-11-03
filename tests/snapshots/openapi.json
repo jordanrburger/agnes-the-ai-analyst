@@ -11031,6 +11031,34 @@
             "title": "Content",
             "type": "string"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Page links in the text with what each resolves to; absent when the text links to no page.",
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the text is over artifacts.limits.max_link_rewrite_bytes and its links are not listed.",
+            "title": "Links Omitted"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -13936,6 +13964,11 @@
       },
       "ArtifactKnowledgePage": {
         "properties": {
+          "backlink_count": {
+            "default": 0,
+            "title": "Backlink Count",
+            "type": "integer"
+          },
           "canonical_id": {
             "anyOf": [
               {
@@ -14039,6 +14072,11 @@
       },
       "ArtifactKnowledgePages": {
         "properties": {
+          "backlinks_complete": {
+            "default": true,
+            "title": "Backlinks Complete",
+            "type": "boolean"
+          },
           "data": {
             "items": {
               "$ref": "#/components/schemas/ArtifactKnowledgePage"
@@ -16507,6 +16545,52 @@
           "reach"
         ],
         "title": "ArtifactPageContext",
+        "type": "object"
+      },
+      "ArtifactPageLink": {
+        "properties": {
+          "resolved_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Page Id"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "trashed",
+              "unpublished",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "title": "ArtifactPageLink",
         "type": "object"
       },
       "ArtifactPeopleSearchResponse": {
@@ -20601,6 +20685,54 @@
           "estimated_usd"
         ],
         "title": "BackfillEstimate",
+        "type": "object"
+      },
+      "Backlink": {
+        "properties": {
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "page_id",
+          "canonical_id",
+          "kind",
+          "title",
+          "revision"
+        ],
+        "title": "Backlink",
         "type": "object"
       },
       "BalanceCheck": {
@@ -77172,6 +77304,88 @@
         "title": "OutcomeCount",
         "type": "object"
       },
+      "OutgoingLink": {
+        "properties": {
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "reader_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Url"
+          },
+          "state": {
+            "enum": [
+              "live",
+              "trashed",
+              "unresolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target",
+          "state"
+        ],
+        "title": "OutgoingLink",
+        "type": "object"
+      },
       "OutlineBlock": {
         "properties": {
           "label": {
@@ -78316,6 +78530,32 @@
             ],
             "title": "Kind"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
+          "links_omitted": {
+            "anyOf": [
+              {
+                "const": "too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links Omitted"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -78649,6 +78889,95 @@
           "title"
         ],
         "title": "PageItem",
+        "type": "object"
+      },
+      "PageLinks": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "backlinks": {
+            "items": {
+              "$ref": "#/components/schemas/Backlink"
+            },
+            "title": "Backlinks",
+            "type": "array"
+          },
+          "canonical_id": {
+            "title": "Canonical Id",
+            "type": "string"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "indexing": {
+            "title": "Indexing",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "home",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "outgoing": {
+            "items": {
+              "$ref": "#/components/schemas/OutgoingLink"
+            },
+            "title": "Outgoing",
+            "type": "array"
+          },
+          "page_id": {
+            "title": "Page Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "truncation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "links",
+                  "budget"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncation"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "page_id",
+          "canonical_id",
+          "kind",
+          "complete",
+          "indexing",
+          "truncated",
+          "outgoing",
+          "backlinks"
+        ],
+        "title": "PageLinks",
         "type": "object"
       },
       "PageList": {
@@ -171638,6 +171967,79 @@
           }
         },
         "summary": "Read Page",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/pages/{page_id}/links": {
+      "get": {
+        "operationId": "page_links_api_artifacts__artifact_id__pages__page_id__links_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page_id",
+            "required": true,
+            "schema": {
+              "title": "Page Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageLinks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Links",
         "tags": [
           "artifacts"
         ]

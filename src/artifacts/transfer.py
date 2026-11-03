@@ -29,6 +29,8 @@ HISTORY_ROOT = ".agnes/history"
 TRASH_ROOT = ".agnes/trash"
 HOME_PAGE_ID = "home"
 README_NAME = "README.md"
+COMMENTS_NAME = "Comments.md"
+DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
 KNOWN_CAPABILITIES: frozenset[str] = frozenset()
 MAX_MANIFEST_BYTES = 128 * 1024 * 1024
@@ -281,7 +283,7 @@ class AssetEntry(_Model):
 
 
 class ProjectionEntry(FileRef):
-    kind: Literal["page", "readme", "trash"]
+    kind: Literal["page", "readme", "trash", "comments", "decisions"]
     page_id: str | None = None
 
 
@@ -322,7 +324,7 @@ class Manifest(_Model):
     exported_at: AwareDatetime
     source: SourceInfo
     required_capabilities: list[str] = Field(default_factory=list)
-    link_rewrite: Literal["none"] = "none"
+    link_rewrite: Literal["none", "projections"] = "none"
     complete: bool = True
     omissions: list[str] = Field(default_factory=list)
     artifact: ArtifactEntry
@@ -466,6 +468,10 @@ class ArchiveWriter:
                 digest.update(chunk)
                 out.write(chunk)
         return FileRef(path=path, sha256=digest.hexdigest(), size=size)
+
+    @property
+    def max_file_bytes(self) -> int:
+        return self._max_file_bytes
 
     def add_bytes(self, path: str, data: bytes, *, compress: bool = True, file_cap: int | None = None) -> FileRef:
         return self.add_stream(path, (data,), compress=compress, file_cap=file_cap)
@@ -851,8 +857,12 @@ def _check_projection(projection: ProjectionEntry, pages: dict[str, PageEntry]) 
     page = pages.get(projection.page_id or "")
     if projection.kind == "readme":
         ok = path == README_NAME
+    elif projection.kind == "comments":
+        ok = path == COMMENTS_NAME
+    elif projection.kind == "decisions":
+        ok = path == DECISIONS_NAME
     elif projection.kind == "page":
-        ok = "/" not in path and not path.startswith(".") and path != README_NAME
+        ok = "/" not in path and not path.startswith(".") and path not in (README_NAME, COMMENTS_NAME, DECISIONS_NAME)
         ok = ok and page is not None and not page.trashed
     else:
         head, _, leaf = path.rpartition("/")
@@ -965,7 +975,7 @@ def check_consistency(manifest: Manifest) -> None:
         listed = by_path.get(page.projection.path)
         if (
             listed is None
-            or listed.kind == "readme"
+            or listed.kind not in ("page", "trash")
             or listed.page_id != page.id
             or (listed.sha256, listed.size) != (page.projection.sha256, page.projection.size)
         ):

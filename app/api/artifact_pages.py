@@ -6,6 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from app.api.artifacts_models import ArtifactPageLink
 from app.api.artifacts import _actor, _require_knowledge_spaces, _require_read, _service, _translate
 from app.artifacts.access import require_artifacts_enabled
 from app.cursor import MAX_OFFSET
@@ -75,6 +76,8 @@ class PageContent(BaseModel):
     truncated: bool
     next_offset: int | None = None
     content: str
+    links: list[ArtifactPageLink] | None = None
+    links_omitted: Literal["too_large"] | None = None
 
 
 def _pages(svc: Any = Depends(_service)) -> Any:

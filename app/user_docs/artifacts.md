@@ -441,7 +441,9 @@ its history. With the published space reader enabled, open a page at its
 own reader link instead of reading it in a management dialog. The reader menu
 lists the artifact's pages and offers the selected page's versions and
 Markdown export. A numbered page link keeps that page version; it does not
-select a version of the artifact's homepage.
+select a version of the artifact's homepage. The Markdown export from the reader
+turns links to other pages into their reader links; the page source and the raw
+view stay exactly as written.
 
 Choose Markdown for a text page or HTML for a designed page, including inline
 styles, scripts, SVG and images. Supply the HTML together with its Markdown
@@ -946,7 +948,8 @@ visible anywhere, not even to its owner.
 An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
 and open the folder as a vault in Obsidian, or read it in any Markdown editor:
 `Home.md` and one file per Page show what each Page displayed when you exported,
-and a `README.md` explains the rest. The same file carries every version still
+and a `README.md` explains the rest. When the artifact has comments or decisions,
+`Comments.md` and `Decisions.md` list them for reading; they are copies like the rest. The same file carries every version still
 kept, the trashed Pages, all comments, replies and form responses, decisions,
 related links, the cover image and the artifact's settings, so another
 {{ brand }} instance can import it. Run `agnes artifact export <id>`; the file
@@ -961,9 +964,13 @@ folder, never from them. If you edit, delete, rename or add a file next to
 `Home.md` and import the ZIP again, the import is refused and names the files,
 because your edits would be lost; export again or put the files back. Zipping the
 folder again with your system's zip tool is fine as long as nothing inside was
-edited. Links
-inside the pages are not rewritten, and links to a Page by an id from an earlier
-export keep working after you export and import again. Archives exported
+edited. In the
+reading files, a link to another Page points at that Page's file, so the links
+work in Obsidian; a link to a trashed or unknown Page stays as written and the
+README lists it. The kept versions under `.agnes` are never rewritten, and links
+to a Page by an id from an earlier export keep working after you export and
+import again. A ZIP exported this way cannot be imported by an older {{ brand }}
+release. Archives exported
 before the Space rename (format schema 2) still import. Archives in the oldest format
 (schema 1) are not imported: export the artifact again from the instance that holds it.
 

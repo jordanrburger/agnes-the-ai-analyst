@@ -39,7 +39,7 @@ import logging
 import mimetypes
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -680,8 +680,10 @@ async def _bounded(iterator: Iterator[bytes]):
     connection if it is not handled.
     """
     semaphore = _stream_semaphore()
-    await semaphore.acquire()
+    acquired = False
     try:
+        await semaphore.acquire()
+        acquired = True
         while True:
             chunk = await asyncio.to_thread(next, iterator, None)
             if chunk is None:
@@ -694,7 +696,8 @@ async def _bounded(iterator: Iterator[bytes]):
                 close()
             except Exception:  # pragma: no cover - a closed generator may re-raise
                 log.debug("artifact stream iterator close failed", exc_info=True)
-        semaphore.release()
+        if acquired:
+            semaphore.release()
 
 
 #: How much of a document is read before deciding where the AI hints go.
@@ -2741,6 +2744,21 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
     return _page_response(request, ctx, page_id, version, True)
 
 
+def _rewrite_within(stream: Iterator[bytes], limit: int, rewrite: Callable[[str], str]) -> Iterator[bytes]:
+    head: list[bytes] = []
+    size = 0
+    for chunk in stream:
+        head.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            return _Primed(b"".join(head), stream)
+    raw = b"".join(head)
+    try:
+        return iter([rewrite(raw.decode("utf-8")).encode("utf-8")])
+    except UnicodeDecodeError:
+        return iter([raw])
+
+
 @router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def reader_page_markdown(
@@ -2762,7 +2780,16 @@ def reader_page_markdown(
     _, row = _reader_page(ctx, page_id, version)
     client_key = str((ctx.actor or {}).get("id") or trusted_client_ip(request) or "anonymous")
     _service().charge_export(ctx.artifact_id, client_key, once_per=f"page:{page_id}:{row['number']}:markdown")
-    response = _document_response(_page_stream(ctx, row, markdown=True), request=request)
+    from app.instance_config import artifacts_limits
+    from src.artifacts import page_links
+
+    stream = _page_stream(ctx, row, markdown=True)
+    stream = _rewrite_within(
+        stream,
+        int(artifacts_limits()["max_link_rewrite_bytes"]),
+        lambda text: page_links.rewrite_for_reader(text, ctx.artifact, _service()),
+    )
+    response = _document_response(stream, request=request)
     response.headers["content-type"] = "text/markdown; charset=utf-8"
     response.headers["content-disposition"] = f'attachment; filename="page-v{row["number"]}.md"'
     return response
@@ -3295,6 +3322,10 @@ def export_markdown(request: Request, v: int | None = None, ctx: ReaderContext =
     actor = ctx.actor or {}
     client_key = str(actor.get("id") or trusted_client_ip(request) or "anonymous")
     filename, content_type, body, kind = _service().export_markdown(ctx.artifact_id, v, client_key=client_key)
+    if kind == "original":
+        from src.artifacts import page_links
+
+        body = page_links.rewrite_for_reader(body, ctx.artifact, _service())
     response = PlainTextResponse(body, media_type=content_type)
     response.headers["content-disposition"] = f'attachment; filename="{filename}"'
     response.headers["x-artifact-markdown-source"] = kind
