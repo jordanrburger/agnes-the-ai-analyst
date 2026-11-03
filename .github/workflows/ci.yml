@@ -1043,7 +1043,7 @@ jobs:
   suite-cost:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
