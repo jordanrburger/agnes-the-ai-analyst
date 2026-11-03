@@ -296,4 +296,4 @@ class AdminQueueItemsPgRepository:
         )
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"ids": ids}).mappings().all()
-        return sum(1 for r in rows if set(r["domain_ids"]) <= owner_domains[str(r["metric_id"])])
+        return sum(1 for r in rows if set(r["domain_ids"] or []) <= owner_domains[str(r["metric_id"])])

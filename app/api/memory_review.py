@@ -101,7 +101,7 @@ from src.repositories.memory_checks_pg import BUDGET_WAIT, EVALUATION_RUNNING
 from src.repositories.memory_items_pg import ItemFilter
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import AnnotationReviewError, volatile_counts_for
-from src.semantic.metric_owner_routes import live_owners, owner_may_see
+from src.semantic.metric_owner_routes import live_owners, owner_may_see, owner_readable_domains
 from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 
 logger = logging.getLogger(__name__)
@@ -954,10 +954,27 @@ def _gap_owners(rows: Sequence[dict[str, Any]]) -> dict[str, str]:
     return live_owners()
 
 
-def _gap_route(payload: Mapping[str, Any], owners: Mapping[str, str], names: Mapping[str, str | None]) -> dict:
+def _gap_reach(rows: Sequence[dict[str, Any]]) -> dict[str, frozenset[str]]:
+    if not any(r.get("target_kind") == TARGET_KIND_SOURCE_GAP for r in rows):
+        return {}
+    return owner_readable_domains()
+
+
+def _gap_route(
+    payload: Mapping[str, Any],
+    owners: Mapping[str, str],
+    names: Mapping[str, str | None],
+    reach: Mapping[str, frozenset[str]],
+) -> dict:
     metric_id = payload.get("metric_id") if gap_kind(payload) == GAP_FIX else None
     owner = owners.get(str(metric_id)) if metric_id else None
-    if owner and str(payload.get("scope") or "all") == "all" and payload.get("admin_only") is not True:
+    readable = reach.get(str(metric_id), frozenset()) if metric_id else frozenset()
+    if (
+        owner
+        and str(payload.get("scope") or "all") == "all"
+        and payload.get("admin_only") is not True
+        and set(payload.get("domain_ids") or []) <= readable
+    ):
         return {"to": "metric_owner", "metric_id": metric_id, "owner_user_id": owner, "owner_name": names.get(owner)}
     return {"to": "admins", "metric_id": metric_id, "owner_user_id": None, "owner_name": None}
 
@@ -976,6 +993,7 @@ def _summary(
     names: Mapping[str, str | None] | None = None,
     owners: Mapping[str, str] | None = None,
     wait: Mapping[str, Any] | None = None,
+    owner_reach: Mapping[str, frozenset[str]] | None = None,
     can_decide: bool = False,
     topic: Mapping[str, Any] | None = None,
     target_scope: str | None = None,
@@ -988,7 +1006,7 @@ def _summary(
     gap = row["target_kind"] == TARGET_KIND_SOURCE_GAP
     return {
         "gap_kind": gap_kind(payload) if gap else None,
-        "routed_to": _gap_route(payload, owners or {}, names or {}) if gap and row["status"] in OPEN_STATUSES else None,
+        "routed_to": _gap_route(payload, owners or {}, names or {}, owner_reach or {}) if gap and row["status"] in OPEN_STATUSES else None,
         "id": row["id"],
         "target_kind": row["target_kind"],
         "action": row["action"],
@@ -1316,6 +1334,7 @@ def _proposal(
     )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
+    owner_reach = _gap_reach([row])
     target_scope = _target_scopes([row], reviewer).get(row.get("target_id") or "")
     curator_sets = _curator_sets([row])
     effects = _effects([row], reviewer).get(row["id"])
@@ -1329,6 +1348,7 @@ def _proposal(
             _user_names([row.get("decided_by"), *owners.values(), *_cosigner_ids([row])]),
             owners,
             wait,
+            owner_reach=owner_reach,
             can_decide=can_decide,
             target_scope=target_scope,
             curator_sets=curator_sets,
@@ -1360,6 +1380,7 @@ def _proposal(
                 names,
                 owners,
                 wait,
+                owner_reach=owner_reach,
                 can_decide=can_decide,
                 target_scope=target_scope,
                 curator_sets=curator_sets,
@@ -1742,6 +1763,7 @@ def list_memory_proposals(
     evidence = improvement_proposals_repo().evidence_summary(ids, reader=MemoryReader.organisation())
     sharing = DomainSharing.load()
     owners = _gap_owners(rows)
+    owner_reach = _gap_reach(rows)
     evidence = {r["id"]: _visible_evidence(evidence.get(r["id"]), withheld=reviewer.owns_only(r)) for r in rows}
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers, *_cosigner_ids(rows)])
@@ -1769,6 +1791,7 @@ def list_memory_proposals(
                         names,
                         owners,
                         waits.get(r["id"]),
+                        owner_reach=owner_reach,
                         can_decide=reviewer.may_decide(r),
                         topic=topics.get(r["id"]),
                         target_scope=target_scopes.get(r.get("target_id") or ""),

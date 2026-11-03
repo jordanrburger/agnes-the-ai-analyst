@@ -376,12 +376,19 @@ def test_a_fix_gap_from_a_domain_the_owner_cannot_read_stays_out_of_their_reach(
     assert refused.status_code == 403
     assert waiting(owners["admin"]) == {open_gap, restricted}
 
+    def routes():
+        listed = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=owners["admin"]).json()
+        return {p["id"]: p["routed_to"]["to"] for p in listed["proposals"]}
+
+    assert routes() == {open_gap: "metric_owner", restricted: "admins"}
+
     group = user_groups_repo().create(name="finance readers", description=None, created_by="admin1")
     user_group_members_repo().add_member("owner_a", group["id"], source="admin")
     resource_grants_repo().create(
         group_id=group["id"], resource_type=ResourceType.MEMORY_DOMAIN.value, resource_id=finance, assigned_by="admin1"
     )
     assert waiting(owner) == {open_gap, restricted}
+    assert routes() == {open_gap: "metric_owner", restricted: "metric_owner"}
     assert admin_queue_items_repo().routed_fix_gap_count(owner_readable_domains()) == 2
 
     memory_domains_repo().delete(finance)
