@@ -94,7 +94,10 @@ class _KeepAlive(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         out = b'{"ok": true}'
+        if self.headers.get("Cookie"):
+            self.server.cookies_seen.append(self.headers["Cookie"])
         self.send_response(200)
+        self.send_header("Set-Cookie", "session=abc; Path=/")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
@@ -114,12 +117,14 @@ def test_sequential_calls_reuse_one_connection_to_the_model(monkeypatch):
             return super().get_request()
 
     server = Counting(("127.0.0.1", 0), _KeepAlive)
+    server.cookies_seen = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/v1/embeddings"
     try:
         for _ in range(3):
             assert search_models._post(url, {"input": ["q"]}, time.monotonic() + 10) == {"ok": True}
         assert len(accepted) == 1
+        assert server.cookies_seen == []
     finally:
         server.shutdown()
         search_models._shutdown()

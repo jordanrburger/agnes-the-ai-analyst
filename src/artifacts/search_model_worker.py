@@ -43,6 +43,7 @@ def _answer(stream: BinaryIO, kind: bytes, payload: bytes) -> None:
 
 
 _CLIENTS: dict[str, httpx.Client] = {}
+MAX_CLIENTS = 4
 KEEPALIVE_EXPIRY = 30.0
 
 
@@ -59,6 +60,8 @@ def _client(url: str) -> httpx.Client:
             limits=httpx.Limits(max_connections=2, max_keepalive_connections=2, keepalive_expiry=KEEPALIVE_EXPIRY),
             follow_redirects=False,
         )
+        while len(_CLIENTS) >= MAX_CLIENTS:
+            _CLIENTS.pop(next(iter(_CLIENTS))).close()
         _CLIENTS[origin] = client
     return client
 
@@ -73,13 +76,15 @@ def _once(request: dict[str, Any], deadline: float) -> tuple[bytes, bytes]:
     limit = int(request["max_bytes"])
     received = bytearray()
     remaining = max(deadline - time.monotonic(), 0.001)
-    with _client(request["url"]).stream(
+    client = _client(request["url"])
+    with client.stream(
         "POST",
         request["url"],
         json=request["body"],
         headers=request["headers"],
         timeout=httpx.Timeout(remaining),
     ) as response:
+        client.cookies.clear()
         if response.status_code != 200:
             return ERROR, f"search model answered {response.status_code}".encode()
         encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
@@ -99,7 +104,7 @@ def _call(request: dict[str, Any]) -> tuple[bytes, bytes]:
     try:
         try:
             return _once(request, deadline)
-        except (httpx.RemoteProtocolError, httpx.ConnectError, httpx.ReadError, httpx.WriteError):
+        except (httpx.ConnectError, httpx.PoolTimeout):
             _drop(request["url"])
             if time.monotonic() >= deadline:
                 raise
