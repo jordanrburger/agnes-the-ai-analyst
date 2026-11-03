@@ -38,7 +38,7 @@ work — that is worse than not having the flag.
 
 | command | why no `--scope` |
 |---|---|
-| `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
+| `agnes artifact page list\|show\|read\|versions\|links` | Pages, version history and stored page links live on the server; output labels server origin. |
 | `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
 | `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |

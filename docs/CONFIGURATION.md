@@ -453,9 +453,10 @@ instance's own network. All keys live in the `search:` section, are editable in
 call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
 `.model` empty, search stays word matching. Both URLs must name a host in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
-on save and before every call. The database needs the `vector` extension: the
-migration creates it when it can, and without it the instance stays on word
-matching.
+on save and before every call. The `vector` extension is optional: the
+migration creates it when it can; without it the section vectors are stored as
+arrays and each app process ranks them in memory, up to
+`search.memory_max_sections`.
 
 | Knob | `instance.yaml` path | Default |
 |------|----------------------|---------|
@@ -472,6 +473,7 @@ matching.
 | Results re-ranked | `search.reranker.top_n` | `20` |
 | Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+| Most sections held in the app's memory to rank by meaning on a database without the `vector` extension; above it the search answers with word matching | `search.memory_max_sections` | `200000` |
 
 The optional API key both servers receive as `Authorization: Bearer` is the
 vault row `search/api_key`, set with `agnes admin search-key set` (or

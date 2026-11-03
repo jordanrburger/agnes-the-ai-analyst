@@ -23,7 +23,8 @@ PROMPT_TEMPLATES = ("none", "qwen3")
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 MODEL_CALL_SLOTS = 8
-IDLE_WORKERS = 2
+IDLE_WORKERS = MODEL_CALL_SLOTS
+WARM_WORKERS = 4
 
 _CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
 _SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
@@ -79,12 +80,15 @@ _WORKER_PATH = str(Path(__file__).with_name("search_model_worker.py"))
 _POOL_LOCK = threading.Lock()
 _IDLE: list[_Worker] = []
 _POOL_PID = 0
+_STARTING = 0
+_CLOSED = False
 
 
 def _own_pool() -> None:
-    global _POOL_PID
+    global _POOL_PID, _STARTING
     if _POOL_PID != os.getpid():
         _IDLE.clear()
+        _STARTING = 0
         _POOL_PID = os.getpid()
 
 
@@ -95,36 +99,59 @@ def _spawn() -> _Worker:
         raise SearchModelError("search model worker could not start") from None
 
 
+def _replenish() -> None:
+    worker = None
+    with contextlib.suppress(SearchModelError):
+        worker = _spawn()
+    global _STARTING
+    with _POOL_LOCK:
+        _STARTING = max(_STARTING - 1, 0)
+        if worker is not None and not _CLOSED and worker.alive() and len(_IDLE) < IDLE_WORKERS:
+            _IDLE.insert(0, worker)
+            return
+    if worker is not None:
+        worker.kill()
+
+
 def _take() -> _Worker:
+    global _STARTING, _CLOSED
     worker = None
     with _POOL_LOCK:
         _own_pool()
+        _CLOSED = False
         while _IDLE and worker is None:
             candidate = _IDLE.pop()
             if candidate.alive():
                 worker = candidate
             else:
                 candidate.kill()
-        spare = not _IDLE
+        missing = max(WARM_WORKERS - len(_IDLE) - _STARTING, 0)
+        _STARTING += missing
+    for started in range(missing):
+        try:
+            threading.Thread(target=_replenish, daemon=True, name="search-model-spare").start()
+        except RuntimeError:
+            with _POOL_LOCK:
+                _STARTING = max(_STARTING - (missing - started), 0)
+            break
     if worker is None:
         worker = _spawn()
-    if spare:
-        with contextlib.suppress(SearchModelError):
-            _give_back(_spawn())
     return worker
 
 
 def _give_back(worker: _Worker) -> None:
     with _POOL_LOCK:
         _own_pool()
-        if worker.alive() and len(_IDLE) < IDLE_WORKERS:
+        if worker.alive() and not _CLOSED and len(_IDLE) < IDLE_WORKERS:
             _IDLE.append(worker)
             return
     worker.kill()
 
 
 def _shutdown() -> None:
+    global _CLOSED
     with _POOL_LOCK:
+        _CLOSED = True
         workers = list(_IDLE) if _POOL_PID == os.getpid() else []
         _IDLE.clear()
     for worker in workers:
@@ -292,6 +319,10 @@ def reranker_config() -> RerankerConfig | None:
 
 def deadline_ms() -> int:
     return _positive_int(1500, "deadline_ms")
+
+
+def memory_max_sections() -> int:
+    return _positive_int(200000, "memory_max_sections")
 
 
 def _api_key() -> str | None:

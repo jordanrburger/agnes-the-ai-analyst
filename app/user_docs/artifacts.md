@@ -162,6 +162,7 @@ the document is published anyway and the dialog lists those pages with the reaso
 way to try again. Discarding the document also discards its draft pages.
 Links between the pages of one artifact keep working when the share link changes. A link to
 a page that was deleted or is not published yet shows as plain text.
+Which pages link to a page is described in [Page links and backlinks](/documentation/artifact-page-links).
 While {{ brand }} is updating or restarting, the editor does not give up. Your text stays
 in the editor, the header says {{ brand }} is updating (or that it cannot be reached), and
 the editor tries again by itself, waiting as long as the server asks. Your changes are saved
@@ -831,6 +832,15 @@ emails; mentions still reach you in {{ brand }}.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
+
+**Commenting on a Page.** When Spaces are on, a Page of a Space has its own
+review page, reached from **Comment** in the Page's menu. It looks and works
+like the artifact's review page: select a passage to comment on it, reply, and
+change a comment's status. Comments you make there belong to that Page and to
+the version of the Page you are looking at, and the **Copy link** of such a
+comment opens that Page's review page. Each passage comment keeps the quote
+it was made on. Viewing a different version of the Page shows, for every
+comment, whether its quote is still there, appears more than once, or is gone.
 
 ### Letting {{ brand }} fold a comment in
 

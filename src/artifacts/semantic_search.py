@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -186,8 +187,11 @@ def _semantic(
     filters["include_trashed"] = False
     query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
-        if not sections.vector_enabled():
-            raise SearchModelError("the section index has no vector support")
+        in_database = sections.vector_enabled()
+        if in_database:
+            from src.artifacts import section_vectors
+
+            section_vectors.reset()
         pending = start_query_embedding(config, query, deadline)
         try:
             outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
@@ -197,6 +201,19 @@ def _semantic(
             pending.cancel()
         lexical = {row["id"]: row for row in lexical_rows}
         _budget_ms(deadline)
+        memory: Callable[[int], dict[str, Any]] | None = None
+        if not in_database:
+            from src.artifacts import section_vectors
+
+            try:
+                snapshot = section_vectors.current(sections, config.fingerprint, config.dimensions)
+            except section_vectors.Timeout as exc:
+                raise _Cut(str(exc)) from exc
+            except section_vectors.Unavailable as exc:
+                raise SearchModelError(str(exc)) from exc
+            _budget_ms(deadline)
+            memory = snapshot.scorer(vector).sections_for(list(lexical))
+            _budget_ms(deadline)
         candidates = repo.semantic_candidates(
             uid,
             query_vector=vector_literal(vector),
@@ -206,6 +223,8 @@ def _semantic(
             dimensions=config.dimensions,
             ann_sections=ANN_SECTIONS,
             include_pages=_pages_enabled(),
+            memory=memory,
+            memory_deadline=deadline,
             **filters,
         )
         by_id = {c["id"]: c for c in candidates}

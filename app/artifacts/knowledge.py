@@ -8,6 +8,7 @@ from typing import Any
 from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from src.artifacts.errors import ArtifactError
+from src.artifacts.revision_links import backlink_counts
 
 SWITCH = "artifact_knowledge_spaces"
 
@@ -264,6 +265,7 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
 
     aid = pub["id"]
     pages = ArtifactPagesService(svc).list(actor=actor, artifact_id=aid)
+    counts, backlinks_complete = backlink_counts(aid)
     page_items = []
     for page in pages:
         if page.get("head_version") is None:
@@ -278,6 +280,7 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
                 "head_version": page["head_version"],
                 "reader_url": page.get("reader_url"),
                 "source_type": page.get("source_type", "markdown"),
+                "backlink_count": counts.get(page["canonical_id"], 0),
                 "summary": page.get("summary"),
                 "keywords": page.get("keywords") or [],
                 "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
@@ -306,6 +309,7 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         }
     return {
         "pages": page_items,
+        "backlinks_complete": backlinks_complete,
         "space": {
             **reader_context,
             "is_space": is_space,
@@ -368,13 +372,14 @@ def build(
     live = _live_data_block(pub, level)
 
     page_items = (space or {}).get("pages", [])
+    backlinks_complete = (space or {}).get("backlinks_complete", True)
     space = (space or {}).get("space", {"is_space": False, "partial": False, "members": []})
     if space.get("index_mcp"):
         calls["space"] = (space["index_mcp"], space["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
-        "pages": {"total": len(page_items), "data": []},
+        "pages": {"total": len(page_items), "backlinks_complete": backlinks_complete, "data": []},
         "space": {**space, "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},

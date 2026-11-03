@@ -272,6 +272,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_artifact_knowledge_spaces() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled()
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
@@ -301,6 +307,7 @@ def _gate_company_decisions() -> bool:
 #: page's front matter fails the load test rather than hiding the page.
 FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifacts": _gate_artifacts,
+    "artifact_knowledge_spaces": _gate_artifact_knowledge_spaces,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
     "issue_reports": _gate_issue_reports,

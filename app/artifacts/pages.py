@@ -1748,6 +1748,9 @@ def review_page(
     signed_in: bool,
     base_url: str = "",
     closed_note: str = "Comments are closed for you on this artifact.",
+    page_id: str | None = None,
+    revision: int | None = None,
+    head_revision: int | None = None,
 ) -> str:
     """The trusted review shell served at ``/p/{share_id}/review`` (spec §8.4).
 
@@ -1766,7 +1769,22 @@ def review_page(
     their place, so a reader who may not comment is never invited to.
     """
     safe_id = html.escape(share_id, quote=True)
-    frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
+    page_attrs = ""
+    doc_base = f"/p/{safe_id}"
+    versions_href = f"/p/{safe_id}/versions?format=html"
+    markdown_href = f"/p/{safe_id}/export/markdown"
+    if page_id is not None and revision is not None:
+        safe_page = html.escape(quote(page_id, safe=""), quote=True)
+        doc_base = f"/p/{safe_id}/pages/{safe_page}"
+        frame_src = f"{doc_base}/review/frame?v={int(revision)}"
+        versions_href = f"{doc_base}/versions?format=html"
+        markdown_href = f"{doc_base}/export/markdown?version={int(revision)}"
+        page_attrs = (
+            f' data-page="{html.escape(page_id, quote=True)}" data-revision="{int(revision)}"'
+            f' data-head="{int(head_revision if head_revision is not None else revision)}"'
+        )
+    else:
+        frame_src = f"/p/{safe_id}/review/frame" + (f"?v={int(version)}" if version else "")
     who = "You are signed in on this host." if signed_in else "Sign in to this Agnes instance to comment."
 
     body = f"""<div class="rv" id="rv-root">
@@ -1774,9 +1792,9 @@ def review_page(
 <span class="rv-brand">Agnes &middot; Review</span>
 <span class="badge" id="rv-head">loading&hellip;</span>
 <span class="spacer"></span>
-<a class="btn btn-sm" href="/p/{safe_id}">Open document</a>
-<a class="btn btn-sm" href="/p/{safe_id}/versions?format=html">Versions</a>
-<a class="btn btn-sm" href="/p/{safe_id}/export/markdown">Markdown</a>
+<a class="btn btn-sm" href="{doc_base}">Open document</a>
+<a class="btn btn-sm" href="{versions_href}">Versions</a>
+<a class="btn btn-sm" href="{markdown_href}">Markdown</a>
 <button type="button" class="btn btn-sm" id="rv-toggle">Comments</button>
 </header>
 <div class="rv-body">
@@ -1881,7 +1899,7 @@ it</button>
 <script src="/_static/marked.min.js"></script>
 <script src="/_static/markdown-safe.js"></script>
 <script src="/_static/when.js"></script>
-<script src="/_static/review.js" data-share="{safe_id}"
+<script src="/_static/review.js" data-share="{safe_id}"{page_attrs}
   data-origin="{html.escape(base_url.rstrip("/"), quote=True)}"></script>
 {agent_note(base_url, share_id) if base_url else ""}"""
     return _page(f"Review — {title}", _CONTROLS_CSS + _AGENT_NOTE_CSS, body)

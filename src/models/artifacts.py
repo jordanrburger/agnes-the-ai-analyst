@@ -1344,10 +1344,57 @@ class ArtifactPageAlias(Base):
         CheckConstraint("alias ~ '^ap_[0-9a-f]{32}$'", name="ck_artifact_page_aliases_alias"),
         Index("ix_artifact_page_aliases_page", "artifact_id", "page_id"),
     )
-    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
-    alias: Mapped[str] = mapped_column(String, primary_key=True)
-    page_id: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    alias: Mapped[str] = mapped_column(Text, primary_key=True)
+    page_id: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactRevisionLinkScan(Base):
+    __tablename__ = "artifact_revision_link_scans"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_revision_link_scans_page",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("truncation IN ('links', 'budget')", name="ck_artifact_revision_link_scans_truncation"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    truncation: Mapped[str | None] = mapped_column(Text)
+    unreadable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    done: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactRevisionLink(Base):
+    __tablename__ = "artifact_revision_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_revision_links_page",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["page_id", "revision"],
+            ["artifact_revision_link_scans.page_id", "artifact_revision_link_scans.revision"],
+            name="fk_artifact_revision_links_scan",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("target_ref ~ '^(home|ap_[0-9a-f]{32})$'", name="ck_artifact_revision_links_target"),
+        Index("ix_artifact_revision_links_target", "artifact_id", "target_ref"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_ref: Mapped[str] = mapped_column(Text, nullable=False)
 
 
 class ArtifactPageVersion(Base):

@@ -323,6 +323,15 @@ def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, m
     assert row["reset_value"] == "From the file"
 
 
+def test_reset_reads_a_renamed_static_key_as_the_new_name(seeded_app, monkeypatch, tmp_path):
+    (tmp_path / "instance.yaml").write_text("features:\n  artifact_collection_reader: true\n")
+    monkeypatch.setattr("config.loader.CONFIG_DIR", tmp_path)
+    _write_overlay({"features": {"artifact_space_reader": False}})
+    row = _settings(seeded_app)["features.artifact_space_reader"]
+    assert row["reset_source"] == "config_file"
+    assert row["reset_value"] is True
+
+
 def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):
     for key, row in _settings(seeded_app).items():
         section, path = row["section"], row["path"]

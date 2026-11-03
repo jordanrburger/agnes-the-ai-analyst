@@ -85,7 +85,6 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderChallenge,
     ReaderContext,
-    space_reader_enabled,
     cookie_name,
     csrf_ok,
     data_token_ttl,
@@ -95,11 +94,12 @@ from app.artifacts.reader_auth import (
     mint_csrf,
     mint_data_token,
     renew_data_token,
-    resolve_space_context,
     resolve_reader_context,
+    resolve_space_context,
     safe_return_path,
     set_csrf_cookie,
     set_reader_cookie,
+    space_reader_enabled,
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
@@ -1016,6 +1016,7 @@ def _thread_payload(
     names: dict[str, str],
     viewer_id: str | None = None,
     artifact_id: str = "",
+    resolutions: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Threads as a link holder may see them: display names, never raw ids;
     ``mine`` says which ones the caller wrote and ``author_key`` is a
@@ -1027,8 +1028,15 @@ def _thread_payload(
 
     out = []
     for thread in threads:
+        extra: dict[str, Any] = {}
+        if resolutions is not None and thread.get("selector"):
+            extra = {
+                "anchor": {"revision": thread["version_number"], **(thread.get("selector") or {})},
+                "resolution": resolutions.get(str(thread["id"])),
+            }
         out.append(
             {
+                **extra,
                 "id": thread["id"],
                 "kind": thread.get("kind") or ("passage" if thread.get("selector") else "document"),
                 "origin": thread.get("origin") or "comment",
@@ -1941,7 +1949,7 @@ def _menu_tail(
         readership_enabled=bool(pub.get("readership_enabled")),
         signed_in=ctx.actor is not None,
         view_as=ctx.read_only,
-        may_comment=_may_comment_now(ctx) if page is None else False,
+        may_comment=_may_comment_now(ctx) and (page is None or _page_comments_enabled()),
         presentation=presentation if presentation is not None else str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
@@ -2400,8 +2408,8 @@ def _space_index_response(request: Request, ctx: ReaderContext) -> Response | No
     if not space_reader_enabled():
         return None
     from app.artifacts.space_reader import index_url, project_reader_index
-    from src.artifacts.space_index import index_markdown
     from src.artifacts.errors import InvalidContent
+    from src.artifacts.space_index import index_markdown
     from src.repositories import artifact_spaces_repo
 
     space, memberships = artifact_spaces_repo().index_state(ctx.artifact_id)
@@ -3494,6 +3502,97 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
     return response
 
 
+def _page_comments_enabled() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled() and space_reader_enabled()
+
+
+def _page_review_route(
+    request: Request, ctx: ReaderContext, page_id: str, number: int | None, *, frame: bool
+) -> tuple[Response | None, dict, dict]:
+    from app.artifacts.knowledge import enabled
+
+    if not _page_comments_enabled():
+        raise NotFound("Page not found")
+    ref = resolve_page(ctx.artifact_id, page_id)
+    if not frame:
+        moved = _canonical_page_redirect(request, ctx, ref, page_id, number)
+        if moved is not None:
+            return moved, {}, {}
+    if ref.is_home:
+        if frame:
+            raise NotFound("Page not found")
+        path = "/p/" + quote(ctx.share_id, safe="") + "/review" + (f"?v={number}" if number is not None else "")
+        redirect = RedirectResponse(path, status_code=302)
+        redirect.headers["cache-control"] = "private, no-store"
+        apply_chrome_headers(redirect)
+        return redirect, {}, {}
+    if not enabled():
+        raise NotFound("Page not found")
+    if frame and ref.canonical_id != page_id:
+        raise NotFound("Page not found")
+    page, row = _reader_page(ctx, ref.canonical_id, number)
+    return None, page, row
+
+
+@router.get("/p/{share_id}/pages/{page_id}/review", dependencies=[Depends(_require_host_scope)])
+def reader_page_review(request: Request, page_id: str, ctx: ReaderContext = _READ) -> Response:
+    return _page_review_response(request, ctx, page_id, None)
+
+
+@router.get("/p/{share_id}/pages/{page_id}/v/{number}/review", dependencies=[Depends(_require_host_scope)])
+def reader_page_version_review(request: Request, page_id: str, number: int, ctx: ReaderContext = _READ) -> Response:
+    return _page_review_response(request, ctx, page_id, number)
+
+
+def _page_review_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None) -> Response:
+    moved, page, row = _page_review_route(request, ctx, page_id, number, frame=False)
+    if moved is not None:
+        return moved
+    _record_read(ctx, int(ctx.artifact["head_version"]), source="review")
+    token = mint_csrf(request)
+    response = HTMLResponse(
+        pages.review_page(
+            ctx.share_id,
+            f"{page['title']} - {ctx.artifact['title']}",
+            version=None,
+            comments_open=_may_comment_now(ctx),
+            signed_in=ctx.actor is not None,
+            base_url=_host_origin(),
+            closed_note=(
+                "You are viewing as another person, read-only: comments are closed."
+                if ctx.read_only
+                else "Comments are closed for you on this artifact."
+                if ctx.actor is not None
+                else "Sign in to this Agnes instance to comment."
+            ),
+            page_id=str(page["id"]),
+            revision=int(row["number"]),
+            head_revision=int(page["head_version"]),
+        )
+    )
+    set_csrf_cookie(response, request, token)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/pages/{page_id}/review/frame", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def reader_page_review_frame(
+    request: Request, page_id: str, v: int | None = None, ctx: ReaderContext = _READ
+) -> Response:
+    _, _, row = _page_review_route(request, ctx, page_id, v, frame=True)
+    tag = (
+        '\n<script src="/_static/review-helper.js" data-origin="'
+        + html_mod.escape(_host_origin(), quote=True)
+        + '"></script>'
+    )
+    stream = _linked(_page_stream(ctx, row), ctx.artifact, row.get("source_type", "markdown"))
+    return _document_response(stream, request=request, tail=tag.encode("utf-8"), frame=True)
+
+
 def _respond_state(ctx: ReaderContext) -> str:
     if ctx.actor is None:
         return "anonymous"
@@ -3603,6 +3702,31 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
     )
 
 
+def _require_page_switch(ctx: ReaderContext, page_id: Any) -> None:
+    from src.artifacts.pages import HOME_ALIAS, home_page_id
+
+    if not isinstance(page_id, str) or page_id in (HOME_ALIAS, home_page_id(ctx.artifact_id)):
+        return
+    if not _page_comments_enabled():
+        raise NotFound("Page not found")
+
+
+def _bind_thread(ctx: ReaderContext, thread_id: str, body: dict) -> None:
+    page_id = body.get("page_id")
+    if page_id is None:
+        stored = _service().get_comment(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
+        _require_page_switch(ctx, stored.get("page_id"))
+        return
+    if not isinstance(page_id, str):
+        raise NotFound("no such comment thread")
+    _require_page_switch(ctx, page_id)
+    raw = body.get("revision")
+    revision = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+    _service().require_thread_binding(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id, page_id=page_id, revision=revision
+    )
+
+
 def _visible_threads(ctx: ReaderContext) -> list[dict]:
     """The threads this caller may see (service rule: everyone while comments
     are visible to everyone, else Editors all and the rest their own)."""
@@ -3614,13 +3738,21 @@ def list_comments(
     status: str | None = None,
     kind: str | None = None,
     page_id: str | None = Query(default=None, max_length=64),
+    revision: int | None = Query(default=None, ge=1, le=1_000_000),
     ctx: ReaderContext = _READ,
 ) -> Response:
     """Passage and document comments the caller may see, with ``counts`` per
-    status, ``scope`` (``all`` / ``own``) and ``may_comment``."""
+    status, ``scope`` (``all`` / ``own``) and ``may_comment``.
+
+    With ``page_id`` and ``revision`` every passage thread also carries its
+    immutable ``anchor`` and a ``resolution`` computed against that revision."""
+    _require_page_switch(ctx, page_id)
     out = _service().list_comments(
         actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind, page_id=page_id
     )
+    resolutions = None
+    if page_id is not None:
+        resolutions = _service().anchor_resolutions(ctx.artifact_id, page_id, revision, out["data"])
     names = _author_names(ctx.artifact_id, out["data"])
     response = JSONResponse(
         {
@@ -3634,7 +3766,9 @@ def list_comments(
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id),
+            "threads": _thread_payload(
+                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id, resolutions=resolutions
+            ),
         }
     )
     apply_chrome_headers(response)
@@ -3692,6 +3826,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     page_id = body.get("page_id")
     if page_id is not None and not isinstance(page_id, str):
         page_id = ""
+    _require_page_switch(ctx, page_id)
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -3744,6 +3879,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
 async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
     _require_comment_gate(ctx)
     body = await _json_body(request)
+    await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
 
     def _reply() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -3771,6 +3907,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
     body = await _json_body(request)
+    await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
     raw_version = body.get("addressed_in_version")
 
     def _set_status() -> dict:

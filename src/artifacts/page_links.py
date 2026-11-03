@@ -60,20 +60,49 @@ def parse_target(href: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
+INLINE_BUDGET_CHARS = 512_000
+
+
+def extract_bounded(
+    markdown: str, *, math: bool | None = None, limit: int | None = None, budget: int = INLINE_BUDGET_CHARS
+) -> tuple[list[str], bool]:
+    from markdown_it.rules_core import StateCore
+
     from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
     if math is None:
         math = bool(switch_value("artifact_web_editor"))
+    md = make_markdown(math=math)
+    state = StateCore(markdown, md, {})
+    for rule in md.core.ruler.getRules(""):
+        if rule.__name__ in ("normalize", "block"):
+            rule(state)
     found: list[str] = []
-    for block in make_markdown(math=math).parse(markdown):
-        for child in block.children or ():
+    seen: set[str] = set()
+    spent = 0
+    for token in state.tokens:
+        if token.type != "inline":
+            continue
+        content = token.content
+        if spent + len(content) > budget:
+            return found, True
+        spent += len(content)
+        children: list = []
+        md.inline.parse(content, md, state.env, children)
+        for child in children:
             if child.type == "link_open":
                 target = parse_target(str(child.attrGet("href") or ""))
-                if target and target not in found:
+                if target and target not in seen:
+                    seen.add(target)
                     found.append(target)
-    return found
+                    if limit is not None and len(found) >= limit:
+                        return found, False
+    return found, False
+
+
+def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
+    return extract_bounded(markdown, math=math, budget=len(markdown) + 1)[0]
 
 
 _TITLE = (

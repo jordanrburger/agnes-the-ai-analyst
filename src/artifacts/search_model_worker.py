@@ -42,35 +42,76 @@ def _answer(stream: BinaryIO, kind: bytes, payload: bytes) -> None:
     stream.flush()
 
 
-def _call(request: dict[str, Any]) -> tuple[bytes, bytes]:
-    timeout = float(request["timeout"])
-    deadline = time.monotonic() + timeout
+_CLIENTS: dict[str, httpx.Client] = {}
+MAX_CLIENTS = 4
+KEEPALIVE_EXPIRY = 30.0
+
+
+def _origin(url: str) -> str:
+    parts = httpx.URL(url)
+    return f"{parts.scheme}://{parts.host}:{parts.port}"
+
+
+def _client(url: str) -> httpx.Client:
+    origin = _origin(url)
+    client = _CLIENTS.get(origin)
+    if client is None:
+        client = httpx.Client(
+            limits=httpx.Limits(max_connections=2, max_keepalive_connections=2, keepalive_expiry=KEEPALIVE_EXPIRY),
+            follow_redirects=False,
+        )
+        while len(_CLIENTS) >= MAX_CLIENTS:
+            _CLIENTS.pop(next(iter(_CLIENTS))).close()
+        _CLIENTS[origin] = client
+    return client
+
+
+def _drop(url: str) -> None:
+    client = _CLIENTS.pop(_origin(url), None)
+    if client is not None:
+        client.close()
+
+
+def _once(request: dict[str, Any], deadline: float) -> tuple[bytes, bytes]:
     limit = int(request["max_bytes"])
     received = bytearray()
-    try:
-        with (
-            httpx.Client(
-                headers=request["headers"],
-                timeout=httpx.Timeout(timeout),
-                limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
-                follow_redirects=False,
-            ) as client,
-            client.stream("POST", request["url"], json=request["body"]) as response,
-        ):
-            if response.status_code != 200:
-                return ERROR, f"search model answered {response.status_code}".encode()
-            encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
-            if encoding != "identity":
-                return ERROR, b"search model answered with an encoded body"
-            for chunk in response.iter_raw():
-                received.extend(chunk)
-                if len(received) > limit:
-                    return ERROR, b"search model answer is too large"
-                if time.monotonic() > deadline:
-                    return SKIPPED, b"search deadline exhausted"
-    except httpx.HTTPError as exc:
-        return ERROR, f"search model call failed: {type(exc).__name__}".encode()
+    remaining = max(deadline - time.monotonic(), 0.001)
+    client = _client(request["url"])
+    with client.stream(
+        "POST",
+        request["url"],
+        json=request["body"],
+        headers=request["headers"],
+        timeout=httpx.Timeout(remaining),
+    ) as response:
+        client.cookies.clear()
+        if response.status_code != 200:
+            return ERROR, f"search model answered {response.status_code}".encode()
+        encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
+        if encoding != "identity":
+            return ERROR, b"search model answered with an encoded body"
+        for chunk in response.iter_raw():
+            received.extend(chunk)
+            if len(received) > limit:
+                return ERROR, b"search model answer is too large"
+            if time.monotonic() > deadline:
+                return SKIPPED, b"search deadline exhausted"
     return OK, bytes(received)
+
+
+def _call(request: dict[str, Any]) -> tuple[bytes, bytes]:
+    deadline = time.monotonic() + float(request["timeout"])
+    try:
+        try:
+            return _once(request, deadline)
+        except (httpx.ConnectError, httpx.PoolTimeout):
+            _drop(request["url"])
+            if time.monotonic() >= deadline:
+                raise
+            return _once(request, deadline)
+    except httpx.HTTPError as exc:
+        _drop(request["url"])
+        return ERROR, f"search model call failed: {type(exc).__name__}".encode()
 
 
 def main() -> None:
