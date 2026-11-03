@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { ResourcePicker, StateView, type PickerItem } from '../../patterns'
+import { Note, ResourcePicker, StateView, type PickerItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS } from './api'
 import type { ArtifactRowData } from './types'
@@ -63,7 +63,13 @@ export function AddToSpaceDialog({
             ? 'Only the space’s editors can add to it.'
             : null
       }
-      submitLabel={(count) => (count === 1 ? `Add ${noun}` : `Add ${noun} to ${count} spaces`)}
+      footer={
+        <Note tone="neutral">
+          Adding never shares anything. People who can open the space see the title with a lock
+          until they’re given access.
+        </Note>
+      }
+      submitLabel={(count) => (count <= 1 ? `Add ${noun}` : `Add ${noun} to ${count} spaces`)}
       onDismiss={onDone}
       onSubmit={async (chosen) => {
         let added = 0

@@ -378,8 +378,14 @@ function TitleLine({
   )
 }
 
-function SummaryLine({ row }: { row: ArtifactRowData }) {
+function SummaryLine({ row, summary = true }: { row: ArtifactRowData; summary?: boolean }) {
   const facts = spaceFacts(row)
+  if (!summary)
+    return facts ? (
+      <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textMuted }}>
+        {facts}
+      </span>
+    ) : null
   if (facts)
     return (
       <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
@@ -416,10 +422,12 @@ function ChipLine({
   row,
   groups,
   summary,
+  text = true,
 }: {
   row: ArtifactRowData
   groups: ChipGroup[]
   summary: boolean
+  text?: boolean
 }) {
   if (groups.length === 0 && !summary) return null
   return (
@@ -435,7 +443,7 @@ function ChipLine({
       )}
       {summary && (
         <span className="tw:min-w-0 tw:flex-1">
-          <SummaryLine row={row} />
+          <SummaryLine row={row} summary={text} />
         </span>
       )}
     </div>
@@ -460,7 +468,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      <ChipLine row={row} groups={groups} summary={summary} />
+      <ChipLine row={row} groups={groups} summary={summary} text={seen(ctx, 'summary')} />
     </>
   )
   if (!ctx.kinds)
@@ -995,7 +1003,9 @@ function CoverCard({
             ))}
           </span>
         )}
-        {seen(ctx, 'summary') && <SummaryLine row={row} />}
+        {(seen(ctx, 'summary') || spaceFacts(row)) && (
+          <SummaryLine row={row} summary={seen(ctx, 'summary')} />
+        )}
         {flags.length + tags.length > 0 && (
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
             {flags}
@@ -1052,7 +1062,9 @@ export function ArtifactCard({
         wrap
         showFlags={false}
       />
-      {seen(ctx, 'summary') && <SummaryLine row={row} />}
+      {(seen(ctx, 'summary') || spaceFacts(row)) && (
+        <SummaryLine row={row} summary={seen(ctx, 'summary')} />
+      )}
       {flags.length + tags.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {flags}
