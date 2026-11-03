@@ -157,7 +157,7 @@ def test_page_summary_and_keywords_round_trip_through_an_archive(
     ]
 
 
-def test_page_metadata_is_searchable_and_listed_in_the_knowledge_bundle(
+def test_page_metadata_is_in_the_knowledge_bundle_but_never_in_the_artifact_wide_search(
     state_backend, seeded_app_both, monkeypatch
 ):
     _pg(state_backend)
@@ -166,13 +166,17 @@ def test_page_metadata_is_searchable_and_listed_in_the_knowledge_bundle(
     aid = _artifact(c, tok)
     page = _page(c, tok, aid, summary="Quokka budget notes.", keywords=["marsupial"])
     run_index_job({})
-    found = c.get("/api/artifacts", params={"q": "marsupial"}, headers=tok).json()["data"]
-    assert [r["id"] for r in found] == [aid]
+    assert c.get("/api/artifacts", params={"q": "marsupial"}, headers=tok).json()["data"] == []
 
     knowledge = c.get(f"/api/artifacts/{aid}/knowledge", headers=tok)
     assert knowledge.status_code == 200, knowledge.text
     entry = next(p for p in knowledge.json()["pages"]["data"] if p["id"] == page["id"])
     assert entry["summary"] == "Quokka budget notes." and entry["keywords"] == ["marsupial"]
+
+    assert c.delete(f"/api/artifacts/{aid}/pages/{page['id']}", headers=tok).status_code == 204
+    _knowledge(monkeypatch, on=False)
+    run_index_job({})
+    assert c.get("/api/artifacts", params={"q": "marsupial"}, headers=tok).json()["data"] == []
 
 
 def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(state_backend, pg_engine):

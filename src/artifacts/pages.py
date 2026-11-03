@@ -327,6 +327,7 @@ class ArtifactPagesService:
         editor_gate: bool = False,
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
+        summary_source: str | None = None,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -366,6 +367,7 @@ class ArtifactPagesService:
             summary=checked["summary"],
             keywords=checked["keywords"],
             inherit_keywords=checked["keywords"] is None,
+            summary_source=summary_source if checked["summary"] else None,
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -463,6 +465,7 @@ class ArtifactPagesService:
         summary: str | None = None,
         keywords: builtins.list[str] | None = None,
         inherit_keywords: bool = False,
+        summary_source: str | None = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -559,7 +562,7 @@ class ArtifactPagesService:
                 publish_token=publish_token,
                 summary=summary,
                 keywords=keywords,
-                summary_source="author" if summary else None,
+                summary_source=(summary_source or "author") if summary else None,
                 inherit_keywords=inherit_keywords,
             )
         try:

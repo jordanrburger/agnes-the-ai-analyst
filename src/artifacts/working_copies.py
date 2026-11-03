@@ -1351,6 +1351,7 @@ class WorkingCopies:
                 editor_gate=True,
                 summary=base.get("summary") if summary is OMITTED else summary,
                 keywords=None if keywords is OMITTED else keywords,
+                summary_source=base.get("summary_source") if summary is OMITTED else None,
             )
         except BaseNotHead:
             if self.pages_repo.has_reserved(page_id):
