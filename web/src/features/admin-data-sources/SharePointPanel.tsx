@@ -491,7 +491,9 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     )
   }
 
-  const unique = scopeList.filter((s) => uniqueSeen.has(s.source_scope_id ?? ''))
+  const unique = scopeList.filter(
+    (s) => s.access_mode !== 'mirrored' && uniqueSeen.has(s.source_scope_id ?? ''),
+  )
 
   const groupsFor = (scope: SpScope) =>
     chosenGroups[scope.source_scope_id ?? ''] ?? new Set(scope.group_ids)
