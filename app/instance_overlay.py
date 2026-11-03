@@ -77,7 +77,9 @@ def load_raw_overlay() -> dict:
             status_code=500,
             detail=f"cannot read the instance.yaml overlay at {path}: {e}",
         ) from e
-    return data if isinstance(data, dict) else {}
+    from app.instance_config import normalize_renamed_feature_keys
+
+    return normalize_renamed_feature_keys(data) if isinstance(data, dict) else {}
 
 
 def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
@@ -94,7 +96,11 @@ def write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]
                 detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
                 "back up and remove the file, or fix it by hand",
             ) from e
-    overlay_payload = deep_merge(overlay_payload, sections)
+    from app.instance_config import normalize_renamed_feature_keys
+
+    overlay_payload = deep_merge(
+        normalize_renamed_feature_keys(overlay_payload), normalize_renamed_feature_keys(sections)
+    )
 
     tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
     tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))

@@ -353,6 +353,7 @@ export function groupNote(group: string, view: SettingsView): string | undefined
 }
 
 export const EXAMPLES: Record<string, string> = {
+  'ai.prices': '{\n  "gemini-2.5-flash": "input=0.30 output=2.50 cache_read=0.03"\n}',
   'ai.vertex.model_regions': '{\n  "claude-haiku-5-5": "us-east5"\n}',
   'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

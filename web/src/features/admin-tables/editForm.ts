@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/errors'
 import type { FormValues } from '../../patterns/FormPage'
 import type { EditPayload } from './editApi'
 import type { RegistryRow } from './types'
@@ -28,6 +29,9 @@ export const FILTER_DOC_KEYS = [
   'file_type',
 ]
 const FILTER_KEYS = [...FILTER_DOC_KEYS, 'fileType']
+
+export const SCHEDULE_REQUIRED =
+  'Enter a schedule (e.g. every 6h, daily 03:00) or choose another refresh mode.'
 
 export const FILTER_NOT_SQL_MESSAGE =
   "Keboola materialized source_query must be a JSON filter spec (columns/whereFilters/changedSince), not SQL. Use null for full-table export, or set query_mode='local' for DuckDB-based Keboola pulls."
@@ -326,7 +330,10 @@ function kbSchedule(values: FormValues): string | null {
   const refresh = text(values, 'refresh')
   if (refresh === 'on_change') return 'on_change'
   if (refresh === 'manual') return 'manual'
-  return text(values, 'schedule') || null
+  const schedule = text(values, 'schedule')
+  if (refresh === 'scheduled' && !schedule)
+    throw new ApiError(SCHEDULE_REQUIRED, 422, [{ field: 'schedule', message: SCHEDULE_REQUIRED }])
+  return schedule || null
 }
 
 function kbWhereFilters(values: FormValues): EditPayload['where_filters'] {

@@ -683,8 +683,7 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
         if not text.strip():
             raise UnsupportedDocument(
                 "this PDF has no extractable text: it looks like a scan (page images only). The file was "
-                "stored. Reading scanned pages needs OCR, which is off unless an admin enables "
-                "extraction.scan_ocr.enabled."
+                "stored. Add a text layer with OCR (most scanners and PDF tools can) and upload it again."
             )
         return ExtractResult(full_text=text)
 

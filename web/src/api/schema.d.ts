@@ -12488,6 +12488,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/llm-routes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm Route Preview
+         * @description What one kind of LLM work would have cost on another model: the last ``window`` of its recorded
+         *     tokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the
+         *     target model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501
+         *     otherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).
+         */
+        get: operations["llm_route_preview_api_admin_telemetry_llm_routes_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/next-actions": {
         parameters: {
             query?: never;
@@ -34647,11 +34670,6 @@ export interface paths {
          *
          *     Same anti-enumeration behavior as ``send_magic_link``: always answers
          *     "sent", regardless of whether the account exists.
-         *
-         *     ``next`` round-trips into the hidden field on ``login_magic_link.html``
-         *     but does not yet thread through the magic-link token to the post-verify
-         *     redirect — that redirect still lands on the operator-configured home
-         *     route (see ``verify_magic_link_get``).
          */
         post: operations["send_magic_link_web_auth_email_send_link_web_post"];
         delete?: never;
@@ -34667,19 +34685,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Verify Magic Link Get
-         * @description Click-through variant — verifies token, sets cookie, redirects to the
-         *     page the user originally asked for (``?next``) or the operator-configured
-         *     home route.
-         *
-         *     This is the URL we embed in outgoing emails (and the dev-fallback link), so
-         *     clicking it in a mail client logs the user in without a separate API call.
-         *
-         *     Rate limited 10/min per IP for the same reason as the POST variant —
-         *     don't let the click-through path bypass the brute-force throttle.
-         */
-        get: operations["verify_magic_link_get_auth_email_verify_get"];
+        get?: never;
         put?: never;
         /**
          * Verify Magic Link
@@ -34689,6 +34695,26 @@ export interface paths {
          *     ``reset_token`` (the same column doubles as the magic-link token).
          */
         post: operations["verify_magic_link_auth_email_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/email/verify/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Magic Link
+         * @description Sign in from the page an emailed link opens, with the ``web_csrf`` pair.
+         */
+        post: operations["confirm_magic_link_auth_email_verify_confirm_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -46747,7 +46773,7 @@ export interface components {
         };
         /**
          * ConversationArtifact
-         * @description One artifact of the "Artifacts in this conversation" strip.
+         * @description One artifact this conversation touched, as the chat lists it under Artifacts.
          */
         ConversationArtifact: {
             /** Artifact Id */
@@ -46953,6 +46979,8 @@ export interface components {
             } | null;
             /** Connections */
             connections?: string[] | null;
+            /** Created Via */
+            created_via?: "builder" | null;
             /** Description */
             description?: string | null;
             /** Graph Mode */
@@ -57277,6 +57305,41 @@ export interface components {
             /** Window */
             window: string;
         };
+        /** LlmRoutePreviewResponse */
+        LlmRoutePreviewResponse: {
+            /** Cached Input Share */
+            cached_input_share: number | null;
+            /** Calls */
+            calls: number;
+            /** Estimated Cost Per Call Usd */
+            estimated_cost_per_call_usd: number | null;
+            /** Estimated Cost Usd */
+            estimated_cost_usd: number;
+            /** Key */
+            key: string;
+            /** No Prompt Cache */
+            no_prompt_cache: boolean;
+            /** Notes */
+            notes: string[];
+            /** Ok Calls */
+            ok_calls: number;
+            /** Recorded Cost Per Call Usd */
+            recorded_cost_per_call_usd: number | null;
+            /** Recorded Cost Usd */
+            recorded_cost_usd: number;
+            /** Target */
+            target: string;
+            /** Target Model */
+            target_model: string;
+            /** Tokens */
+            tokens: {
+                [key: string]: number;
+            };
+            /** Unpriced */
+            unpriced: boolean;
+            /** Window */
+            window: string;
+        };
         /** LlmRouteRow */
         LlmRouteRow: {
             /** Calls */
@@ -58134,6 +58197,23 @@ export interface components {
              * @description Size of the zip in bytes.
              */
             size: number;
+        };
+        /** MagicLinkConfirm */
+        MagicLinkConfirm: {
+            /** Email */
+            email: string;
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /** Token */
+            token: string;
+        };
+        /** MagicLinkConfirmed */
+        MagicLinkConfirmed: {
+            /** Redirect */
+            redirect: string;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -72750,6 +72830,8 @@ export interface components {
             policy_mapping?: boolean | null;
             /** Policy Mapping Status */
             policy_mapping_status?: components["schemas"]["RegistryPolicyMappingStatus"][] | null;
+            /** Precision Notice */
+            precision_notice?: string[] | null;
             /** Primary Key */
             primary_key?: string[] | null;
             /** Profile After Sync */
@@ -102785,6 +102867,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LlmRoutesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_route_preview_api_admin_telemetry_llm_routes_preview_get: {
+        parameters: {
+            query: {
+                /** @description workload or workload/purpose */
+                key: string;
+                /** @description a tier (light, standard, heavy) or a model id */
+                target: string;
+                /** @description 7d|30d */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmRoutePreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -153224,18 +153358,18 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_get_auth_email_verify_get: {
+    verify_magic_link_auth_email_verify_post: {
         parameters: {
-            query: {
-                email: string;
-                token: string;
-                next?: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MagicLinkVerify"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -153257,7 +153391,7 @@ export interface operations {
             };
         };
     };
-    verify_magic_link_auth_email_verify_post: {
+    confirm_magic_link_auth_email_verify_confirm_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -153266,7 +153400,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MagicLinkVerify"];
+                "application/json": components["schemas"]["MagicLinkConfirm"];
             };
         };
         responses: {
@@ -153276,7 +153410,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MagicLinkConfirmed"];
                 };
             };
             /** @description Validation Error */

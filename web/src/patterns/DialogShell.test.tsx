@@ -51,4 +51,28 @@ describe('DialogShell', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(opener).toHaveFocus()
   })
+
+  it('asks before Escape discards typed input while unsaved_changes_guard is on', async () => {
+    const bootstrap = document.createElement('script')
+    bootstrap.id = 'agnes-bootstrap'
+    bootstrap.type = 'application/json'
+    bootstrap.textContent = JSON.stringify({ switches: { unsaved_changes_guard: true } })
+    document.body.append(bootstrap)
+    try {
+      const onDismiss = vi.fn()
+      render(<Harness onDismiss={onDismiss} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Open it' }))
+      await userEvent.type(await screen.findByRole('textbox', { name: 'Reason' }), 'half done')
+      await userEvent.keyboard('{Escape}')
+      await screen.findByRole('dialog', { name: 'Discard unsaved changes?' })
+      await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+      expect(onDismiss).not.toHaveBeenCalled()
+      expect(screen.getByRole('textbox', { name: 'Reason' })).toHaveValue('half done')
+      await userEvent.keyboard('{Escape}')
+      await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
+      expect(onDismiss).toHaveBeenCalledTimes(1)
+    } finally {
+      bootstrap.remove()
+    }
+  })
 })

@@ -267,6 +267,23 @@ def load_instance_config(*, strict: bool = False) -> dict:
     return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
 
 
+RENAMED_FEATURE_KEYS: tuple[tuple[str, str], ...] = (
+    ("artifact_collection_reader", "artifact_space_reader"),
+    ("artifact_collection_map", "artifact_space_map"),
+)
+
+
+def normalize_renamed_feature_keys(layer: Any) -> Any:
+    if not isinstance(layer, dict) or not isinstance(layer.get("features"), dict):
+        return layer
+    features = dict(layer["features"])
+    for old, new in RENAMED_FEATURE_KEYS:
+        if old in features:
+            value = features.pop(old)
+            features.setdefault(new, value)
+    return {**layer, "features": features}
+
+
 def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
@@ -317,7 +334,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
     try:
         from config.loader import load_instance_config as _load
 
-        base = _load() or {}
+        base = normalize_renamed_feature_keys(_load() or {})
         _static_config_error = None
         logger.info("Loaded instance.yaml base from config/")
     except Exception as e:
@@ -471,7 +488,7 @@ def _load_instance_config(*, strict: bool = False) -> dict:
             overlay = yaml.safe_load(raw or "") or {}
             from app.config_env_refs import resolve_overlay_env_refs
 
-            overlay = resolve_overlay_env_refs(overlay)
+            overlay = normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
             base = _deep_merge(base, overlay)
             logger.info("Merged overlay from %s", overlay_path)
         except Exception:
@@ -1267,6 +1284,12 @@ def get_data_app_discuss_chat_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("data_app_discuss_chat"))
+
+
+def get_unsaved_changes_guard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("unsaved_changes_guard"))
 
 
 def get_plugins_destination_enabled() -> bool:

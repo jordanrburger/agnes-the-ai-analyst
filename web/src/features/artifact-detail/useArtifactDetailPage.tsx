@@ -15,6 +15,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
+import { MIN_LINK_PASSWORD_LENGTH, serverMessage } from './access'
 import { abilities, confirmCopy, type ConfirmKind } from './actions'
 import {
   artifactDetailApi,
@@ -280,7 +281,7 @@ export function useArtifactDetailPage(
       setPrompt(null)
       refresh()
     },
-    onError: (error) => setProblem(`Could not set the password: ${error.message}`),
+    onError: (error) => setProblem(`Could not set the password: ${serverMessage(error)}`),
   })
 
   const editor = useMutation({
@@ -850,7 +851,7 @@ export function useArtifactDetailPage(
             open
             secret
             title="Set a password"
-            body="Readers must enter this to open the link."
+            body={`Readers must enter this to open the link. Use at least ${MIN_LINK_PASSWORD_LENGTH} characters.`}
             label="Password"
             confirmLabel="Save"
             busy={password.isPending}

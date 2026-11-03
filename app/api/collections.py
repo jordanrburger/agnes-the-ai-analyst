@@ -34,12 +34,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import unicodedata
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Any
 
 import sqlalchemy as sa
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
@@ -58,7 +61,7 @@ from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
-from src.file_storage import delete_corpus_file, store_corpus_file
+from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
@@ -72,12 +75,12 @@ from src.repositories import (
 from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_links import source_urls_for_files
-from src.sql_ident import quote_ident
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "collection_create"
 
 logger = logging.getLogger(__name__)
+_corpus_file_write_lock = threading.Lock()
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])
 
@@ -733,44 +736,34 @@ def _purge_derived_tabular_rows(corpus_id: str) -> None:
     + parquet) are already gone.
     """
 
-    from src.db import _get_data_dir
-    from src.orchestrator import SyncOrchestrator
-
     deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
     if not deleted_ids:
         return
+    _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)
 
-    source_name = f"collection_{corpus_id}"
+
+def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
+    from src.db import _get_data_dir
+    from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
+
     data_dir = _get_data_dir() / "extracts" / source_name / "data"
     ext_db = _get_data_dir() / "extracts" / source_name / "extract.duckdb"
 
-    # Remove parquet files and drop views from extract.duckdb.
-    for table_id in deleted_ids:
-        parquet = data_dir / f"{table_id}.parquet"
-        if parquet.exists():
+    with rebuild_mutex():
+        for table_id in table_ids:
+            parquet = data_dir / f"{table_id}.parquet"
+            if parquet.exists():
+                try:
+                    parquet.unlink()
+                except OSError as exc:
+                    logger.warning("could not remove parquet %s: %s", parquet, exc)
+
+        if ext_db.exists():
             try:
-                parquet.unlink()
-            except OSError as exc:
-                logger.warning("could not remove parquet %s: %s", parquet, exc)
+                drop_extract_tables(ext_db, table_ids)
+            except Exception as exc:
+                logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
 
-    # Drop the views from extract.duckdb (best-effort — DB may not exist yet
-    # if the file was never ingested, e.g. processing_status='rejected').
-    if ext_db.exists():
-        try:
-            from src.duckdb_conn import _open_duckdb
-
-            ec = _open_duckdb(str(ext_db))
-            try:
-                for table_id in deleted_ids:
-                    safe_name = table_id.replace('"', '""')
-                    ec.execute(f"DROP VIEW IF EXISTS {quote_ident(safe_name)}")
-                    ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            finally:
-                ec.close()
-        except Exception as exc:
-            logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
-
-    # Rebuild master views so the deleted tables are no longer queryable.
     try:
         SyncOrchestrator().rebuild_source(source_name)
     except Exception as exc:
@@ -903,41 +896,7 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
     for row in matching:
         table_registry_repo().unregister(row["id"])
 
-    from src.db import _get_data_dir
-    from src.orchestrator import SyncOrchestrator
-
-    data_dir = _get_data_dir() / "extracts" / source_name / "data"
-    ext_db = _get_data_dir() / "extracts" / source_name / "extract.duckdb"
-
-    for row in matching:
-        table_id = row["id"]
-        parquet = data_dir / f"{table_id}.parquet"
-        if parquet.exists():
-            try:
-                parquet.unlink()
-            except OSError as exc:
-                logger.warning("could not remove parquet %s: %s", parquet, exc)
-
-    if ext_db.exists():
-        try:
-            from src.duckdb_conn import _open_duckdb
-
-            ec = _open_duckdb(str(ext_db))
-            try:
-                for row in matching:
-                    table_id = row["id"]
-                    safe_name = table_id.replace('"', '""')
-                    ec.execute(f"DROP VIEW IF EXISTS {quote_ident(safe_name)}")
-                    ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            finally:
-                ec.close()
-        except Exception as exc:
-            logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
-
-    try:
-        SyncOrchestrator().rebuild_source(source_name)
-    except Exception as exc:
-        logger.warning("rebuild_source(%s) after single-file purge failed: %s", source_name, exc)
+    _remove_derived_tables(source_name, [row["id"] for row in matching])
 
 
 @router.patch("/{collection_id}")
@@ -1074,7 +1033,7 @@ def update_collection(
 
 
 @router.delete("/{collection_id}", status_code=204)
-async def delete_collection(
+def delete_collection(
     collection_id: str,
     user: dict = Depends(get_current_user),
 ):
@@ -1101,8 +1060,15 @@ async def delete_collection(
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo
 
-    _schedule_derived_purge(collection_id)
-    file_corpora_repo().soft_delete(collection_id)
+    with _corpus_file_write_lock:
+        if file_corpora_repo().get(collection_id) is None:
+            raise HTTPException(status_code=404, detail="collection_not_found")
+        file_corpora_repo().soft_delete(collection_id)
+    try:
+        _schedule_derived_purge(collection_id)
+    except Exception:
+        file_corpora_repo().restore(collection_id)
+        raise
     resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     logger.info("collection deleted id=%s by=%s", collection_id, user.get("email"))
 
@@ -1432,6 +1398,21 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
         path=row.get("path"),
         source_stable_id=source_stable_id,
     )
+
+
+def _upsert_corpus_file_serialized(
+    collection_id: str, upload: UploadFile, *, rejected_detail: dict | None = None, **fields: Any
+) -> tuple[dict, bool, int]:
+    storage_path = fields.get("storage_path")
+    with _corpus_file_write_lock:
+        if storage_path and not Path(storage_path).exists():
+            upload.file.seek(0)
+            store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
+        file_id, needs_processing, claims_purged = _upsert_corpus_file(collection_id, **fields)
+        cf_repo = corpus_files_repo()
+        if rejected_detail is not None:
+            cf_repo.set_status(file_id, status="rejected", detail=rejected_detail)
+        return cf_repo.get(file_id), needs_processing, claims_purged
 
 
 def _upsert_corpus_file(
@@ -2056,8 +2037,11 @@ async def upload_files(
             # path/source anchor.
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
-            file_id, _, claims_purged = _upsert_corpus_file(
+            row, _, claims_purged = await run_in_threadpool(
+                _upsert_corpus_file_serialized,
                 collection_id,
+                upload,
+                rejected_detail={"reason": "unsupported_type", "filename": fname},
                 path=effective_path,
                 stable_id=effective_stable_id,
                 source_doc_id=source_doc_id,
@@ -2069,12 +2053,6 @@ async def upload_files(
                 storage_path=storage_path,
                 sources_repo=sources_repo,
             )
-            cf_repo.set_status(
-                file_id,
-                status="rejected",
-                detail={"reason": "unsupported_type", "filename": fname},
-            )
-            row = cf_repo.get(file_id)
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             any_rejected = True
 
@@ -2106,8 +2084,10 @@ async def upload_files(
             # Match-then-insert-or-update-in-place. `needs_processing` is
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
-            file_id, needs_processing, claims_purged = _upsert_corpus_file(
+            row, needs_processing, claims_purged = await run_in_threadpool(
+                _upsert_corpus_file_serialized,
                 collection_id,
+                upload,
                 path=path,
                 stable_id=stable_id,
                 source_doc_id=source_doc_id,
@@ -2120,7 +2100,7 @@ async def upload_files(
                 sources_repo=sources_repo,
                 defer_row_purge=_defer_purge_to_ordered_job,
             )
-            row = cf_repo.get(file_id)
+            file_id = row["id"]
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
                 _to_ingest.append(file_id)
@@ -2474,7 +2454,7 @@ async def move_file(
 
 
 @router.delete("/{collection_id}/files/{file_id}", status_code=204)
-async def delete_file(
+def delete_file(
     collection_id: str,
     file_id: str,
     user=Depends(require_collection_edit("{collection_id}")),
@@ -2490,7 +2470,11 @@ async def delete_file(
     _require_sp_readable_file(file_id, user)
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
-    _purge_file_row(collection_id, row)
+    with _corpus_file_write_lock:
+        row = cf_repo.get(file_id)
+        if not row or row.get("corpus_id") != collection_id:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        _purge_file_row(collection_id, row)
     _record_corpus_file_event(
         corpus_id=collection_id,
         file_id=file_id,
@@ -2529,7 +2513,7 @@ def _is_stale_processing(row: dict) -> bool:
 
 
 @router.post("/{collection_id}/files/{file_id}/reingest", status_code=202)
-async def reingest_file(
+def reingest_file(
     collection_id: str,
     file_id: str,
     background_tasks: BackgroundTasks,
@@ -2574,39 +2558,45 @@ async def reingest_file(
     if row.get("processing_status") == "processing" and not _is_stale_processing(row):
         raise HTTPException(status_code=409, detail="reingest_in_progress")
 
-    # Before anything is purged or enqueued: a derived table an admin has
-    # attached an access policy to is not re-ingestable from here (#2147).
-    _refuse_reingest_of_policied_file(collection_id, file_id)
-
     from app.roles import Role, role_enabled
     from src.ingest.runner import mark_reingest_requested
 
-    if role_enabled(Role.WORKER):
-        _purge_derived_tabular_row_for_file(collection_id, file_id)
-        mark_reingest_requested(file_id, row.get("processing_detail"))
+    with _corpus_file_write_lock:
+        row = cf_repo.get(file_id)
+        if not row or row.get("corpus_id") != collection_id or file_corpora_repo().get(collection_id) is None:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        if row.get("processing_status") == "processing" and not _is_stale_processing(row):
+            raise HTTPException(status_code=409, detail="reingest_in_progress")
+        _refuse_reingest_of_policied_file(collection_id, file_id)
+        if role_enabled(Role.WORKER):
+            _purge_derived_tabular_row_for_file(collection_id, file_id)
+            mark_reingest_requested(file_id, row.get("processing_detail"))
 
-        from src.ingest.runner import ingest_file
+            from src.ingest.runner import ingest_file
 
-        background_tasks.add_task(ingest_file, file_id)
-    else:
-        from src.repositories import jobs_repo
+            background_tasks.add_task(ingest_file, file_id)
+        else:
+            from src.repositories import jobs_repo
 
-        pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
-        try:
-            jobs_repo().enqueue(
-                "collections-purge",
-                payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
-                idempotency_key=f"collections-purge:{collection_id}:{file_id}",
-            )
-        except Exception:
-            current = cf_repo.get(file_id) or {}
-            if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
-                cf_repo.set_status(
-                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+            pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
+            try:
+                jobs_repo().enqueue(
+                    "collections-purge",
+                    payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
+                    idempotency_key=f"collections-purge:{collection_id}:{file_id}",
                 )
-            raise
+            except Exception:
+                current = cf_repo.get(file_id) or {}
+                if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
+                    cf_repo.set_status(
+                        file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+                    )
+                raise
+        current = cf_repo.get(file_id)
 
-    return _files_out([cf_repo.get(file_id)], read_scope_for_request(user))[0]
+    if current is None:
+        raise HTTPException(status_code=404, detail="file_not_found")
+    return _files_out([current], read_scope_for_request(user))[0]
 
 
 # ---------------------------------------------------------------------------

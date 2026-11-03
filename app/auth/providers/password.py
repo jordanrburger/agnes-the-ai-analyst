@@ -21,6 +21,8 @@ from app.auth.provider_registry import require_provider, sign_in_door_for_email
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from app.web.csrf import link_page_csrf_refusal
+from src.password_policy import MIN_PASSWORD_LEN
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -45,7 +47,6 @@ router = APIRouter(
 
 RESET_TOKEN_TTL = timedelta(hours=24)
 SETUP_TOKEN_TTL = timedelta(days=7)
-MIN_PASSWORD_LEN = 8
 
 
 def _audit(user_id: str, action: str, result: str | None = None) -> None:
@@ -270,8 +271,8 @@ def _password_login_error(next_path: str, code: str) -> RedirectResponse:
     return RedirectResponse(url=f"/login/password?error={code}{suffix}", status_code=302)
 
 
-def _form_error(error: str, reason: str = "") -> JSONResponse:
-    return JSONResponse({"detail": error, "reason": reason}, status_code=400)
+def _form_error(error: str, reason: str = "", status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"detail": error, "reason": reason}, status_code=status_code)
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
@@ -644,6 +645,8 @@ async def reset_confirm(
     referer leaks have surfaced partial tokens before, and there's no
     reason to allow unbounded attempts.
     """
+    if (refusal := link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     if sso_forced_for_email(email):
         # The redemption leg too, not just the request leg: a link minted
@@ -871,6 +874,8 @@ async def setup_confirm(
     high-entropy ``setup_token`` should still not be brute-forceable at
     unbounded RPS in case a partial token leaks via logs / referer.
     """
+    if (refusal := link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     door = sign_in_door_for_email(email)
     if door:

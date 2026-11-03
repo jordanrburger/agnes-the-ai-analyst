@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import type { AdminTablesClient } from './api'
+import { SCHEDULE_REQUIRED } from './editForm'
 import { filtersProblem } from './whereFilters'
 import { pluralWord } from '../../patterns/pluralize'
 
@@ -256,7 +257,7 @@ export function validateRegister(form: RegisterForm): string | null {
   if (form.source === 'keboola' && form.mode === 'custom' && form.tables.length > 1)
     return 'A filtered export registers one table. Pick a single table or another access mode.'
   if (shape.refresh && form.refresh === 'scheduled' && !form.schedule.trim())
-    return 'Enter a schedule (for example every 6h, daily 03:00) or choose another refresh mode.'
+    return SCHEDULE_REQUIRED
   if (shape.strategy && form.strategy === 'partitioned' && !form.partitionBy.trim())
     return 'A partition-by column is required for the partitioned strategy.'
   if (shape.filter && parseFilters(form.whereFilters) === null)
