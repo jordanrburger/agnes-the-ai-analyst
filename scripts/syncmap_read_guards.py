@@ -114,7 +114,9 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
             ),
-            *_pairs(
+            *_pairs("src/repositories/file_corpora_pg.py", "retire_if_empty"),
+("src/repositories/file_corpora.py", "retire_if_empty"),
+(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),
             ),
