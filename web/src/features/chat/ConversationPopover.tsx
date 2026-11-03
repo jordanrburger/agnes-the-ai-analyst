@@ -61,8 +61,11 @@ export const ConversationPopover = ({
   const shownFiles = deliverablesFirst(listing?.files ?? []).filter((file) =>
     matchesAllTerms([file.name, file.path], term),
   )
-  const nothingMatches =
-    term.trim() !== '' && shownArtifacts.length === 0 && shownFiles.length === 0
+  const filtering = term.trim() !== ''
+  const filesComplete =
+    !files.isPending && !files.isError && listing?.supported === true && !listing.truncated
+  const hideFiles = noFiles || (filtering && filesComplete && shownFiles.length === 0)
+  const nothingMatches = filtering && shownArtifacts.length === 0 && hideFiles
   const toggle = (next: boolean) => {
     setOpen(next)
     if (!next) setQuery('')
@@ -135,7 +138,7 @@ export const ConversationPopover = ({
                   ))}
                 </section>
               )}
-              {!noFiles && !(term.trim() && shownFiles.length === 0) && (
+              {!hideFiles && (
                 <section aria-labelledby="chat-contents-files">
                   <GroupHeading
                     id="chat-contents-files"
@@ -167,6 +170,11 @@ export const ConversationPopover = ({
                       {saves.error && (
                         <p role="alert" className="tw:m-0 tw:text-sm tw:text-destructive">
                           {saves.error}
+                        </p>
+                      )}
+                      {filtering && shownFiles.length === 0 && (
+                        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+                          No recent files match “{query.trim()}”.
                         </p>
                       )}
                       {shownFiles.map((file) => (
