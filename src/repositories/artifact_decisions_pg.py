@@ -26,6 +26,7 @@ _UPDATABLE = frozenset(
         "decided_by_user_id",
         "decided_by_name",
         "decided_at",
+        "page_id",
         "version_number",
         "source_thread_ids",
         "supersedes_id",
@@ -70,6 +71,7 @@ class ArtifactDecisionsPgRepository:
         source_thread_ids: list[str],
         supersedes_id: str | None,
         recorded_by: str | None,
+        page_id: str | None = None,
         before_write: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         decision_id = prefixed("adc")
@@ -83,6 +85,7 @@ class ArtifactDecisionsPgRepository:
             "decided_by_user_id": decided_by_user_id,
             "decided_by_name": decided_by_name,
             "decided_at": decided_at,
+            "page_id": page_id,
             "version_number": version_number,
             "source_thread_ids": json.dumps(source_thread_ids),
             "supersedes_id": supersedes_id,
@@ -95,9 +98,9 @@ class ArtifactDecisionsPgRepository:
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
-                        "decided_by_user_id, decided_by_name, decided_at, version_number, source_thread_ids, "
+                        "decided_by_user_id, decided_by_name, decided_at, page_id, version_number, source_thread_ids, "
                         "supersedes_id, recorded_by) VALUES (:id, :artifact_id, :title, :statement, :rationale, "
-                        ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :version_number, "
+                        ":outcome, :decided_by_user_id, :decided_by_name, :decided_at, :page_id, :version_number, "
                         "CAST(:source_thread_ids AS jsonb), :supersedes_id, :recorded_by)"
                     ),
                     params,
@@ -126,6 +129,7 @@ class ArtifactDecisionsPgRepository:
         imported_created_at: datetime | None,
         imported_original_id: str,
         imported_recorder_name: str | None,
+        page_id: str | None = None,
     ) -> str:
         if ctx.artifact_id != artifact_id:
             raise ValueError("the import context belongs to another artifact")
@@ -134,10 +138,10 @@ class ArtifactDecisionsPgRepository:
         conn.execute(
             sa.text(
                 "INSERT INTO artifact_decisions (id, artifact_id, title, statement, rationale, outcome, "
-                "decided_by_user_id, decided_by_name, decided_at, version_number, source_thread_ids, "
+                "decided_by_user_id, decided_by_name, decided_at, page_id, version_number, source_thread_ids, "
                 "supersedes_id, recorded_by, imported_author_name, imported_created_at, imported_original_id, "
                 "imported_recorder_name) VALUES (:id, :artifact_id, :title, :statement, :rationale, :outcome, "
-                "NULL, :decided_by_name, :decided_at, :version_number, CAST(:source_thread_ids AS jsonb), "
+                "NULL, :decided_by_name, :decided_at, :page_id, :version_number, CAST(:source_thread_ids AS jsonb), "
                 ":supersedes_id, :recorded_by, :iauthor, :icreated, :ioriginal, :irecorder)"
             ),
             {
@@ -149,6 +153,7 @@ class ArtifactDecisionsPgRepository:
                 "outcome": outcome,
                 "decided_by_name": decided_by_name,
                 "decided_at": decided_at,
+                "page_id": page_id,
                 "version_number": version_number,
                 "source_thread_ids": json.dumps(source_thread_ids),
                 "supersedes_id": supersedes_id,

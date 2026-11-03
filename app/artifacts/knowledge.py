@@ -154,6 +154,7 @@ def _decision_item(row: dict) -> dict:
         "statement_truncated": cut,
         "decided_by_name": row.get("decided_by_name"),
         "decided_at": row.get("decided_at"),
+        "page_id": row.get("page_id"),
         "version_number": row.get("version_number"),
     }
 
@@ -169,6 +170,7 @@ def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
         "kind": row.get("kind"),
         "origin": row.get("origin"),
         "author_name": row.get("author_name"),
+        "page_id": row.get("page_id"),
         "version_number": row.get("version_number"),
         "addressed_in_version": row.get("addressed_in_version"),
         "quote": quote,
@@ -177,7 +179,7 @@ def _comment_item(svc: Any, pub: dict, row: dict) -> dict:
         "body_truncated": cut,
         "reply_count": len(row.get("replies") or []),
         "created_at": row.get("created_at"),
-        "url": svc.comment_url(pub, row["id"]) if row.get("id") else None,
+        "url": svc.comment_url(pub, row["id"], page_id=row.get("page_id")) if row.get("id") else None,
     }
 
 
@@ -238,10 +240,13 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
         ),
         "decisions": (f"artifact_decisions(artifact_id={ref})", f"agnes artifact decision list {aid}"),
         "comments.open": (
-            f'artifact_comments(artifact_id={ref}, status="open")',
-            f"agnes artifact comments {aid} --status open",
+            f'artifact_comments(artifact_id={ref}, status="open", all_pages=True)',
+            f"agnes artifact comments {aid} --status open --all-pages",
         ),
-        "comments.recent": (f"artifact_comments(artifact_id={ref})", f"agnes artifact comments {aid}"),
+        "comments.recent": (
+            f"artifact_comments(artifact_id={ref}, all_pages=True)",
+            f"agnes artifact comments {aid} --all-pages",
+        ),
         "comment.body": (
             f"artifact_comment_get(artifact_id={ref}, thread_id=<id>)",
             f"agnes artifact comments {aid} --thread ID",
@@ -346,7 +351,7 @@ def build(
     current = [_decision_item(r) for r in decision_rows if not r.get("superseded")]
     superseded = len(decision_rows) - len(current)
 
-    listed = svc.list_comments(actor=actor, artifact_id=aid)
+    listed = svc.list_comments(actor=actor, artifact_id=aid, all_pages=True)
     threads = sorted(listed["data"], key=lambda r: str(r.get("created_at") or ""), reverse=True)
     open_threads = [_comment_item(svc, pub, r) for r in threads if r.get("status") == "open"]
     closed = [r for r in threads if r.get("status") != "open"]

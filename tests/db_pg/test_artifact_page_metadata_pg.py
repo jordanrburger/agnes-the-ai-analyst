@@ -185,7 +185,7 @@ def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(state_backen
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
-    command.upgrade(cfg, "0472_artifact_page_metadata")
+    command.upgrade(cfg, "0475_artifact_page_metadata")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u9', 'u9@example.com') ON CONFLICT DO NOTHING"))
         conn.execute(
@@ -204,8 +204,8 @@ def test_the_downgrade_refuses_while_a_page_revision_holds_metadata(state_backen
             )
         )
     with pytest.raises(Exception, match="carry a summary or keywords"):
-        command.downgrade(cfg, "0471_artifact_home_page")
+        command.downgrade(cfg, "0474_artifact_page_comments")
     with pg_engine.begin() as conn:
         conn.execute(sa.text("UPDATE artifact_page_versions SET summary = NULL"))
-    command.downgrade(cfg, "0471_artifact_home_page")
+    command.downgrade(cfg, "0474_artifact_page_comments")
     command.upgrade(cfg, "head")

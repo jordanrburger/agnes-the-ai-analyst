@@ -42,6 +42,7 @@ class ImportedPageVersion:
     author_name: str | None
     created_at: datetime | None
     summary_source: str | None = None
+    aliases: tuple[str, ...] = ()
 
 
 class ImportContext:

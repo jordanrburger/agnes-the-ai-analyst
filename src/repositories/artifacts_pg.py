@@ -2381,7 +2381,8 @@ class ArtifactsPgRepository:
         conn.execute(
             sa.text(
                 "UPDATE artifact_decisions SET version_number = NULL, updated_at = current_timestamp "
-                "WHERE artifact_id = :pid AND version_number = :n"
+                "WHERE artifact_id = :pid AND version_number = :n "
+                "AND (page_id IS NULL OR page_id = 'ap_' || md5('home:' || artifact_id))"
             ),
             {"pid": artifact_id, "n": number},
         )
@@ -2572,9 +2573,7 @@ class ArtifactsPgRepository:
         """Every object key a live row still points at — the reconcile pass's
         "keep" set, against which an orphan in the bucket is anything else."""
         with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.text(_REFERENCED_KEYS_SQL)
-            ).scalars()
+            rows = conn.execute(sa.text(_REFERENCED_KEYS_SQL)).scalars()
             return {k for k in rows if k}
 
     def card_inputs(self) -> list[dict[str, Any]]:

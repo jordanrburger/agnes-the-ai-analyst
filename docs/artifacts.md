@@ -1905,7 +1905,7 @@ Postgres-only, migration `0157_artifact_summaries`).
   create|update`; MCP `summary`/`keywords` on
   `artifact_create`/`artifact_update`.
 - Page versions carry the same three columns on `artifact_page_versions`
-  (migration `0472_artifact_page_metadata`), set at publish only: `summary` /
+  (migration `0475_artifact_page_metadata`), set at publish only: `summary` /
   `keywords` on `POST /api/artifacts/{id}/pages` and `.../pages/{page}/versions`,
   `--summary`/`--keywords` on `agnes artifact page create|update`, MCP
   `artifact_page_create`/`artifact_page_publish`, and the editor's Publish
@@ -2752,6 +2752,31 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+A thread belongs to one page (migration `0472`, `artifact_comment_threads.page_id`,
+NOT NULL, composite FK `(artifact_id, page_id)` to `artifact_pages`). `page_id` is
+optional on create and list in REST (`page_id` in the body or query), MCP
+(`artifact_comment`, `artifact_comments`) and the CLI (`--page`): omitted means the
+home page, `home` and the canonical home id both name it, an explicit empty value is
+refused, and any other page needs `artifact_knowledge_spaces`. `version` and
+`addressed_in_version` then mean that page's revisions, so a comment on page revision 3
+never lands on home revision 3. Lists and `counts` cover the one page asked for (home by
+default); the knowledge bundle lists every page and each item carries `page_id`. A thread
+returns `page_id` (`home` for the home page) and `page_canonical_id`. The page, the
+revision and the anchor of a thread never change (a database trigger refuses it); status,
+note and replies do. Only open passage comments hold a revision against deletion, scoped
+to the thread's page. Creation re-checks, inside the insert transaction and after locking
+the artifact row, that the artifact is live, the caller may still comment and the revision
+(and page) still exists; deleting a home revision counts open passage comments under the
+same lock, so one of the two wins and no thread is left on a deleted revision. A retried
+create after a lost response makes a second thread on the same page (there is no
+idempotency key); delete the duplicate. Threads of a trashed or unpublished page are hidden from
+everyone who cannot manage the artifact (list, get, reply, status, delete answer 404, as the page
+itself does) and from the knowledge bundle; an Editor keeps them for cleanup. Changing a status takes
+the artifact lock and re-checks the revision: addressing needs the revision to exist, and reopening a
+passage thread whose revision was deleted is refused. The dashboard's open-comment count stays
+artifact-wide across pages. With the switch off, threads on other pages answer
+404 on every route and list, create and decision routes refuse any page but `home`.
+
 On the reader host, `GET /p/<share_id>/comments` marks each thread and each
 reply with `author_name`, `mine` and `author_key`: a 16-hex pseudonym,
 HMAC-SHA256 of the artifact id and the author's user id under the instance's
@@ -3324,7 +3349,16 @@ cannot be edited, cited or superseded; a decision is its own record:
   `decided_by_name` (text such as "CEO" when the decider was a meeting or has
   no account), `decided_at`, an optional `version_number`, the
   `source_thread_ids` of the comments it came from and an optional
-  `supersedes_id`. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
+  `supersedes_id`. `page_id` (nullable, migration `0472`) says which page the
+  decision is about: omitted with no revision it stays NULL (about the whole
+  artifact); omitted with `version_number` it is the home page; `page_id` alone
+  records the page without a revision; `version_number` is validated against that
+  page. Decisions stay editable: `page_id: null` clears the target (page and
+  revision, unless a `version_number` is sent with it, which then means home); `version_number: null`
+  alone removes only the revision and keeps the page (MCP `clear_page` / `clear_version`, CLI
+  `--clear-page` / `--clear-version`). With the switch off a decision stored on a non-home page reads as
+  about the whole artifact and refuses target edits. Deleting
+  a home revision clears `version_number` only on home decisions. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
   (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
 - Every reader of the artifact lists and reads decisions; only an Editor
   (`manage` level: owner, Editor, admin) creates, edits, supersedes or deletes
@@ -6445,6 +6479,20 @@ binary archive.
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.
+- **Page aliases.** `pages[].aliases` lists the ids that earlier generations of the
+  archive used for the page: every alias row of the page, and for the home page also
+  its real `ap_` id on the exporting instance (`[]` when none; a reader treats an
+  omitted field as empty). On import each page receives its archive id plus the listed
+  aliases as `artifact_page_aliases` rows, inside the transaction that creates the
+  page and records import progress (the home aliases in one step of their own); links
+  written against any earlier generation keep resolving after a second export and
+  import. An alias that is not an `ap_` id, repeats, or equals a page id of the same
+  archive refuses the whole import (`archive_invalid`, member `pages[..].aliases`).
+  The resolver tries the live page id first and an alias second, and only with
+  `artifact_knowledge_spaces` on. The migration's downgrade refuses while alias rows
+  exist; deploy with writers stopped. `page_links.extract_targets` lists the link
+  targets of a Markdown source with the builder's parser (code, plain text and
+  malformed destinations excluded).
 - **Manifest.** Envelope: `format`, `schema`, `scope`, `export_id`, `exported_at`,
   `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
   refuses any it does not know; none today), `link_rewrite`, `complete` and
@@ -6456,8 +6504,10 @@ binary archive.
   keywords, `properties` (empty today), system references and digests, author and
   date claims with their provenance, and the file paths with sha256 and size.
   `assets[]` is empty today. `comments[]` carry `target` (`page_id`, `revision`,
-  `selector`), replies, status and the revision they were addressed in;
-  `decisions[]` carry an evidence `target`; `links[]` are informational related
+  `selector`), replies, status and the revision they were addressed in (a revision of
+  the target page); `decisions[]` carry an evidence `target` (`page_id` and an optional
+  `revision`; a decision about the whole artifact has none, a decision that names a page
+  without a revision keeps it); `links[]` are informational related
   artifacts (never recreated as edges); `projections[]` lists every generated
   reading file with its sha256; `excluded` is the fixed list of everything
   deliberately not carried (sharing, links, passwords, webhooks, live-data
@@ -6566,8 +6616,7 @@ only.
 - **Replayed from the history.** The importer reads only `.agnes/` (the reading
   files are checked for edits, then ignored): `home` revisions become the main
   versions and `ap_...` pages become Pages. Content this version cannot hold yet
-  (comments or decisions on a Page other than `home`, Page revisions with queries,
-  a cover, system references or no Markdown) is refused before anything is written
+  (Page revisions with queries, a cover, system references or no Markdown) is refused before anything is written
   as `422 unsupported_content` naming the items; the exporter never produces it. A
   comment or decision whose target revision the archive lists as unavailable is
   stored without that revision (version 0 for a comment) and listed in the report

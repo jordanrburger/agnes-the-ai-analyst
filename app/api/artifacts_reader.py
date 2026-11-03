@@ -1032,6 +1032,7 @@ def _thread_payload(
                 "id": thread["id"],
                 "kind": thread.get("kind") or ("passage" if thread.get("selector") else "document"),
                 "origin": thread.get("origin") or "comment",
+                "page_id": thread.get("page_id") or "home",
                 "version_number": thread["version_number"],
                 "selector": thread.get("selector") or {},
                 "title": thread.get("title"),
@@ -2538,8 +2539,27 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
     return _Primed(first, iterator)
 
 
+def _canonical_page_redirect(
+    request: Request, ctx: ReaderContext, ref: Any, page_id: str, number: int | None = None
+) -> Response | None:
+    if ref.is_home or ref.canonical_id == page_id:
+        return None
+    _reader_page(ctx, ref.canonical_id, number)
+    marker = "/pages/" + quote(page_id, safe="")
+    tail = request.url.path.split(marker, 1)[1]
+    path = _page_path(ctx, ref.canonical_id) + tail
+    response = RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=302)
+    response.headers["cache-control"] = "private, no-store"
+    apply_chrome_headers(response)
+    return response
+
+
 def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id, number)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         response = _page_home(request, ctx, number, suffix="/raw" if raw and number is None else "")
         if raw and number is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
@@ -2718,7 +2738,11 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
 def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
 ) -> Response:
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id, version)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         response = _page_home(request, ctx, suffix="/export/markdown")
         if version is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode(
@@ -2741,7 +2765,11 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
 
-    if resolve_page(ctx.artifact_id, page_id).is_home:
+    ref = resolve_page(ctx.artifact_id, page_id)
+    moved = _canonical_page_redirect(request, ctx, ref, page_id)
+    if moved is not None:
+        return moved
+    if ref.is_home:
         return _page_home(request, ctx, suffix="/versions")
     page, _ = _reader_page(ctx, page_id)
     parent = resolve_space_context(request, ctx)
@@ -2850,7 +2878,8 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     return _document_response(
         _linked(stream, ctx.artifact, _version_source(ctx, number)),
         request=request,
-        tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number)
+        tail=_tail(ctx, request, number),
+        head=_ai_snippet(ctx, number),
     )
 
 
@@ -3199,9 +3228,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
         + html_mod.escape(_host_origin(), quote=True)
         + '"></script>'
     )
-    stream = _linked(
-        _open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number))
-    )
+    stream = _linked(_open_document(ctx, int(number), source="review"), ctx.artifact, _version_source(ctx, int(number)))
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
     forms_tail = b""
     if ctx.artifact.get("form_responses"):
@@ -3568,10 +3595,17 @@ def _visible_threads(ctx: ReaderContext) -> list[dict]:
 
 
 @router.get("/p/{share_id}/comments", dependencies=[Depends(_require_host_scope)])
-def list_comments(status: str | None = None, kind: str | None = None, ctx: ReaderContext = _READ) -> Response:
+def list_comments(
+    status: str | None = None,
+    kind: str | None = None,
+    page_id: str | None = Query(default=None, max_length=64),
+    ctx: ReaderContext = _READ,
+) -> Response:
     """Passage and document comments the caller may see, with ``counts`` per
     status, ``scope`` (``all`` / ``own``) and ``may_comment``."""
-    out = _service().list_comments(actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind)
+    out = _service().list_comments(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind, page_id=page_id
+    )
     names = _author_names(ctx.artifact_id, out["data"])
     response = JSONResponse(
         {
@@ -3640,11 +3674,14 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     text = body.get("body") if isinstance(body.get("body"), str) else ""
     exact = body.get("exact") if isinstance(body.get("exact"), str) else ""
     mentions = body.get("mentions")
+    page_id = body.get("page_id")
+    if page_id is not None and not isinstance(page_id, str):
+        page_id = ""
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
         if exact:
-            number = version if version is not None else ctx.artifact.get("head_version")
+            number = version if version is not None else _service().comment_default_revision(ctx.artifact_id, page_id)
             if number is None:
                 raise NotFound("this artifact has no live version")
             thread = _service().create_comment(
@@ -3658,6 +3695,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                     "suffix": body.get("suffix") or "",
                 },
                 mentions=mentions,
+                page_id=page_id,
             )
         else:
             thread = _service().create_comment(
@@ -3667,6 +3705,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 version_number=version,
                 title=body.get("title") if isinstance(body.get("title"), str) else None,
                 mentions=mentions,
+                page_id=page_id,
             )
         _audit_comment(
             ctx,

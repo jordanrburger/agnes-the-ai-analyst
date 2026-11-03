@@ -694,6 +694,13 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+A page of a document with pages can be commented on too, through the API, the
+`agnes artifact comment --page` command or your assistant: a comment names the
+page and the revision of that page it is about, and the list of comments shows
+one page at a time (the home page unless you name another). A decision can name
+a page the same way. Comments and decisions on pages travel with an artifact
+export and import.
+
 Comments and replies are written in Markdown — headings, lists, bold,
 `code`, quotes and links show formatted on the review page.
 
@@ -944,7 +951,8 @@ folder, never from them. If you edit, delete, rename or add a file next to
 because your edits would be lost; export again or put the files back. Zipping the
 folder again with your system's zip tool is fine as long as nothing inside was
 edited. Links
-inside the pages are not rewritten. Archives exported
+inside the pages are not rewritten, and links to a Page by an id from an earlier
+export keep working after you export and import again. Archives exported
 before the Space rename (format schema 2) still import. Archives in the oldest format
 (schema 1) are not imported: export the artifact again from the instance that holds it.
 

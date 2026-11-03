@@ -975,7 +975,15 @@ def test_working_copy_page_target_maps_both_home_refs_to_the_home_sentinel(monke
     from src.artifacts.pages import home_page_id
     from src.artifacts.working_copies import normalize_page_id
 
+    class _NoPages:
+        def get(self, artifact_id, page_id, **_):
+            return None
+
+        def alias_target(self, artifact_id, alias, **_):
+            return None
+
     ap = "ap_" + "a" * 32
+    monkeypatch.setattr("src.artifacts.pages.artifact_pages_repo", lambda: _NoPages())
     monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
     assert normalize_page_id("home", "art1") is None
     assert normalize_page_id(home_page_id("art1"), "art1") is None

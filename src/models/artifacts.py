@@ -395,6 +395,7 @@ class ArtifactCommentThread(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, nullable=False)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     selector: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -416,6 +417,13 @@ class ArtifactCommentThread(Base):
     imported_status_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_comment_threads_page",
+            ondelete="CASCADE",
+        ),
+        Index("ix_artifact_comment_threads_page_version", "artifact_id", "page_id", "version_number"),
         Index("ix_pub_comment_threads_pub_version", "artifact_id", "version_number"),
         Index("ix_pub_comment_threads_pub_status", "artifact_id", "status", "created_at"),
         CheckConstraint("status IN ('open', 'addressed', 'dismissed')", name="ck_pub_comment_threads_status"),
@@ -786,6 +794,7 @@ class ArtifactDecision(Base):
     decided_by_user_id: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"))
     decided_by_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    page_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_thread_ids: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     supersedes_id: Mapped[str | None] = mapped_column(
@@ -806,6 +815,12 @@ class ArtifactDecision(Base):
 
     __table_args__ = (
         CheckConstraint("outcome IN ('accepted', 'rejected', 'deferred')", name="ck_artifact_decisions_outcome"),
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_decisions_page",
+        ),
+        Index("ix_artifact_decisions_page", "artifact_id", "page_id"),
         Index("ix_artifact_decisions_artifact", "artifact_id", "decided_at"),
         Index(
             "uq_artifact_decisions_supersedes",
@@ -1315,6 +1330,24 @@ class ArtifactPage(Base):
     trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactPageAlias(Base):
+    __tablename__ = "artifact_page_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_page_aliases_page",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("alias ~ '^ap_[0-9a-f]{32}$'", name="ck_artifact_page_aliases_alias"),
+        Index("ix_artifact_page_aliases_page", "artifact_id", "page_id"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    alias: Mapped[str] = mapped_column(String, primary_key=True)
+    page_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
 class ArtifactPageVersion(Base):

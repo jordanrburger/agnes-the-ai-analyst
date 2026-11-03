@@ -178,7 +178,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
     ),
 }
 GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
-    "comment": frozenset({"mentions"}),
+    "comment": frozenset({"mentions", "page_id"}),
     "reply": frozenset({"mentions"}),
     "version": frozenset(),
 }

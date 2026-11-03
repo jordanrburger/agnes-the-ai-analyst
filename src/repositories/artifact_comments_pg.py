@@ -19,7 +19,7 @@ Storage only: who may write, see or move a thread is decided by
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -50,9 +50,17 @@ def _filters(
     kind: str | None = None,
     author_user_id: str | None = None,
     origin: str | None = None,
+    page_id: str | None = None,
+    exclude_page_ids: Collection[str] = (),
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
+    if exclude_page_ids:
+        where.append("NOT (page_id = ANY(:excluded))")
+        params["excluded"] = list(exclude_page_ids)
+    if page_id is not None:
+        where.append("page_id = :page")
+        params["page"] = page_id
     if version_number is not None:
         where.append("version_number = :n")
         params["n"] = version_number
@@ -86,6 +94,7 @@ class ArtifactCommentsPgRepository:
         self,
         *,
         artifact_id: str,
+        page_id: str | None = None,
         version_number: int,
         selector: dict[str, Any] | None,
         body: str,
@@ -94,24 +103,28 @@ class ArtifactCommentsPgRepository:
         mention_user_ids: list[str] | tuple[str, ...] = (),
         origin: str = "comment",
         events: list[dict[str, Any]] | None = None,
+        before_insert: Callable[[Connection], None] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
+            if before_insert is not None:
+                before_insert(conn)
             row = (
                 conn.execute(
                     sa.text(
                         """
                         INSERT INTO artifact_comment_threads
-                          (id, artifact_id, version_number, selector, title, body, author_user_id, origin)
-                        VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
+                          (id, artifact_id, page_id, version_number, selector, title, body, author_user_id, origin)
+                        VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :uid, :origin)
                         RETURNING *
                         """
                     ),
                     {
                         "id": thread_id,
                         "pid": artifact_id,
+                        "page": page_id,
                         "n": version_number,
                         "sel": json.dumps(selector) if selector else None,
                         "title": title,
@@ -137,6 +150,7 @@ class ArtifactCommentsPgRepository:
         ctx: Any,
         *,
         artifact_id: str,
+        page_id: str | None = None,
         version_number: int,
         selector: dict[str, Any] | None,
         title: str | None,
@@ -159,15 +173,16 @@ class ArtifactCommentsPgRepository:
         settled = status != "open"
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_comment_threads (id, artifact_id, version_number, selector, title, body, "
+                "INSERT INTO artifact_comment_threads (id, artifact_id, page_id, version_number, selector, title, body, "
                 "origin, author_user_id, status, addressed_in_version, status_note, status_by, status_at, "
                 "imported_author_name, imported_created_at, imported_original_id, imported_status_by_name) "
-                "VALUES (:id, :pid, :n, CAST(:sel AS jsonb), :title, :body, :origin, :uid, :status, :addressed, "
+                "VALUES (:id, :pid, :page, :n, CAST(:sel AS jsonb), :title, :body, :origin, :uid, :status, :addressed, "
                 ":note, :by, :status_at, :iauthor, :icreated, :ioriginal, :istatus_by)"
             ),
             {
                 "id": thread_id,
                 "pid": artifact_id,
+                "page": page_id,
                 "n": version_number,
                 "sel": json.dumps(selector) if selector else None,
                 "title": title,
@@ -227,6 +242,8 @@ class ArtifactCommentsPgRepository:
         kind: str | None = None,
         author_user_id: str | None = None,
         origin: str | None = None,
+        page_id: str | None = None,
+        exclude_page_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -243,6 +260,8 @@ class ArtifactCommentsPgRepository:
             kind=kind,
             author_user_id=author_user_id,
             origin=origin,
+            page_id=page_id,
+            exclude_page_ids=exclude_page_ids,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -260,9 +279,18 @@ class ArtifactCommentsPgRepository:
             self._attach_mentions(conn, threads)
         return threads
 
-    def counts(self, artifact_id: str, *, author_user_id: str | None = None) -> dict[str, int]:
+    def counts(
+        self,
+        artifact_id: str,
+        *,
+        author_user_id: str | None = None,
+        page_id: str | None = None,
+        exclude_page_ids: Collection[str] = (),
+    ) -> dict[str, int]:
         """``{"open": n, "addressed": n, "dismissed": n}`` — the list's filter."""
-        where, params = _filters(artifact_id, author_user_id=author_user_id)
+        where, params = _filters(
+            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT status, COUNT(*) AS n FROM artifact_comment_threads WHERE {where} GROUP BY status"),
@@ -283,6 +311,7 @@ class ArtifactCommentsPgRepository:
         by: str | None = None,
         expected_status: str | None = None,
         events: list[dict[str, Any]] | None = None,
+        before_update: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         """Move a thread to ``status``.
 
@@ -307,6 +336,8 @@ class ArtifactCommentsPgRepository:
             where += " AND status = :expected"
             params["expected"] = expected_status
         with self._engine.begin() as conn:
+            if before_update is not None:
+                before_update(conn)
             changed = conn.execute(
                 sa.text(
                     f"""
@@ -336,7 +367,15 @@ class ArtifactCommentsPgRepository:
                 self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=[])
         return bool(deleted)
 
-    def count_threads_referencing(self, artifact_id: str, version_number: int, *, open_only: bool = True) -> int:
+    def count_threads_referencing(
+        self,
+        artifact_id: str,
+        version_number: int,
+        *,
+        open_only: bool = True,
+        page_id: str | None = None,
+        conn: Connection | None = None,
+    ) -> int:
         """How many passage threads still quote this version — the retention
         guard.
 
@@ -345,14 +384,19 @@ class ArtifactCommentsPgRepository:
         thread has stopped holding its version hostage. A document comment
         quotes nothing, so it never pins a version.
         """
+        if conn is None:
+            with self._engine.connect() as opened:
+                return self.count_threads_referencing(
+                    artifact_id, version_number, open_only=open_only, page_id=page_id, conn=opened
+                )
         where = "artifact_id = :pid AND version_number = :n AND selector IS NOT NULL"
+        params: dict[str, Any] = {"pid": artifact_id, "n": version_number}
+        if page_id is not None:
+            where += " AND page_id = :page"
+            params["page"] = page_id
         if open_only:
             where += " AND status = 'open'"
-        with self._engine.connect() as conn:
-            count = conn.execute(
-                sa.text(f"SELECT COUNT(*) FROM artifact_comment_threads WHERE {where}"),
-                {"pid": artifact_id, "n": version_number},
-            ).scalar()
+        count = conn.execute(sa.text(f"SELECT COUNT(*) FROM artifact_comment_threads WHERE {where}"), params).scalar()
         return int(count or 0)
 
     # -- replies --------------------------------------------------------

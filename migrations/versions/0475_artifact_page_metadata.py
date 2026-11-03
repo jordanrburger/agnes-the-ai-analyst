@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0472_artifact_page_metadata"
-down_revision: str | None = "0471_artifact_home_page"
+revision: str = "0475_artifact_page_metadata"
+down_revision: str | None = "0474_artifact_page_comments"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -29,7 +29,7 @@ def downgrade() -> None:
     if rows:
         named = ", ".join(f"{page}:v{number}" for page, number in rows)
         raise RuntimeError(
-            f"cannot downgrade 0472_artifact_page_metadata: page revisions carry a summary or keywords ({named})"
+            f"cannot downgrade 0475_artifact_page_metadata: page revisions carry a summary or keywords ({named})"
         )
     op.execute("ALTER TABLE artifact_page_versions DROP COLUMN IF EXISTS summary_source")
     op.execute("ALTER TABLE artifact_page_versions DROP COLUMN IF EXISTS keywords")

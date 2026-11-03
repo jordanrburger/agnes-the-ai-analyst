@@ -10850,6 +10850,28 @@
             ],
             "title": "Origin"
           },
+          "page_canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Canonical Id"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "replies": {
             "anyOf": [
               {
@@ -13521,6 +13543,17 @@
             ],
             "title": "Origin"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
           "quote": {
             "anyOf": [
               {
@@ -13677,6 +13710,17 @@
               }
             ],
             "title": "Outcome"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "statement": {
             "anyOf": [
@@ -13922,13 +13966,6 @@
             "title": "Id",
             "type": "string"
           },
-          "keywords": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Keywords",
-            "type": "array"
-          },
           "kind": {
             "anyOf": [
               {
@@ -13967,17 +14004,6 @@
             ],
             "title": "Source Type",
             "type": "string"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
           },
           "title": {
             "title": "Title",
@@ -40401,6 +40427,18 @@
             "title": "Outcome",
             "type": "string"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page it is about: 'home' or a page id. With a version and no page it is the home page; with neither it stays about the whole artifact.",
+            "title": "Page Id"
+          },
           "rationale": {
             "default": "",
             "description": "Markdown: why.",
@@ -41255,6 +41293,17 @@
               }
             ],
             "title": "Outcome"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "rationale": {
             "anyOf": [
@@ -78342,21 +78391,6 @@
             ],
             "title": "Html"
           },
-          "keywords": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Keywords"
-          },
           "markdown": {
             "anyOf": [
               {
@@ -78380,18 +78414,6 @@
               }
             ],
             "title": "Markdown Source"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "maxLength": 4000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
           },
           "title": {
             "maxLength": 500,
@@ -78479,13 +78501,6 @@
             "title": "Id",
             "type": "string"
           },
-          "keywords": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Keywords",
-            "type": "array"
-          },
           "kind": {
             "anyOf": [
               {
@@ -78536,28 +78551,6 @@
             ],
             "title": "Source Type",
             "type": "string"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          },
-          "summary_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary Source"
           },
           "title": {
             "title": "Title",
@@ -78619,21 +78612,6 @@
             ],
             "title": "Html"
           },
-          "keywords": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 200,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Keywords"
-          },
           "markdown": {
             "anyOf": [
               {
@@ -78668,18 +78646,6 @@
               }
             ],
             "title": "Note"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "maxLength": 4000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
           },
           "title": {
             "anyOf": [
@@ -78821,13 +78787,6 @@
             ],
             "title": "Imported Original Id"
           },
-          "keywords": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Keywords",
-            "type": "array"
-          },
           "note": {
             "anyOf": [
               {
@@ -78862,28 +78821,6 @@
             ],
             "title": "Source Type",
             "type": "string"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          },
-          "summary_source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary Source"
           },
           "title": {
             "title": "Title",
@@ -124072,6 +124009,18 @@
             "description": "People to notify: user ids or emails of people who can read the new thread (422 mention_not_allowed otherwise).",
             "title": "Mentions"
           },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page it is about: 'home' or a page id; omit for the home page. `version` then means a revision of that page.",
+            "title": "Page Id"
+          },
           "selector": {
             "anyOf": [
               {
@@ -124212,6 +124161,28 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "page_canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Canonical Id"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
           },
           "rationale": {
             "title": "Rationale",
@@ -124800,7 +124771,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.45.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -168792,7 +168763,7 @@
     },
     "/api/artifacts/{artifact_id}/comments": {
       "get": {
-        "description": "The threads the caller may see (all of them, or only their own while\ncomments are not visible to everyone \u2014 ``scope``), per-status\n``counts``, and ``may_comment``.",
+        "description": "The threads of one page the caller may see (all of them, or only their\nown while comments are not visible to everyone \u2014 ``scope``), per-status\n``counts`` for that page, and ``may_comment``. ``page_id`` omitted means\nthe home page.",
         "operationId": "list_comments_api_artifacts__artifact_id__comments_get",
         "parameters": [
           {
@@ -168879,6 +168850,36 @@
                 }
               ],
               "title": "Origin"
+            }
+          },
+          {
+            "description": "The page; the home page when omitted.",
+            "in": "query",
+            "name": "page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The page; the home page when omitted.",
+              "title": "Page Id"
+            }
+          },
+          {
+            "description": "Every page the caller may open instead of one.",
+            "in": "query",
+            "name": "all_pages",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Every page the caller may open instead of one.",
+              "title": "All Pages",
+              "type": "boolean"
             }
           },
           {
