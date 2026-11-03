@@ -1,3 +1,4 @@
+import '../../randomUuidPolyfill'
 // web/src/islands/deck-preview/main.tsx — widget island (ADR-FE-7).
 // The Jinja chat page owns the mount; this entry only renders into it.
 import '../../styles.css'

@@ -69,6 +69,14 @@ admin. Until then you can still browse the [Library](/library), and on most
 instances you can
 [connect your own AI tool](/documentation/connect-your-tools).
 
+## A graph command or tool says the knowledge graph is switched off
+
+If a graph command or MCP tool reports `graph_disabled`, the knowledge graph
+is switched off for your instance. The error's hint names `graph.enabled`;
+ask an administrator to enable that setting if your organization wants to
+use the knowledge graph. Signing in again or changing your groups won't
+enable it. Graph tools are not offered to connected AI tools while it is off.
+
 ## The CLI says my token expired or I'm not logged in
 
 CLI login tokens last 90 days. When one expires:

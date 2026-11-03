@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="native_table_definition_push",
+        purpose="rollout",
+        issue=6089,
+        introduced="2026-10-30",
+        config_keys=("features", "native_table_definition_push"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "POST /api/admin/metadata/{table_id}/push writes the saved column descriptions into the Keboola "
+            "table definition (PUT /v2/storage/branch/default/tables/{id}/definition, one storage job per table, "
+            "marked user-authored so Output Mapping keeps them) and stops pushing the base type for a typed "
+            "table. The Keboola connector also reads the column types of a typed table (Parquet schema, pandas "
+            "dtypes, date and decimal columns) from its native definition. Off: the push posts KBC.description "
+            "and KBC.datatype.basetype column metadata as before, which Storage mirrors into the native field, "
+            "and the connector reads KBC.datatype column metadata for every table."
+        ),
+    ),
+    Switch(
         name="admin_queue_skips_linked_reports",
         purpose="rollout",
         issue=5736,
@@ -2515,6 +2537,36 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chief_of_staff",
+        purpose="rollout",
+        issue=5720,
+        introduced="2026-10-27",
+        config_keys=("features", "chief_of_staff_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Chief of Staff: every person gets one personal agent, bound to them, that works with their own "
+            "context, connections and memory. It is made when they sign in or first ask for it "
+            "(`GET /api/v1/me/chief-of-staff`); a person whose personal agent is the artifact agent keeps that "
+            "agent, upgraded in place, so artifact updates still reach it. The `personal_agent` settings "
+            "`include_groups` and `exclude_groups` decide who gets one. It cannot be deleted, people land on it "
+            "after sign-in unless the operator set a home route, and it answers `agnes ask`, `agnes chat` and "
+            "`agnes agent ask` without an agent name and the MCP tool `agent_ask` without a slug. It offers to "
+            "set itself up in its first conversation. It also turns on, for every agent in its owner's live "
+            "chat: changing its own setup with undo (`my_settings_get`, `my_settings_update`, "
+            "`my_settings_undo`, `/api/v1/own-settings`), keeping its own routines (`my_schedules_list`, "
+            "`my_schedule_set`, `my_schedule_delete`, `/api/v1/own-schedules`), starting a goal as its own "
+            "unattended work (`my_task_start`) and pausing its task until a later time (`task_wait`); the last "
+            "two also need `autonomous_agent`. Built-in templates with presets connect their sources when an "
+            "agent is made from them. Off (the default): nobody gets one, its routes answer "
+            "`404 chief_of_staff_disabled` and those tools are not offered. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
         name="personal_agent_digest",
         purpose="kill",
         config_keys=("features", "personal_agent_digest_enabled"),
@@ -2526,8 +2578,9 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
-            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
-            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "agent's parked items and the changes it judged unimportant arrive as one message that lists them. In "
+            "the person's main conversation with the agent it is posted in full, checked for access when it is "
+            "posted; otherwise it is one Agnes notification that links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
             "Only has an effect while `personal_artifact_agent` is on."
         ),
     ),
@@ -2592,7 +2645,7 @@ SWITCHES: tuple[Switch, ...] = (
             "that carries only the conversation title and a link, when Slack is set up and the person linked "
             "it; the message is kept in Agnes either way, a failed or impossible send leaves a note in the "
             "conversation. An unattended run can also keep one task per subject (`task_continue`, then "
-            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days. A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
+            "`post_to_conversation` with `final`), which a per-minute sweep starts and retries, and can ask one of the agent's contacts a question (`ask_contact`) and wait for the answer, with a reminder and an expiry in working days, or pause its task until a later time with a note to itself (`task_wait`). A schedule an agent proposes in a web chat is confirmed or declined on a card under its reply. Needs "
             "`agent_conversations`, `agent_topics` and `agent_job_durable_runs`. Off (the "
             "default): pausing answers `409 autonomous_agent_disabled`; a pause that already exists stays in "
             "force and can be resumed; no Slack message is sent and no new task starts. Postgres only. Turn on only once every "
@@ -2642,6 +2695,55 @@ SWITCHES: tuple[Switch, ...] = (
             "channels. Needs `agent_conversations`. Off: channel routes answer `404 chat_channels_disabled`, "
             "running channel turns are cancelled and nothing is deleted. Postgres only. Turn on only once every "
             "gateway, API process and worker runs a release that carries it."
+        ),
+    ),
+    Switch(
+        name="agent_exchanges",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_exchanges_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Questions between people's agents: a person's agent asks another person's agent with "
+            "`ask_colleague_agent` (`POST /api/v1/agent-exchanges`) in an Agent Channel, a Chat Channel of the two "
+            "people that both see, one thread per matter. Only a person who set Sharing Rules "
+            "(`PUT /api/v1/me/agent-exchange-policy`, `my_sharing_rules_set`) can be asked (`409 "
+            "colleague_not_accepting`). Their answering agent prepares the reply as its own owner, never as the "
+            "asker, and only reads: the broker refuses its writes. Every reply waits for the owner's OK unless the "
+            "owner chose `approval: when_needed`; the owner answers in the card or by telling the agent "
+            "(`agent_exchange_reply`). The asker gets the reply in its owner's conversation and short status notes "
+            "meanwhile; a run that holds a task sleeps on the thread (`channel_thread_wait`) and wakes when someone "
+            "else writes. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
+            "default): the routes answer 404 `agent_exchanges_disabled` and the tools are hidden. Postgres only. "
+            "Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_handoffs",
+        purpose="rollout",
+        issue=5721,
+        introduced="2026-10-27",
+        config_keys=("features", "agent_handoffs_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
+            "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
+            "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
+            "off; a handing run that holds a task waits and continues with the result. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
+            "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
+            "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
+            "are hidden. Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -3141,11 +3243,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifact_collection_reader",
+        name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
         introduced="2026-10-31",
-        config_keys=("features", "artifact_collection_reader"),
+        config_keys=("features", "artifact_space_reader"),
         env_var="",
         kind="bool",
         default=False,
@@ -3153,17 +3255,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),
     Switch(
-        name="artifact_collection_map",
+        name="artifact_space_map",
         purpose="rollout",
         issue=2982,
         introduced="2026-11-01",
-        config_keys=("features", "artifact_collection_map"),
+        config_keys=("features", "artifact_space_map"),
         env_var="",
         kind="bool",
         default=False,
@@ -3171,10 +3273,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
-            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Space navigation trees and visual maps, with current location and each reader's access. "
+            "Space readers can see direct member titles, including locked documents, but not locked descendants. "
             "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
-            "Requires Artifact knowledge for agents and published Artifact Collections."
+            "Requires Artifact knowledge for agents and published Spaces."
         ),
     ),
     Switch(

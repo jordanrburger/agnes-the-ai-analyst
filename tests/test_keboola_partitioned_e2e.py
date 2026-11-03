@@ -273,3 +273,58 @@ def test_partitioned_keeps_floating_point_and_warns_about_decimal_columns(tmp_pa
         )
     assert exact_requests == [{"exact": False}]
     assert "keep floating-point storage" in caplog.text
+
+
+def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_rest(tmp_path, monkeypatch):
+    from connectors.keboola.client import KeboolaClient
+    from connectors.keboola.partitioned import extract_partitioned
+
+    schema = pa.schema([
+        pa.field("id", pa.int64()),
+        pa.field("date", pa.date32()),
+        pa.field("ts", pa.timestamp("us")),
+    ])
+    out_dir = tmp_path / "data" / "sales"
+    out_dir.mkdir(parents=True)
+    pq.write_table(
+        pa.Table.from_pylist([{"id": 1, "date": date(2026, 5, 1), "ts": None}], schema=schema),
+        out_dir / "2026_05.parquet",
+    )
+    pq.write_table(
+        pa.Table.from_pylist([{"id": 9, "date": date(2026, 3, 1), "ts": None}], schema=schema),
+        out_dir / "2026_03.parquet",
+    )
+    bodies = iter(["id,date,ts\n1,2026-05-01,2026-05-01 08:00:00.000 Z\n"])
+
+    def fake_export(self, table_id, output_path, changed_since=None, changed_until=None, **kw):
+        body = next(bodies, "id,date,ts\n")
+        Path(output_path).write_text(body)
+        return {"exported_rows": max(0, len(body.strip().split("\n")) - 1)}
+
+    monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
+    monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
+    monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
+    monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
+    monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+
+    result = extract_partitioned(
+        table_config={
+            "id": "in.c-sales.orders", "name": "orders",
+            "bucket": "in.c-sales", "source_table": "orders",
+            "primary_key": [], "partition_by": "date",
+            "partition_granularity": "month",
+            "max_history_days": None,
+            "initial_load_chunk_days": 30,
+        },
+        output_dir=out_dir,
+        last_sync=datetime(2026, 5, 6, tzinfo=timezone.utc),
+        keboola_url="https://kbc.example", keboola_token="tok",
+        now=datetime(2026, 5, 7, tzinfo=timezone.utc),
+    )
+    assert sorted(p.name for p in out_dir.glob("*.parquet")) == ["2026_03.parquet", "2026_05.parquet"]
+    assert result["rows"] == 2
+    assert pq.read_table(out_dir / "2026_05.parquet").num_rows == 1
+    assert pq.read_table(out_dir / "2026_05.parquet").column("ts").null_count == 0
+    assert not (tmp_path / ".reload-sales").exists()
+    assert not (out_dir / ".reload_pending").exists()

@@ -38,7 +38,7 @@ class EditorAssistant(BaseModel):
 
 
 class ArtifactsPageData(BaseModel):
-    collection_reader_enabled: bool = False
+    space_reader_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
     edit_prompt: str
@@ -82,6 +82,7 @@ class ChatPageData(BaseModel):
     media_upload: MediaUpload
     pin_to_home: bool
     voice: VoiceState
+    stream_block_sealing: bool
 
 
 class PersonalAgentPageData(BaseModel):
@@ -173,6 +174,7 @@ def chat_page_data(user: dict = Depends(get_current_user)):
         voice_page_state,
         web_journey_metrics_enabled,
     )
+    from app.switches import switch_value
     from app.web.spa import _artifact_settings, _chat_media_upload, _chat_user_memory, _is_view_as
 
     return {
@@ -183,6 +185,7 @@ def chat_page_data(user: dict = Depends(get_current_user)):
         "media_upload": _chat_media_upload(),
         "pin_to_home": chat_pin_to_home_enabled() and not _is_view_as(user),
         "voice": voice_page_state() if voice_enabled() else {"available": False, "ready": False},
+        "stream_block_sealing": bool(switch_value("chat_stream_block_sealing")),
     }
 
 

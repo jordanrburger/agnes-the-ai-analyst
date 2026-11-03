@@ -127,3 +127,66 @@ describe('BuilderShell', () => {
     expect(screen.getByLabelText('draft name')).toBeEmptyDOMElement()
   })
 })
+
+function dropOn(element: HTMLElement, file: File) {
+  const dataTransfer = { files: [file], types: ['Files'] }
+  fireEvent.dragEnter(element, { dataTransfer })
+  fireEvent.drop(element, { dataTransfer })
+}
+
+function renderChatDrop(disabled: boolean, onFiles: (files: File[]) => void) {
+  const rootRoute = createRootRoute()
+  const page = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/',
+    component: () => (
+      <BuilderShell
+        header={{ title: 'Builder' }}
+        configLabel="Draft"
+        config={null}
+        chatLabel="Builder conversation"
+        chatDrop={{ onFiles, disabled }}
+        chat={
+          <>
+            <p>Transcript</p>
+            <form aria-label="Composer" onDrop={(event) => event.preventDefault()} />
+          </>
+        }
+      />
+    ),
+  })
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  render(<RouterProvider router={router} />)
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+describe('BuilderShell chatDrop', () => {
+  it('takes a file dropped anywhere on the conversation pane', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(false, onFiles)
+    const file = new File(['# Runbook'], 'runbook.md', { type: 'text/markdown' })
+    dropOn(await screen.findByText('Transcript'), file)
+    await waitFor(() => expect(onFiles).toHaveBeenCalledWith([file]))
+    expect(screen.getByRole('region', { name: 'Builder conversation' })).toBeInTheDocument()
+  })
+
+  it('leaves a drop the composer already took to the composer', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(false, onFiles)
+    dropOn(await screen.findByRole('form', { name: 'Composer' }), new File(['x'], 'x.md'))
+    await settle()
+    expect(onFiles).not.toHaveBeenCalled()
+  })
+
+  it('takes nothing while the drop is off', async () => {
+    const onFiles = vi.fn()
+    renderChatDrop(true, onFiles)
+    dropOn(await screen.findByText('Transcript'), new File(['x'], 'x.md'))
+    await settle()
+    expect(onFiles).not.toHaveBeenCalled()
+  })
+})

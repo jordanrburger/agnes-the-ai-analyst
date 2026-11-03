@@ -18,6 +18,8 @@ import {
   chatErrorRetryable,
   chatErrorTone,
   isReadOnlyKind,
+  RESTARTING_NOTICE_ID,
+  restartedCopy,
 } from './errorCopy'
 import type {
   ApprovalCard,
@@ -45,6 +47,7 @@ export type TranscriptAction =
       clientMsgId: string
       text: string
       at: string
+      reuse?: boolean
       artifacts?: readonly string[]
       quote?: string
       about?: ChatAbout
@@ -57,6 +60,7 @@ export type TranscriptAction =
   | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
   | { type: 'notice'; notice: ChatNotice }
   | { type: 'turn'; inFlight: boolean }
+  | { type: 'connected'; inFlight: boolean }
   | { type: 'readOnly'; text: string }
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
@@ -178,9 +182,11 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
         ? chatErrorCopy(brand, '', 'turn_paused')
         : reason === 'subprocess_crashed'
           ? 'The sandbox stopped at this point. Everything above is what ran before it stopped.'
-          : (row.content ?? '').trim()
-            ? 'This answer was interrupted before it finished.'
-            : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
+          : reason === 'server_restarting'
+            ? 'The server restarted at this point. Everything above is what ran before it restarted.'
+            : (row.content ?? '').trim()
+              ? 'This answer was interrupted before it finished.'
+              : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
   return { id, tone: 'warn', text }
 }
 
@@ -242,6 +248,14 @@ const mapMessages = (
     const next = change(item.message)
     return next ? [messageItem(next)] : []
   })
+
+const hasMessage = (items: readonly TranscriptItem[], clientMsgId: string) =>
+  items.some(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'user' &&
+      item.message.clientMsgId === clientMsgId,
+  )
 
 const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
   mapMessages(
@@ -587,10 +601,14 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
     persisted: !!frame.persisted,
     retryAfterSeconds: frame.retry_after_seconds,
   })
+  const restarting = kind === 'server_restarting'
+  const base = delivered.filter(
+    (it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID),
+  )
   const items = notice(
-    { ...state, items: delivered },
+    { ...state, items: base },
     {
-      id: `notice-${frame.id ?? frame.seq ?? now}`,
+      id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
       details: chatErrorDetail(raw, kind) || undefined,
@@ -602,6 +620,18 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
   return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }
 }
 
+const restartedItems = (items: readonly TranscriptItem[], brand: string): TranscriptItem[] =>
+  items.map((it) =>
+    it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID
+      ? noticeItem({
+          id: RESTARTING_NOTICE_ID,
+          tone: 'info',
+          text: restartedCopy(brand),
+          retry: false,
+        })
+      : it,
+  )
+
 const onFrame = (
   state: TranscriptState,
   frame: ServerFrame,
@@ -609,11 +639,21 @@ const onFrame = (
   brand: string,
 ): TranscriptState => {
   switch (frame.type) {
-    case 'ready':
-      if (frame.turn_in_flight === true) return { ...state, turnInFlight: true }
-      if (frame.turn_in_flight === false && !hasSending(state))
-        return endTurn(state, [...state.items])
-      return state
+    case 'runner_ready':
+      return state.items.some((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+        ? { ...state, items: restartedItems(state.items, brand) }
+        : state
+    case 'ready': {
+      const current = state.items.some(
+        (it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID,
+      )
+        ? { ...state, items: restartedItems(state.items, brand) }
+        : state
+      if (frame.turn_in_flight === true) return { ...current, turnInFlight: true }
+      if (frame.turn_in_flight === false && !hasSending(current))
+        return endTurn(current, [...current.items])
+      return current
+    }
     case 'token':
       return {
         ...state,
@@ -920,6 +960,9 @@ const keepKeys = (
   })
 }
 
+const keepRestartNotice = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  items.filter((it) => it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID)
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -942,10 +985,17 @@ export const transcriptReducer = (
           ...withDecisions,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
+          ...keepRestartNotice(state.items),
         ]),
       }
     }
     case 'send':
+      if (action.reuse && hasMessage(state.items, action.clientMsgId))
+        return {
+          ...state,
+          turnInFlight: true,
+          items: setDelivery(state.items, action.clientMsgId, 'sending'),
+        }
       return {
         ...state,
         turnInFlight: true,
@@ -1031,6 +1081,9 @@ export const transcriptReducer = (
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'connected':
+      if (action.inFlight) return { ...state, turnInFlight: true }
+      return hasSending(state) ? state : endTurn(state, [...state.items])
     case 'prepend': {
       const rows = action.messages
         .filter((row) => !knownMessage(state.items, row.id))

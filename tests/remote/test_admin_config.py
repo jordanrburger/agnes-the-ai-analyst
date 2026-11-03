@@ -39,11 +39,11 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
-    "artifact_collection_map": (
-        "requires seeded Collections and both parent gates; enabling it exposes direct member titles to existing "
-        "collection audiences while other shared-instance readers run; covered by isolated map acceptance"
+    "artifact_space_map": (
+        "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
+        "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
-    "artifact_collection_reader": "requires seeded Artifact Collections and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -63,6 +63,7 @@ EXCLUDED_FROM_SWEEP = {
     "chat_durable_turns": "changes how every chat turn runs while the other tests chat",
     "agent_job_durable_runs": "changes how every agent run executes while the other tests run agents",
     "personal_artifact_agent": "its per-minute sweep provisions personal agents for people who have none while it is on",
+    "chief_of_staff": "a sign-in while it is on makes a personal agent for that person and upgrades their artifact agent",
     "agent_glass_avatars": "a page read while it is on stores avatar looks and queues paid model refinement",
     "standing_instructions": "a personal-agent turn while it is on copies legacy rules into standing instructions",
     "corporate_memory_v2": "a scheduler reconciliation while it is on registers the memory jobs",
@@ -149,6 +150,14 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
     ),
+    "agent_exchanges": SweptFlag(
+        ("features", "agent_exchanges_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+    ),
+    "agent_handoffs": SweptFlag(
+        ("features", "agent_handoffs_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
+    ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "studio": SweptFlag(
         ("studio", "enabled"),
@@ -205,7 +214,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "graph": SweptFlag(
         ("graph", "enabled"),
-        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="facts_disabled"),),
+        (StatusProbe("analyst_a", "/api/graph/facets", (404,), (200,), off_code="graph_disabled"),),
     ),
     "sharepoint": SweptFlag(
         ("sharepoint", "enabled"),
@@ -351,6 +360,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "improvement_review_counts"), inert_while_off=("corporate_memory_v2",)
     ),
     "admin_queue_skips_linked_reports": SweptFlag(("features", "admin_queue_skips_linked_reports")),
+    "native_table_definition_push": SweptFlag(("features", "native_table_definition_push")),
     "issue_reply_follow_up": SweptFlag(("features", "issue_reply_follow_up")),
     "issue_triage": SweptFlag(
         ("features", "issue_triage"),

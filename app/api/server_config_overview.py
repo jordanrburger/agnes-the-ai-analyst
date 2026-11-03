@@ -224,7 +224,7 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     covered: set[str] = set()
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
-        if requested_at is None or requested_at <= saved_at:
+        if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
         if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
             covered.add(str(req.get("target")))

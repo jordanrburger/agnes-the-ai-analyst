@@ -679,7 +679,7 @@ deletes the template.
 
 - [x] Paperclip opens file input; accepts text kinds, plus images on engine transport — click `[data-ag-attach]`, `#ag-chat-file-input`, `CHAT_FILE_ACCEPT`, `IMAGE_ACCEPT`
 - [x] Remove attachment — click `[data-ag-attach-rm]`
-- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers
+- [x] Drop a file on the conversation pane (Build tab only), dragover highlight `.is-dragover` — `chatDropZone`, drag handlers (React: the shared `BuilderShell` `chatDrop` option, off on the Preview tab and for a read-only agent)
 - [x] Drops elsewhere on the builder don't navigate away — window `dragover`/`drop` guard
 - [x] Paste a file into the Build composer attaches it; text-with-file paste left to the textarea — `paste` handler
 - [x] Paste pushing past the message limit becomes notes ("Pasted text"); typed part kept as the message when it fits — `paste` handler, `longTextToFile`, `PASTED_NAME`
@@ -1221,7 +1221,7 @@ deletes the template.
 
 #### Copy to clipboard
 
-- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (decided: `CopyValue` (design `CopyField`) copies and says Copied; no execCommand fallback) — `copyText`
+- [x] Copy uses async clipboard on secure context; toast "Copied"; fallback select + execCommand: "Copied" or info toast "Selected — press Ctrl+C (⌘C) to copy" (ported: `CopyValue` copies through design `copyToClipboard`, async clipboard then select + `execCommand`, for shown and obtained values alike, so a plain-http instance copies too; when both fail an obtained value offers "Show it once" to copy by hand; audit row U6) — `copyText`
 
 ### Triggers (`agents_autonomy.js`)
 

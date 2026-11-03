@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from '@keboola/design'
 import { describe, expect, it } from 'vitest'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { StreamSealingContext } from './streamSealing'
 
 const FLINT_SPEC = JSON.stringify({
   data: {
@@ -76,5 +77,23 @@ describe('AnswerMarkdown diagram images', () => {
     expect(container.innerHTML).not.toContain('evil.example.com')
     expect(container.textContent).toContain('Done')
     expect(container.querySelectorAll('svg [style]').length).toBeGreaterThan(0)
+  })
+})
+
+describe('AnswerMarkdown with block sealing switched off', () => {
+  const REFERENCE = 'See [the report][r].\n\nMore text.\n\n[r]: https://example.com/report'
+
+  const mountWith = (sealing: boolean) =>
+    render(
+      <TooltipProvider>
+        <StreamSealingContext.Provider value={sealing}>
+          <AnswerMarkdown text={REFERENCE} streaming />
+        </StreamSealingContext.Provider>
+      </TooltipProvider>,
+    )
+
+  it('paints the whole answer at once, so a reference resolves across blocks', () => {
+    mountWith(false)
+    expect(screen.getByRole('link', { name: 'the report' })).toBeTruthy()
   })
 })

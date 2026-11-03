@@ -14,8 +14,8 @@ The Artifacts reader host (`artifacts.<host>`) is neither: its pages are
 self-contained documents built in `app/artifacts/pages.py` under their own
 CSP, with no rail or shell and its own sign-in (the `pub_session` cookie the
 handoff mints, never the app's session). It stays server-rendered (decision D65);
-a reader page that needs React mounts an island the way the collection map
-does (`app/artifacts/collection_map_reader.py`).
+a reader page that needs React mounts an island the way the Space map
+does (`app/artifacts/space_map_reader.py`).
 
 Questions about SPA pages that have already been answered are logged in
 [`.claude/rules/frontend-decisions.md`](../.claude/rules/frontend-decisions.md);

@@ -308,11 +308,18 @@ def tick(
     refusal: str | None
     try:
         connection_host, import_host = settings.storage_hosts(cfg["endpoint"])
-        refusal = None if settings.valid_bucket(cfg["bucket"]) and settings.valid_slug(slug) else "invalid_destination"
+        valid = (
+            settings.valid_bucket(cfg["bucket"])
+            and settings.valid_slug(slug)
+            and settings.valid_project_id(cfg["project_id"])
+        )
+        refusal = None if valid else "invalid_destination"
     except settings.EndpointRefused:
         refusal = "endpoint_refused"
     if refusal is None and state.get("provisioned_slug") != slug:
         refusal = "slug_mismatch"
+    if refusal is None and settings.is_pat(token) and not cfg["project_id"]:
+        refusal = "project_id_required"
     if refusal is not None:
         _emit(
             logging.ERROR,
@@ -402,7 +409,7 @@ def _run(
     repo.set_state(last_attempt_at=now)
     catalog = repo.ops_view_columns()
     tables, skipped_recent = _tables(catalog, cfg)
-    client = StorageClient(hosts[0], hosts[1], token)
+    client = StorageClient(hosts[0], hosts[1], token, cfg["project_id"])
     totals = _run_tables(
         tables,
         client=client,

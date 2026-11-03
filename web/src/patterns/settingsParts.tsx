@@ -1103,6 +1103,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const { pending } = state
   if (done)
     return (
@@ -1122,6 +1123,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
               : `${pending.length} saved changes aren't live yet.`}
           </strong>{' '}
           {names} {pending.length === 1 ? 'applies' : 'apply'} after Agnes restarts.
+          {failed && <> {failed}</>}
         </span>
         <span className="settings__banner-actions">
           <Button variant="secondary" size="small" onClick={() => setShowList(true)}>
@@ -1177,12 +1179,13 @@ export function RestartBanner({ state }: { state: RestartState }) {
               (message) => {
                 setBusy(false)
                 setAsking(false)
+                setFailed(null)
                 setDone(message)
               },
               (err: unknown) => {
                 setBusy(false)
                 setAsking(false)
-                setDone(err instanceof Error ? err.message : 'The restart could not be started.')
+                setFailed(err instanceof Error ? err.message : 'The restart could not be started.')
               },
             )
           }}

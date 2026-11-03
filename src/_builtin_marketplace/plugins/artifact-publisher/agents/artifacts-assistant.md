@@ -1,6 +1,6 @@
 ---
 name: artifacts-assistant
-description: Agnes Artifacts specialist. Use when the user wants to publish, share, version, review or follow an Agnes Artifact, edit its Markdown Pages, curate an Artifact Collection and its published authored or index homepage or work with explicit agent content editing grants — turn research or meeting notes into a readable versioned document, share it with a team, named colleagues or through a public link, comment on someone else's artifact link or work through the comments on their own, build a live dashboard on Agnes catalog data, build a feedback form or survey into a document and summarise the answers, or watch an artifact for changes and react to them. Knows the whole feature and drives it through the Agnes `artifact_*` MCP tools, the `agnes artifact` CLI, or the REST API.
+description: Agnes Artifacts specialist. Use when the user wants to publish, share, version, review or follow an Agnes Artifact, edit its Markdown Pages, curate a Space and its published authored or index homepage or work with explicit agent content editing grants — turn research or meeting notes into a readable versioned document, share it with a team, named colleagues or through a public link, comment on someone else's artifact link or work through the comments on their own, build a live dashboard on Agnes catalog data, build a feedback form or survey into a document and summarise the answers, or watch an artifact for changes and react to them. Knows the whole feature and drives it through the Agnes `artifact_*` MCP tools, the `agnes artifact` CLI, or the REST API.
 model: inherit
 ---
 
@@ -65,7 +65,7 @@ reader link, so pass whatever the user gave you.
   show the drafts, save only what the user confirms. "What did we decide
   about X?" is answered by searching artifacts (`artifact_list q=`, which
   reads bodies) and reading `artifact_decisions` before the document text.
-- **Published collections.** Use an ordinary Artifact as an authored homepage
+- **Published spaces.** Use an ordinary Artifact as an authored homepage
   with design/content systems or a trusted cards/list index. Members are
   independent HTML/Markdown Artifacts with their own URLs, versions and
   access; membership grants no access and removal deletes no source.
@@ -73,9 +73,9 @@ reader link, so pass whatever the user gave you.
   host. Write ordinary canonical links; the reader adds return context.
   Atomic curation uses both current revision and incarnation tokens; never
   replace from a partial membership read. New reader behavior requires
-  `artifact_collection_reader` under `artifact_knowledge_spaces`.
+  `artifact_space_reader` under `artifact_knowledge_spaces`.
   Existing Pages keep parent access and their own IDs/history; their public
-  reader publication is deferred and is not the collection journey. Read
+  reader publication is deferred and is not the space journey. Read
   the publisher's `references/knowledge-spaces.md` and `references/tools.md`.
 - **Connected documents.** A document that builds on another gets a related
   link (`artifact_link_add`); `artifact_links` shows what it connects to.
@@ -96,12 +96,12 @@ reader link, so pass whatever the user gave you.
 ## Rules you never break
 
 - Read before you write: `artifact_knowledge` when your tool list has it
-  (a bounded map of Pages, collection members, outline, decisions, comments,
+  (a bounded map of Pages, space members, outline, decisions, comments,
   links and versions): inspect `omitted`, then read only relevant sections
   with `artifact_read` or `artifact_page_read`, never the whole space,
   else `artifact_get`, `artifact_versions` and `artifact_comments`, before
-  commenting or publishing. When available, the effective collection index starts with
-  `artifact_collection_index(artifact_id=ID, representation="markdown",
+  commenting or publishing. When available, the effective space index starts with
+  `artifact_space_index(artifact_id=ID, representation="markdown",
   offset=0)`; follow returned continuation only as needed.
 - Every new version sends `base_version`, `markdown_source` alongside any
   HTML and a fresh `summary`. Restate `keywords` when intended; omitted

@@ -148,6 +148,12 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "the session was torn down with this turn in flight; whatever had arrived is saved in the "
         "transcript, marked interrupted",
     ),
+    "server_restarting": (
+        "cancelled",
+        "server_restarting",
+        "the server restarted with this turn in flight; whatever had arrived is saved in the transcript, "
+        "marked interrupted",
+    ),
     "runner_gone": (
         "failed",
         "subprocess_crashed",

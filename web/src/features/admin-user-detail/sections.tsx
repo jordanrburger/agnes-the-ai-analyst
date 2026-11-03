@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Select } from '@keboola/design'
 import {
+  AppLink,
   IndexBody,
   Note,
   RowActions,
@@ -778,6 +779,23 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       collapsible: 'closed',
       body: <ActivityBody {...inputs.activity} />,
     },
+    relatedViewsSection(user.id, brand),
   ]
   return sections.filter((section) => !hidden.has(section.id))
+}
+
+export function relatedViewsSection(userId: string, brand: string): DetailSection {
+  return {
+    id: 'related-views',
+    title: '',
+    frame: false,
+    body: (
+      <p className="tw:text-sm tw:text-muted-foreground">
+        Groups and their grants live in <AppLink href="/admin/access">Access</AppLink> · every token
+        on the instance in <AppLink href="/admin/tokens">Tokens</AppLink> · what this person
+        actually does with {brand} in{' '}
+        <AppLink href={`/admin/adoption/users/${encodeURIComponent(userId)}`}>Adoption</AppLink>.
+      </p>
+    ),
+  }
 }

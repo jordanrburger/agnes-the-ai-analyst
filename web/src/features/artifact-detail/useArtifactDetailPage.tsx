@@ -9,6 +9,7 @@ import {
   FactList,
   type Fact,
   StateView,
+  TagChip,
   type DetailPageProps,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -30,24 +31,26 @@ import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { PagesSection } from './PagesSection'
-import { CollectionSection } from './CollectionSection'
-import { CollectionContext } from './CollectionContext'
+import { SpaceSection } from './SpaceSection'
+import { SpaceContext } from './SpaceContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
-  collectionPath,
-  collectionManageHref,
-  collectionReaderHref,
-  collectionViewHints,
+  spacePath,
+  spaceManageHref,
+  spaceReaderHref,
+  spaceViewHints,
   listHref,
   metaLine,
   plural,
   shareLinks,
+  topicHref,
 } from './model'
 import { ReachCard } from './ReachCard'
 import { ShareLinks } from './ShareLinks'
+import { useFocusOnHash } from './useFocusOnHash'
 import { useSettingsSections } from './useSettingsSections'
 import { SummarySection } from './SummarySection'
 import { TextPromptDialog } from './TextPromptDialog'
@@ -67,12 +70,12 @@ export interface ArtifactDetailSearch {
   version?: number
   page_version?: number
   page?: string
-  collection?: string
-  collection_path?: string
-  collection_position?: string
-  collection_offset?: string
-  collection_limit?: string
-  collection_q?: string
+  space?: string
+  space_path?: string
+  space_position?: string
+  space_offset?: string
+  space_limit?: string
+  space_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -82,6 +85,25 @@ const copy = (text: string) =>
     () => toast.success('Link copied'),
     () => toast('Could not copy — select and copy manually', 'error'),
   )
+
+const JINJA_SECTION_KEYS: Readonly<Record<string, string>> = {
+  'pd-reach': 'artifact-reach',
+  'pd-access': 'artifact-access',
+  'pd-tags': 'artifact-tags',
+  'pd-summary': 'artifact-summary',
+  'pd-versions': 'artifact-versions',
+  'pd-decisions': 'artifact-decisions',
+  'pd-comments-section': 'artifact-comments',
+  'pd-connections-section': 'artifact-connections',
+  'pd-links': 'artifact-links',
+  lifecycle: 'artifact-settings',
+  'pd-readers': 'artifact-readers',
+  'pd-chat': 'artifact-chat',
+  'pd-data': 'artifact-data',
+  'pd-analytics': 'artifact-analytics',
+  'pd-notifications': 'artifact-notifications',
+  'pd-transfer': 'artifact-transfer',
+}
 
 const dataModeOf = (panel: { settings?: { data_mode: string } | null }) => {
   const mode = panel.settings?.data_mode
@@ -115,23 +137,33 @@ export function useArtifactDetailPage(
     },
     enabled,
   })
+  const panelMode = page.data?.context.data_panel
+    ? dataModeOf(page.data.context.data_panel)
+    : 'none'
+  const dataManifest = useQuery({
+    queryKey: KEYS.data(artifactId),
+    queryFn: () => client.data(artifactId),
+    enabled: panelMode === 'shared',
+  })
+  const dataReview = useQuery({
+    queryKey: KEYS.codeReview(artifactId),
+    queryFn: () => client.codeReview(artifactId),
+    enabled: panelMode === 'viewer',
+  })
+  useFocusOnHash()
   const navigationEnabled = Boolean(
-    page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
+    page.data?.context.knowledge_spaces_enabled && page.data?.context.space_reader_enabled,
   )
-  const requestedPath = collectionPath(
-    search.collection,
-    search.collection_path,
-    page.data?.artifact.share_id,
-  )
+  const requestedPath = spacePath(search.space, search.space_path, page.data?.artifact.share_id)
   const ancestors = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'collection-path', requestedPath.join(',')],
+    queryKey: ['artifact-detail', artifactId, 'space-path', requestedPath.join(',')],
     enabled: navigationEnabled && requestedPath.length > 0,
     queryFn: async () => {
-      const result: Awaited<ReturnType<ArtifactDetailApi['collections']>>['data'] = []
+      const result: Awaited<ReturnType<ArtifactDetailApi['spaces']>>['data'] = []
       let childId = artifactId
       for (const shareId of [...requestedPath].reverse()) {
         try {
-          const parents = await client.collections(childId)
+          const parents = await client.spaces(childId)
           const parent = parents.data.find((item) => item.share_id === shareId)
           if (!parent) break
           result.unshift(parent)
@@ -146,10 +178,10 @@ export function useArtifactDetailPage(
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
-  const viewHints = collectionViewHints({ ...search })
+  const viewHints = spaceViewHints({ ...search })
   const contextualReaderUrl = (url: string | null | undefined) =>
     navigationEnabled
-      ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
+      ? spaceReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
       : url
   const pageTitle = page.data?.artifact.title
   useEffect(() => {
@@ -296,6 +328,8 @@ export function useArtifactDetailPage(
       />
     ),
     sectionsBar: true,
+    rememberSections: true,
+    sectionMemoryKey: (sectionId) => JINJA_SECTION_KEYS[sectionId] ?? sectionId,
     header: ({ artifact, context }) => {
       const can = abilities(artifact, context)
       const entry = context.edit
@@ -378,8 +412,25 @@ export function useArtifactDetailPage(
         back: { href: listHref(search.return), label: 'Artifacts' },
         crumbs: activeAncestors.map((parent, index) => ({
           label: parent.title,
-          href: collectionManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
+          href: spaceManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
         })),
+        tags: (artifact.head_keywords ?? []).length ? (
+          <>
+            {(artifact.head_keywords ?? []).map((keyword) => (
+              <TagChip
+                key={keyword}
+                onSelect={
+                  context.tags_link_to_list
+                    ? () => void navigate({ href: topicHref(keyword) })
+                    : undefined
+                }
+                selectLabel={`Show artifacts tagged ${keyword}`}
+              >
+                {keyword}
+              </TagChip>
+            ))}
+          </>
+        ) : undefined,
         subtitle: (
           <>
             A self-contained document at a stable link, with numbered versions and comments. Owned
@@ -408,17 +459,17 @@ export function useArtifactDetailPage(
     },
     notes: ({ artifact, context }) =>
       context.knowledge_spaces_enabled &&
-      context.collection_reader_enabled &&
+      context.space_reader_enabled &&
       !abilities(artifact, context).trashed ? (
         contextPending ? (
-          <StateView state="loading" message="Loading collection navigation" />
+          <StateView state="loading" message="Loading space navigation" />
         ) : (
-          <CollectionContext
+          <SpaceContext
             client={client}
             artifactId={artifactId}
-            collectionShareId={activePath.at(-1)}
-            collectionPath={activePath}
-            isCollection={context.is_collection}
+            spaceShareId={activePath.at(-1)}
+            spacePath={activePath}
+            isSpace={context.is_space}
             readerUrl={artifact.url}
           />
         )
@@ -464,19 +515,19 @@ export function useArtifactDetailPage(
         ...(context.knowledge_spaces_enabled && !can.trashed
           ? [
               {
-                id: 'pd-collection',
-                title: 'Artifact Collections',
+                id: 'pd-space',
+                title: 'Spaces',
                 collapsible: 'open' as const,
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
-                  <CollectionSection
+                  <SpaceSection
                     client={client}
                     artifactId={artifactId}
-                    enabled={context.is_collection}
-                    collectionShareId={artifact.share_id}
+                    enabled={context.is_space}
+                    spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
                     canEdit={can.manage}
                   />
@@ -488,7 +539,7 @@ export function useArtifactDetailPage(
                 collapsible:
                   context.has_pages || search.page ? ('open' as const) : ('closed' as const),
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
                   <PagesSection
                     client={client}
@@ -496,9 +547,9 @@ export function useArtifactDetailPage(
                     canEdit={can.manage && artifact.status !== 'final'}
                     pageId={search.page}
                     pageVersion={search.page_version}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
-                    collectionPath={activePath}
+                    spacePath={activePath}
                     viewHints={viewHints}
                     onSelectPage={(pageId) => {
                       void navigate({
@@ -669,7 +720,7 @@ export function useArtifactDetailPage(
               {
                 id: 'pd-data',
                 title: 'Data',
-                meta: dataMeta(dataModeOf(context.data_panel), undefined),
+                meta: dataMeta(dataModeOf(context.data_panel), dataReview.data, dataManifest.data),
                 collapsible:
                   dataModeOf(context.data_panel) === 'none'
                     ? ('closed' as const)

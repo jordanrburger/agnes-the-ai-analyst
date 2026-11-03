@@ -1027,6 +1027,76 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp.passthrough_call": AuditEvent(
         "mcp.passthrough_call", "read", "A passthrough MCP tool call was forwarded to its upstream source."
     ),
+    "agent.exchange.ask": AuditEvent(
+        "agent.exchange.ask",
+        "mutation",
+        "A person's agent asked another person's agent a question in their Agent Channel.",
+    ),
+    "agent.exchange.propose": AuditEvent(
+        "agent.exchange.propose",
+        "mutation",
+        "An answering agent proposed a reply to another person's agent and asked its owner to approve it.",
+    ),
+    "agent.exchange.send": AuditEvent(
+        "agent.exchange.send",
+        "mutation",
+        "An answering agent replied to another person's agent by itself, because its owner asked to be involved only when needed.",
+    ),
+    "agent.exchange.approve": AuditEvent(
+        "agent.exchange.approve",
+        "mutation",
+        "An agent's owner approved a proposed reply, which was posted into the Agent Channel thread.",
+    ),
+    "agent.exchange.decline": AuditEvent(
+        "agent.exchange.decline",
+        "mutation",
+        "An agent's owner declined to share a proposed reply with another person's agent.",
+    ),
+    "agent.exchange.answer": AuditEvent(
+        "agent.exchange.answer",
+        "mutation",
+        "An agent's owner answered a proposed reply to another person's agent by its exchange id: ok, no or guidance.",
+    ),
+    "agent.exchange.answered_in_person": AuditEvent(
+        "agent.exchange.answered_in_person",
+        "mutation",
+        "An agent's owner answered another person's agent in the Agent Channel thread themselves.",
+    ),
+    "agent.exchange.withdraw": AuditEvent(
+        "agent.exchange.withdraw",
+        "mutation",
+        "A person or their agent withdrew a question to another person's agent that was still waiting for an answer.",
+    ),
+    "agent.colleagues.find": AuditEvent(
+        "agent.colleagues.find",
+        "read",
+        "Someone looked colleagues up by name or email to ask their agent.",
+    ),
+    "agent.exchange.policy_set": AuditEvent(
+        "agent.exchange.policy_set",
+        "mutation",
+        "A person changed whether and on which terms other people's agents may ask their agent.",
+    ),
+    "agent.thread.wait": AuditEvent(
+        "agent.thread.wait",
+        "mutation",
+        "A running unattended agent paused its task until someone writes in a channel thread or a later time.",
+    ),
+    "agent.handoff.start": AuditEvent(
+        "agent.handoff.start",
+        "mutation",
+        "An agent handed work to another agent of the same owner to do in the background.",
+    ),
+    "agent.handoff.deliver": AuditEvent(
+        "agent.handoff.deliver",
+        "system",
+        "Work one agent handed to another agent of the same owner finished, and the result went back to the first.",
+    ),
+    "broker_exchange_answer_write_rejected": AuditEvent(
+        "broker_exchange_answer_write_rejected",
+        "system",
+        "The broker refused a write from a run that prepares an answer for another person's agent.",
+    ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
         "system",
@@ -1123,6 +1193,21 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.question.ask",
         "mutation",
         "A running unattended agent asked one of its contacts a question about a task and went to wait for the answer.",
+    ),
+    "agent.task.wait": AuditEvent(
+        "agent.task.wait",
+        "mutation",
+        "A running unattended agent paused its task until a later time, left itself a note and ended the run.",
+    ),
+    "agent.self_setup.update": AuditEvent(
+        "agent.self_setup.update",
+        "mutation",
+        "An agent changed its own setup (instructions, tone, priorities or schedules) from its owner's conversation.",
+    ),
+    "agent.self_setup.undo": AuditEvent(
+        "agent.self_setup.undo",
+        "mutation",
+        "An agent took its last setup change back, restoring the kept previous version.",
     ),
     "agent.question.answer": AuditEvent(
         "agent.question.answer", "mutation", "A person answered a question an agent asked them."
@@ -1783,6 +1868,18 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent_schedules.update": AuditEvent(
         "agent_schedules.update", "mutation", "A scheduled agent invocation was updated."
+    ),
+    "agent_schedules.self_set": AuditEvent(
+        "agent_schedules.self_set", "mutation", "An agent created or replaced one of its own schedules."
+    ),
+    "agent_schedules.self_delete": AuditEvent(
+        "agent_schedules.self_delete", "mutation", "An agent deleted one of its own schedules."
+    ),
+    "agent_schedules.self_run": AuditEvent(
+        "agent_schedules.self_run",
+        "mutation",
+        "An agent, in a live chat with its owner, started one of its own paused routines as an unattended run, "
+        "with the goal the owner gave it.",
     ),
     "agent_schedules.create": AuditEvent(
         "agent_schedules.create", "mutation", "A scheduled agent invocation was created."
@@ -3481,15 +3578,15 @@ CATALOG: dict[str, AuditEvent] = {
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
-    "artifact.collection.curate": AuditEvent(
-        "artifact.collection.curate", "mutation", "Artifact Collection curation changed atomically."
+    "artifact.space.curate": AuditEvent(
+        "artifact.space.curate", "mutation", "Space curation changed atomically."
     ),
-    "artifact.collection.set": AuditEvent("artifact.collection.set", "mutation", "Artifact Collection status changed."),
-    "artifact.collection.member.add": AuditEvent(
-        "artifact.collection.member.add", "mutation", "An artifact was added to a collection."
+    "artifact.space.set": AuditEvent("artifact.space.set", "mutation", "Space status changed."),
+    "artifact.space.member.add": AuditEvent(
+        "artifact.space.member.add", "mutation", "An artifact was added to a Space."
     ),
-    "artifact.collection.member.remove": AuditEvent(
-        "artifact.collection.member.remove", "mutation", "An artifact was removed from a collection."
+    "artifact.space.member.remove": AuditEvent(
+        "artifact.space.member.remove", "mutation", "An artifact was removed from a Space."
     ),
     "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
     "artifact.page.version.create": AuditEvent(
@@ -3667,6 +3764,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.read": AuditEvent(
         "artifact.read", "read", "An artifact's metadata or content was read through the main API."
     ),
+    "artifact.exported": AuditEvent(
+        "artifact.exported",
+        "read",
+        "An Editor or admin exported a whole artifact as a ZIP archive; the row records the export id and the "
+        "counts of versions, pages, comments and decisions, never any content.",
+    ),
     "artifact.view": AuditEvent(
         "artifact.view",
         "read",
@@ -3747,6 +3850,16 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "artifact.follow.remove": AuditEvent(
         "artifact.follow.remove", "mutation", "A user unfollowed an artifact, cancelling its undelivered events."
+    ),
+    "chief_of_staff.bound": AuditEvent(
+        "chief_of_staff.bound",
+        "mutation",
+        "Agnes made a person's Chief of Staff and bound it to them as their personal agent.",
+    ),
+    "chief_of_staff.about.update": AuditEvent(
+        "chief_of_staff.about.update",
+        "mutation",
+        "A person replaced the About section of their Chief of Staff (the text is not recorded).",
     ),
     "personal_agent.settings.update": AuditEvent(
         "personal_agent.settings.update",

@@ -44,6 +44,9 @@ against its own SharePoint permissions. A person reads a document only when
    younger than `sharepoint.access.max_age_hours`, and the account is enabled
    in Entra.
 3. **ACL Binding.** The document has a `verified` binding to an ACL Set.
+   When two connections cover one drive, the binding stays with the
+   connection whose ACL Set it uses, also after the other connection syncs an
+   edit of the file, so that connection's permission updates keep reaching it.
 4. **ACL Set.** The set was read successfully (status `ok`) within
    `max_age_hours`, and the library it belongs to had a completed walk or
    delta read within the same limit.
@@ -258,8 +261,11 @@ instance it cannot reach runs on the 5-minute dispatch alone.
 drive. Each run reads the change feed of the whole drive, because Graph has no
 per-folder feed for SharePoint libraries, and acts only on files inside the
 connection's own folders. A file that moved out of those folders is removed
-from the collection, unless another connection that writes to the same
-collection still tracks it; then that connection decides. A file that the
+from the collection only if this connection indexed it, and only if no other
+connection that writes to the same collection still tracks it; then that
+connection decides. A file this connection never indexed is left alone, even
+when another connection's run has indexed it a moment ago and not yet saved
+that. A file that the
 sync skips as unchanged is checked against the collection first, and is
 indexed again when the collection no longer has it.
 
