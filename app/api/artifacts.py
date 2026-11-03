@@ -419,7 +419,7 @@ class HeadUpdate(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# space (no artifact_id yet)
+# collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
 ListSort = Literal["updated", "created", "opens", "title", "relevance"]
