@@ -2151,7 +2151,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. "
+        "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2159,7 +2160,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Navigation & home",
         "tier": "advanced",
-        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it. "
+        "It includes the Home page unless Home page is set on its own.",
         "control": "seg",
         "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },

@@ -60,13 +60,11 @@ def _call(
         return Answer(error.code, error.read(), time.monotonic() - started)
 
 
-def _post_form(host: str, path: str, timeout: float, form: dict) -> tuple[Answer, str]:
-    request = urllib.request.Request(
-        host + path,
-        data=urlencode(form).encode(),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
+def _post_form(host: str, path: str, timeout: float, form: dict, cookie: str = "") -> tuple[Answer, str]:
+    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    if cookie:
+        headers["Cookie"] = cookie
+    request = urllib.request.Request(host + path, data=urlencode(form).encode(), headers=headers, method="POST")
     started = time.monotonic()
     try:
         with _OPENER.open(request, timeout=timeout) as response:
@@ -130,8 +128,13 @@ def ensure_analyst(host: str, admin_token: str, email: str, timeout: float) -> s
     )
     if set_password.status != 204:
         raise RuntimeError(f"POST /api/users/<id>/set-password answered {set_password.status}")
+    csrf = secrets.token_urlsafe(32)
     signed_in, reset_location = _post_form(
-        host, "/auth/password/login/web", timeout, {"email": email, "password": admin_set}
+        host,
+        "/auth/password/login/web",
+        timeout,
+        {"email": email, "password": admin_set, "csrf_token": csrf},
+        cookie=f"web_csrf={csrf}",
     )
     if signed_in.status == PROVIDER_NOT_OFFERED_STATUS:
         return None

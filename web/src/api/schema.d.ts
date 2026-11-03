@@ -42585,6 +42585,11 @@ export interface components {
         };
         /** Body_password_login_web_auth_password_login_web_post */
         Body_password_login_web_auth_password_login_web_post: {
+            /**
+             * Csrf Token
+             * @default
+             */
+            csrf_token: string;
             /** Email */
             email: string;
             /**
