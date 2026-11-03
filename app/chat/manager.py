@@ -4387,7 +4387,9 @@ class ChatManager:
             except CompanionRefused as refused:
                 self._audit_companion_denied(session, refused.reason, stage=stage)
                 raise
-            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=designer_prof)
+            session_dir = self._workdir_mgr.prepare_session_dir(
+                session.user_email, live.chat_id, profile=designer_prof
+            )
             live.session_dir = session_dir
             return session_dir
         if not is_artifact_bound(session):
