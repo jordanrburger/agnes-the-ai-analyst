@@ -937,9 +937,9 @@ folder, never from them. If you edit, delete, rename or add a file next to
 because your edits would be lost; export again or put the files back. Zipping the
 folder again with your system's zip tool is fine as long as nothing inside was
 edited. Links
-inside the pages are not rewritten. Archives in an older format
-(schema 1 or 2) are not imported: export the artifact again from the instance that
-holds it.
+inside the pages are not rewritten. Archives exported
+before the Space rename (format schema 2) still import. Archives in the oldest format
+(schema 1) are not imported: export the artifact again from the instance that holds it.
 
 Only names appear for people: the file holds no accounts, emails, groups,
 sharing, reader link, password, webhooks or live-data settings, so it is safe

@@ -1007,3 +1007,62 @@ def test_titles_that_differ_only_beyond_the_name_cut_still_allocate_in_linear_ti
     got = [names.allocate("x" * 117 + chr(0x4E00 + i), ".md") for i in range(count) for _ in range(2)]
     assert len({n.casefold() for n in got}) == len(got)
     assert calls < count * 2 * 12
+
+
+def _schema2(body):
+    body["schema"] = 2
+    if "space" in body["artifact"]:
+        body["artifact"]["collection"] = body["artifact"].pop("space")
+    for link in body.get("links", []):
+        link["kind"] = {"space_member": "collection_member", "space_member_of": "collection_member_of"}.get(
+            link["kind"], link["kind"]
+        )
+    return body
+
+
+def _space_body():
+    body = _manifest_dict({H: HTML, S: SOURCE})
+    body["artifact"]["space"] = {
+        "home_mode": "page",
+        "index_layout": "list",
+        "navigation_enabled": True,
+        "map_initially_open": False,
+    }
+    body["links"] = [
+        {"target_id": "a2", "title": "B", "url": "https://a.example/a2", "kind": "space_member"},
+        {"target_id": "a3", "title": "C", "url": "https://a.example/a3", "kind": "space_member_of"},
+    ]
+    return body
+
+
+def test_a_schema_2_archive_reads_like_its_schema_3_twin(tmp_path):
+    current = validate_archive(_craft(tmp_path, manifest=_space_body()), LIMITS)
+    (tmp_path / "old").mkdir()
+    legacy = validate_archive(_craft(tmp_path / "old", manifest=_schema2(_space_body())), LIMITS)
+    assert legacy.schema_version == 3
+    assert legacy.model_dump() == current.model_dump()
+    assert legacy.artifact.space is not None
+    assert [link.kind for link in legacy.links] == ["space_member", "space_member_of"]
+
+
+def test_a_schema_2_archive_with_an_edited_reading_file_is_still_refused(tmp_path):
+    body = _manifest_dict({H: HTML, S: SOURCE})
+    body["projections"] = [
+        {**_file_ref("Home.md", SOURCE), "kind": "page", "page_id": "home"},
+        {**_file_ref("README.md", README_BYTES), "kind": "readme"},
+    ]
+    body["pages"][0]["projection"] = _file_ref("Home.md", SOURCE)
+    path = _craft(
+        tmp_path,
+        files={"Home.md": b"# Edited\n", "README.md": README_BYTES},
+        manifest=_schema2(body),
+    )
+    with pytest.raises(EditedProjection):
+        validate_archive(path, LIMITS)
+
+
+@pytest.mark.parametrize("schema", [1, 99])
+def test_other_schemas_stay_refused(tmp_path, schema):
+    with pytest.raises(ArchiveInvalid) as caught:
+        validate_archive(_with(schema=schema)(tmp_path), LIMITS)
+    assert caught.value.reason == "unsupported_schema"
