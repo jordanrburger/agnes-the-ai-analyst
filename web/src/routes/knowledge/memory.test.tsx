@@ -396,7 +396,7 @@ describe('Knowledge memory panel', () => {
     mount('/knowledge/memory?sel=m3')
     const panel = await screen.findByRole('dialog', { name: REVENUE_A })
     expect(
-      await within(panel).findByRole('button', { name: 'Resolve conflict' }),
+      await within(panel).findByRole('button', { name: 'Settle the conflict' }),
     ).toBeInTheDocument()
     expect(
       within(panel).getByRole('link', { name: 'Waiting for review: Revenue is net' }),

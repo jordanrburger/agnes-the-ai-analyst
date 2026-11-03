@@ -201,10 +201,10 @@ function DisagreementCard({
           <Button
             type="button"
             variant="secondary"
-            onClick={() => review!.approve(proposal)}
+            onClick={() => review!.approve(proposal, [d.a.title, d.b.title])}
             disabled={review!.busy}
           >
-            Review the proposed fix
+            Settle the conflict
           </Button>
           <Button
             type="button"
@@ -215,6 +215,13 @@ function DisagreementCard({
             Reject
           </Button>
         </div>
+      ) : null}
+      {!anyAction ? (
+        <p className="topic-conflict__note">
+          {settled
+            ? `Agents already follow the decision. Waiting on a curator for ${b?.area ?? 'this area'} to retire the learned item.`
+            : `Waiting on a curator for ${a?.area ?? b?.area ?? 'this area'} to settle it.`}
+        </p>
       ) : null}
       {anyAction ? (
         <p className="topic-conflict__note">

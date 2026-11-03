@@ -72,7 +72,7 @@ function SettledBy({ row }: { row: KnowledgeMemoryRow }) {
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         {settled.status === 'applied'
           ? 'This decision retired the item.'
-          : 'This decision asks for the item to be retired. A reviewer has not done it yet.'}
+          : `This decision asks for the item to be retired. Waiting on a curator for ${row.areas.join(', ') || 'this area'}.`}
       </p>
     </SidePanelSection>
   )
@@ -165,9 +165,14 @@ function bar(
       variant="primary"
       size="small"
       disabled={ctx.review!.busy}
-      onClick={() => ctx.review!.approve(proposal)}
+      onClick={() =>
+        ctx.review!.approve(proposal, [
+          row.title,
+          ...(item.conflicts_with ?? []).map((c) => c.title ?? ''),
+        ])
+      }
     >
-      {item.disputed ? 'Resolve conflict' : 'Approve'}
+      {ctx.review!.verb(proposal)}
     </Button>
   ) : null
   return {

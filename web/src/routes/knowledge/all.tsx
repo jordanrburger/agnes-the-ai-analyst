@@ -49,6 +49,7 @@ interface AllRow {
   area: string | null
   mark: { tone: never; label: string } | null
   topic: Topic | undefined
+  needsYou: boolean
 }
 
 const KIND_ORDER = ['Definition', 'Decision', 'Memory'] as const
@@ -78,6 +79,7 @@ function useRows() {
         area: topicOf.get(sel)?.area ?? null,
         mark: d.status as AllRow['mark'],
         topic: topicOf.get(sel),
+        needsYou: false,
       })
     }
     for (const d of data.decisionRows) {
@@ -92,6 +94,7 @@ function useRows() {
         area: d.area ?? 'Organization-wide',
         mark: d.mark as AllRow['mark'],
         topic: topicOf.get(sel),
+        needsYou: d.needsAction,
       })
     }
     for (const m of data.memoryRows) {
@@ -107,9 +110,14 @@ function useRows() {
         area: m.area,
         mark: m.mark as AllRow['mark'],
         topic: topicOf.get(sel),
+        needsYou: m.needsAction,
       })
     }
-    return out.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+    return out.sort(
+      (a, b) =>
+        Number(b.needsYou) - Number(a.needsYou) ||
+        a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
+    )
   }, [data.topics, data.definitionRows, data.decisionRows, data.memoryRows])
   return { rows, data, api, bootstrap }
 }
