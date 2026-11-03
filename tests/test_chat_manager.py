@@ -3864,6 +3864,13 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
 
     monkeypatch.setattr(manager_mod, "ticket_repo", lambda: _FakeTicketRepo())
 
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: (
+            "claude-haiku-4-5@20251001" if keys == ("chat", "vertex_background_model") else default
+        ),
+    )
+
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
@@ -3897,6 +3904,7 @@ def test_spawn_env_vertex_carries_routing_hints_but_no_credentials(tmp_path: Pat
     assert env["AGNES_LLM_PROVIDER"] == "vertex"
     assert env["AGNES_VERTEX_PROJECT_ID"] == "proj-1"
     assert env["AGNES_VERTEX_REGION"] == "europe-west1"
+    assert env["AGNES_VERTEX_BACKGROUND_MODEL"] == "claude-haiku-4-5@20251001"
     # Credentials still never enter the sandbox env — in either mode.
     assert env.get("ANTHROPIC_API_KEY") in (None, "", "sk-dummy-broker")
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
