@@ -33,6 +33,7 @@ def upgrade() -> None:
             CREATE TABLE {_TABLE} (
                 artifact_id varchar NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
                 page_id varchar NOT NULL DEFAULT '',
+                page_version integer NOT NULL DEFAULT 0,
                 ordinal integer NOT NULL,
                 version_number integer NOT NULL,
                 heading_path text NOT NULL DEFAULT '',

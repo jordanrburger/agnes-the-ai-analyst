@@ -809,6 +809,29 @@ def _semantic_hits(artifact_id: str, config) -> list[dict]:
     return [s for entry in found if entry["id"] == artifact_id for s in entry["sections"]]
 
 
+def test_an_edited_page_drops_its_old_sections_before_the_reindex(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _switches_on(monkeypatch, "artifact_knowledge_spaces", "better_search")
+    sections, config = _vector_sections(monkeypatch)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Handbook", "Home text.")["id"]
+    page = c.post(f"/api/artifacts/{aid}/pages", json={"title": "Travel", "markdown": "# Old\nOld rule."}, headers=me)
+    assert page.status_code == 201, page.text
+    page_id = page.json()["id"]
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    assert any(s["page_id"] == page_id for s in _semantic_hits(aid, config))
+
+    edited = c.post(
+        f"/api/artifacts/{aid}/pages/{page_id}/versions",
+        json={"markdown": "# New\nNew rule.", "base_version": 1},
+        headers=me,
+    )
+    assert edited.status_code == 201, edited.text
+
+    assert not any(s["page_id"] == page_id for s in _semantic_hits(aid, config))
+    assert aid in sections.stale_ids(config.fingerprint, 10, pages=True)
+
+
 def test_a_trashed_artifact_is_not_indexed_or_returned_by_semantic_search(state_backend, seeded_app_both, monkeypatch):
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa

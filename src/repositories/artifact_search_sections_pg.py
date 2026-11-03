@@ -15,6 +15,7 @@ class SectionRow:
     heading_path: str
     text: str
     embedding: Sequence[float] | None
+    page_version: int = 0
 
 
 INDEX_FORMAT = 2
@@ -192,6 +193,7 @@ class ArtifactSearchSectionsPgRepository:
                 {
                     "id": artifact_id,
                     "page": s.page_id,
+                    "page_version": int(s.page_version),
                     "ordinal": s.ordinal,
                     "version": version_number,
                     "heading": s.heading_path,
@@ -206,10 +208,10 @@ class ArtifactSearchSectionsPgRepository:
             if rows:
                 conn.execute(
                     sa.text(
-                        "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, "
-                        "heading_path, text, embedding, model_fingerprint, index_stamp, generation, indexed_at) "
-                        "VALUES (:id, :page, :ordinal, :version, :heading, :text, CAST(:embedding AS vector), "
-                        ":fp, :stamp, :gen, now())"
+                        "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, "
+                        "version_number, heading_path, text, embedding, model_fingerprint, index_stamp, generation, "
+                        "indexed_at) VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
+                        "CAST(:embedding AS vector), :fp, :stamp, :gen, now())"
                     ),
                     rows,
                 )

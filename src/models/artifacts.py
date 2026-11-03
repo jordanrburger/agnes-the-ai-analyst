@@ -930,6 +930,7 @@ class ArtifactSearchSection(Base):
 
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
     page_id: Mapped[str] = mapped_column(String, primary_key=True, server_default=text("''"))
+    page_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     heading_path: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))

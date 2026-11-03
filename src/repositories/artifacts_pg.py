@@ -317,7 +317,11 @@ _ANN_MAX_SECTIONS = 1000
 
 
 def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True) -> str:
-    page_rows = "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL))" if pages else "s.page_id = ''"
+    page_rows = (
+        "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL AND ap.head_version = s.page_version))"
+        if pages
+        else "s.page_id = ''"
+    )
     if dims is None:
         pool = ""
         near = "TRUE"

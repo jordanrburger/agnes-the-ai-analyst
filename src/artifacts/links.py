@@ -205,6 +205,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
                 decisions=decision_text,
                 pages=_page_sections(svc, artifact.get("title") or "", pages),
                 stamp=_index_stamp(pages),
+                page_versions={p["id"]: int(p["head_version"]) for p in pages},
             )
         except SearchModelError as exc:
             _sections_repo().delete(artifact_id, generation=generation)
@@ -337,6 +338,7 @@ def _write_sections(
     decisions: str,
     pages: Sequence[Section] = (),
     stamp: str,
+    page_versions: dict[str, int] | None = None,
 ) -> bool:
     from src.repositories.artifact_search_sections_pg import SectionRow
 
@@ -348,7 +350,14 @@ def _write_sections(
         else []
     )
     rows = [
-        SectionRow(page_id=s.page_id, ordinal=s.ordinal, heading_path=s.heading_path, text=s.text, embedding=v)
+        SectionRow(
+            page_id=s.page_id,
+            ordinal=s.ordinal,
+            heading_path=s.heading_path,
+            text=s.text,
+            embedding=v,
+            page_version=(page_versions or {}).get(s.page_id, 0),
+        )
         for s, v in zip(sections, vectors, strict=True)
     ]
     if not home:

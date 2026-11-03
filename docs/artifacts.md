@@ -1699,7 +1699,7 @@ tombstone row (no embedding, empty fingerprint) carrying the clearing job's gene
 so a late write from an older job cannot bring them back, and a clear older than the
 stored rows is skipped. Every write also records what the index was built from: each
 row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
-title>`. The sweep
+title>`, and each Page row's `page_version` is the Page head it was read from. The sweep
 backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
 an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
 endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
@@ -1726,8 +1726,9 @@ decisions, because the job's idempotency key folds an enqueue into a job that is
 running. After three attempts it stops and reports `stale`; the stored stamp is the one it
 read, so the next sweep picks the artifact up, as it does for an enqueue lost any other
 way. Pages share the artifact's access, so the candidate query's visibility predicate
-covers them; it also drops rows of a Page trashed since the last write and, with the
-knowledge switch off, every Page row.
+covers them; it also drops rows of a Page trashed since the last write, rows whose
+`page_version` is no longer the Page's head (an edit waiting for its job never returns
+the removed text) and, with the knowledge switch off, every Page row.
 
 **Trashed artifacts.** Semantic search is for live knowledge: the indexer clears a
 trashed artifact's section rows with the fenced clear, the write fence refuses rows for a
