@@ -1504,6 +1504,15 @@ falls back to matching words and still answers. `agnes artifact list` says which
 way the search ran in a `search:` line above `source: server`, and `--json --envelope`
 carries it as `search_mode`, `reranked` and `partial`.
 
+On the web list, a search ranked this way says so above the results: **Ranked by
+meaning**, or, when the search fell back to matching words, **Ranked by words
+only** with a note that meaning search is unavailable right now. A result whose
+best match is inside the document names the section under the title, as
+"Page *name* · *section*" when it is on a Page, followed by the matching text in
+plain words (up to two lines, the matched words highlighted); opening that
+result opens the Page. Only the first five results are shown, and **Show N more
+results** reveals the rest of the results that are loaded.
+
 Artifacts can point at each other. The **Knowledge map** card on an artifact's
 page shows those relations two ways, switched with the **Map | List** control
 (Map is the default, and your last choice is remembered in this browser). The

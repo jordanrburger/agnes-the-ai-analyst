@@ -1,0 +1,2 @@
+### Changed
+- **Search results in the web list show how they were ranked and where they matched** when better search is on: a "Ranked by meaning" or "Ranked by words only" note above the results, the matching section (or Page and section) under the title, the matching text without Markdown symbols, and a result with a matching Page opens that Page. Only the first five results are shown, with "Show N more results" for the rest. `agnes artifact list` and agents get the same plain match text. With better search off nothing changes.

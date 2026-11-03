@@ -160,6 +160,7 @@ const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
 const AUTO_PAGES = 4
 const RENDER_STEP = 50
+const SEARCH_VISIBLE = 5
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
   mine: 'You have not published any artifacts yet.',
 }
@@ -567,6 +568,14 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
+  const searchMode =
+    list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
+  const searchCollapsed = searchMode !== null && expanded !== scopeKey
+  const shownCount = searchCollapsed
+    ? SEARCH_VISIBLE
+    : reveal.key === scopeKey
+      ? reveal.count
+      : RENDER_STEP
   const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me, lookNext))
   const renameOwner = useRef(patch)
   renameOwner.current = patch
@@ -916,7 +925,7 @@ export function ArtifactsFiltersPage({
     setChecked(new Set())
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
-  const shownCount = reveal.key === scopeKey ? reveal.count : RENDER_STEP
+  const [expanded, setExpanded] = useState<string | null>(null)
   useEffect(() => {
     if (search.sel) {
       lastOpened.current = search.sel
@@ -1073,6 +1082,7 @@ export function ArtifactsFiltersPage({
             patch({ topic: joinValues(next) })
           },
     unpublished,
+    searchMode: searchMode !== null,
     show: (property) =>
       shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
@@ -1246,7 +1256,13 @@ export function ArtifactsFiltersPage({
   ) : null
   const drawn = rows.slice(0, shownCount)
   const footer =
-    rows.length > drawn.length ? (
+    searchCollapsed && rows.length > drawn.length ? (
+      <div className="tw:mt-3 tw:flex tw:justify-center">
+        <Button variant="secondary" onClick={() => setExpanded(scopeKey)}>
+          Show {rows.length - drawn.length} more {rows.length - drawn.length === 1 ? 'result' : 'results'}
+        </Button>
+      </div>
+    ) : rows.length > drawn.length ? (
       <div className="tw:mt-3">
         <LoadMoreOnScroll
           key={shownCount}
@@ -1370,7 +1386,7 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(row)
+          const url = readerUrl(row, searchMode !== null)
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()
@@ -2201,7 +2217,12 @@ export function ArtifactsFiltersPage({
               </p>
             )}
             {bulkBar}
-            {!isLibrary && <div>{body()}</div>}
+            {!isLibrary && (
+              <div>
+                {searchMode && <SearchModeBadge mode={searchMode} />}
+                {body()}
+              </div>
+            )}
             {nextBulkBar && lookNext && (
               <div
                 className="bulk-bar__clearance"
