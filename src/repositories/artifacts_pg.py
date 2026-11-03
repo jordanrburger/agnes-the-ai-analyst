@@ -3576,6 +3576,13 @@ class ArtifactsPgRepository:
         if not artifact_ids:
             return {}
         tsq = _search_tsquery("q")
+        from app.switches import switch_value
+
+        head_join = (
+            "JOIN artifacts p ON p.id = si.artifact_id AND si.version_number = p.head_version "
+            if switch_value("better_search")
+            else ""
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -3583,7 +3590,7 @@ class ArtifactsPgRepository:
                     "'StartSel=' || :start || ', StopSel=' || :stop || "
                     "', MaxFragments=1, MaxWords=14, MinWords=5, ShortWord=2') "
                     "FROM artifact_search_index si "
-                    "JOIN artifacts p ON p.id = si.artifact_id AND si.version_number = p.head_version "
+                    f"{head_join}"
                     "WHERE si.artifact_id = ANY(:ids) "
                     f"AND to_tsvector('simple', si.body) @@ {tsq}"
                 ),
