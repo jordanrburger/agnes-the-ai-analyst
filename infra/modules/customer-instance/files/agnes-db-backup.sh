@@ -29,6 +29,7 @@
 # metadata lives in this same Postgres instance, so this pg_dump already
 # covers it — no separate backup path will be needed then.
 set -u
+cd /
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
 # Overridable only for the bash test harness (tests/test_db_backup_pg_canary.sh)
