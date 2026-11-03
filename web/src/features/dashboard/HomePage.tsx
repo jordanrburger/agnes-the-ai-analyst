@@ -305,18 +305,24 @@ function PickUp({ client }: { client: Client }) {
   const link = { label: 'All artifacts', href: '/artifacts' }
   if (artifacts.isError)
     return (
-      <LandingCard title="Recent artifacts" link={link}>
+      <LandingCard title="Your artifacts" link={link}>
         <SectionFailed
-          title="Your recent artifacts didn’t load"
+          title="Your artifacts didn’t load"
           onRetry={() => void artifacts.refetch()}
         />
       </LandingCard>
     )
   if (items.length === 0 && !artifacts.isPending)
-    return <LandingCard title="Recent artifacts" link={link} empty="No artifacts yet" />
+    return (
+      <LandingCard
+        title="Your artifacts"
+        link={link}
+        empty="You haven’t made one yet. Ones shared with you are in All artifacts"
+      />
+    )
   return (
     <LandingSection
-      title="Recent artifacts"
+      title="Your artifacts"
       aside={
         <AppLink href={link.href} className="landing-card__link">
           {link.label}
@@ -324,7 +330,7 @@ function PickUp({ client }: { client: Client }) {
       }
     >
       <LandingArtifacts
-        label="Artifacts you worked on recently"
+        label="Artifacts you made, last edited first"
         items={items}
         loading={artifacts.isPending}
       />
