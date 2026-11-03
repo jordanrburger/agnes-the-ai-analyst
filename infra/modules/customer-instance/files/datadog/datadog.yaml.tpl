@@ -20,9 +20,6 @@
 # that sends them off the host. Its compensating controls are therefore about
 # CONTENT, not access, and they are:
 #
-#   * Agnes never logs prompts or completions, only their sizes
-#     (docs/observability.md). The OTLP path's span-content capture is
-#     separately opt-in and defaults off, for the same reason.
 #   * container_env_as_tags stays {} — this stack passes secrets through the
 #     environment, and a tag is not maskable.
 #   * logs_config.processing_rules below mask the credential shapes that can
@@ -190,8 +187,6 @@ logs_config:
       pattern: 'eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{8,}'
       replace_placeholder: '***'
 
-# The oneshot containers are excluded from METRICS above. Stated here as an
-# explicit empty list so the two filters can never drift into one another: a
-# failed migration must still reach the log pipeline.
-container_exclude_logs: []
+container_exclude_logs:
+  - "name:^agnes-chatsbx-"
 %{ endif ~}
