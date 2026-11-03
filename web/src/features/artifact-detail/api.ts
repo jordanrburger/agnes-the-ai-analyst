@@ -131,26 +131,26 @@ export const artifactDetailApi = (api: ApiClient) => ({
         params: { path: { artifact_id: id, page_id: pageId } },
       }),
     ),
-  collectionMembers: (id: string) =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/collection-members', path(id))),
-  collectionCuration: (id: string) =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/collection-curation', path(id))),
-  saveCollectionCuration: (id: string, body: components['schemas']['CollectionCurationInput']) =>
-    unwrap(api.PUT('/api/artifacts/{artifact_id}/collection-curation', { ...path(id), body })),
-  collections: (id: string) =>
-    unwrap(api.GET('/api/artifacts/{artifact_id}/collections', path(id))),
-  setCollection: (id: string, enabled: boolean) =>
-    unwrap(api.PUT('/api/artifacts/{artifact_id}/collection', { ...path(id), body: { enabled } })),
-  addCollectionMember: (id: string, memberId: string) =>
+  spaceMembers: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/space-members', path(id))),
+  spaceCuration: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/space-curation', path(id))),
+  saveSpaceCuration: (id: string, body: components['schemas']['SpaceCurationInput']) =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/space-curation', { ...path(id), body })),
+  spaces: (id: string) =>
+    unwrap(api.GET('/api/artifacts/{artifact_id}/spaces', path(id))),
+  setSpace: (id: string, enabled: boolean) =>
+    unwrap(api.PUT('/api/artifacts/{artifact_id}/space', { ...path(id), body: { enabled } })),
+  addSpaceMember: (id: string, memberId: string) =>
     unwrap(
-      api.PUT('/api/artifacts/{artifact_id}/collection-members/{member_id}', {
+      api.PUT('/api/artifacts/{artifact_id}/space-members/{member_id}', {
         params: { path: { artifact_id: id, member_id: memberId } },
         body: {},
       }),
     ),
-  removeCollectionMember: (id: string, memberId: string) =>
+  removeSpaceMember: (id: string, memberId: string) =>
     unwrap(
-      api.DELETE('/api/artifacts/{artifact_id}/collection-members/{member_id}', {
+      api.DELETE('/api/artifacts/{artifact_id}/space-members/{member_id}', {
         params: { path: { artifact_id: id, member_id: memberId } },
       }),
     ),
@@ -176,7 +176,7 @@ export const artifactDetailApi = (api: ApiClient) => ({
       }),
     )
   },
-  searchCollectionCandidates: async (q: string, offset = 0) => {
+  searchSpaceCandidates: async (q: string, offset = 0) => {
     const result = await unwrap(
       api.GET('/api/artifacts', {
         params: { query: { q, offset, limit: 25, include_trashed: false } },

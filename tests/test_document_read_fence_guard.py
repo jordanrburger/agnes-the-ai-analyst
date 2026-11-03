@@ -39,11 +39,11 @@ NO_DOCUMENT_TEXT: dict[str, str] = {
     "admin_knowledge_digest_get": "admin only; digest output is LLM-written and ships as a rules file by design",
     "admin_knowledge_packaging_status": "admin only; job counts and timestamps",
     "artifact_knowledge": "an artifact bundle, fenced by fence_knowledge with the artifact notice",
-    "artifact_collection_members": "artifact titles, IDs, status and position; untrusted notice, no document text",
-    "artifact_collections": "collection titles, IDs, status and position; untrusted notice, no document text",
-    "artifact_collection_curation": "curation settings and member metadata; untrusted notice, no document body",
-    "artifact_collection_index": "member titles and summaries with an untrusted notice; generated Markdown is fenced",
-    "artifact_collection_map": "navigation titles, roles and structure with an untrusted notice; no document text",
+    "artifact_space_members": "artifact titles, IDs, status and position; untrusted notice, no document text",
+    "artifact_spaces": "Space titles, IDs, status and position; untrusted notice, no document text",
+    "artifact_space_curation": "curation settings and member metadata; untrusted notice, no document body",
+    "artifact_space_index": "member titles and summaries with an untrusted notice; generated Markdown is fenced",
+    "artifact_space_map": "navigation titles, roles and structure with an untrusted notice; no document text",
 }
 
 KNOWN_UNFENCED: dict[str, str] = {

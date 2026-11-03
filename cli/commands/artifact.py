@@ -2731,9 +2731,9 @@ webhook_app.command("test-url")(_webhook_test_url)
 
 __all__ = ["artifact_app"]
 
-from cli.commands.artifact_collection import collection_app as _collection_app
+from cli.commands.artifact_space import space_app as _space_app
 
-artifact_app.add_typer(_collection_app, name="collection", rich_help_panel=_SECTION_FIND)
+artifact_app.add_typer(_space_app, name="space", rich_help_panel=_SECTION_FIND)
 
 from cli.commands.artifact_page import page_app as _page_app
 

@@ -28,7 +28,7 @@ class MapNode(TypedDict):
     artifact_id: str
     share_id: str
     page_id: str | None
-    kind: Literal["collection", "artifact", "page"]
+    kind: Literal["space", "artifact", "page"]
     title: str
     url: str
     role: str | None
@@ -60,17 +60,17 @@ Authorize = Callable[[dict[str, dict]], dict[str, MapAccess]]
 
 def map_enabled() -> bool:
     from app.switches import switch_value
-    from src.artifacts.collections import reader_enabled
+    from src.artifacts.spaces import reader_enabled
 
-    return bool(reader_enabled() and switch_value("artifact_collection_map"))
+    return bool(reader_enabled() and switch_value("artifact_space_map"))
 
 
 def require_map_enabled() -> None:
-    from src.artifacts.collections import require_reader_enabled
+    from src.artifacts.spaces import require_reader_enabled
 
     require_reader_enabled()
     if not map_enabled():
-        raise ArtifactError("artifact_collection_map_disabled", 404, "Artifact Collection maps are disabled")
+        raise ArtifactError("artifact_space_map_disabled", 404, "Space maps are disabled")
 
 
 def _default_authorizer(user: Any, artifacts: Any) -> Authorize:
@@ -98,7 +98,7 @@ def _path(values: list[str] | None, root_share: str) -> list[str]:
         or len(result) != len(set(result))
         or any(not isinstance(value, str) or not _SHARE.fullmatch(value) for value in result)
     ):
-        raise InvalidContent("Choose a valid collection map path")
+        raise InvalidContent("Choose a valid space map path")
     return result
 
 
@@ -106,10 +106,10 @@ def parse_path(value: str) -> list[str] | None:
     if not value:
         return None
     if len(value) > 1031:
-        raise InvalidContent("Collection map path is too long")
+        raise InvalidContent("Space map path is too long")
     values = value.split(",")
     if len(values) > MAX_MAP_DEPTH or any(not _SHARE.fullmatch(item) for item in values):
-        raise InvalidContent("Choose a valid collection map path")
+        raise InvalidContent("Choose a valid space map path")
     return values
 
 
@@ -132,10 +132,10 @@ class _Snapshot:
         limit: int,
         include_links: bool,
     ):
-        from src.repositories import artifact_collections_repo, artifact_pages_repo, artifacts_repo
+        from src.repositories import artifact_spaces_repo, artifact_pages_repo, artifacts_repo
 
         self.artifacts = artifacts_repo()
-        self.collections = artifact_collections_repo()
+        self.spaces = artifact_spaces_repo()
         self.pages = artifact_pages_repo()
         self.user = user
         self.root = root
@@ -150,7 +150,7 @@ class _Snapshot:
         self.authorize = authorize or _default_authorizer(user, self.artifacts)
         self.metadata: dict[str, dict] = {}
         self.access: dict[str, MapAccess] = {}
-        self.collection_rows: dict[str, dict | None] = {}
+        self.space_rows: dict[str, dict | None] = {}
         self.nodes: list[MapNode] = []
         self.by_occurrence: dict[str, MapNode] = {}
         self.edges: list[MapEdge] = []
@@ -172,35 +172,35 @@ class _Snapshot:
             self.access.update(self.authorize(live))
         return {key: self.metadata[key] for key in ids if key in self.metadata}
 
-    def _collection(self, artifact: dict) -> dict | None:
+    def _space(self, artifact: dict) -> dict | None:
         key = str(artifact["id"])
         if not self.access.get(key, MapAccess(False)).readable:
             return None
-        if key not in self.collection_rows:
-            self.collection_rows[key] = self.collections.get(key)
-        return self.collection_rows[key]
+        if key not in self.space_rows:
+            self.space_rows[key] = self.spaces.get(key)
+        return self.space_rows[key]
 
     def _validate_path(self, path: list[str]) -> list[dict]:
         rows: list[dict] = []
         for index, share in enumerate(path):
             artifact = self.root if index == 0 else self.artifacts.get_by_share_id(share)
             if artifact is None:
-                raise NotFound("Collection map path is unavailable")
-            if index and not self.collections.has_member(rows[-1]["id"], artifact["id"]):
-                raise NotFound("Collection map path is unavailable")
+                raise NotFound("Space map path is unavailable")
+            if index and not self.spaces.has_member(rows[-1]["id"], artifact["id"]):
+                raise NotFound("Space map path is unavailable")
             live = self._load([artifact["id"]]).get(artifact["id"])
             if live is None or str(live["share_id"]) != share:
-                raise NotFound("Collection map path is unavailable")
+                raise NotFound("Space map path is unavailable")
             if not self.access.get(live["id"], MapAccess(False)).readable:
-                raise NotFound("Collection map path is unavailable")
-            if index < len(path) - 1 and self._collection(live) is None:
-                raise NotFound("Collection map path is unavailable")
+                raise NotFound("Space map path is unavailable")
+            if index < len(path) - 1 and self._space(live) is None:
+                raise NotFound("Space map path is unavailable")
             rows.append(live)
         return rows
 
     def _context(self, path: list[str]) -> dict[str, str]:
         ancestors = path[:-1]
-        return {"collection": ancestors[-1], "collection_path": ",".join(ancestors)} if ancestors else {}
+        return {"space": ancestors[-1], "space_path": ",".join(ancestors)} if ancestors else {}
 
     def _document_url(self, artifact: dict, path: list[str], page: dict | None = None) -> str:
         url = "/p/" + quote(str(artifact["share_id"]), safe="")
@@ -211,7 +211,7 @@ class _Snapshot:
             is_current = is_current and page["id"] == self.current_page_id
         if is_current and self.current_version is not None:
             url += "/v/" + str(self.current_version)
-        query = {**self._context(path), "collection_map": "open"}
+        query = {**self._context(path), "space_map": "open"}
         return url + "?" + urlencode(query)
 
     def _map_url(self, path: list[str], *, offset: int = 0, as_root: bool = False) -> str:
@@ -248,7 +248,7 @@ class _Snapshot:
             self.partial = True
             return None
         access = self.access.get(artifact["id"], MapAccess(False, reason="no_access"))
-        collection = self._collection(artifact) if access.readable else None
+        space = self._space(artifact) if access.readable else None
         cycle = path[-1] in path[:-1]
         can_continue = access.readable and not cycle
         url = self._document_url(artifact, path)
@@ -258,7 +258,7 @@ class _Snapshot:
             "artifact_id": str(artifact["id"]),
             "share_id": str(artifact["share_id"]),
             "page_id": None,
-            "kind": "collection" if collection else "artifact",
+            "kind": "space" if space else "artifact",
             "title": str(artifact.get("title") or "Artifact")[:500],
             "url": url,
             "role": access.role if access.readable else None,
@@ -271,14 +271,14 @@ class _Snapshot:
             if access.reason == "sign_in"
             else None,
             "request_access_url": None,
-            "settings_url": self._settings(artifact, access) if collection else None,
+            "settings_url": self._settings(artifact, access) if space else None,
             "current": key == self.current_id,
             "ancestor": self.current_path[: len(path)] == path and key != self.current_id,
             "cycle": cycle,
             "group_label": member.get("group_label") if member else None,
             "position": int(member.get("position", 0)) if member else 0,
             "has_more": can_continue,
-            "explore_url": self._map_url(path, as_root=collection is not None and len(path) >= MAX_MAP_DEPTH)
+            "explore_url": self._map_url(path, as_root=space is not None and len(path) >= MAX_MAP_DEPTH)
             if can_continue
             else None,
             "path": path,
@@ -327,7 +327,7 @@ class _Snapshot:
     def _expand(self, path: list[str], artifact: dict, node: MapNode) -> list[tuple[list[str], dict, MapNode]]:
         if node["locked"] or node["cycle"]:
             return []
-        collection = self._collection(artifact)
+        space = self._space(artifact)
         focused = path == self.focus_path
         limit = self.limit if focused else 5
         offset = self.offset if focused else 0
@@ -344,8 +344,8 @@ class _Snapshot:
             self._add_page(artifact, path, page)
         member_more = False
         next_nodes = []
-        if collection and len(path) < MAX_MAP_DEPTH:
-            members, member_more = self.collections.navigation_members(artifact["id"], limit=limit, offset=offset)
+        if space and len(path) < MAX_MAP_DEPTH:
+            members, member_more = self.spaces.navigation_members(artifact["id"], limit=limit, offset=offset)
             metadata = self._load([row["member_artifact_id"] for row in members])
             for member in members:
                 child = metadata.get(member["member_artifact_id"])
@@ -359,15 +359,15 @@ class _Snapshot:
                     break
                 if child_node is not None and not child_node["locked"] and not child_node["cycle"]:
                     next_nodes.append((child_path, child, child_node))
-        elif collection:
-            boundary_members, _ = self.collections.navigation_members(artifact["id"], limit=1, offset=0)
+        elif space:
+            boundary_members, _ = self.spaces.navigation_members(artifact["id"], limit=1, offset=0)
             member_more = bool(boundary_members)
         node["has_more"] = page_more or member_more
         if focused:
             self.focus_has_more = page_more or (member_more and len(path) < MAX_MAP_DEPTH)
         if node["has_more"]:
             self.partial = True
-            if len(path) < MAX_MAP_DEPTH or collection is None:
+            if len(path) < MAX_MAP_DEPTH or space is None:
                 node["explore_url"] = self._map_url(path, offset=offset if clipped else offset + limit)
         return next_nodes
 
@@ -375,9 +375,9 @@ class _Snapshot:
         focus = self._validate_path(self.focus_path)
         current = self._validate_path(self.current_path)
         root = focus[0]
-        collection = self._collection(root)
-        if collection is None:
-            raise NotFound("No such Artifact Collection")
+        space = self._space(root)
+        if space is None:
+            raise NotFound("No such Space")
         if self.current_page_id is None and self.current_version is not None:
             version = self.artifacts.get_version(current[-1]["id"], self.current_version)
             if version is None or version.get("state") != "live":
@@ -434,7 +434,7 @@ class _Snapshot:
             "root": {key: root_node[key] for key in ("id", "artifact_id", "share_id", "title", "url", "settings_url")},
             "current_id": self.current_id,
             "current_url": self.current_url,
-            "initially_open": bool(collection.get("map_initially_open", False)),
+            "initially_open": bool(space.get("map_initially_open", False)),
             "nodes": self.nodes,
             "edges": self.edges,
             "focus_path": self.focus_path,

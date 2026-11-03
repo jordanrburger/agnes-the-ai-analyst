@@ -14408,7 +14408,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection": {
+    "/api/artifacts/{artifact_id}/space": {
         parameters: {
             query?: never;
             header?: never;
@@ -14425,7 +14425,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection-curation": {
+    "/api/artifacts/{artifact_id}/space-curation": {
         parameters: {
             query?: never;
             header?: never;
@@ -14443,7 +14443,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection-index": {
+    "/api/artifacts/{artifact_id}/space-index": {
         parameters: {
             query?: never;
             header?: never;
@@ -14460,7 +14460,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection-map": {
+    "/api/artifacts/{artifact_id}/space-map": {
         parameters: {
             query?: never;
             header?: never;
@@ -14477,7 +14477,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection-members": {
+    "/api/artifacts/{artifact_id}/space-members": {
         parameters: {
             query?: never;
             header?: never;
@@ -14494,7 +14494,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
+    "/api/artifacts/{artifact_id}/space-members/{member_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -14512,15 +14512,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/artifacts/{artifact_id}/collections": {
+    "/api/artifacts/{artifact_id}/spaces": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** List Artifact Collections */
-        get: operations["list_artifact_collections_api_artifacts__artifact_id__collections_get"];
+        /** List Spaces */
+        get: operations["list_artifact_spaces_api_artifacts__artifact_id__collections_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -41145,7 +41145,7 @@ export interface components {
              * Collection Reader Enabled
              * @default false
              */
-            collection_reader_enabled: boolean;
+            space_reader_enabled: boolean;
             data_panel?: components["schemas"]["ArtifactDataPanel"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             /**
@@ -41927,7 +41927,7 @@ export interface components {
              * Collection Reader Enabled
              * @default false
              */
-            collection_reader_enabled: boolean;
+            space_reader_enabled: boolean;
             /**
              * Default Visibility
              * @enum {string}
@@ -45491,8 +45491,8 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** CollectionCuration */
-        CollectionCuration: {
+        /** SpaceCuration */
+        SpaceCuration: {
             /**
              * Home Mode
              * @enum {string}
@@ -107592,7 +107592,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionCuration"];
+                    "application/json": components["schemas"]["SpaceCuration"];
                 };
             };
             /** @description Not authenticated */
@@ -107643,7 +107643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CollectionCuration"];
+                    "application/json": components["schemas"]["SpaceCuration"];
                 };
             };
             /** @description Not authenticated */
@@ -107921,7 +107921,7 @@ export interface operations {
             };
         };
     };
-    list_artifact_collections_api_artifacts__artifact_id__collections_get: {
+    list_artifact_spaces_api_artifacts__artifact_id__collections_get: {
         parameters: {
             query?: never;
             header?: {

@@ -3224,11 +3224,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifact_collection_reader",
+        name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
         introduced="2026-10-31",
-        config_keys=("features", "artifact_collection_reader"),
+        config_keys=("features", "artifact_space_reader"),
         env_var="",
         kind="bool",
         default=False,
@@ -3236,17 +3236,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),
     Switch(
-        name="artifact_collection_map",
+        name="artifact_space_map",
         purpose="rollout",
         issue=2982,
         introduced="2026-11-01",
-        config_keys=("features", "artifact_collection_map"),
+        config_keys=("features", "artifact_space_map"),
         env_var="",
         kind="bool",
         default=False,
@@ -3254,10 +3254,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
-            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Space navigation trees and visual maps, with current location and each reader's access. "
+            "Space readers can see direct member titles, including locked documents, but not locked descendants. "
             "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
-            "Requires Artifact knowledge for agents and published Artifact Collections."
+            "Requires Artifact knowledge for agents and published Spaces."
         ),
     ),
     Switch(

@@ -9,11 +9,11 @@ from src.artifacts.errors import ArtifactError, InvalidContent
 
 def validate_memberships(memberships: list[dict]) -> None:
     if len(memberships) > 1000:
-        raise ArtifactError("collection_index_too_large", 409, "This collection exceeds the supported index size")
+        raise ArtifactError("space_index_too_large", 409, "This space exceeds the supported index size")
 
 
 def project_index(
-    collection: dict,
+    space: dict,
     artifact: dict,
     memberships: list[dict],
     resolve_member: Callable[[str], dict[str, Any] | None],
@@ -58,10 +58,10 @@ def project_index(
     return {
         "artifact_id": artifact["id"],
         "title": str(artifact["title"])[:500],
-        "home_mode": collection["home_mode"],
-        "index_layout": collection["index_layout"],
-        "navigation_enabled": collection.get("navigation_enabled", True),
-        "revision": collection["revision"],
+        "home_mode": space["home_mode"],
+        "index_layout": space["index_layout"],
+        "navigation_enabled": space.get("navigation_enabled", True),
+        "revision": space["revision"],
         "groups": [{"label": label, "items": items} for label, items in page.items()],
         "partial": partial,
         "next_offset": offset + limit if len(ordered) > offset + limit else None,
@@ -80,7 +80,7 @@ def _text(value: str) -> str:
 
 
 def index_markdown(projection: dict) -> str:
-    parts = [f"# {_text(projection['title'])}", f"Collection index · curation revision {projection['revision']}"]
+    parts = [f"# {_text(projection['title'])}", f"Space index · curation revision {projection['revision']}"]
     for group in projection["groups"]:
         if group["label"] is not None:
             parts.append(f"## {_text(group['label'])}")

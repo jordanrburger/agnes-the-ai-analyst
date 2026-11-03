@@ -70,7 +70,7 @@ limits in `design-systems.md`.
 
 ## Knowledge spaces
 
-- `404 artifact_knowledge_spaces_disabled`: Pages, Artifact Collections,
+- `404 artifact_knowledge_spaces_disabled`: Pages, Spaces,
   knowledge bundles and agent content editing grants are unavailable. Respect
   the existing rollout gate; do not retry or enable it yourself.
 - `409 base_not_head` on a Page publish refers to that Page's version, not
@@ -78,20 +78,20 @@ limits in `design-systems.md`.
   base. There is no page override; content-grant agents also cannot use
   `require_head=False` on Home Page updates.
 - A content editing grant alone supplies neither read access nor Editor
-  authority for settings, sharing, collection management or moderation. Do
+  authority for settings, sharing, space management or moderation. Do
   not retry a denied operation through another surface or self-grant access.
   Only the human Artifact owner manages agent content grants.
 
-## Published collection reader and curation
+## Published space reader and curation
 
-- `404 artifact_collection_reader_disabled`: the nested default-off reader
+- `404 artifact_space_reader_disabled`: the nested default-off reader
   rollout is unavailable. Respect it; do not enable switches for authoring.
-- `409 collection_curation_conflict`: either token is stale or current access
+- `409 space_curation_conflict`: either token is stale or current access
   cannot curate the complete membership. Re-read curation, reconcile, and
   reapply both tokens. Never remove unavailable members to force a save.
-- `409 collection_index_too_large`: the effective index supports at most 1000
+- `409 space_index_too_large`: the effective index supports at most 1000
   memberships. No partial index was silently published. Individual index
   reads expose at most 100 visible items (default 50), with `next_offset`.
-- An explicit reader `?representation=markdown` on an authored collection
+- An explicit reader `?representation=markdown` on an authored space
   returns 404: use its ordinary authored read/export, or the main-origin
   effective-index operation under that caller's independent access.

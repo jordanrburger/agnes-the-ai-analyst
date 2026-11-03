@@ -419,7 +419,7 @@ class HeadUpdate(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# collection (no artifact_id yet)
+# space (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
 ListSort = Literal["updated", "created", "opens", "title", "relevance"]
@@ -1253,7 +1253,7 @@ def export_artifact(
     ctx: Any = Depends(_require_manage),
     svc: Any = Depends(_service),
 ) -> TempFileResponse:
-    """Export the whole artifact as one ZIP (schema 2): a vault to read in Obsidian (a `README.md`, `Home.md`
+    """Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`
     and one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.
     Scope `history` (default) carries every retained revision, every page (trashed ones too), all comments,
     replies and form responses, decisions, related links, the cover and the settings; scope `current` only the
