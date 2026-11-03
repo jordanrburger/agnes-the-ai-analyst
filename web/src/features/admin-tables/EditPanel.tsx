@@ -257,7 +257,7 @@ function kbFields(row: RegistryRow): FormField[] {
       name: 'schedule',
       label: 'Schedule',
       placeholder: 'every 6h',
-      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *. Leave it empty to refresh on every sync cycle.',
+      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *.',
       visibleWhen: (v) => synced(v) && val(v, 'refresh') === 'scheduled',
     },
     {
