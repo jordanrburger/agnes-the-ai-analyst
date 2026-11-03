@@ -579,6 +579,8 @@ const ROW = 4
 
 const STARTERS_CHECKED = 8
 
+const readsSnapshotOnly = (c: TileCandidate) => c.data_mode === 'shared'
+
 function keepValues(next: HomePinList, old: HomePinList | undefined): HomePinList {
   const known = new Map((old?.pins ?? []).map((pin) => [pin.id, pin.last_value]))
   return {
@@ -656,11 +658,11 @@ export function Tiles({
   const starterChecks = useQueries({
     queries: (starters.data ?? [])
       .slice(0, STARTERS_CHECKED)
-      .map((c) => candidateTileQuery(client, c)),
+      .map((c) => candidateTileQuery(client, c, readsSnapshotOnly(c))),
   })
   const pinnable = (starters.data ?? [])
     .slice(0, STARTERS_CHECKED)
-    .filter((_c, i) => !candidateState(starterChecks[i]!).broken)
+    .filter((c, i) => !readsSnapshotOnly(c) || !candidateState(starterChecks[i]!).broken)
     .slice(0, ROW)
   const pinStarter = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
