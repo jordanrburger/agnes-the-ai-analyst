@@ -79,7 +79,7 @@ describe('the publish dialog', () => {
     await screen.findByLabelText(/What changed/)
     expect(screen.getByLabelText(/Keywords/)).toBeTruthy()
     await waitFor(() => expect(api.openComments).toHaveBeenCalledWith('a1'))
-    await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3))
+    await waitFor(() => expect(api.baseVersion).toHaveBeenCalledWith('a1', 3, null))
   })
 })
 
