@@ -8130,6 +8130,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Admin count. OFF by default. Takes effect on the next queue check."
             ),
         },
+        "keboola_precision_notice": {
+            "kind": "bool",
+            "default": _flag_default("features", "keboola_precision_notice", False),
+            "hint": (
+                "Tables marks a partitioned Keboola table whose NUMERIC columns are stored as floating "
+                "point. OFF by default. Takes effect on the next page load."
+            ),
+        },
         "native_table_definition_push": {
             "kind": "bool",
             "default": _flag_default("features", "native_table_definition_push", False),
@@ -13399,6 +13407,21 @@ def keboola_freshness_fields(
     return out
 
 
+def keboola_precision_notice(row: dict[str, Any]) -> list[str] | None:
+    source_type = (row.get("source_type") or "").lower()
+    if (row.get("query_mode") or "local") != "local" or source_type not in ("keboola", ""):
+        return None
+    from src.identifier_validation import is_safe_identifier
+
+    if row.get("sync_strategy") != "partitioned" or not is_safe_identifier(row.get("name")):
+        return None
+    from app.utils import get_data_dir
+    from connectors.keboola.partitioned import read_precision_notice
+
+    columns = read_precision_notice(get_data_dir() / "extracts" / "keboola" / "data" / row["name"])
+    return columns or None
+
+
 def _read_registry():
     repo = table_registry_repo()
     tables = repo.list_all()
@@ -13439,6 +13462,9 @@ def _read_registry():
     # Keboola-only stamps come from one sidecar + extract read, done once for
     # the whole registry rather than once per row.
     kb_sidecar, kb_downloaded_at = _keboola_change_detection_status()
+    from app.switches import switch_value
+
+    precision_notice_on = bool(switch_value("keboola_precision_notice"))
 
     for t in tables:
         state = sync_state_row_for_registry_row(t, state_by_key)
@@ -13459,6 +13485,7 @@ def _read_registry():
         # string only for a materialized row with none (the hourly default).
         t["effective_sync_schedule"] = effective_sync_schedule(t)
         t.update(keboola_freshness_fields(t, state, kb_sidecar, kb_downloaded_at))
+        t["precision_notice"] = keboola_precision_notice(t) if precision_notice_on else None
 
     packaged: set = set()
     # `packaged_read_ok` tells a reader whether the stamps below are real. On a
