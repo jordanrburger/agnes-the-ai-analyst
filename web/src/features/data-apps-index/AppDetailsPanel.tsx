@@ -15,7 +15,7 @@ import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
-import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
@@ -147,9 +147,7 @@ export function AppDetailsPanel({
 
   const copyLink = () => {
     if (!row) return
-    void navigator.clipboard
-      .writeText(new URL(row.url, window.location.origin).toString())
-      .then(() => toast('Link copied', 'success'))
+    void copyText(new URL(row.url, window.location.origin).toString(), { copied: 'Link copied' })
   }
   const menu: OverflowMenuItem[] = row
     ? [

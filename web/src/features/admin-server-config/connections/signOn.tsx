@@ -8,6 +8,7 @@ import { ConfirmAction } from '../../../patterns/ConfirmAction'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { TrackedConnectionCard, WriteControls, type ConnectionModule } from './shared'
 import { StateView } from '../../../patterns/StateView'
+import { copyText } from '../../../patterns/useCopy'
 import { Timestamp } from '../../../patterns'
 import { pluralWord, pluralize } from '../../../patterns/pluralize'
 
@@ -668,11 +669,8 @@ function OktaConnection({ api }: { api: ApiClient }) {
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Okta admin.'
     })
 
@@ -1021,11 +1019,8 @@ function EntraConnection({ api }: { api: ApiClient }) {
 
   const copyRequest = () =>
     run(async () => {
-      try {
-        await navigator.clipboard.writeText(s.it_request)
-      } catch {
+      if (!(await copyText(s.it_request, { copied: null, failed: null })))
         throw new Error('The request could not be copied.')
-      }
       return 'Request copied. Send it to your Entra admin.'
     })
 

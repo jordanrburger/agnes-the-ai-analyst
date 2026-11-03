@@ -1,6 +1,7 @@
-import { Button, Checkbox, FileUpload, Textarea, copyToClipboard } from '@keboola/design'
+import { Button, Checkbox, FileUpload, Textarea } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { useCopy } from '../../patterns/useCopy'
 import {
   SettingsConfirmationRequired,
   shownValue,
@@ -54,7 +55,7 @@ export function TransferActions({
   const [files, setFiles] = useState<File[]>([])
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copy, copied } = useCopy()
   const [saving, setSaving] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
@@ -124,13 +125,7 @@ export function TransferActions({
             <Button variant="invisible" onClick={() => setExporting(false)}>
               Close
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void copyToClipboard(text)
-                setCopied(true)
-              }}
-            >
+            <Button variant="secondary" onClick={() => void copy(text)}>
               {copied ? 'Copied' : 'Copy'}
             </Button>
             <Button onClick={() => download(`server-config-${today}.yaml`, text)}>Download</Button>

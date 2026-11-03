@@ -1,8 +1,8 @@
 import { StatusMark } from './StatusMark'
+import { copyText } from './useCopy'
 import {
   Badge,
   ButtonInline,
-  copyToClipboard,
   Collapsible,
   InlineStepDetail,
   InlineStepGroup,
@@ -18,7 +18,6 @@ import { ProseBlock } from './ProseView'
 import { ResultTable } from './ResultTable'
 import { StateView } from './StateView'
 import { useLookNext } from './look'
-import { toast } from './toast'
 import { stepKind, StepKindIcon } from './stepKind'
 import {
   axisTicks,
@@ -167,11 +166,7 @@ function TranscriptPayload({ label, raw }: TranscriptPayloadProps) {
   )
   const [chosen, setChosen] = useState<PayloadMode | null>(null)
   const mode = chosen !== null && modes.includes(chosen) ? chosen : (modes[0] ?? 'raw')
-  const copy = () =>
-    copyToClipboard(raw).then(
-      () => toast.success('Copied'),
-      () => toast.error('Your browser blocked the clipboard. Select the text and copy it.'),
-    )
+  const copy = () => copyText(raw)
   return (
     <div>
       {mode === 'tree' && shape.type === 'json' ? (
@@ -316,13 +311,12 @@ function attributeFacts(card: ToolCard): Fact[] {
 function CopyLink({ eventKey }: { eventKey: number }) {
   const copy = () => {
     const { origin, pathname, search } = window.location
-    return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
-      () => toast.success('Link copied'),
-      () => {
-        window.location.hash = anchorId(eventKey)
-        toast.error('Your browser blocked the clipboard. Copy the address bar instead.')
-      },
-    )
+    return copyText(`${origin}${pathname}${search}#${anchorId(eventKey)}`, {
+      copied: 'Link copied',
+      failed: 'Your browser blocked the clipboard. Copy the address bar instead.',
+    }).then((copied) => {
+      if (!copied) window.location.hash = anchorId(eventKey)
+    })
   }
   return (
     <ButtonInline color="link" onClick={() => void copy()}>

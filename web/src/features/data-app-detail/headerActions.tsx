@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
@@ -104,9 +105,7 @@ export function useDataAppHeaderActions(
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
     onSelect: () => {
-      void navigator.clipboard
-        .writeText(new URL(app.url, window.location.origin).toString())
-        .then(() => toast('Link copied', 'success'))
+      void copyText(new URL(app.url, window.location.origin).toString(), { copied: 'Link copied' })
     },
   }
   const discussItem: OverflowMenuItem | null =
