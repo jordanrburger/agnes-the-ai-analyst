@@ -1618,13 +1618,15 @@ def test_publish_and_preview_share_one_page_title_rule(env, pages_switch, reader
     assert artifact_pages_repo().version(page["id"], published.json()["version"])["title"] == "Notes"
 
 
-def test_publishing_a_page_refuses_summary_and_keywords(env, pages_switch):
+def test_publishing_a_page_stores_summary_and_keywords(env, pages_switch):
+    from src.repositories import artifact_pages_repo
+
     pub, page = _home_and_page(env)
     wc = _page_draft(env, pub, page, markdown="# Details\n\nx")
-    refused = _publish(env, wc, summary="no place for this")
-    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_content"
-    assert _publish(env, wc, keywords=["a"]).status_code == 400
-    assert _publish(env, wc, summary=None).status_code == 200
+    published = _publish(env, wc, summary="What changed", keywords=["detail"])
+    assert published.status_code == 200, published.text
+    row = artifact_pages_repo().version(page["id"], published.json()["version"])
+    assert row["summary"] == "What changed" and row["keywords"] == ["detail"]
 
 
 def test_space_members_say_whether_the_viewer_can_edit_them(env, pages_switch):
