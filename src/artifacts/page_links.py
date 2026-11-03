@@ -93,9 +93,8 @@ class PageLinkResolver:
         from src.artifacts.pages import resolve_page
         from src.repositories import artifact_pages_repo
 
-        repo = artifact_pages_repo()
         try:
-            ref = resolve_page(artifact["id"], target, repo=repo)
+            ref = resolve_page(artifact["id"], target, verify=False)
         except NotFound:
             return None
         if ref.is_home:
@@ -104,6 +103,13 @@ class PageLinkResolver:
 
         if not reader_enabled():
             return None
+        repo = artifact_pages_repo()
+        try:
+            ref = resolve_page(artifact["id"], target, repo=repo)
+        except NotFound:
+            return None
+        if ref.is_home:
+            return self._base
         target = ref.canonical_id
         page = repo.get(artifact["id"], target)
         if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
