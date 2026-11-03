@@ -6462,8 +6462,21 @@ binary archive.
   holds every exported revision, where `<page-id>` is `home` for the main
   document (stable on every export) and the Page's `ap_...` id otherwise.
   Trashed Pages, in the `history` scope, are projected to `.agnes/trash/<name>.md`.
-  Links inside the reading files are not rewritten (`link_rewrite: none` in the
-  manifest and the README). The storage stays as it is (main-document versions
+  With the switch on, `agnes-page:` links in the Markdown reading files are
+  rewritten to relative sibling paths (`link_rewrite: projections`; `none`
+  otherwise). All projection names are allocated first, then
+  `page_links.rewrite_markdown` replaces only link destinations the builder's
+  Markdown parser sees (code, math and plain text are untouched; a replacement
+  that changes anything else is dropped), resolving ids, aliases and `home`;
+  links to trashed, unpublished or unknown Pages stay as written and are listed in the
+  README. History files are never rewritten, and the import accepts both
+  values. Older binaries refuse `projections` archives, so roll back by exporting
+  again after the rollback, not by importing a new archive into an old build. The
+  reader's Markdown export resolves the same links to reader URLs. `/raw` and
+  `/source` stay byte-exact; agent reads (`GET /api/artifacts/{id}/content`,
+  `.../pages/{page}/content`, MCP `artifact_read` and `artifact_page_read`) return the source
+  unchanged plus `links: [{target, resolved_page_id, url, status}]`
+  (`resolved`, `trashed`, `unpublished`, `unknown`). The storage stays as it is (main-document versions
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.

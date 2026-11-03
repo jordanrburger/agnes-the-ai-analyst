@@ -13401,7 +13401,9 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "version",
         "representation", "sha256", "total_chars", "offset", "truncated",
-        "next_offset", "content", "untrusted", "notice"}``. Cite the
+        "next_offset", "content", "untrusted", "notice"}``, plus ``links``
+        (``[{target, resolved_page_id, url, status}]``) when the text links to
+        other pages. Cite the
         artifact as ``[title](url)`` with the version — ``title`` is the
         author's (untrusted text), ``url`` the reader link (``null`` without
         a reader host). When ``truncated`` is true, call again with
