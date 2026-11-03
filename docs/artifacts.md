@@ -1811,9 +1811,10 @@ vault key read for this call) and the time left over a pipe, waits on the pipe w
 deadline, and kills the process when the time runs out or the search cancels the call,
 so no thread or slot can stay held by an endpoint that never finishes its headers or by
 a blocking name lookup. Workers start lazily per app process (a forked process starts its
-own), at most two stay idle between calls with one spare kept warm, a worker that
-answered is reused and a killed one is replaced; the process hop adds well under a
-millisecond to a call. The worker also sets an alarm of the call's timeout plus two
+own), four are kept warm and at most eight stay idle between calls, spares start in the
+background, a worker that answered is reused with its open keep-alive connection (one
+client per origin, at most four, cookies never kept) and a killed one is replaced; the
+process hop adds well under a millisecond to a call. The worker also sets an alarm of the call's timeout plus two
 seconds and exits when its pipe closes, so it never outlives its caller. At most eight
 model calls run at once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
