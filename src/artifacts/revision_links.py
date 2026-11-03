@@ -115,7 +115,7 @@ def run_backfill(svc: Any) -> dict:
                     log.exception("artifacts: could not record the failed link scan of %s@%s", key[0], key[1])
     more = not exhausted and bool(repo.unscanned(1, skip=skip))
     waiting = repo.next_retry_at()
-    if done and more:
+    if more:
         enqueue_backfill(continuation=True)
     elif waiting is not None:
         enqueue_backfill(continuation=True, run_at=waiting)
@@ -123,7 +123,7 @@ def run_backfill(svc: Any) -> dict:
         "status": "links-backfill",
         "scanned": done,
         "failed": errors,
-        "continued": bool((done and more) or waiting is not None),
+        "continued": bool(more or waiting is not None),
     }
 
 

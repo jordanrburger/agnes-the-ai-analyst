@@ -566,6 +566,54 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     assert _one(done, a=aid) == 4
 
 
+def test_a_run_whose_last_scan_exhausts_its_attempts_still_continues_while_revisions_remain(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import revision_links
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    _publish(c, tok, aid, "# Plan 2", 1)
+    _sql("DELETE FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid)
+    home = _home_id(aid)
+    _sql(
+        "INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision, done, attempts, retry_at) "
+        "VALUES (:a, :h, 2, false, 4, now() - interval '1 second')",
+        a=aid,
+        h=home,
+    )
+    store = _service().store
+    real_get = store.get_bytes
+    failing = _one("SELECT source_key FROM artifact_versions WHERE artifact_id = :a AND number = 2", a=aid)
+    spent = {"over": False}
+
+    def get(key):
+        if key == failing:
+            spent["over"] = True
+            raise RuntimeError("store is down")
+        return real_get(key)
+
+    class _Clock:
+        @staticmethod
+        def monotonic():
+            return 10_000.0 if spent["over"] else 0.0
+
+    scheduled: list = []
+    monkeypatch.setattr(store, "get_bytes", get)
+    monkeypatch.setattr(revision_links, "time", _Clock)
+    monkeypatch.setattr(
+        revision_links, "enqueue_backfill", lambda *, continuation=False, run_at=None: scheduled.append(run_at)
+    )
+    result = revision_links.run_backfill(_service())
+    assert result["scanned"] == 0 and result["failed"] == 1
+    assert _sql(
+        "SELECT done, unreadable FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 2", h=home
+    ) == [{"done": True, "unreadable": True}]
+    assert scheduled == [None]
+
+
 def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state_backend, monkeypatch):
     _pg(state_backend)
     from src.artifacts import revision_links
