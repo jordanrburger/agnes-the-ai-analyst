@@ -252,7 +252,7 @@ apiBroker -> apiLlmObservability "One record per model call; scrubs relayed sand
 apiBroker -> anthropic "Forwards the prompt with a server-side key or federated token" "HTTPS"
 apiBroker -> vertex "Forwards the prompt with a Google access token" "HTTPS"
 apiBroker -> llmDispatcher "Forwards /v1/messages when a dispatcher is configured" "HTTPS"
-apiBroker -> gitHosts "Git smart HTTP with the agent's git credential" "HTTPS"
+apiBroker -> gitHosts "Git smart HTTP with the agent's git credential; mints a GitHub App installation token when the credential is an App" "HTTPS"
 apiBroker -> otlpCollector "Relays the engine sandbox's OTLP batches" "HTTPS"
 apiBroker -> coordination "Per-turn usage counters and the monthly budget cache" "Redis"
 apiBroker -> appState "Broker tickets, llm_calls, the model pin and the token budget" "SQL"
