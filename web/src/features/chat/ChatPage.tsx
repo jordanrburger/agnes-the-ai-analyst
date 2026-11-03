@@ -63,6 +63,7 @@ import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
 import { FILE_PREVIEW } from '../../islands/deck-preview/events'
+import { useLookNext } from '../../patterns/look'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
 import { homeDashboardApi } from '../dashboard/api'
@@ -95,6 +96,7 @@ import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
+import { ConversationPopover } from './ConversationPopover'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
@@ -513,6 +515,7 @@ export const ChatPage = ({
     item.kind === 'message' && item.message.role === 'assistant' ? [item.message.id] : [],
   )
   lastAssistant.current = assistantIds[assistantIds.length - 1] ?? null
+  const lookNext = useLookNext()
   const files = useSessionFiles({
     client,
     chatId,
@@ -1072,7 +1075,7 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                sidePane.isOpen('files') ||
+                (!lookNext && sidePane.isOpen('files')) ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1084,7 +1087,7 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
-              {chatId && (
+              {chatId && !lookNext && (
                 <SessionFilesPanel
                   api={api}
                   client={client}
@@ -1160,11 +1163,32 @@ export const ChatPage = ({
                       )}
                       {chatId && (
                         <>
-                          <FilesButton
-                            count={files.count}
-                            open={sidePane.isOpen('files')}
-                            onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                          />
+                          {lookNext ? (
+                            <ConversationPopover
+                              api={api}
+                              client={client}
+                              chatId={chatId}
+                              artifacts={session.state.artifacts}
+                              dock={
+                                discuss.dockAvailable
+                                  ? {
+                                      can: (item) => targetFrom(item, readerOrigin) !== null,
+                                      show: discuss.showBeside,
+                                    }
+                                  : null
+                              }
+                              files={files}
+                              saves={saves}
+                              publicLinks={publicLinks}
+                              onPreview={openPreview}
+                            />
+                          ) : (
+                            <FilesButton
+                              count={files.count}
+                              open={sidePane.isOpen('files')}
+                              onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                            />
+                          )}
                           <Button
                             variant="invisible"
                             size="small"
@@ -1242,7 +1266,7 @@ export const ChatPage = ({
                   }}
                 />
               )}
-              {session.state.artifacts.length > 0 && (
+              {!lookNext && session.state.artifacts.length > 0 && (
                 <ArtifactsStrip
                   items={session.state.artifacts}
                   dock={

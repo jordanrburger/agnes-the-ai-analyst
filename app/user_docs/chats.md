@@ -376,8 +376,8 @@ You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
 After you send, the conversation shows the file as a chip with your question,
-and the file appears in the **Files** panel straight away, even if the panel is
-already open. **Show original text** under the message reveals what was sent
+and the file appears in the **Files** panel (in the new look, the **Artifacts and
+files** list) straight away, even if it is already open. **Show original text** under the message reveals what was sent
 to {{ brand }}.
 
 **Attaching an artifact.** Choose **Artifact** and pick from the list of
@@ -396,7 +396,8 @@ artifact.
 Good to know:
 
 - An uploaded file is available in the conversation you added it to, and
-  is listed under `uploads/` in that conversation's **Files** panel. To use
+  is listed under `uploads/` in that conversation's **Files** panel (in the new
+  look, the **Artifacts and files** list). To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - A file you attach before sending your first message stays on the message
@@ -468,7 +469,9 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   to preview it. Each file has a **Download** button, and its **⋮** menu shows
   the full name with **Preview**, **Download**, **Save to Library** (**Open in
   Library** once saved) and, for HTML and Markdown files, **Publish as
-  artifact**.
+  artifact**. In the new look the same files, with the same ⋮ menu, are in the
+  **Files** section of the **Artifacts and files** list at the top of the
+  conversation; there is no separate **Download** button on a row.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -483,7 +486,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation has several decks, switch between them in the pane's title.
   On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
-  HTML or Markdown file in the Files panel also has a **Publish** action that
+  HTML or Markdown file in the Files panel (or the **Artifacts and files** list)
+  also has a **Publish** action that
   turns it into a page with its own link. See
   [Artifacts](/documentation/artifacts).
 
@@ -531,6 +535,15 @@ in two places:
   disappears — once those recent messages no longer touch any artifact,
   except in a conversation opened from an artifact, which always keeps
   that artifact as **discussed**.
+- **In the new look**, there is no strip and no Files side panel. The
+  **Artifacts and files** button at the top of the conversation counts both
+  and opens one list: artifacts first, writes on top, each saying what
+  happened (**Published vN**, **Commented on vN**, **Discussed** or
+  **Read vN**), then the conversation's files. Click an artifact to open it
+  in a new tab, or a file to preview it beside the chat. The ⋮ menu has
+  **Open comments**, **Show beside chat** where available, and the file
+  actions (**Preview**, **Download**, **Save to Library**, **Publish as
+  artifact**). Past six entries a filter appears at the top.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read
