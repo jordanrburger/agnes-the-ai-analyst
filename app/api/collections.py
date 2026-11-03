@@ -60,7 +60,7 @@ from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
-from src.file_storage import delete_corpus_file, store_corpus_file
+from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.registry_view_name import collection_label, renamed_upload_description
 from src.repositories import (
@@ -1392,11 +1392,12 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
     )
 
 
-def _upsert_corpus_file_serialized(collection_id: str, **fields: Any) -> tuple[str, bool, int]:
+def _upsert_corpus_file_serialized(collection_id: str, upload: UploadFile, **fields: Any) -> tuple[str, bool, int]:
     storage_path = fields.get("storage_path")
     with _corpus_file_write_lock:
         if storage_path and not Path(storage_path).exists():
-            raise HTTPException(status_code=409, detail="upload_superseded_by_delete")
+            upload.file.seek(0)
+            store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
         return _upsert_corpus_file(collection_id, **fields)
 
 
@@ -2025,6 +2026,7 @@ async def upload_files(
             file_id, _, claims_purged = await asyncio.to_thread(
                 _upsert_corpus_file_serialized,
                 collection_id,
+                upload,
                 path=effective_path,
                 stable_id=effective_stable_id,
                 source_doc_id=source_doc_id,
@@ -2076,6 +2078,7 @@ async def upload_files(
             file_id, needs_processing, claims_purged = await asyncio.to_thread(
                 _upsert_corpus_file_serialized,
                 collection_id,
+                upload,
                 path=path,
                 stable_id=stable_id,
                 source_doc_id=source_doc_id,
