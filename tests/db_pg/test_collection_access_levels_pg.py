@@ -132,3 +132,80 @@ def test_the_owner_hands_a_group_editor_in_the_share_dialog(seeded_app_both, sta
         headers=owner,
     )
     assert everyone.status_code == 422, everyone.text
+
+
+def _granted_collections() -> set[str]:
+    from src.repositories import resource_grants_repo
+
+    return {grant["resource_id"] for grant in resource_grants_repo().list_all(resource_type="collection")}
+
+
+def test_an_editor_emptying_a_collection_leaves_it_with_its_owner(seeded_app_both, state_backend):  # noqa: F811
+    if state_backend != "pg":
+        return
+    client = seeded_app_both["client"]
+    admin = _h(seeded_app_both["admin_token"])
+    member = _h(seeded_app_both["analyst_token"])
+    source = _collection(client, admin, "Owner keeps this")
+    target = _collection(client, member, "Editor's own")
+    _grant(client, admin, _readers_group(), source, access_level="edit")
+    file_id = _upload(client, source, admin).json()[0]["file_id"]
+
+    moved = client.post(
+        f"/api/collections/{source}/files/{file_id}/move", json={"target_collection_id": target}, headers=member
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is False
+    assert client.get(f"/api/collections/{source}", headers=admin).status_code == 200
+    assert client.get(f"/api/collections/{source}", headers=member).status_code == 200
+    assert source in _granted_collections()
+
+
+def test_the_owner_emptying_a_collection_retires_it_with_its_grants(seeded_app_both, state_backend):  # noqa: F811
+    if state_backend != "pg":
+        return
+    client = seeded_app_both["client"]
+    admin = _h(seeded_app_both["admin_token"])
+    member = _h(seeded_app_both["analyst_token"])
+    source = _collection(client, member, "Single file artifact")
+    target = _collection(client, member, "A folder")
+    _grant(client, admin, _readers_group(), source, access_level="edit")
+    file_id = _upload(client, source, member).json()[0]["file_id"]
+
+    moved = client.post(
+        f"/api/collections/{source}/files/{file_id}/move", json={"target_collection_id": target}, headers=member
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is True
+    assert client.get(f"/api/collections/{source}", headers=admin).status_code == 404
+    assert source not in _granted_collections()
+
+
+def test_the_owner_emptying_a_source_fed_collection_keeps_it(seeded_app_both, state_backend):  # noqa: F811
+    if state_backend != "pg":
+        return
+    from src.repositories import corpus_files_repo, source_connections_repo
+
+    client = seeded_app_both["client"]
+    admin = _h(seeded_app_both["admin_token"])
+    source = _collection(client, admin, "Mirrored folder")
+    target = _collection(client, admin, "Pulled out of the mirror")
+    file_id = corpus_files_repo().add(
+        corpus_id=source, filename="mirrored.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None
+    )
+    source_connections_repo().create(
+        id="conn-move-emptied",
+        name="Corp SharePoint",
+        source_type="sharepoint",
+        config={"tenant_id": "t", "client_id": "c", "scopes": [{"source_scope_id": "s", "collection_id": source}]},
+    )
+
+    moved = client.post(
+        f"/api/collections/{source}/files/{file_id}/move", json={"target_collection_id": target}, headers=admin
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is False
+    assert client.get(f"/api/collections/{source}", headers=admin).status_code == 200

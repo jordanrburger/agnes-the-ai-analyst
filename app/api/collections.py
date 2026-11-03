@@ -2277,6 +2277,20 @@ def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id:
         )
 
 
+def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES):
+        return False
+    source = file_corpora_repo().get(collection_id)
+    if not source or corpus_files_repo().list_for_corpus(collection_id):
+        return False
+    owner_id = source.get("created_by")
+    if owner_id != user["id"] and not unrestricted_admin_reaches(user, owner_id):
+        return False
+    return source_managing_connection(collection_id) is None
+
+
 @router.post("/{collection_id}/files/{file_id}/move")
 async def move_file(
     collection_id: str,
@@ -2290,9 +2304,11 @@ async def move_file(
     the target is re-checked here (otherwise a caller could push a file into
     someone else's collection).
 
-    When the source collection is left empty it is soft-deleted: a single-file
-    artifact IS its file in the Library, so dragging that file into a folder
-    must not strand an empty husk in the listing.
+    When the source collection is left empty and the caller may delete it (its
+    owner or an admin), it is soft-deleted and its grants are removed: a
+    single-file artifact IS its file in the Library, so dragging that file into
+    a folder must not strand an empty husk in the listing. For anyone else, and
+    for a collection a source connection feeds, the empty collection stays.
 
     The file's body and its extracted facts move with it, so search and the
     fact graph follow the file into the target collection rather than
@@ -2426,9 +2442,13 @@ async def move_file(
 
     source_emptied = False
     try:
-        if not cf_repo.list_for_corpus(collection_id):
+        if _emptied_source_may_be_retired(collection_id, user):
+            from app.resource_types import ResourceType
+            from src.repositories import resource_grants_repo
+
             fc_repo.soft_delete(collection_id)
             source_emptied = True
+            resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     except Exception as e:
         logger.warning("move_file: could not tidy empty source %s: %s", collection_id, e)
 
