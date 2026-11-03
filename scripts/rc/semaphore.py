@@ -236,9 +236,7 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return (
-            f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
-        )
+        return f"Baseline: no successful baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
