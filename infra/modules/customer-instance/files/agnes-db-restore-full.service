@@ -5,4 +5,4 @@ Description=Agnes full restore test of the newest verified Postgres dump
 Type=oneshot
 ExecCondition=/bin/grep -q -- --full-restore /usr/local/bin/agnes-db-backup.sh
 ExecStart=/usr/local/bin/agnes-db-backup.sh --full-restore
-ExecStopPost=-/bin/sh -c '/bin/grep -q -- --full-restore /usr/local/bin/agnes-db-backup.sh && flock -n /var/lib/agnes-db-backup/full-restore.lock docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary'
+ExecStopPost=-/bin/sh -c '/bin/grep -q -- --full-restore /usr/local/bin/agnes-db-backup.sh && flock -w 30 /var/lib/agnes-db-backup/full-restore.lock docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary'
