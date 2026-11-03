@@ -236,9 +236,7 @@ def _failure_line(failure: Failure, limit: int) -> str:
 
 def _baseline_line(baseline: Baseline | None) -> str:
     if baseline is None:
-        return (
-            f"Baseline: no successful rc-acceptance-baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
-        )
+        return f"Baseline: no successful baseline run; no failure is compared with it. {NO_BASELINE_VERDICT}"
     if baseline.cases is None:
         return (
             f"Baseline: the run {baseline.run_url} left no junit report; no failure is compared with it. "
@@ -481,6 +479,7 @@ S0, S1, S2, S3, S4 = "S0", "S1", "S2", "S3", "S4"
 READINESS = "s0/readiness.json"
 COMPARE = "s1/compare.json"
 UPGRADE_RECORD = "s2/upgrade.json"
+UPGRADE_NOT_ENABLED_NOTE = "The upgrade check is not enabled in this run: no upgrade verdict."
 PREV_NODES = "prev_release_nodes.txt"
 L2_CULPRITS = "l2-culprits.json"
 RERUN_DIR = "s4/rerun"
@@ -696,12 +695,14 @@ def _group(raw: Sequence[tuple[str, Any, str]], culprits: dict[str, Any]) -> lis
     return list(grouped.values())
 
 
-def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str]) -> FinalVerdict:
+def final_verdict(stages_dir: Path, *, expected_shards: Sequence[str], upgrade_enabled: bool = True) -> FinalVerdict:
     unfinished: list[tuple[str, str]] = []
     _check_s0(stages_dir, unfinished)
     _check_s1(stages_dir, unfinished)
-    upgrade_findings = _read_s2(stages_dir, unfinished)
+    upgrade_findings = _read_s2(stages_dir, unfinished) if upgrade_enabled else []
     known, notes = _read_known(stages_dir, unfinished)
+    if not upgrade_enabled:
+        notes = [*notes, UPGRADE_NOT_ENABLED_NOTE]
     prev_nodes = _read_prev_nodes(stages_dir, unfinished)
     candidate_cases = _read_instance_shards(stages_dir, "candidate", expected_shards, unfinished)
     baseline_cases = _read_instance_shards(stages_dir, "baseline", expected_shards, unfinished)
@@ -891,6 +892,11 @@ def verdict_main(argv: Sequence[str]) -> int:
     parser.add_argument("--slack-red", required=True, type=slack.hex_colour)
     parser.add_argument("--slack-none", required=True, type=slack.hex_colour, help="#RRGGBB bar of 'no verdict'")
     parser.add_argument("--previous-last-green", type=Path)
+    parser.add_argument(
+        "--no-upgrade-check",
+        action="store_true",
+        help="S2 is not part of this run: a missing upgrade record is not unfinished",
+    )
     parser.add_argument("--max-items", required=True, type=int)
     parser.add_argument("--max-message-chars", required=True, type=int)
     parser.add_argument("--summary-out", required=True, type=Path)
@@ -910,7 +916,7 @@ def verdict_main(argv: Sequence[str]) -> int:
     colours = {GREEN: args.slack_green, AMBER: args.slack_amber, RED: args.slack_red, NO_VERDICT: args.slack_none}
     try:
         shard_ids = args.expected_shard or [shard.id for shard in shards_mod.load_shards(args.shards)]
-        final = final_verdict(args.stages_dir, expected_shards=shard_ids)
+        final = final_verdict(args.stages_dir, expected_shards=shard_ids, upgrade_enabled=not args.no_upgrade_check)
         previous = _read_json(args.previous_last_green) if args.previous_last_green else None
     except (summ.InputError, shards_mod.ShardError) as exc:
         print(f"::error::semaphore: {exc}")
