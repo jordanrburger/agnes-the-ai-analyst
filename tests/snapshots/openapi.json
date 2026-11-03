@@ -13981,6 +13981,13 @@
             "title": "Id",
             "type": "string"
           },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
           "kind": {
             "anyOf": [
               {
@@ -14019,6 +14026,17 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "title": {
             "title": "Title",
@@ -78466,6 +78484,21 @@
             ],
             "title": "Html"
           },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
           "markdown": {
             "anyOf": [
               {
@@ -78489,6 +78522,18 @@
               }
             ],
             "title": "Markdown Source"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "title": {
             "maxLength": 500,
@@ -78576,6 +78621,13 @@
             "title": "Id",
             "type": "string"
           },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
           "kind": {
             "anyOf": [
               {
@@ -78626,6 +78678,28 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
           },
           "title": {
             "title": "Title",
@@ -78687,6 +78761,21 @@
             ],
             "title": "Html"
           },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
           "markdown": {
             "anyOf": [
               {
@@ -78721,6 +78810,18 @@
               }
             ],
             "title": "Note"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "title": {
             "anyOf": [
@@ -78862,6 +78963,13 @@
             ],
             "title": "Imported Original Id"
           },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Keywords",
+            "type": "array"
+          },
           "note": {
             "anyOf": [
               {
@@ -78896,6 +79004,28 @@
             ],
             "title": "Source Type",
             "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "summary_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Source"
           },
           "title": {
             "title": "Title",

@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0473_artifact_page_aliases",
+    "0474_artifact_page_comments"
+  ],
+  "stamp": "0475_artifact_page_metadata"
+}

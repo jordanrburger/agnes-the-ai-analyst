@@ -372,12 +372,24 @@ export function editorApi(api: ApiClient) {
           params: { path: { artifact_id: artifactId }, query: { status: 'open' } } as never,
         }),
       ),
-    baseVersion: (artifactId: string, version: number) =>
-      unwrap(
+    baseVersion: async (artifactId: string, version: number, pageId: string | null = null) => {
+      if (pageId !== null) {
+        const rows = await unwrap(
+          api.GET('/api/artifacts/{artifact_id}/pages/{page_id}/versions', {
+            params: { path: { artifact_id: artifactId, page_id: pageId } },
+          }),
+        )
+        return (rows.data.find((row) => row.number === version) ?? {}) as {
+          summary?: string | null
+          keywords?: string[] | null
+        }
+      }
+      return (await unwrap(
         api.GET('/api/artifacts/{artifact_id}/versions/{number}', {
           params: { path: { artifact_id: artifactId, number: version } } as never,
         }),
-      ) as Promise<{ summary?: string | null; keywords?: string[] | null }>,
+      )) as { summary?: string | null; keywords?: string[] | null }
+    },
   }
 }
 

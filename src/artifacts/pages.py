@@ -131,7 +131,16 @@ class ArtifactPagesService:
                 if page_id == "home"
                 else self.repo.version(page_id, number)
             )
-        return {**page, **identity, "reader_url": url, "source_type": (row or {}).get("source_type", "markdown")}
+        source = row if row is not None else page
+        return {
+            **page,
+            **identity,
+            "reader_url": url,
+            "source_type": (row or {}).get("source_type", "markdown"),
+            "summary": source.get("summary"),
+            "keywords": list(source.get("keywords") or []),
+            "summary_source": source.get("summary_source"),
+        }
 
     @staticmethod
     def _content(markdown: str | None, html: str | None, markdown_source: str | None) -> dict:
@@ -148,18 +157,23 @@ class ArtifactPagesService:
             raise InvalidContent("markdown_source is only valid with html")
         return {"markdown": markdown}
 
-    def _validated(self, title: str, note: str | None, content: dict) -> Any:
+    def _checked(
+        self, title: str, note: str | None, content: dict, summary: Any = None, keywords: Any = None
+    ) -> dict:
         from src.artifacts.service import RefChange
 
         return self.artifacts.validate_version_input(
             title=title,
             note=note,
-            summary=None,
-            keywords=None,
+            summary=summary,
+            keywords=keywords,
             content=content,
             design_systems=self.artifacts._design_repo(content, RefChange.of(None)),
             design_store=self.artifacts.store,
-        )["built"]
+        )
+
+    def _validated(self, title: str, note: str | None, content: dict) -> Any:
+        return self._checked(title, note, content)["built"]
 
     def list(self, *, actor: Any, artifact_id: str, include_trashed: bool = False) -> builtins.list[dict]:
         parent = self._parent(actor, artifact_id)
@@ -282,11 +296,14 @@ class ArtifactPagesService:
         markdown: str | None = None,
         html: str | None = None,
         markdown_source: str | None = None,
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         if not title.strip() or len(title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        built = self._validated(title, None, self._content(markdown, html, markdown_source))
+        checked = self._checked(title, None, self._content(markdown, html, markdown_source), summary, keywords)
+        built = checked["built"]
         page_id = "ap_" + uuid4().hex
         try:
             self.artifacts._write_version(
@@ -300,6 +317,8 @@ class ArtifactPagesService:
                 require_head=True,
                 page_id=page_id,
                 create_page=True,
+                summary=checked["summary"],
+                keywords=checked["keywords"],
             )
         except Exception:
             self.repo.delete_empty(artifact_id, page_id)
@@ -320,6 +339,9 @@ class ArtifactPagesService:
         note: str | None = None,
         publish_token: str | None = None,
         editor_gate: bool = False,
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
+        summary_source: str | None = None,
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -334,11 +356,16 @@ class ArtifactPagesService:
                 base_version=base_version,
                 design_system_ref=None,
                 publish_token=publish_token,
+                summary=summary,
+                keywords=keywords,
             )
         selected_title = title if title is not None else page["title"]
         if not selected_title.strip() or len(selected_title) > 500:
             raise InvalidContent("A page title must contain 1 to 500 characters")
-        built = self._validated(selected_title, note, self._content(markdown, html, markdown_source))
+        checked = self._checked(
+            selected_title, note, self._content(markdown, html, markdown_source), summary, keywords
+        )
+        built = checked["built"]
         return self.artifacts._write_version(
             artifact_id=artifact_id,
             actor=actor,
@@ -351,6 +378,10 @@ class ArtifactPagesService:
             publish_token=publish_token,
             page_id=ref.storage_page_id,
             editor_gate=editor_gate,
+            summary=checked["summary"],
+            keywords=checked["keywords"],
+            inherit_keywords=checked["keywords"] is None,
+            summary_source=summary_source if checked["summary"] else None,
         )
 
     def validate_page(self, title: str, markdown: str) -> Any:
@@ -445,6 +476,10 @@ class ArtifactPagesService:
         imported: Any = None,
         position: int = 0,
         editor_gate: bool = False,
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
+        inherit_keywords: bool = False,
+        summary_source: str | None = None,
     ) -> dict:
         from src.artifacts.service import _utc_day
 
@@ -458,6 +493,8 @@ class ArtifactPagesService:
                 note=note,
                 base_version=base_version,
                 create_page=create_page,
+                summary=summary,
+                keywords=keywords,
             )
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
@@ -537,6 +574,10 @@ class ArtifactPagesService:
                 source_key=source_key,
                 source_type=document.source_type,
                 publish_token=publish_token,
+                summary=summary,
+                keywords=keywords,
+                summary_source=(summary_source or "author") if summary else None,
+                inherit_keywords=inherit_keywords,
             )
         try:
             self.artifacts._upload_version_blobs(
@@ -590,6 +631,8 @@ class ArtifactPagesService:
         note: str | None,
         base_version: int | None,
         create_page: bool,
+        summary: str | None = None,
+        keywords: builtins.list[str] | None = None,
     ) -> dict:
         document, source_bytes, _ = built
         html_bytes = self.artifacts.check_built_sizes(document, source_bytes)
@@ -632,6 +675,9 @@ class ArtifactPagesService:
                 source_key=source_key,
                 source_type=document.source_type,
                 publish_token=None,
+                summary=summary,
+                keywords=keywords,
+                summary_source=imported.summary_source,
             )
             self.repo.set_import_meta(
                 conn,

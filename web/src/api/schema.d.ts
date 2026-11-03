@@ -40807,6 +40807,8 @@ export interface components {
             head_version?: number | null;
             /** Id */
             id: string;
+            /** Keywords */
+            keywords?: string[];
             /** Kind */
             kind?: ("home" | "page") | null;
             /** Mcp */
@@ -40819,6 +40821,8 @@ export interface components {
              * @enum {string}
              */
             source_type: "markdown" | "html";
+            /** Summary */
+            summary?: string | null;
             /** Title */
             title: string;
         };
@@ -62922,10 +62926,14 @@ export interface components {
         PageCreate: {
             /** Html */
             html?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
             /** Markdown */
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
+            /** Summary */
+            summary?: string | null;
             /** Title */
             title: string;
         };
@@ -62955,6 +62963,8 @@ export interface components {
             head_version?: number | null;
             /** Id */
             id: string;
+            /** Keywords */
+            keywords?: string[];
             /** Kind */
             kind?: ("home" | "page") | null;
             /** Latest Version */
@@ -62972,6 +62982,10 @@ export interface components {
              * @enum {string}
              */
             source_type: "markdown" | "html";
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
             /** Title */
             title: string;
             /** Trashed At */
@@ -62988,12 +63002,16 @@ export interface components {
             base_version: number;
             /** Html */
             html?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
             /** Markdown */
             markdown?: string | null;
             /** Markdown Source */
             markdown_source?: string | null;
             /** Note */
             note?: string | null;
+            /** Summary */
+            summary?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -63028,6 +63046,8 @@ export interface components {
             imported_created_at?: string | null;
             /** Imported Original Id */
             imported_original_id?: string | null;
+            /** Keywords */
+            keywords?: string[];
             /** Note */
             note?: string | null;
             /** Number */
@@ -63040,6 +63060,10 @@ export interface components {
              * @enum {string}
              */
             source_type: "markdown" | "html";
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
             /** Title */
             title: string;
         };

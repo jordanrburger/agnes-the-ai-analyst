@@ -196,7 +196,9 @@ publish versions of that ID instead of creating another Page.
 Before editing, get the page metadata and read its latest text. Publish with
 `artifact_page_publish(artifact_id=ID, page_id=PAGE, markdown=TEXT,
 base_version=N, note="Clarified the method")`, where N is that Page's current
-version, not the Home Page's version. `title` is optional. For a stale-base
+version, not the Home Page's version. `title` is optional. `summary` (one or
+two sentences) and `keywords` describe the revision; leaving `keywords` out
+keeps the previous ones and `[]` clears them. For a stale-base
 `409 base_not_head`, re-read metadata and the current text, reconcile the
 intervening edits, then publish against the new base. Never retry the same
 stale call or bypass the conflict check. `artifact_page_versions` reads its

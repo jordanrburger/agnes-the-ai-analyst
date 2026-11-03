@@ -278,6 +278,8 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
                 "head_version": page["head_version"],
                 "reader_url": page.get("reader_url"),
                 "source_type": page.get("source_type", "markdown"),
+                "summary": page.get("summary"),
+                "keywords": page.get("keywords") or [],
                 "mcp": f"artifact_page_read(artifact_id={json.dumps(aid)}, page_id={json.dumps(page_id)})",
                 "cli": f"agnes artifact page read {aid} {page_id}",
             }

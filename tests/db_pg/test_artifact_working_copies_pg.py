@@ -1618,13 +1618,37 @@ def test_publish_and_preview_share_one_page_title_rule(env, pages_switch, reader
     assert artifact_pages_repo().version(page["id"], published.json()["version"])["title"] == "Notes"
 
 
-def test_publishing_a_page_refuses_summary_and_keywords(env, pages_switch):
+def test_publishing_a_page_stores_summary_and_keywords_and_inherits_what_is_omitted(env, pages_switch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import artifact_pages_repo
+
     pub, page = _home_and_page(env)
-    wc = _page_draft(env, pub, page, markdown="# Details\n\nx")
-    refused = _publish(env, wc, summary="no place for this")
-    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_content"
-    assert _publish(env, wc, keywords=["a"]).status_code == 400
-    assert _publish(env, wc, summary=None).status_code == 200
+    first = _publish(env, _page_draft(env, pub, page, markdown="# Details\n\nx"), summary="Base", keywords=["k"])
+    assert first.status_code == 200, first.text
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_page_versions SET summary_source = 'llm' WHERE page_id = :p AND number = 2"),
+            {"p": page["id"]},
+        )
+    rows = {v["number"]: v for v in artifact_pages_repo().versions(page["id"])}
+    assert rows[2]["summary"] == "Base" and rows[2]["keywords"] == ["k"]
+
+    inherited = _publish(env, _page_draft(env, pub, page, markdown="# Details\n\ny"))
+    assert inherited.status_code == 200, inherited.text
+    third = artifact_pages_repo().version(page["id"], 3)
+    assert (third["summary"], third["summary_source"], third["keywords"]) == ("Base", "llm", ["k"])
+
+    cleared = _publish(env, _page_draft(env, pub, page, markdown="# Details\n\nz"), summary="")
+    assert cleared.status_code == 200, cleared.text
+    fourth = artifact_pages_repo().version(page["id"], 4)
+    assert (fourth["summary"], fourth["summary_source"], fourth["keywords"]) == (None, None, ["k"])
+
+    edited = _publish(env, _page_draft(env, pub, page, markdown="# Details\n\nw"), summary="Mine", keywords=[])
+    assert edited.status_code == 200, edited.text
+    fifth = artifact_pages_repo().version(page["id"], 5)
+    assert (fifth["summary"], fifth["summary_source"], fifth["keywords"]) == ("Mine", "author", [])
 
 
 def test_space_members_say_whether_the_viewer_can_edit_them(env, pages_switch):
