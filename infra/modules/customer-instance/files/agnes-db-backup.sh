@@ -46,6 +46,22 @@ case "$STAGE" in
   *)     EMOJI=$(printf '\xe2\x9a\xaa'); STAGE="${STAGE:-unknown}";;
 esac
 LABEL="${ENV_LABEL:-$EMOJI ${STAGE^^} ($HOST)}"
+APP_UID=999
+
+as_app_uid() {
+    setpriv --reuid="$APP_UID" --regid="$APP_UID" --clear-groups -- "$@"
+}
+
+write_as_app_uid() {
+    as_app_uid sh -c 'cat > "$1.partial" && mv -f "$1.partial" "$1" || { rc=$?; rm -f "$1.partial"; exit "$rc"; }' sh "$1"
+}
+
+run_logged_as_app_uid() {
+    local log="$1"
+    shift
+    "$@" 2>&1 | write_as_app_uid "$log"
+    return "${PIPESTATUS[0]}"
+}
 
 # --- Postgres side-car detection + pg_dump/restore-canary helpers ---------
 #
@@ -95,7 +111,7 @@ agnes_daily_backup_retention_days() {
 agnes_sweep_old_backups() {
     local root="$1" skip_name="$2" keep="$3" listing sorted name rc=0 kept=0
     local -a names
-    listing=$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
+    listing=$(as_app_uid find "$root" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n') || return 1
     sorted=$(printf '%s\n' "$listing" | sort -r) || return 1
     mapfile -t names <<< "$sorted"
     for name in "${names[@]}"; do
@@ -105,7 +121,7 @@ agnes_sweep_old_backups() {
             kept=$((kept + 1))
             continue
         fi
-        rm -rf -- "${root:?}/$name" || rc=1
+        as_app_uid rm -rf -- "${root:?}/$name" || rc=1
     done
     return "$rc"
 }
@@ -122,9 +138,14 @@ pg_backend_active() {
 # binary; no host-side postgres client is required. See the header comment
 # for why no password is passed.
 pg_dump_backup() {
-    local dest="$1"
-    docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes \
-        > "$dest/agnes-postgres.dump" 2> "$dest/pg-backup.log"
+    local dest="$1" stderr_file dump_rc write_rc
+    stderr_file=$(mktemp) || return 1
+    docker exec "$POSTGRES_CONTAINER" pg_dump -U agnes -F c agnes 2> "$stderr_file" \
+        | write_as_app_uid "$dest/agnes-postgres.dump"
+    dump_rc=${PIPESTATUS[0]} write_rc=${PIPESTATUS[1]}
+    write_as_app_uid "$dest/pg-backup.log" < "$stderr_file"
+    rm -f "$stderr_file"
+    [ "$dump_rc" -eq 0 ] && [ "$write_rc" -eq 0 ]
 }
 
 # Restore-canary: prove the dump just taken is actually restorable — the
@@ -145,7 +166,7 @@ pg_restore_canary() {
         return 1
     fi
 
-    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner < "$dump_file"; then
+    if ! as_app_uid cat -- "$dump_file" | docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner; then
         docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
         return 1
     fi
@@ -164,7 +185,7 @@ TS=$(date -u +%Y%m%d)
 RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" /opt/agnes/config/instance.yaml)
 ROOT=/data/backups/system-duckdb
 DEST=$ROOT/$TS
-mkdir -p "$DEST"
+as_app_uid mkdir -p "$DEST"
 if agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"; then
     SWEEP_STATUS=OK
 else
@@ -174,9 +195,12 @@ fi
 # Postgres, or the frozen post-migration snapshot was retired. Nothing to
 # back up is not a failed backup: skip the copy (and the verify below picks
 # SKIPPED); the pg_dump + restore-canary half still runs.
+DUCKDB_COPY_STATUS=OK
 if [ -f /data/state/system.duckdb ]; then
-    cp /data/state/system.duckdb "$DEST/system.duckdb"
-    [ -f /data/state/system.duckdb.wal ] && cp /data/state/system.duckdb.wal "$DEST/system.duckdb.wal"
+    as_app_uid cp /data/state/system.duckdb "$DEST/system.duckdb" || DUCKDB_COPY_STATUS=FAILED
+    if [ -f /data/state/system.duckdb.wal ]; then
+        as_app_uid cp /data/state/system.duckdb.wal "$DEST/system.duckdb.wal" || DUCKDB_COPY_STATUS=FAILED
+    fi
 fi
 # Postgres pg_dump + restore-canary — only when the side-car backend is
 # active; DuckDB-backend and cloud-backend deployments skip this entirely
@@ -184,19 +208,18 @@ fi
 # system.duckdb so the retention sweep below covers it for free.
 PG_STATUS=""
 if pg_backend_active; then
-    if pg_dump_backup "$DEST" && pg_restore_canary "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
+    if pg_dump_backup "$DEST" && run_logged_as_app_uid "$DEST/pg-verify.log" pg_restore_canary "$DEST/agnes-postgres.dump"; then
         PG_STATUS=OK
     else
         PG_STATUS=FAILED
     fi
-    echo "$PG_STATUS $(date -u +%FT%TZ)" > "$DEST/PG_STATUS"
+    echo "$PG_STATUS $(date -u +%FT%TZ)" | write_as_app_uid "$DEST/PG_STATUS" || PG_STATUS=FAILED
 fi
 
-# uid:gid 999:999 = the container's non-root user; the verify step runs
-# inside the app container (where a known-good duckdb is installed).
-chown -R 999:999 "$ROOT"
-
-if [ ! -f "$DEST/system.duckdb" ]; then
+if [ "$DUCKDB_COPY_STATUS" = "FAILED" ]; then
+    STATUS=FAILED
+    echo "could not copy /data/state/system.duckdb as uid $APP_UID" | write_as_app_uid "$DEST/verify.log"
+elif [ ! -f "$DEST/system.duckdb" ]; then
     # No source file was copied above. Whether that is legitimate depends on
     # the BACKEND, not on the file's absence alone:
     #
@@ -215,24 +238,24 @@ if [ ! -f "$DEST/system.duckdb" ]; then
     else
         STATUS=FAILED
         echo "system.duckdb missing at /data/state/system.duckdb and no Postgres side-car is active" \
-            > "$DEST/verify.log"
+            | write_as_app_uid "$DEST/verify.log"
     fi
-elif docker exec agnes-app-1 python /data/backups/agnes-db-verify.py \
-        "$DEST/system.duckdb" > "$DEST/verify.log" 2>&1; then
+elif run_logged_as_app_uid "$DEST/verify.log" docker exec agnes-app-1 python /data/backups/agnes-db-verify.py \
+        "$DEST/system.duckdb"; then
     STATUS=OK
 else
     STATUS=FAILED
 fi
-echo "$STATUS $(date -u +%FT%TZ)" > "$DEST/STATUS"
+echo "$STATUS $(date -u +%FT%TZ)" | write_as_app_uid "$DEST/STATUS" || STATUS=FAILED
 
 if { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && { [ -z "$PG_STATUS" ] || [ "$PG_STATUS" = "OK" ]; }; then
     agnes_sweep_old_backups "$ROOT" "$TS" "$((RETENTION_DAYS - 1))" || SWEEP_STATUS=FAILED
 fi
 
 if [ -n "$PG_STATUS" ]; then
-    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(du -sh "$DEST" | cut -f1)"
+    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS pg=$PG_STATUS size=$(as_app_uid du -sh "$DEST" | cut -f1)"
 else
-    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS size=$(du -sh "$DEST" | cut -f1)"
+    MSG="[agnes-db-backup] $LABEL | $TS verify=$STATUS size=$(as_app_uid du -sh "$DEST" | cut -f1)"
 fi
 if [ "$SWEEP_STATUS" = "FAILED" ]; then
     MSG="$MSG sweep=FAILED"

@@ -122,10 +122,18 @@ FAKE
 
     cat > "$dir/chown" <<'FAKE'
 #!/usr/bin/env bash
-# no-op in the sandbox — can't chown to uid 999 without root.
+echo "chown $*" >> "$TRANSCRIPT"
 exit 0
 FAKE
     chmod +x "$dir/chown"
+
+    cat > "$dir/setpriv" <<'FAKE'
+#!/usr/bin/env bash
+while [ "$1" != "--" ]; do shift; done
+shift
+exec "$@"
+FAKE
+    chmod +x "$dir/setpriv"
 
     cat > "$dir/rm" <<'FAKE'
 #!/usr/bin/env bash
@@ -297,6 +305,35 @@ grep -q "pg_dump" "$transcript" && fail "D: pg_dump must not run when the postgr
 [ -f "$tmp/data/backups/system-duckdb/$(date -u +%Y%m%d)/PG_STATUS" ] \
     && fail "D: PG_STATUS file must not exist when the container presence check fails"
 echo "OK: D — persisted side_car backend with no running container skips pg_dump (container-presence gate)"
+rm -rf "$tmp"
+
+run_scenario P
+cat > "$instance_yaml" <<'YAML'
+database:
+  backend: side_car
+YAML
+dated_dest="$tmp/data/backups/system-duckdb/$(date -u +%Y%m%d)"
+mkdir -p "$dated_dest"
+printf 'host file\n' > "$tmp/victim"
+for name in STATUS PG_STATUS verify.log pg-verify.log pg-backup.log agnes-postgres.dump; do
+    ln -s "$tmp/victim" "$dated_dest/$name"
+done
+
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+    AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+    FAKE_PG_CONTAINER_UP=1 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "P: script exited non-zero with planted links"
+
+[ "$(cat "$tmp/victim")" = "host file" ] || fail "P: a planted link was written through"
+for name in STATUS PG_STATUS verify.log pg-verify.log pg-backup.log agnes-postgres.dump; do
+    [ -L "$dated_dest/$name" ] && fail "P: $name is still a link"
+done
+grep -q '^OK ' "$dated_dest/STATUS" || fail "P: STATUS must read OK"
+grep -q '^chown ' "$transcript" && fail "P: the job must not chown the backup tree"
+echo "OK: P — planted links are replaced and nothing is chowned"
 rm -rf "$tmp"
 
 # =====================================================================
