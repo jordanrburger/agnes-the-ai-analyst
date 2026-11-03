@@ -45,3 +45,38 @@ def test_unquoted_yaml_on_and_off_read_as_options(monkeypatch, raw, expected):
     monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: raw)
 
     assert switch_value("new_look") == expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "home", "query", "expected"),
+    [
+        ("off", None, None, False),
+        ("off", True, None, True),
+        ("preview", None, None, False),
+        ("preview", None, "next", True),
+        ("preview", False, "next", False),
+        ("on", None, None, True),
+        ("on", None, "current", False),
+        ("on", False, None, False),
+    ],
+)
+def test_home_follows_the_new_look_unless_set_explicitly(monkeypatch, mode, home, query, expected):
+    from app.instance_config import get_home_dashboard_enabled
+
+    _set_config(monkeypatch, mode, home)
+
+    assert get_home_dashboard_enabled(_request(query)) is expected
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("off", False), ("preview", False), ("on", True)])
+def test_home_without_a_request_follows_new_look_on_only(monkeypatch, mode, expected):
+    from app.instance_config import get_home_dashboard_enabled
+
+    _set_config(monkeypatch, mode, None)
+
+    assert get_home_dashboard_enabled() is expected
+
+
+def _set_config(monkeypatch, mode: str, home: bool | None) -> None:
+    config = {("features", "new_look"): mode, ("features", "home_dashboard_enabled"): home}
+    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: config.get(k, default))

@@ -1246,10 +1246,15 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
-def get_home_dashboard_enabled() -> bool:
-    from app.switches import switch_value
+def get_home_dashboard_enabled(request: Any = None) -> bool:
+    from app.switches import get_switch, switch_value
+    from app.web.look import look_mode, look_next
 
-    return bool(switch_value("home_dashboard"))
+    if switch_value("home_dashboard"):
+        return True
+    if get_value_with_legacy(*get_switch("home_dashboard").config_keys) is not None:
+        return False
+    return look_next(request) if request is not None else look_mode() == "on"
 
 
 def get_artifacts_apps_merged_enabled() -> bool:
