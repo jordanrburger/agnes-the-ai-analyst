@@ -445,3 +445,13 @@ class TestLocate:
 
         text = "one apple. " * 5 + "two apple. " + "one apple. " * 5
         assert locate(Selector(exact="apple", prefix="two "), text) == "found"
+
+    def test_the_occurrence_cap_is_exact(self):
+        from src.artifacts.selectors import MAX_LOCATE_OCCURRENCES, Selector, locate
+
+        def text(count):
+            return " z ".join(["apple"] * (count - 1) + ["green apple"])
+
+        selector = Selector(exact="apple", prefix="green ")
+        assert locate(selector, text(MAX_LOCATE_OCCURRENCES)) == "found"
+        assert locate(selector, text(MAX_LOCATE_OCCURRENCES + 1)) == "ambiguous"

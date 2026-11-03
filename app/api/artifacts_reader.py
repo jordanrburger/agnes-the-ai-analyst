@@ -3697,6 +3697,8 @@ def _require_page_switch(ctx: ReaderContext, page_id: Any) -> None:
 def _bind_thread(ctx: ReaderContext, thread_id: str, body: dict) -> None:
     page_id = body.get("page_id")
     if page_id is None:
+        stored = _service().get_comment(actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id)
+        _require_page_switch(ctx, stored.get("page_id"))
         return
     if not isinstance(page_id, str):
         raise NotFound("no such comment thread")

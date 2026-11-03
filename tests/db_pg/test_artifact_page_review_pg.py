@@ -295,3 +295,22 @@ def test_the_page_frame_carries_no_form_helper_even_when_form_responses_are_on(c
     world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], form_responses=True)
     inner = client.get(world["base"] + "/review/frame?v=1", headers=world["commenter"])
     assert "form-responses" not in inner.text and "agnes-artifact.js" not in inner.text
+
+
+def test_reply_and_status_without_a_page_follow_the_threads_own_page(client, world, monkeypatch):
+    thread = _comment(client, world, version=1, exact="bravo").json()
+    base = f"/p/{world['share']}/comments/{thread['id']}"
+    assert client.post(base + "/replies", headers=world["commenter"], json={"body": "x"}).status_code == 201
+    with monkeypatch.context() as off:
+        off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
+        assert client.post(base + "/replies", headers=world["commenter"], json={"body": "y"}).status_code == 404
+        assert (
+            client.post(base + "/status", headers=world["commenter"], json={"status": "dismissed"}).status_code == 404
+        )
+        home = client.post(
+            f"/p/{world['share']}/comments", headers=world["commenter"], json={"body": "home note"}
+        ).json()
+        reply = client.post(
+            f"/p/{world['share']}/comments/{home['id']}/replies", headers=world["commenter"], json={"body": "z"}
+        )
+        assert reply.status_code == 201
