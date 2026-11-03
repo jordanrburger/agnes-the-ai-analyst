@@ -2540,6 +2540,8 @@ def reingest_file(
         row = cf_repo.get(file_id)
         if not row or row.get("corpus_id") != collection_id or file_corpora_repo().get(collection_id) is None:
             raise HTTPException(status_code=404, detail="file_not_found")
+        if row.get("processing_status") == "processing" and not _is_stale_processing(row):
+            raise HTTPException(status_code=409, detail="reingest_in_progress")
         _refuse_reingest_of_policied_file(collection_id, file_id)
         if role_enabled(Role.WORKER):
             _purge_derived_tabular_row_for_file(collection_id, file_id)
