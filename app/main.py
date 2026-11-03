@@ -718,7 +718,7 @@ from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agnes_features import router as agnes_features_router
 from app.api.artifact_actions import router as artifact_actions_router
-from app.api.artifact_collections import router as artifact_collections_router
+from app.api.artifact_spaces import router as artifact_spaces_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_content_grants import router as artifact_content_grants_router
 from app.api.artifact_decisions import router as artifact_decisions_router
@@ -4064,7 +4064,7 @@ def create_app() -> FastAPI:
     # Artifacts (spec 2026-09-15, plan Task 6) -- PG-only, same
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
-    app.include_router(artifact_collections_router)
+    app.include_router(artifact_spaces_router)
     app.include_router(artifact_content_grants_router)
     app.include_router(artifact_pages_router)
     app.include_router(artifacts_access_requests_router)

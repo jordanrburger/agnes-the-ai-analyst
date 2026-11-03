@@ -1161,3 +1161,29 @@ def test_extraction_score_on_a_known_answer_build():
     assert score["precision_by_emitted_type"]["ships"]["precision"] == 0.5
     assert score["precision_by_emitted_type"]["vendor.city"]["correct"] == 0
     assert score["missed"] == ["supplies/b"]
+    assert score["entities_with_split_ids"] == {}
+
+    store = fact | {"id": "stocks/a", "relation": "stocks", "subject": "store:harbor-street-store", "object": "product:tent", "object_name": "Tent"}
+    rating = fact | {"id": "rating/a", "relation": "rating", "subject": "store:harbor-street-store", "object": "value:4-5-out-of-5", "object_name": "4.5 out of 5"}
+    region = fact | {"id": "region/a", "relation": "region", "subject": "store:harbor-street-store", "object": "value:prairie-region", "object_name": "Prairie region"}
+    shortened = [
+        {
+            "doc_id": "d1",
+            "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4.5"}}],
+            "edges": [
+                {"src": "store:harbor-street", "type": "stocks", "dst": "product:tent"},
+                {"src": "store:harbor-street-store", "type": "in_region", "dst": "region:prairie"},
+            ],
+        }
+    ]
+    split = score_extraction([store, rating, region], shortened)
+    assert split["recall"] == 1.0
+    assert split["entities_with_split_ids"] == {"store:harbor-street-store": ["store:harbor-street", "store:harbor-street-store"]}
+    wrong_value = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "5"}}], "edges": []}]
+    assert score_extraction([rating], wrong_value)["recall"] == 0.0
+    whole_number = [{"doc_id": "d1", "nodes": [{"id": "store:harbor-street-store", "type": "store", "attrs": {"score": "4"}}], "edges": []}]
+    assert score_extraction([rating], whole_number)["recall"] == 0.0
+    too_short = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor", "type": "stocks", "dst": "product:tent"}]}]
+    assert score_extraction([store], too_short)["recall"] == 0.0
+    other_product = [{"doc_id": "d1", "nodes": [], "edges": [{"src": "store:harbor-street", "type": "stocks", "dst": "product:boot"}]}]
+    assert score_extraction([store], other_product)["recall"] == 0.0

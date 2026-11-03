@@ -1,7 +1,14 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TRANSCRIPT_EVENTS, TRANSCRIPT_TURN_COSTS } from './fixtures/transcript'
-import { buildTurns, errorEventKeys, locateEvent, toolRuns } from './transcript'
+import {
+  buildTurns,
+  errorEventKeys,
+  locateEvent,
+  toolRuns,
+  type TranscriptEvent,
+} from './transcript'
+
 import { TranscriptView } from './TranscriptView'
 
 describe('buildTurns', () => {
@@ -58,9 +65,11 @@ describe('TranscriptView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
     expect(openTurns()).toHaveLength(turnCount)
     expect(screen.getByText('I will look up the orders table first.')).toBeInTheDocument()
-    expect(screen.queryAllByText(new RegExp(firstTool))).not.toHaveLength(0)
+    const toolRunLabels = () =>
+      screen.queryAllByRole('button', { name: new RegExp(`calls?.*: ${firstTool}`) })
+    expect(toolRunLabels()).not.toHaveLength(0)
     fireEvent.click(screen.getByRole('switch', { name: 'Show tool calls' }))
-    expect(screen.queryAllByText(new RegExp(firstTool))).toHaveLength(0)
+    expect(toolRunLabels()).toHaveLength(0)
   })
 
   it('opens a turn that arrives on a later render', () => {
@@ -101,6 +110,66 @@ describe('TranscriptView tools for debugging a session', () => {
     window.history.replaceState(null, '', '#ev-0')
     render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
     await waitFor(() => expect(document.activeElement?.id).toBe('ev-0'))
+  })
+})
+
+describe('TranscriptView timeline and payload views', () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined
+  })
+
+  it('opens a turn from the timeline and jumps from a span to its event', async () => {
+    const failing = errorEventKeys(buildTurns(TRANSCRIPT_EVENTS))[0]
+    render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    const timeline = screen.getByRole('group', { name: 'Turns' })
+    fireEvent.click(within(timeline).getByRole('button', { name: /^Turn 1\b/ }))
+    const spans = screen.getByRole('group', { name: /^Turn 1\b/ })
+    const failed = within(spans)
+      .getAllByRole('button')
+      .find((row) => row.querySelector('[data-error="true"]'))
+    fireEvent.click(failed!)
+    await waitFor(() => expect(document.activeElement?.id).toBe(`ev-${failing}`))
+  })
+
+  const withResult = (text: string): TranscriptEvent[] => [
+    { kind: 'text', role: 'user', uuid: 'p', text: 'Go' },
+    { kind: 'tool_use', tool_name: 'Bash', tool_use_id: 'c', input: { command: 'run' } },
+    { kind: 'tool_result', tool_name: 'Bash', tool_use_id: 'c', is_error: false, text },
+  ]
+  const openRun = () => fireEvent.click(screen.getByRole('button', { name: /1 tool call/ }))
+
+  it('shows a JSON result as a tree with nested keys, folding deeper levels', () => {
+    render(
+      <TranscriptView
+        events={withResult('{"meta":{"source":"duckdb"},"rows":[{"region":"EMEA","n":412}]}')}
+      />,
+    )
+    openRun()
+    const tree = screen.getByRole('group', { name: 'Bash result' })
+    expect(tree).toHaveTextContent('"source": "duckdb"')
+    expect(tree).not.toHaveTextContent('"region"')
+    fireEvent.click(within(tree).getByRole('button', { name: /\{ 2 keys \}/, expanded: false }))
+    expect(tree).toHaveTextContent('"region": "EMEA"')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Raw' })[1]!)
+    expect(screen.queryByRole('group', { name: 'Bash result' })).toBeNull()
+    expect(
+      screen.getByText('{"meta":{"source":"duckdb"},"rows":[{"region":"EMEA","n":412}]}'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a CSV result, and a CSV field inside JSON, as a table', () => {
+    const { unmount } = render(
+      <TranscriptView events={withResult('region,orders\nEMEA,412\nAMER,388')} />,
+    )
+    openRun()
+    const table = screen.getByRole('table', { name: 'Bash result' })
+    expect(within(table).getByRole('columnheader', { name: 'orders' })).toBeInTheDocument()
+    expect(within(table).getAllByRole('row')).toHaveLength(3)
+    unmount()
+    render(<TranscriptView events={withResult('{"query_name":"q","csv_data":"a,b\\n1,2"}')} />)
+    openRun()
+    const nested = screen.getByRole('table', { name: 'Bash result csv_data' })
+    expect(within(nested).getByRole('columnheader', { name: 'b' })).toBeInTheDocument()
   })
 })
 

@@ -1,6 +1,7 @@
 import type { FormValues } from '../../patterns/FormPage'
 import type { EditPayload } from './editApi'
 import type { RegistryRow } from './types'
+import { filtersProblem } from './whereFilters'
 
 export type EditKind = 'bigquery' | 'keboola' | 'generic'
 
@@ -331,6 +332,8 @@ function kbSchedule(values: FormValues): string | null {
 function kbWhereFilters(values: FormValues): EditPayload['where_filters'] {
   const raw = text(values, 'where_filters')
   if (!raw) return null
+  const problem = filtersProblem(raw)
+  if (problem) throw new Error(problem)
   try {
     return JSON.parse(raw) as EditPayload['where_filters']
   } catch (e) {

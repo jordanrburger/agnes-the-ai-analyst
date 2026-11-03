@@ -39,11 +39,11 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
-    "artifact_collection_map": (
-        "requires seeded Collections and both parent gates; enabling it exposes direct member titles to existing "
-        "collection audiences while other shared-instance readers run; covered by isolated map acceptance"
+    "artifact_space_map": (
+        "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
+        "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
-    "artifact_collection_reader": "requires seeded Artifact Collections and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",

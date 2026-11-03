@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState, type ReactNode } from 'react'
-import { CodeBlock, CopyValue, Note, StateView } from '../../patterns'
+import { CodeBlock, ConfirmAction, CopyValue, Note, StateView } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { MoreApi } from './moreApi'
 import type { SectionChrome } from './SectionLoadFailure'
@@ -465,6 +465,7 @@ export function SpendingSection({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [useOwn, setUseOwn] = useState(false)
+  const [revoking, setRevoking] = useState(false)
 
   const mandate = mandates.data ?? null
   const mandateError = mandates.error ? spendingError(mandates.error) : ''
@@ -523,6 +524,7 @@ export function SpendingSection({
   }
   const revoke = () => {
     if (!mandate) return
+    setRevoking(false)
     run(async () => {
       await client.revokeMandate(mandate.id)
       setMandate(null)
@@ -654,8 +656,13 @@ export function SpendingSection({
                     >
                       Edit
                     </Button>
-                    <Button variant="danger" size="small" disabled={busy} onClick={revoke}>
-                      Revoke
+                    <Button
+                      variant="danger"
+                      size="small"
+                      disabled={busy}
+                      onClick={() => setRevoking(true)}
+                    >
+                      Revoke…
                     </Button>
                   </span>
                 }
@@ -734,6 +741,19 @@ export function SpendingSection({
           : "What pays for your runs of this agent: your own USD budget, or the owner's if they shared it."}
       </p>
       {body()}
+      <ConfirmAction
+        open={revoking && !!mandate}
+        title={mandate ? `Revoke the ${mandateHeadline(mandate)} budget?` : ''}
+        body={
+          agent.owner
+            ? 'Every purchase this agent and its tokens make is refused from now on. A revoked budget cannot be turned back on; you would set a new one.'
+            : 'Your runs of this agent can no longer buy anything. A revoked budget cannot be turned back on; you would set a new one.'
+        }
+        confirmLabel="Revoke budget"
+        busy={busy}
+        onCancel={() => setRevoking(false)}
+        onConfirm={revoke}
+      />
     </BuilderSection>
   )
 }

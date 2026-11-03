@@ -34,13 +34,13 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
 (`https://<reader host>/p/<share_id>`), the share id or the id.
 
 
-For a collection review, distinguish its authored introduction from the
-current effective index. When available, use `artifact_collection_index(artifact_id=ID,
+For a space review, distinguish its authored introduction from the
+current effective index. When available, use `artifact_space_index(artifact_id=ID,
 representation="markdown", offset=0)` and returned continuation to inspect
 relevant members, then read selected member Artifacts independently.
 Otherwise retain ordinary authored reads and the knowledge map's targeted
 member calls; do not request a disabled tool.
-Comments and decisions remain on the Artifact they concern; a collection
+Comments and decisions remain on the Artifact they concern; a space
 membership edit is not a document-version edit. Complete curation needs
 Editor/manage authority and both current revision/incarnation tokens; never
 replace from a partial read. The published member journey does not imply
@@ -52,10 +52,10 @@ public reader URLs for existing Artifact Pages. See the publisher's
 ## Side A — you are the reviewer (someone sent your user a link)
 
 1. **Read it.** `artifact_knowledge(<link>)` when your tool list has it:
-   one bounded map of status, Pages, collection members, versions, outline,
+   one bounded map of status, Pages, space members, versions, outline,
    decisions and comments. Inspect `omitted`, then read only the relevant
    Home Page sections or `artifact_page_read` text, never every Page and
-   collection member. Else
+   space member. Else
    `artifact_get(<link>)` for `status` and `head_version`,
    `artifact_comments(<link>)` so you do not repeat a point already made,
    then relevant content from `https://<reader host>/p/<share_id>/export/markdown`

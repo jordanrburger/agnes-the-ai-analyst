@@ -340,12 +340,12 @@ agents, so its visual presentation does not replace the readable source.
 Each page has its own versions and belongs to that artifact. Everyone who can
 read the artifact can read its pages; Editors can create, update, move pages
 to the bin and restore them. Pages have no separate sharing controls. They are additional pages inside
-one artifact, not the independent documents linked by an Artifact Collection.
-An empty Pages section is secondary to the collection organization.
+one artifact, not the independent documents linked by a Space.
+An empty Pages section is secondary to the space organization.
 
 Publishing checks that your edit starts from the current page version, so it
 cannot overwrite someone else's newer edit. Moving a page to the bin keeps
-its history. With the published collection reader enabled, open a page at its
+its history. With the published space reader enabled, open a page at its
 own reader link instead of reading it in a management dialog. The reader menu
 lists the artifact's pages and offers the selected page's versions and
 Markdown export. A numbered page link keeps that page version; it does not
@@ -356,15 +356,14 @@ styles, scripts, SVG and images. Supply the HTML together with its Markdown
 companion. Pages use the same sandbox as an artifact's authored content.
 They do not inherit the homepage's live-query or form-response helper.
 
-## Artifact Collections
+## Spaces
 
-When your instance enables Artifact Collections, an artifact can serve as a
+When your instance enables Spaces, an artifact can serve as a
 homepage linking several other artifacts. It keeps its own introduction,
-versions and comments. The same artifact can belong to more than one Artifact
-Collection. A Library Collection, which contains Documents, is a separate
+versions and comments. The same artifact can belong to more than one Space. A Library Collection, which contains Documents, is a separate
 concept.
 
-You need access to each linked artifact separately. Opening a collection does
+You need access to each linked artifact separately. Opening a space does
 not grant access to its members' contents, and an ordinary membership list can say that some parts
 are unavailable without revealing them. Links open the source artifacts;
 their live content is not embedded in the homepage.
@@ -372,80 +371,80 @@ their live content is not embedded in the homepage.
 An Editor of the homepage can organize members they can read. To give someone
 missing source access, open that source's sharing controls or request access
 from its owner. Only the source owner or an admin can grant it. Removing a
-member from a collection does not delete it or change anyone's access.
+member from a space does not delete it or change anyone's access.
 
-### Finding your way with the collection map
+### Finding your way with the space map
 
-When Collection map is enabled on your instance, open it while reading to see
-the collection's structure and where you are. Expand the tree to find nested
-collections, their Artifacts and the Pages inside each Artifact. You can also
+When Space map is enabled on your instance, open it while reading to see
+the space's structure and where you are. Expand the tree to find nested
+spaces, their Artifacts and the Pages inside each Artifact. You can also
 open the full-screen visual map. Small maps open with an overview on a wide
 screen. Large maps and narrow screens start at your current document or Page.
 Your current location stays highlighted; your role appears beside items you
 can read. Use Fit View to return to the overview after zooming or panning.
 
-The map follows the collection you came through. If you open an ordinary
-Artifact directly and it belongs to several collections you can open, choose
-which collection to explore. This does not change the document's sharing.
+The map follows the space you came through. If you open an ordinary
+Artifact directly and it belongs to several spaces you can open, choose
+which space to explore. This does not change the document's sharing.
 
 A locked item shows its title and the appropriate next step, such as signing
 in, unlocking it or requesting access. Its children stay hidden. Everyone who
-can open a collection's map can see its direct member titles, even when they
-cannot read those documents. This also applies to a public collection's
-audience; adding a document to that collection makes its title discoverable.
+can open a space's map can see its direct member titles, even when they
+cannot read those documents. This also applies to a public space's
+audience; adding a document to that space makes its title discoverable.
 Authored HTML scripts can also read the navigation names, roles and structure,
-even if their author cannot open the collection. The map does not give those
+even if their author cannot open the space. The map does not give those
 scripts document contents or additional access to live data.
 
 The author can choose whether the map starts open, but you can always open or
 close it yourself. That choice is separate from the navigation header and
 document menu. Your content keeps its own design. The map has no move or edit
-controls; owners can follow its link to the collection's settings.
+controls; owners can follow its link to the space's settings.
 
 Large branches have links to explore more in the full-screen map. The current
 view says when more items remain. Ordinary links between loaded Artifacts can
 be shown separately and start hidden. This view uses the existing Artifact
 reference index; it does not claim to include links written inside Pages.
 
-### Publishing a collection homepage
+### Publishing a space homepage
 
-Where the Artifact Collection reader is enabled, choose an authored homepage
+Where the Space reader is enabled, choose an authored homepage
 or an automatic overview. The overview presents the current documents as
 cards, compact cards or a list, with groups and order you control. Readers see only the
 documents they can open. An authored homepage keeps your document, design
 system and content system; changing modes keeps that document and its history.
 
 The overview filter matches names, summaries and groups across the whole
-collection, including documents on later pages. Clear the filter to return
+space, including documents on later pages. Clear the filter to return
 to the complete available overview. It does not search inside the documents.
 
-You can start with an ordinary artifact and later use it as a collection.
+You can start with an ordinary artifact and later use it as a space.
 Its link, content, versions and sharing stay the same. Add independently
-shared artifacts as members when you are ready. A collection can itself be a
-member of another collection. Breadcrumbs follow the route through those
-collections, so a document reached through different collections can have
+shared artifacts as members when you are ready. A space can itself be a
+member of another space. Breadcrumbs follow the route through those
+spaces, so a document reached through different spaces can have
 different return paths without acquiring a permanent parent.
 
-Open the published collection link to read the space. Following a member
-opens its full document with its collection path. A copied
+Open the published space link to read the space. Following a member
+opens its full document with its space path. A copied
 contextual link keeps the return path; the document's ordinary direct link
 opens it independently. Ordinary artifact links in an authored homepage gain
 this context automatically. Custom JavaScript navigation is separate from
 ordinary links. The reader navigation and document menu identify the current
-collection. Ancestor breadcrumbs open that level; the current page is a label,
+space. Ancestor breadcrumbs open that level; the current page is a label,
 not a link back to itself. **Copy link**, **Copy for an AI assistant** and **Manage document**
-retain the validated collection context. They do not copy unsent form answers
-from the URL. The management header distinguishes opening a collection
+retain the validated space context. They do not copy unsent form answers
+from the URL. The management header distinguishes opening a space
 homepage from managing its settings.
 
-Choose whether the collection shows its navigation header. The first
-collection in the current route controls the header for the whole journey;
-opening a nested collection directly uses its own setting. The header takes
+Choose whether the space shows its navigation header. The first
+space in the current route controls the header for the whole journey;
+opening a nested space directly uses its own setting. The header takes
 space above the document rather than covering its content. When the document's
 reader menu is enabled, its button lives in that header. With navigation
 hidden, the same menu remains available as a floating button. A directly opened
-Page inside a collection uses that collection's navigation choice. A Page in
-an ordinary artifact without collection context follows its artifact's
+Page inside a space uses that space's navigation choice. A Page in
+an ordinary artifact without space context follows its artifact's
 reader-menu choice. Required access
 tracking notices remain visible independently of these choices.
 
@@ -455,7 +454,7 @@ HTML Page editing before you can change them. Markdown Pages remain editable.
 
 The automatic overview reflects current membership, rather than a frozen
 document version. Numbered document versions and source exports keep their
-authored content. Agents can read the effective collection overview as
+authored content. Agents can read the effective space overview as
 Markdown without changing those source versions.
 
 Use the single member list to open, manage, remove and organize documents.
@@ -464,7 +463,7 @@ continuation instead of silently stopping at the first page of results.
 Save or discard pending organization changes before adding or removing a
 member; the picker must not discard your unsaved groups or order.
 
-Save the mode, groups and order together. If someone changes the collection
+Save the mode, groups and order together. If someone changes the space
 before you save, reload its current organization and reconcile the changes.
 If you cannot read every member, bulk organization is unavailable until the
 missing access is resolved; it cannot silently remove hidden members.
@@ -488,7 +487,8 @@ Then choose **who can open the link**:
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
   **password**: tick **Require a password to open the link** under this
-  choice, type the password and save. Untick it to remove the password.
+  choice, type a password of at least 8 characters and save. Untick it to
+  remove the password.
   Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
@@ -771,7 +771,13 @@ server-side model configured.
 
 ## Exporting an artifact
 
-An Editor (or an admin) can download a whole artifact as one ZIP file: every
+An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
+and open the folder as a vault in Obsidian, or read it in any Markdown editor:
+`Home.md` and one file per Page show what each Page displayed when you exported,
+and a `README.md` explains the rest. `--scope current` exports only what each Page
+displays now, without the older versions and the trash; the default
+`--scope history` keeps everything. The hidden `.agnes` folder holds the exact
+history; the other files are copies of it. The file also carries every
 version still kept, its Pages (including trashed ones), all comments, replies
 and form responses, decisions, related links, the cover image and the
 artifact's settings. Run `agnes artifact export <id>`; the file is named

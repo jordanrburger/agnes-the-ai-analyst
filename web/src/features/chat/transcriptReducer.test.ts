@@ -225,6 +225,26 @@ describe('transcript reducer', () => {
     expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
   })
 
+  it('keeps the restart notice across a history reload', () => {
+    const state = run([
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'ready', turn_in_flight: false }),
+      { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
+    ])
+    const restart = notices(state).find((n) => n.id === 'restarting')
+    expect(restart?.retry).toBe(false)
+    expect(state.turnInFlight).toBe(false)
+  })
+
+  it('replaces the restart notice when the server gives up', () => {
+    const state = run([
+      frame({ type: 'error', kind: 'server_restarting' }),
+      frame({ type: 'error', kind: 'subprocess_crashed' }),
+    ])
+    expect(notices(state).some((n) => n.id === 'restarting')).toBe(false)
+    expect(notices(state)).toHaveLength(1)
+  })
+
   it('turns interrupted and cancelled marker rows into a note, never an empty step', () => {
     const state = run([
       {

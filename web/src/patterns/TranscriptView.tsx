@@ -1,8 +1,8 @@
 import { StatusMark } from './StatusMark'
+import { copyText } from './useCopy'
 import {
   Badge,
   ButtonInline,
-  copyToClipboard,
   Collapsible,
   InlineStepDetail,
   InlineStepGroup,
@@ -15,12 +15,17 @@ import { useEffect, useMemo, useState } from 'react'
 import { CodeBlock } from './CodeBlock'
 import { FactList, type Fact } from './FactList'
 import { ProseBlock } from './ProseView'
+import { ResultTable } from './ResultTable'
 import { StateView } from './StateView'
 import { useLookNext } from './look'
-import { toast } from './toast'
 import { stepKind, StepKindIcon } from './stepKind'
 import {
+  axisTicks,
   buildTurns,
+  classifyPayload,
+  computeWaterfall,
+  csvCaption,
+  detectCsv,
   errorEventKeys,
   formatDuration,
   formatTokens,
@@ -29,8 +34,11 @@ import {
   isInjected,
   locateEvent,
   prettyPayload,
+  toolLabel,
   toolRuns,
+  turnTitle,
   type CardLocation,
+  type CsvTable,
   type TextCard,
   type ToolCard,
   type TranscriptEvent,
@@ -45,16 +53,6 @@ export interface TranscriptViewProps {
   emptyText?: string
 }
 
-function toolLabel(card: ToolCard): string {
-  return card.call?.tool_name || card.result?.tool_name || 'tool'
-}
-
-function inputText(input: unknown): string {
-  if (input === undefined || input === null) return ''
-  if (typeof input === 'string') return input
-  return JSON.stringify(input, null, 2)
-}
-
 function rawInput(input: unknown): string {
   if (input === undefined || input === null) return ''
   return typeof input === 'string' ? input : JSON.stringify(input)
@@ -66,24 +64,133 @@ function commandOf(input: unknown): string {
   return typeof command === 'string' ? command : ''
 }
 
-const anchorId = (key: number) => `ev-${key}`
+interface JsonTreeProps {
+  value: unknown
+  label: string
+  name?: string
+  depth?: number
+}
 
-function Payload({ label, raw, pretty }: { label: string; raw: string; pretty: string }) {
-  const [showRaw, setShowRaw] = useState(false)
-  const copy = () =>
-    copyToClipboard(raw).then(
-      () => toast.success('Copied'),
-      () => toast.error('Your browser blocked the clipboard. Select the text and copy it.'),
+const csvField = (name: string | undefined, value: unknown): CsvTable | null =>
+  typeof value === 'string' && name !== undefined && /csv/i.test(name) ? detectCsv(value) : null
+
+const entriesOf = (value: object): [string, unknown][] =>
+  Array.isArray(value)
+    ? value.map((item: unknown, i): [string, unknown] => [String(i), item])
+    : Object.entries(value)
+
+function JsonTree({ value, label, name, depth = 0 }: JsonTreeProps) {
+  const key =
+    name !== undefined ? (
+      <span className="transcript__tree-key">{JSON.stringify(name)}: </span>
+    ) : null
+  const csv = csvField(name, value)
+  if (csv) {
+    return (
+      <div className="transcript__tree-line">
+        {key}
+        <ResultTable
+          label={`${label} ${name}`}
+          columns={csv.header}
+          rows={csv.rows}
+          caption={csvCaption(csv)}
+        />
+      </div>
     )
+  }
+  if (value === null || typeof value !== 'object') {
+    return (
+      <div className="transcript__tree-line">
+        {key}
+        <span
+          className={
+            typeof value === 'string' ? 'transcript__tree-string' : 'transcript__tree-literal'
+          }
+        >
+          {JSON.stringify(value) ?? String(value)}
+        </span>
+      </div>
+    )
+  }
+  const isArray = Array.isArray(value)
+  const entries = entriesOf(value)
+  return (
+    <Collapsible defaultOpen={depth < 2} className="transcript__tree-line">
+      {key}
+      <Collapsible.Trigger className="transcript__tree-toggle">
+        <ChevronRight className="transcript__chevron" aria-hidden />
+        {isArray ? `[ ${entries.length} items ]` : `{ ${entries.length} keys }`}
+      </Collapsible.Trigger>
+      <Collapsible.Content className="transcript__tree-children">
+        {entries.map(([k, v]) => (
+          <JsonTree
+            key={k}
+            value={v}
+            label={label}
+            name={isArray ? undefined : k}
+            depth={depth + 1}
+          />
+        ))}
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+interface TranscriptPayloadProps {
+  label: string
+  raw: string
+}
+
+type PayloadMode = 'tree' | 'table' | 'pretty' | 'raw'
+
+const MODE_LABEL: Record<PayloadMode, string> = {
+  tree: 'Tree',
+  table: 'Table',
+  pretty: 'Pretty',
+  raw: 'Raw',
+}
+
+function TranscriptPayload({ label, raw }: TranscriptPayloadProps) {
+  const shape = useMemo(() => classifyPayload(raw), [raw])
+  const pretty = useMemo(() => prettyPayload(raw), [raw])
+  const modes = useMemo(
+    () =>
+      [
+        shape.type === 'json' ? 'tree' : null,
+        shape.type === 'csv' ? 'table' : null,
+        pretty !== raw ? 'pretty' : null,
+        'raw',
+      ].filter((m): m is PayloadMode => m !== null),
+    [shape, pretty, raw],
+  )
+  const [chosen, setChosen] = useState<PayloadMode | null>(null)
+  const mode = chosen !== null && modes.includes(chosen) ? chosen : (modes[0] ?? 'raw')
+  const copy = () => copyText(raw)
   return (
     <div>
-      <CodeBlock label={label} code={showRaw ? raw : pretty} />
+      {mode === 'tree' && shape.type === 'json' ? (
+        <div className="transcript__tree" role="group" aria-label={label}>
+          <JsonTree value={shape.value} label={label} />
+        </div>
+      ) : mode === 'table' && shape.type === 'csv' ? (
+        <ResultTable
+          label={label}
+          columns={shape.header}
+          rows={shape.rows}
+          caption={csvCaption(shape)}
+        />
+      ) : (
+        <CodeBlock label={label} code={mode === 'pretty' ? pretty : raw} />
+      )}
       <span className="transcript__control-links">
-        {raw !== pretty && (
-          <ButtonInline color="link" onClick={() => setShowRaw((v) => !v)}>
-            {showRaw ? 'Pretty' : 'Raw'}
-          </ButtonInline>
-        )}
+        {modes.length > 1 &&
+          modes
+            .filter((m) => m !== mode)
+            .map((m) => (
+              <ButtonInline key={m} color="link" onClick={() => setChosen(m)}>
+                {MODE_LABEL[m]}
+              </ButtonInline>
+            ))}
         <ButtonInline color="link" onClick={() => void copy()}>
           Copy
         </ButtonInline>
@@ -91,6 +198,96 @@ function Payload({ label, raw, pretty }: { label: string; raw: string; pretty: s
     </div>
   )
 }
+
+interface TranscriptTimelineProps {
+  turns: readonly TranscriptTurn[]
+  onPick: (turn: TranscriptTurn) => void
+}
+
+const segmentLabel = (turn: TranscriptTurn) =>
+  [
+    turnTitle(turn),
+    turn.wallMs > 0 ? formatDuration(turn.wallMs) : null,
+    turn.errorCount ? `${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+function TranscriptTimeline({ turns, onPick }: TranscriptTimelineProps) {
+  if (turns.length < 2) return null
+  const timed = turns.some((t) => t.wallMs > 0)
+  return (
+    <div className="transcript__timeline" role="group" aria-label="Turns">
+      {turns.map((turn) => (
+        <button
+          key={turn.key}
+          type="button"
+          className="transcript__timeline-seg"
+          data-error={turn.errorCount > 0 ? 'true' : undefined}
+          style={{ flexGrow: timed ? Math.max(turn.wallMs, 1) : 1 }}
+          title={segmentLabel(turn)}
+          aria-label={segmentLabel(turn)}
+          onClick={() => onPick(turn)}
+        />
+      ))}
+    </div>
+  )
+}
+
+interface TurnWaterfallProps {
+  turn: TranscriptTurn
+  onPick: (cardKey: number) => void
+}
+
+const spanLabel = (label: string, durMs: number) => `${label} · ${formatDuration(durMs)}`
+
+const percent = (part: number, total: number) => `${(100 * part) / total}%`
+
+function TurnWaterfall({ turn, onPick }: TurnWaterfallProps) {
+  const waterfall = useMemo(() => computeWaterfall(turn.cards), [turn.cards])
+  if (waterfall.rows.length === 0) return null
+  const total = waterfall.totalMs || 1
+  const timed = waterfall.mode === 'timed'
+  return (
+    <div className="transcript__waterfall" role="group" aria-label={`${turnTitle(turn)} spans`}>
+      <div className="transcript__waterfall-row transcript__waterfall-axis" aria-hidden>
+        <span>Span</span>
+        <span className="transcript__waterfall-ticks">
+          {timed ? (
+            axisTicks(waterfall.totalMs).map((tick, i) => (
+              <span key={i}>{formatDuration(tick)}</span>
+            ))
+          ) : (
+            <span>Timing not recorded</span>
+          )}
+        </span>
+      </div>
+      {waterfall.rows.map((row) => (
+        <button
+          key={row.key}
+          type="button"
+          className="transcript__waterfall-row"
+          aria-label={timed ? spanLabel(row.label, row.durMs) : row.label}
+          title={timed ? spanLabel(row.label, row.durMs) : undefined}
+          onClick={() => onPick(row.key)}
+        >
+          <span className="transcript__waterfall-label">{row.label}</span>
+          <span className="transcript__waterfall-track">
+            <span
+              className="transcript__waterfall-bar"
+              data-kind={row.kind}
+              data-error={row.error ? 'true' : undefined}
+              style={{ left: percent(row.startMs, total), width: percent(row.durMs, total) }}
+            />
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const anchorId = (key: number) => `ev-${key}`
+const turnAnchorId = (index: number) => `turn-${index}`
 
 function attributeFacts(card: ToolCard): Fact[] {
   const source = card.call ?? card.result
@@ -113,13 +310,12 @@ function attributeFacts(card: ToolCard): Fact[] {
 function CopyLink({ eventKey }: { eventKey: number }) {
   const copy = () => {
     const { origin, pathname, search } = window.location
-    return copyToClipboard(`${origin}${pathname}${search}#${anchorId(eventKey)}`).then(
-      () => toast.success('Link copied'),
-      () => {
-        window.location.hash = anchorId(eventKey)
-        toast.error('Your browser blocked the clipboard. Copy the address bar instead.')
-      },
-    )
+    return copyText(`${origin}${pathname}${search}#${anchorId(eventKey)}`, {
+      copied: 'Link copied',
+      failed: 'Your browser blocked the clipboard. Copy the address bar instead.',
+    }).then((copied) => {
+      if (!copied) window.location.hash = anchorId(eventKey)
+    })
   }
   return (
     <ButtonInline color="link" onClick={() => void copy()}>
@@ -145,7 +341,7 @@ function Attributes({ card }: { card: ToolCard }) {
 
 function ToolStep({ card }: { card: ToolCard }) {
   const error = isErrorCard(card)
-  const input = inputText(card.call?.input)
+  const input = rawInput(card.call?.input)
   const next = useLookNext()
   const icon = next ? (
     <StepKindIcon kind={stepKind(toolLabel(card), commandOf(card.call?.input))} />
@@ -168,18 +364,11 @@ function ToolStep({ card }: { card: ToolCard }) {
           {card.call === null && (
             <p className="transcript__muted">Result without its call in this transcript.</p>
           )}
-          {input !== '' && (
-            <Payload
-              label={`${toolLabel(card)} input`}
-              raw={rawInput(card.call?.input)}
-              pretty={input}
-            />
-          )}
+          {input !== '' && <TranscriptPayload label={`${toolLabel(card)} input`} raw={input} />}
           {card.result ? (
-            <Payload
+            <TranscriptPayload
               label={`${toolLabel(card)} ${error ? 'error' : 'result'}`}
               raw={card.result.text}
-              pretty={prettyPayload(card.result.text)}
             />
           ) : (
             <p className="transcript__muted">No result: the call was interrupted.</p>
@@ -239,13 +428,16 @@ function TurnBody({
   turn,
   showTools,
   revealRun,
+  onPick,
 }: {
   turn: TranscriptTurn
   showTools: boolean
   revealRun: (runKey: number) => number
+  onPick: (cardKey: number) => void
 }) {
   return (
     <div className="transcript__body">
+      <TurnWaterfall turn={turn} onPick={onPick} />
       {toolRuns(turn.cards).map((run) =>
         run.type === 'card' ? (
           run.card.group === 'text' ? (
@@ -347,9 +539,14 @@ export function TranscriptView({
     setChosen(new Map())
     setAllOpen(next)
   }
+  const openTurn = (turn: TranscriptTurn) => {
+    toggle(turn.key, true)
+    document.getElementById(turnAnchorId(turn.index))?.scrollIntoView({ block: 'start' })
+  }
 
   return (
     <div className="transcript">
+      <TranscriptTimeline turns={turns} onPick={openTurn} />
       <div className="transcript__controls">
         <Switch checked={showTools} onCheckedChange={setShowTools}>
           Show tool calls
@@ -372,21 +569,25 @@ export function TranscriptView({
         {turns.map((turn) => (
           <li
             key={turn.key}
+            id={turnAnchorId(turn.index)}
             className={`transcript__turn${turn.errorCount ? ' transcript__turn--error' : ''}`}
           >
             <Collapsible open={isOpen(turn.key)} onOpenChange={(v) => toggle(turn.key, v)}>
               <Collapsible.Trigger className="transcript__head">
                 <ChevronRight className="transcript__chevron" aria-hidden />
-                <span className="transcript__title">
-                  {turn.index === 0 ? 'Before the first prompt' : `Turn ${turn.index}`}
-                </span>
+                <span className="transcript__title">{turnTitle(turn)}</span>
                 <TurnChips turn={turn} cost={turnCosts[turn.key]} />
                 {(turn.prompt ?? turn.reply) && (
                   <span className="transcript__preview">{turn.prompt ?? turn.reply}</span>
                 )}
               </Collapsible.Trigger>
               <Collapsible.Content>
-                <TurnBody turn={turn} showTools={showTools} revealRun={revealRun} />
+                <TurnBody
+                  turn={turn}
+                  showTools={showTools}
+                  revealRun={revealRun}
+                  onPick={(cardKey) => reveal(locateEvent(turns, cardKey))}
+                />
               </Collapsible.Content>
             </Collapsible>
           </li>

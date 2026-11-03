@@ -41,26 +41,26 @@ the latest version is refused with `409 base_not_head`; false, CLI
 from an older version). Keep the default and re-read/reapply on conflicts.
 Content-grant agents must never use the override.
 
-## Published collection curation and effective index
+## Published space curation and effective index
 
-These additions require `artifact_collection_reader` under
+These additions require `artifact_space_reader` under
 `artifact_knowledge_spaces`, Postgres and Artifacts enabled. Existing
-collection operations below retain their existing gate. Curation is server
+space operations below retain their existing gate. Curation is server
 app-state; it does not change authored versions or independent sharing.
 
 | MCP tool and required arguments | CLI (`agnes artifact …`) | REST relative to `/api/artifacts/{id}` | Who |
 |---|---|---|---|
-| `artifact_collection_curation(artifact_id=ID)` | `collection curation ID --json` | `GET /collection-curation` | readers |
-| `artifact_collection_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL, map_initially_open=BOOL)` | `collection curate ID --file curation.json [--json]` | `PUT /collection-curation` | Editors/manage; new members independently readable |
-| `artifact_collection_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `collection index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /collection-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
-| `artifact_collection_map(artifact_id=ID, focus_path="", current_path="", current_page_id=PAGE, current_version=N, limit=50, offset=0, include_links=False)` | `collection map ID [--focus-path PATH] [--current-path PATH] [--current-page-id PAGE] [--current-version N] [--limit N] [--offset N] [--include-links] [--json]` | `GET /collection-map` | readers; additional map rollout; locked direct-member titles are visible without content access |
+| `artifact_space_curation(artifact_id=ID)` | `space curation ID --json` | `GET /space-curation` | readers |
+| `artifact_space_curate(artifact_id=ID, base_revision=N, base_incarnation=TOKEN, home_mode=MODE, index_layout=LAYOUT, members=MEMBERS, navigation_enabled=BOOL, map_initially_open=BOOL)` | `space curate ID --file curation.json [--json]` | `PUT /space-curation` | Editors/manage; new members independently readable |
+| `artifact_space_index(artifact_id=ID, representation="json", limit=50, offset=0, q="")` | `space index ID [QUERY] [--markdown] [--limit N] [--offset N] [--json]` | `GET /space-index?representation=json&limit=50&offset=0` | readers, with each member filtered independently |
+| `artifact_space_map(artifact_id=ID, focus_path="", current_path="", current_page_id=PAGE, current_version=N, limit=50, offset=0, include_links=False)` | `space map ID [--focus-path PATH] [--current-path PATH] [--current-page-id PAGE] [--current-version N] [--limit N] [--offset N] [--include-links] [--json]` | `GET /space-map` | readers; additional map rollout; locked direct-member titles are visible without content access |
 
 Curation GET returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation,
 members: [{id, group_label}], partial}`. PUT JSON is
 `{base_revision, base_incarnation, home_mode, index_layout, members}`.
 Copy both returned tokens unchanged. `home_mode` is `authored` or `index`;
 `index_layout` is `cards`, `compact` or `list`. Optional `navigation_enabled`
-changes the root collection header; omission preserves its stored value.
+changes the root space header; omission preserves its stored value.
 `map_enabled` reports availability and is not a write input. Optional
 `map_initially_open` changes only the initial map state; omission preserves
 the value, and an explicit write requires the map rollout. It never disables
@@ -69,7 +69,7 @@ the root; use returned URLs and bounded continuations. Cross-links start off.
 The complete member-array order defines
 global order; `group_label` is null or at most 200 characters. Maximum 1000
 members. Never submit replacement from `partial=true`; stale tokens or
-unavailable existing members return `409 collection_curation_conflict`.
+unavailable existing members return `409 space_curation_conflict`.
 Re-read and reapply, without dropping unseen members.
 
 Index `representation` is `json` or `markdown`, `limit` is 1–100 (default 50),
@@ -80,16 +80,16 @@ groups: [{label, items: [{id, title, url, summary, cover_url, group_label}]}],
 partial, next_offset, markdown}`; `markdown` is populated for the Markdown
 representation. Filtering precedes grouping and no hidden identities/counts/
 positions are exposed. More than 1000 source memberships returns
-`409 collection_index_too_large` rather than silent truncation. These reads
+`409 space_index_too_large` rather than silent truncation. These reads
 are separate from immutable ordinary `artifact_read`/source/version/export
 semantics. Reader-host effective Markdown applies its own reader authority;
 see `reader-host.md`. Existing MCP write approval still applies.
 
-## Pages, collections and agent content editing grants
+## Pages, spaces and agent content editing grants
 
 All require `artifact_knowledge_spaces` and Postgres; use only available
 tools. HTML Page publication and Page reader URLs additionally require the
-collection-reader rollout. These are server app-state, never local pulled files. See
+space-reader rollout. These are server app-state, never local pulled files. See
 `knowledge-spaces.md` for authority boundaries and conflict handling.
 `ID` is an artifact reference; `PAGE` is its stable page ID. All page tools
 take `artifact_id`; those targeting a page also require `page_id`.
@@ -104,16 +104,16 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
-| `artifact_collection_set(enabled=True)` | `collection enable ID` / `collection disable ID` | `PUT /collection`, body `{enabled}` |
-| `artifact_collection_members()` | `collection members ID [--json]` | `GET /collection-members` |
-| `artifact_collection_member_add(member_id=MEMBER, position=N)` | `collection add ID MEMBER [--position N]` | `PUT /collection-members/{member_id}`, body `{position}` |
-| `artifact_collection_member_remove(member_id=MEMBER)` | `collection remove ID MEMBER` | `DELETE /collection-members/{member_id}` |
-| `artifact_collections()` | `collection parents ID [--json]` | `GET /collections` |
+| `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |
+| `artifact_space_members()` | `space members ID [--json]` | `GET /space-members` |
+| `artifact_space_member_add(member_id=MEMBER, position=N)` | `space add ID MEMBER [--position N]` | `PUT /space-members/{member_id}`, body `{position}` |
+| `artifact_space_member_remove(member_id=MEMBER)` | `space remove ID MEMBER` | `DELETE /space-members/{member_id}` |
+| `artifact_spaces()` | `space parents ID [--json]` | `GET /spaces` |
 | `artifact_agent_content_grants()` | `agent-access list ID [--json]` | `GET /agent-content-grants` |
 | `artifact_agent_content_grant(agent_id=AGENT_ID)` | `agent-access grant ID AGENT_ID` | `PUT /agent-content-grants/{agent_id}` |
 | `artifact_agent_content_revoke(agent_id=AGENT_ID)` | `agent-access revoke ID AGENT_ID` | `DELETE /agent-content-grants/{agent_id}` |
 
-All collection and grant tools also take `artifact_id`. MCP `member_id`
+All space and grant tools also take `artifact_id`. MCP `member_id`
 accepts an artifact ID, share ID or reader link; REST uses resolved IDs.
 `position` is optional (nonnegative); omit it to append a new member or keep
 an existing member's position. Page read `version` is optional; `limit`
@@ -122,10 +122,10 @@ requires `base_version`; `title` and `note` default to null. There is no
 page conflict override. The `version`, `title`, `note` and `position` values shown are examples of
 optional arguments. Other arguments without shown defaults are required.
 
-Readers can read Pages and readable collection memberships. Editors and
+Readers can read Pages and readable space memberships. Editors and
 agents with an explicit content grant plus independent current read can
 perform permitted page content operations, including recoverable trash.
-Collection changes require Editor rights on the collection; adding requires
+Space changes require Editor rights on the space; adding requires
 read access to the member too. Listing/granting/revoking content grants
 requires the human Artifact owner: agents and agent PATs are refused.
 No grant or membership bypasses existing MCP write approval policy.

@@ -147,6 +147,7 @@ flowchart TB
     e_scheduler["Scheduler<br/>[Container: Python]"]
     e_migrate["Schema migrator<br/>[Container: Alembic]"]
     e_stateApplier["DB backend state applier<br/>[Container: bash, systemd]"]
+    e_dbBackupJobs["Database backup jobs<br/>[Container: Bash, systemd]"]
     e_dataMigrate["DuckDB-to-Postgres copy<br/>[Container: Python]"]
     e_oneShotExtract["One-shot extract<br/>[Container: Python]"]
     e_appsRunner["apps-runner<br/>[Container: Python]"]
@@ -241,6 +242,8 @@ flowchart TB
   e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration [SQL]"| e_appState
   e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
+  e_dbBackupJobs -->|"Dumps the database and restores it into scratch databases [Docker socket]"| e_appState
+  e_dbBackupJobs -->|"Writes dated dumps; reads the backup settings in instance.yaml [Filesystem]"| e_stateDisk
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef ephemeral fill:#6a1b9a,stroke:#4a126b,color:#ffffff,stroke-dasharray:5 4
@@ -249,7 +252,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_sandbox,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_telegramBot,e_kaiAgent,e_coordination,e_nativeRuntimeHost infra
   class e_businessUser,e_administrator person
 ```
 
@@ -687,7 +690,7 @@ flowchart LR
   e_spaCatalog -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaCatalog -->|"Advanced setup guide [HTTPS]"| e_apiInstanceAdmin
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
-  e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Artifact…"| e_apiArtifactKnowledgeSpaces
+  e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
   e_spaArtifacts -->|"Deck island reads a session's deck file [HTTPS]"| e_gwChatApi
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
@@ -1047,7 +1050,7 @@ flowchart LR
   e_apiSqlGate -->|"Catalog snapshot of local relations [in-process]"| e_apiDuckdbSessions
   e_apiDecisions -->|"company_decisions, company_decision_usage, decision_requests…"| e_apiRepositories
   e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics, glossary and the asking person's past…"| e_apiRepositories
-  e_apiArtifactKnowledgeSpaces -->|"Pages, immutable revisions, collection membership and agent content editing…"| e_apiRepositories
+  e_apiArtifactKnowledgeSpaces -->|"Pages, immutable revisions, Space membership and agent content editing grants…"| e_apiRepositories
   e_wkOrchestrator -->|"Takes the DuckLake writer singleton [in-process]"| e_apiDuckdbSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -1577,7 +1580,7 @@ flowchart LR
   e_apiMcpConnector -->|"mcp_sources, tool_registry and per-user OAuth tokens [SQL]"| e_appState
   e_apiMcpConnector -->|"Runs keboola-mcp-server with the connection's token in its environment [MCP…"| e_keboola
   e_apiMcpConnector -->|"uv fetches the pinned keboola-mcp-server on first use [HTTPS]"| e_packageIndex
-  e_apiMcp -->|"Page, Artifact Collection and agent content grant tools using the caller's…"| e_apiArtifactKnowledgeSpaces
+  e_apiMcp -->|"Page, Space and agent content grant tools using the caller's bearer [HTTP]"| e_apiArtifactKnowledgeSpaces
   e_apiWorkflows -->|"Reads whether a connection is enabled, granted and connected, and probes it…"| e_apiMcpSources
   e_apiWorkflows -->|"Sends workflow call actions (Linear, Slack) through the connected MCP source…"| e_apiMcpConnector
   e_apiMarketplaceServer -->|"Narrows an agent caller to its scope [in-process]"| e_apiAgentAuthority
@@ -1685,13 +1688,13 @@ flowchart LR
   e_apiCollectionsApi -->|"Publishes a Library .html or .md file as an artifact [in-process]"| e_apiArtifactsService
   e_apiArtifacts -->|"Editor assistant turn on the configured provider [in-process]"| e_wkLlmClient
   e_apiArtifacts -->|"Publishes, versions, comments, decisions, watches and settings [in-process]"| e_apiArtifactsService
-  e_apiArtifacts -->|"Composes readable pages and Artifact Collection memberships into the knowledge…"| e_apiArtifactKnowledgeSpaces
+  e_apiArtifacts -->|"Composes readable pages and Space memberships into the knowledge bundle…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactKnowledgeSpaces -->|"Builds and publishes page versions through the shared author and blob protocol…"| e_apiArtifactsService
   e_apiArtifactsService -->|"Checks explicit content editing grants and publishes additional page versions…"| e_apiArtifactKnowledgeSpaces
   e_apiArtifactKnowledgeSpaces -->|"Current parent permissions, independent member access and human-owner…"| e_apiAccess
-  e_apiArtifactKnowledgeSpaces -->|"Pages, immutable revisions, collection membership and agent content editing…"| e_apiRepositories
+  e_apiArtifactKnowledgeSpaces -->|"Pages, immutable revisions, Space membership and agent content editing grants…"| e_apiRepositories
   e_apiArtifactKnowledgeSpaces -->|"Reads additional page content [in-process]"| e_apiArtifactsBlobStore
-  e_apiMcp -->|"Page, Artifact Collection and agent content grant tools using the caller's…"| e_apiArtifactKnowledgeSpaces
+  e_apiMcp -->|"Page, Space and agent content grant tools using the caller's bearer [HTTP]"| e_apiArtifactKnowledgeSpaces
   e_apiWorkflows -->|"Creates the workflow Artifact and its versions; the version row is written in…"| e_apiArtifactsService
   e_apiWorkflows -->|"Workflow definitions, activations, runs, approvals and receipts [SQL]"| e_appState
   e_apiWorkflows -->|"Artifact level checks: Reader to show, Editor to save a version [in-process]"| e_apiAccess
@@ -1774,12 +1777,12 @@ flowchart LR
   e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
   e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
-  e_cliPublish -->|"Pages, Artifact Collection membership and explicit owner-managed agent content…"| e_apiArtifactKnowledgeSpaces
+  e_cliPublish -->|"Pages, Space membership and explicit owner-managed agent content editing…"| e_apiArtifactKnowledgeSpaces
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
   e_spaWorkflows -->|"Workflows, their versions, readiness, activation, consents, deputies and…"| e_apiWorkflows
   e_spaWorkflows -->|"Searches people to name as deputy or new owner [HTTPS]"| e_apiArtifacts
   e_spaArtifacts -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
-  e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Artifact…"| e_apiArtifactKnowledgeSpaces
+  e_spaArtifacts -->|"Page reading, editing and history, plus independently shared Space membership…"| e_apiArtifactKnowledgeSpaces
   e_spaPersonal -->|"Personal artifact agent status, settings, digests and missed-change reports…"| e_apiArtifacts
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -3530,7 +3533,7 @@ flowchart LR
   e_cliAgents -->|"Wallet allowances, mandates, merchants and purchases [HTTPS]"| e_apiWalletApi
   e_cliAgents -->|"Transcript-part caps [in-process]"| e_cliSharedContracts
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
-  e_cliPublish -->|"Pages, Artifact Collection membership and explicit owner-managed agent content…"| e_apiArtifactKnowledgeSpaces
+  e_cliPublish -->|"Pages, Space membership and explicit owner-managed agent content editing…"| e_apiArtifactKnowledgeSpaces
   e_cliPublish -->|"Sharing [HTTPS]"| e_apiStackApi
   e_cliPublish -->|"Hosted data apps [HTTPS]"| e_apiDataApps
   e_cliPublish -->|"Publishes content systems as Store entities [HTTPS]"| e_apiMarketplaceApi

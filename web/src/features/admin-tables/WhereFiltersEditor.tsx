@@ -27,9 +27,22 @@ const keyed = (rows: readonly FilterRow[]): KeyedRow[] =>
   rows.map((values) => ({ key: freshKey(), values }))
 
 const COLUMNS: EditableColumn[] = [
-  { kind: 'text', id: 'column', header: 'Column', placeholder: 'column' },
+  {
+    kind: 'text',
+    id: 'column',
+    header: 'Column',
+    placeholder: 'column',
+    validate: (value) => (value.trim() ? undefined : 'Enter a column.'),
+  },
   { kind: 'select', id: 'operator', header: 'Operator', options: OPERATOR_ITEMS },
-  { kind: 'text', id: 'values', header: 'Values', placeholder: 'value(s), comma-separated' },
+  {
+    kind: 'text',
+    id: 'values',
+    header: 'Values',
+    placeholder: 'value(s), comma-separated',
+    validate: (value) =>
+      value.split(',').some((part) => part.trim()) ? undefined : 'Enter at least one value.',
+  },
 ]
 
 const rowOf = (values: RowValues): FilterRow => {
@@ -92,8 +105,9 @@ export function WhereFiltersEditor({
         <>
           {draft.rawOnly && value.trim() && (
             <Note tone="neutral">
-              A filter has a value with a comma, no column or no values, or the JSON is not a list
-              of filters, which the structured editor can’t show. Edit the JSON here.
+              A filter has a value with a comma, no column or no values, an operator or key the
+              structured editor doesn’t know, or the JSON is not a list of filters. Edit the JSON
+              here so it is saved as written.
             </Note>
           )}
           <Textarea id={id} value={value} placeholder={placeholder} onValueChange={onChange} />

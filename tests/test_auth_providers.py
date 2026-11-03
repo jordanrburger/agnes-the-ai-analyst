@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 # Reset/setup/magic-link tokens are hashed at rest (audit M3); seed digests.
 from app.auth.token_hash import hash_token
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
 
 
 @pytest.fixture
@@ -642,6 +643,7 @@ class TestTokenOwnershipDecidesIdentity:
                 "password": "brand-new-password-1",
                 "confirm_password": "brand-new-password-1",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code == 200, r.text
         assert "Invalid or expired reset link" not in r.text

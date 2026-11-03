@@ -1209,12 +1209,12 @@ class ArtifactPageVersion(Base):
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ArtifactCollection(Base):
-    __tablename__ = "artifact_collections"
+class ArtifactSpace(Base):
+    __tablename__ = "artifact_spaces"
     __table_args__ = (
-        CheckConstraint("home_mode IN ('authored', 'index')", name="ck_artifact_collections_home_mode"),
-        CheckConstraint("index_layout IN ('cards', 'compact', 'list')", name="ck_artifact_collections_index_layout"),
-        CheckConstraint("revision >= 0", name="ck_artifact_collections_revision"),
+        CheckConstraint("home_mode IN ('authored', 'index')", name="ck_artifact_spaces_home_mode"),
+        CheckConstraint("index_layout IN ('cards', 'compact', 'list')", name="ck_artifact_spaces_index_layout"),
+        CheckConstraint("revision >= 0", name="ck_artifact_spaces_revision"),
     )
     home_mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'authored'"))
     index_layout: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'cards'"))
@@ -1226,15 +1226,15 @@ class ArtifactCollection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
-class ArtifactCollectionMember(Base):
-    __tablename__ = "artifact_collection_members"
+class ArtifactSpaceMember(Base):
+    __tablename__ = "artifact_space_members"
     __table_args__ = (
-        CheckConstraint("collection_artifact_id <> member_artifact_id", name="ck_artifact_collection_members_self"),
-        CheckConstraint("position >= 0", name="ck_artifact_collection_members_position"),
-        Index("ix_artifact_collection_members_member", "member_artifact_id"),
+        CheckConstraint("space_artifact_id <> member_artifact_id", name="ck_artifact_space_members_self"),
+        CheckConstraint("position >= 0", name="ck_artifact_space_members_position"),
+        Index("ix_artifact_space_members_member", "member_artifact_id"),
     )
-    collection_artifact_id: Mapped[str] = mapped_column(
-        String, ForeignKey("artifact_collections.artifact_id", ondelete="CASCADE"), primary_key=True
+    space_artifact_id: Mapped[str] = mapped_column(
+        String, ForeignKey("artifact_spaces.artifact_id", ondelete="CASCADE"), primary_key=True
     )
     member_artifact_id: Mapped[str] = mapped_column(
         String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True

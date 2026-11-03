@@ -518,12 +518,36 @@ limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.
 
-The execution timer starts after preparation. Catalog routing, BigQuery
-dry runs and copying internal-table rows are not cancellable by this timer.
+The execution timer starts after preparation. Catalog routing and BigQuery
+dry runs are not cancellable by this timer. On Postgres, copying internal-table
+rows has its own timer of the same length, separate from the statement's; it
+ends the copy after the row in hand, but it cannot interrupt a Postgres read in
+progress. The DuckDB-backend copy has no timer.
 
 This does not cap the number of queries executing at once. Aggregate query
 admission is a separate follow-up. Artifact live-data queries retain their
 own deadline.
+
+
+### Queries over built-in tables
+
+On Postgres a statement over a built-in table (`agnes_audit`, `agnes_telemetry`
+and the like) runs on a per-request DuckDB copy of the caller's rows. Each copy
+gives DuckDB a limited amount of memory and spills the rest to disk, so the
+number of copies alive at once is limited: without that, a few parallel reads of a large
+table exceed the app container's memory limit and the kernel kills the process.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `query.internal_max_concurrent` | `2` | Copies alive at once. Raise it only together with the app's memory limit. |
+| `query.internal_memory_limit_mb` | `768` | DuckDB memory per copy. The limit covers DuckDB, not everything a request holds. |
+| `query.internal_max_queued` | `8` | Statements that may wait for a free slot; one more is refused at once. |
+| `query.internal_queue_timeout_s` | `60` | Seconds a statement waits before it is refused, never longer than `query.timeout_s`. |
+
+A refused statement answers `429` with a `Retry-After` header and audit refusal
+`internal_busy`. A dry run takes a slot only when it has to copy rows. Admins
+change these in `/admin/server-config`; each request reads the current value
+without a restart, and invalid or non-positive values use the default.
 
 ### Audit trail
 
@@ -550,6 +574,9 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
+| When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
+| When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
+| Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)

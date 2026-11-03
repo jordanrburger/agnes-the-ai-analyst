@@ -601,7 +601,8 @@ SWITCHES: tuple[Switch, ...] = (
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
             "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
             "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
-            "and moves Wallet into the account menu. Off: /dashboard keeps "
+            "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
+            "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
         ),
     ),
@@ -639,7 +640,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The new look: a tinted shell with a raised content panel, one type scale and accent, "
-            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "the sidebar ordered by use, the Home page, and the chat, chat list, Inbox count and switched-off page "
             "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
             "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
             "gets it, and ?look=current still takes one browser back to today's look."
@@ -3251,11 +3252,11 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="artifact_collection_reader",
+        name="artifact_space_reader",
         purpose="rollout",
         issue=2982,
         introduced="2026-10-31",
-        config_keys=("features", "artifact_collection_reader"),
+        config_keys=("features", "artifact_space_reader"),
         env_var="",
         kind="bool",
         default=False,
@@ -3263,17 +3264,17 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Published Artifact Collection reader: authored or generated homepages, cards, compact or list layout, "
+            "Published Space reader: authored or generated homepages, cards, compact or list layout, "
             "optional breadcrumb navigation, HTML Pages, atomic curation and caller-filtered index reads. Requires artifact_knowledge_spaces. "
             "Off preserves existing authored reading and stored content. Read on every request."
         ),
     ),
     Switch(
-        name="artifact_collection_map",
+        name="artifact_space_map",
         purpose="rollout",
         issue=2982,
         introduced="2026-11-01",
-        config_keys=("features", "artifact_collection_map"),
+        config_keys=("features", "artifact_space_map"),
         env_var="",
         kind="bool",
         default=False,
@@ -3281,10 +3282,10 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Artifact Collection navigation trees and visual maps, with current location and each reader's access. "
-            "Collection readers can see direct member titles, including locked documents, but not locked descendants. "
+            "Space navigation trees and visual maps, with current location and each reader's access. "
+            "Space readers can see direct member titles, including locked documents, but not locked descendants. "
             "Navigation metadata is available to authored scripts; contents and live data retain independent access checks. "
-            "Requires Artifact knowledge for agents and published Artifact Collections."
+            "Requires Artifact knowledge for agents and published Spaces."
         ),
     ),
     Switch(

@@ -26,10 +26,10 @@ FROM_QUERY_PER_MINUTE = 10
 UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held"]
 
 
-def _require_home_dashboard(user: Any = Depends(get_current_user)) -> None:
+def _require_home_dashboard(request: Request, user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_home_dashboard_enabled
 
-    if not get_home_dashboard_enabled():
+    if not get_home_dashboard_enabled(request):
         raise HTTPException(status_code=404, detail={"error": "not_found"})
 
 

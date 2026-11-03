@@ -27,6 +27,9 @@ from cryptography.fernet import Fernet
 
 from app.auth.token_hash import hash_token
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
 FORCED_DOMAIN = "fabrikam.com"
@@ -154,7 +157,8 @@ def test_password_login_web_redirects_forced_domain_to_sso(forced_env):
     client, _ = forced_env
     r = client.post(
         "/auth/password/login/web",
-        data={"email": FORCED_EMAIL, "password": PASSWORD, "next": "/catalog"},
+        data={"email": FORCED_EMAIL, "password": PASSWORD, "next": "/catalog", "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert r.status_code == 303
@@ -166,7 +170,8 @@ def test_password_login_web_still_works_outside_forced_domains(forced_env):
     client, _ = forced_env
     r = client.post(
         "/auth/password/login/web",
-        data={"email": FREE_EMAIL, "password": PASSWORD, "next": ""},
+        data={"email": FREE_EMAIL, "password": PASSWORD, "next": "", "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert r.status_code == 302
@@ -233,6 +238,7 @@ def test_reset_confirm_refuses_link_minted_before_domain_was_forced(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"
@@ -252,6 +258,7 @@ def test_reset_confirm_still_works_outside_forced_domains(forced_env):
             "confirm_password": "brand-new-password-1",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 302
     assert "access_token" in r.headers.get("set-cookie", "")
@@ -321,6 +328,7 @@ def test_setup_confirm_refuses_invite_minted_before_domain_was_forced(forced_env
             "name": "Invited",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert r.status_code == 303
     assert r.headers["location"] == "/auth/sso/login"

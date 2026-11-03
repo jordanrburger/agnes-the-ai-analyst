@@ -2,6 +2,7 @@ import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './sta
 import { ALL_LABEL, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -17,6 +18,7 @@ import {
   type IndexPageProps,
   type IndexPageSingle,
   type IndexViewsModel,
+  type KnowledgeMapView,
   type RowSelection,
 } from '../../patterns'
 import { applyFacets, appliedCount, type FacetSelection } from '../../patterns/facets'
@@ -97,6 +99,7 @@ import {
 import { MissingMemoryNote } from './MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
+const MAP_VIEW_KEY = 'library-knowledge-map-view'
 
 const withQuery = (href: string, term: string) =>
   `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
@@ -230,6 +233,13 @@ export function useLibraryPage({
   const [dismissed, setDismissed] = useState(() =>
     readStored(CONNECT_DISMISS_KEY, (raw) => raw === '1', false),
   )
+  const [mapView, setMapView] = useState<KnowledgeMapView>(() =>
+    readStored<KnowledgeMapView>(MAP_VIEW_KEY, (raw) => (raw === '3d' ? '3d' : '2d'), '2d'),
+  )
+  const chooseMapView = (next: KnowledgeMapView) => {
+    setMapView(next)
+    writeStored(MAP_VIEW_KEY, next)
+  }
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = surface === 'library' && data?.narrowed === true
@@ -403,10 +413,10 @@ export function useLibraryPage({
   }, [uploadRequested, setDialog])
 
   const copyLink = (entry: Entry) => {
-    void navigator.clipboard
-      ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
-      .then(() => toast.success('Link copied'))
-      .catch(() => toast.error('Could not copy the link'))
+    void copyText(new URL(entry.detailPath, window.location.origin).toString(), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the item and copy it from the address bar.',
+    })
   }
 
   const defaultGroup = MULTI_KIND_VIEWS.has(slice) ? GROUP_KIND : GROUP_NONE
@@ -685,6 +695,8 @@ export function useLibraryPage({
         overview={overview}
         failed={knowledge.overview.isError}
         onDive={explore}
+        view={mapView}
+        onViewChange={chooseMapView}
       />
     ) : null
 
@@ -961,6 +973,8 @@ export function useLibraryPage({
         )
       }
       onClose={closeMap}
+      view={mapView}
+      onViewChange={chooseMapView}
     />
   ) : null
 

@@ -125,6 +125,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
+from src.password_policy import MIN_PASSWORD_LEN
 from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
@@ -1315,6 +1316,7 @@ class ArtifactsService:
         self._check_title(title)
         if password is not None:
             self._require_public_for_password(visibility)
+            self._check_password(password)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title, design_repo, self.store)
@@ -3215,6 +3217,7 @@ class ArtifactsService:
         base_url: str,
         agnes_version: str,
         readable: Any,
+        scope: Literal["history", "current"] = "history",
     ) -> Any:
         """The whole-artifact ZIP (``src.artifacts.transfer_export``) as a verified
         temp file the caller removes after sending. One unit of the caller's
@@ -3230,6 +3233,7 @@ class ArtifactsService:
             base_url=base_url,
             agnes_version=agnes_version,
             readable=readable,
+            scope=scope,
         )
 
     def charge_transfer(self, client_key: str) -> None:
@@ -4043,14 +4047,23 @@ class ArtifactsService:
         self.repo.clear_chat_agent(agent_id)
         return self._require(artifact_id)
 
-    def _password_hash(self, password: str | None) -> str | None:
-        if password is None:
-            return None
+    @staticmethod
+    def _check_password(password: Any) -> None:
         if not isinstance(password, str) or not password.strip():
             # Refused rather than treated as "clear it": an empty string
             # arriving from a form is a mistake, and silently un-protecting a
             # document is not the forgiving interpretation of it.
             raise InvalidContent("the password must not be empty", hint="send null to remove the password")
+        if len(password.strip()) < MIN_PASSWORD_LEN:
+            raise InvalidContent(
+                f"the password must be at least {MIN_PASSWORD_LEN} characters",
+                hint="choose a longer password, or remove the password",
+            )
+
+    def _password_hash(self, password: str | None) -> str | None:
+        if password is None:
+            return None
+        self._check_password(password)
         return hash_secret(password)
 
     def _check_visibility(self, visibility: str) -> None:

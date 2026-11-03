@@ -1506,21 +1506,21 @@ def _page_restore(ctx: _Ctx) -> None:
     ctx.note("The page returns with its existing identity and version history.")
 
 
-def _collection_set(ctx: _Ctx) -> None:
+def _space_set(ctx: _Ctx) -> None:
     _resolve(ctx)
     enabled = ctx.get("enabled")
     if enabled is None:
         enabled = True
-    ctx.strong("enable Artifact Collection status" if enabled is True else "disable Artifact Collection status")
+    ctx.strong("enable Space status" if enabled is True else "disable Space status")
     ctx.text(" for ")
     ctx.target()
-    ctx.fact("Artifact Collection", _on_off(enabled) or _raw(enabled))
-    ctx.note("The homepage keeps its content and sharing. Disabling requires an empty collection.")
+    ctx.fact("Space", _on_off(enabled) or _raw(enabled))
+    ctx.note("The homepage keeps its content and sharing. Disabling requires an empty Space.")
 
 
-def _collection_curate(ctx: _Ctx) -> None:
+def _space_curate(ctx: _Ctx) -> None:
     _resolve(ctx)
-    ctx.strong("curate the Artifact Collection")
+    ctx.strong("curate the Space")
     ctx.text(" ")
     ctx.target()
     ctx.fact("Home Page mode", _str(ctx.get("home_mode")))
@@ -1528,7 +1528,7 @@ def _collection_curate(ctx: _Ctx) -> None:
     if ctx.get("navigation_enabled") is not None:
         ctx.fact("Navigation header", "enabled" if ctx.get("navigation_enabled") else "disabled")
     if ctx.get("map_initially_open") is not None:
-        ctx.fact("Collection map on arrival", "open" if ctx.get("map_initially_open") else "closed")
+        ctx.fact("Space map on arrival", "open" if ctx.get("map_initially_open") else "closed")
     ctx.fact("Base revision", _raw(ctx.get("base_revision")))
     ctx.fact("Base incarnation", _str(ctx.get("base_incarnation")))
     members = ctx.get("members")
@@ -1538,7 +1538,7 @@ def _collection_curate(ctx: _Ctx) -> None:
             for row in members[:20]
             if isinstance(row, dict)
         ]
-        ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty collection")
+        ctx.fact("Ordered members", "; ".join(labels) if labels else "Empty Space")
         if len(members) > 20:
             ctx.note("Only the first 20 submitted members are shown; inspect Technical details for the complete order.")
     ctx.note(
@@ -1546,10 +1546,10 @@ def _collection_curate(ctx: _Ctx) -> None:
     )
 
 
-def _collection_member_add(ctx: _Ctx) -> None:
+def _space_member_add(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("add or reposition an artifact")
-    ctx.text(" in the Artifact Collection ")
+    ctx.text(" in the Space ")
     ctx.target()
     ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
     position = _int(ctx.get("position"))
@@ -1560,10 +1560,10 @@ def _collection_member_add(ctx: _Ctx) -> None:
     ctx.note("Membership does not grant access to the member artifact. Its sharing stays independent.")
 
 
-def _collection_member_remove(ctx: _Ctx) -> None:
+def _space_member_remove(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("remove a member")
-    ctx.text(" from the Artifact Collection ")
+    ctx.text(" from the Space ")
     ctx.target()
     ctx.fact("Member artifact", _other_artifact_label(ctx, ctx.get("member_id")))
     ctx.note("Only membership is removed. The member artifact and its sharing remain unchanged.")
@@ -1595,10 +1595,10 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_publish": ("Publish a page version", _page_publish),
     "artifact_page_trash": ("Move a page to the trash", _page_trash),
     "artifact_page_restore": ("Restore a page", _page_restore),
-    "artifact_collection_curate": ("Curate an Artifact Collection", _collection_curate),
-    "artifact_collection_set": ("Change Artifact Collection status", _collection_set),
-    "artifact_collection_member_add": ("Add or reposition a collection member", _collection_member_add),
-    "artifact_collection_member_remove": ("Remove a collection member", _collection_member_remove),
+    "artifact_space_curate": ("Curate a Space", _space_curate),
+    "artifact_space_set": ("Change Space status", _space_set),
+    "artifact_space_member_add": ("Add or reposition a Space member", _space_member_add),
+    "artifact_space_member_remove": ("Remove a Space member", _space_member_remove),
     "artifact_agent_content_grant": ("Grant agent content editing", _agent_content_grant),
     "artifact_agent_content_revoke": ("Revoke agent content editing", _agent_content_revoke),
     "artifact_share": ("Share an artifact", _share),

@@ -2,6 +2,8 @@ import { ApiError } from '../../api/errors'
 import type { NoticeTone } from './model'
 
 const say = (brand: string) => ({
+  restarting: `${brand} is restarting… Your conversation is saved. It will continue as soon as it is back.`,
+  restarted: `${brand} is back. Your conversation is saved.`,
   conversationCap:
     'You already have the maximum number of conversations running. ' +
     'Wait for one to finish, or delete it, then try again.',
@@ -60,7 +62,7 @@ export const canResumeError = (kind: string, resumable: boolean | null | undefin
   /human_input_timeout|turn_paused/i.test(kind) && resumable === true
 
 export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
-  if (/human_input_timeout|turn_paused/i.test(kind)) return 'info'
+  if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
   if (TRANSIENT.test(text)) return 'warn'
   if (FAULT.test(text)) return 'error'
@@ -71,7 +73,12 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
 const NOT_RETRYABLE =
   /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
 
-export const chatErrorRetryable = (kind: string) => !NOT_RETRYABLE.test(kind.trim())
+export const RESTARTING_NOTICE_ID = 'restarting'
+
+export const restartedCopy = (brand: string) => say(brand).restarted
+
+export const chatErrorRetryable = (kind: string) =>
+  kind.trim() !== 'server_restarting' && !NOT_RETRYABLE.test(kind.trim())
 
 export const chatErrorDetail = (raw: string, kind: string) =>
   kind && raw ? `${kind}: ${raw}` : kind || raw
@@ -106,6 +113,7 @@ export const chatErrorCopy = (
       'a chat already open will not see one saved since it started, so start a new chat after adding it.'
     )
   }
+  if (/^server_restarting$/i.test(k)) return words.restarting
   if (/^turn_paused$/i.test(k))
     return opts.canResume ? words.turnPausedWithAction : msg || words.turnPaused
   if (/human_input_timeout/i.test(k)) {

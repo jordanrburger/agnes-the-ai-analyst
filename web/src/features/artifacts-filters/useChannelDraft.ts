@@ -1,5 +1,5 @@
-import { copyToClipboard } from '@keboola/design'
 import { useEffect, useMemo, useState } from 'react'
+import { useCopy } from '../../patterns/useCopy'
 import {
   authHeaderFrom,
   DEFAULT_INSTRUCTION,
@@ -45,7 +45,7 @@ export function useChannelDraft({
   const [created, setCreated] = useState<WatcherAgent | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState<ChannelDraftBusy>(null)
-  const [copied, setCopied] = useState(false)
+  const { copy, copied } = useCopy(1500)
 
   const agentRows = useMemo(() => agents ?? [], [agents])
   const hasAgents = !agentsFailed && agentRows.length > 0
@@ -90,11 +90,7 @@ export function useChannelDraft({
     }
   }
 
-  const copyInstruction = async () => {
-    await copyToClipboard(DEFAULT_INSTRUCTION)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
+  const copyInstruction = () => copy(DEFAULT_INSTRUCTION)
 
   const payload = (): WatchChannelCreate => {
     const body: WatchChannelCreate = {

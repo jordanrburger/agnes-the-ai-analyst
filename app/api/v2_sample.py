@@ -27,6 +27,7 @@ from src.access_policy import (
 from src.access_policy_udf import register_policy_udfs
 from src.audit_helpers import client_kind_from_user, identity_for_audit
 from src.db import _open_duckdb
+from src.query_error_hints import without_catalog_suggestion
 from src.rbac import can_access_table
 from src.repositories import (
     audit_repo,
@@ -351,7 +352,8 @@ def _fetch_remote_view_sample(table_id: str, row: dict, n: int) -> list[dict]:
         raise TableNotPreviewableError(
             table_id,
             f"live sample through the server's analytics view failed "
-            f"({type(exc).__name__}: {str(exc)[:200]}); " + _not_previewable_detail(table_id, query_mode="remote"),
+            f"({type(exc).__name__}: {without_catalog_suggestion(str(exc))[:200]}); "
+            + _not_previewable_detail(table_id, query_mode="remote"),
         )
     finally:
         conn.close()
