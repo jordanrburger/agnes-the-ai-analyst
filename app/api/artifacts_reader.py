@@ -2543,7 +2543,8 @@ def _canonical_page_redirect(request: Request, ctx: ReaderContext, ref: Any, pag
         return None
     _reader_page(ctx, ref.canonical_id)
     marker = "/pages/" + quote(page_id, safe="")
-    path = request.url.path.replace(marker, "/pages/" + quote(ref.canonical_id, safe=""), 1)
+    tail = request.url.path.split(marker, 1)[1]
+    path = _page_path(ctx, ref.canonical_id) + tail
     response = RedirectResponse(path + (f"?{request.url.query}" if request.url.query else ""), status_code=302)
     apply_chrome_headers(response)
     return response
