@@ -37,6 +37,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.instance_config import normalize_renamed_feature_keys
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.super_admin import require_super_admin
 from app.secrets import persist_overlay_token
@@ -192,7 +193,7 @@ def _write_section(patch: dict) -> dict:
         overlay_payload: dict[str, Any] = {}
         if config_path.exists():
             try:
-                overlay_payload = yaml.safe_load(config_path.read_text()) or {}
+                overlay_payload = normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
             except Exception as e:
                 logger.exception(
                     "initial-workspace: refusing to overwrite corrupt overlay at %s",
@@ -250,7 +251,7 @@ def _drop_section() -> bool:
     with _overlay_write_lock:
         reset_cache()
         try:
-            overlay_payload = yaml.safe_load(config_path.read_text()) or {}
+            overlay_payload = normalize_renamed_feature_keys(yaml.safe_load(config_path.read_text()) or {})
         except Exception as e:
             logger.exception(
                 "initial-workspace: refusing to overwrite corrupt overlay at %s",

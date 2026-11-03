@@ -748,6 +748,29 @@ FIELDS: dict[str, _Field] = {
         "help": "How many nightly backups of Agnes's own settings and records are kept.",
         "control": "number",
     },
+    "backup.daily_schedule": {
+        "label": "Daily backup time",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When the nightly backup and its quick restore check run, as a systemd calendar "
+        "expression. The time is UTC unless the expression names another time zone.",
+    },
+    "backup.full_restore_schedule": {
+        "label": "Full restore test schedule",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When and how often the newest backup is restored in full, as a systemd calendar "
+        "expression. The default runs every Sunday at 19:00 UTC.",
+    },
+    "backup.quick_check_skip_table_data": {
+        "label": "Tables skipped by the quick check",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
+    },
     "artifacts.code_review.model": {
         "label": "Security check model",
         "area": "integrations",

@@ -21,6 +21,7 @@ from app.auth.provider_registry import require_provider, sign_in_door_for_email
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from src.password_policy import MIN_PASSWORD_LEN
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -45,7 +46,6 @@ router = APIRouter(
 
 RESET_TOKEN_TTL = timedelta(hours=24)
 SETUP_TOKEN_TTL = timedelta(days=7)
-MIN_PASSWORD_LEN = 8
 
 
 def _audit(user_id: str, action: str, result: str | None = None) -> None:
