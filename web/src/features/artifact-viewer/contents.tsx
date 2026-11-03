@@ -18,6 +18,7 @@ export interface SpaceTrailStep {
 export interface SpaceSearch {
   space?: string
   space_path?: string
+  page?: string
 }
 
 export function useSpaceTrail(
@@ -83,7 +84,44 @@ function roleText(role: string | null | undefined): string | undefined {
   return role ? `You are ${/^[aeiou]/i.test(role) ? 'an' : 'a'} ${role}` : undefined
 }
 
-export function treeFromMap(map: SpaceMap): ContentsItem[] {
+function absolute(path: string | null | undefined, base: string | null | undefined): string | null {
+  if (!path) return null
+  try {
+    return new URL(path, base ?? window.location.origin).toString()
+  } catch {
+    return null
+  }
+}
+
+function lockedAction(
+  node: MapNode,
+  readerUrl: string | null | undefined,
+): { label: string; href: string; external?: boolean } | undefined {
+  if (node.access_reason === 'no_access')
+    return {
+      label: 'Request access',
+      href:
+        node.request_access_url ?? `/artifacts-access?share=${encodeURIComponent(node.share_id)}`,
+    }
+  const href = absolute(node.access_url, readerUrl)
+  return href && node.action_label ? { label: node.action_label, href, external: true } : undefined
+}
+
+function withMore(
+  items: ContentsItem[],
+  node: MapNode,
+  readerUrl: string | null | undefined,
+): ContentsItem[] {
+  const href = node.has_more ? absolute(node.explore_url, readerUrl) : null
+  return href
+    ? [
+        ...items,
+        { id: `${node.id}#more`, label: 'More in the full map', href, external: true, group: null },
+      ]
+    : items
+}
+
+export function treeFromMap(map: SpaceMap, readerUrl?: string | null): ContentsItem[] {
   const byParent = new Map<string | null, MapNode[]>()
   for (const node of map.nodes) {
     const key = node.parent_id ?? null
@@ -105,20 +143,8 @@ export function treeFromMap(map: SpaceMap): ContentsItem[] {
         group: node.kind === 'page' ? undefined : (node.group_label ?? null),
         current: node.current,
         onPath: node.ancestor,
-        locked: node.locked
-          ? {
-              action:
-                node.access_reason === 'no_access'
-                  ? {
-                      label: 'Request access',
-                      href:
-                        node.request_access_url ??
-                        `/artifacts-access?share=${encodeURIComponent(node.share_id)}`,
-                    }
-                  : undefined,
-            }
-          : undefined,
-        children: node.cycle ? [] : build(node.id),
+        locked: node.locked ? { action: lockedAction(node, readerUrl) } : undefined,
+        children: node.cycle ? [] : withMore(build(node.id), node, readerUrl),
       }))
   return build(null)
 }
@@ -131,6 +157,7 @@ export interface ContentsProps {
   shareId: string | null | undefined
   isSpace: boolean
   trail: SpaceTrailStep[]
+  pageId?: string
 }
 
 function mapHref(url: string | null | undefined, path: string | null | undefined) {
@@ -142,18 +169,24 @@ function mapHref(url: string | null | undefined, path: string | null | undefined
   }
 }
 
-export function Contents({ api, id, title, url, shareId, isSpace, trail }: ContentsProps) {
+export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId }: ContentsProps) {
   const client = artifactDetailApi(api)
   const root = trail[0]?.id ?? (isSpace ? id : null)
   const currentPath = [...trail.map((s) => s.shareId), ...(shareId ? [shareId] : [])]
   const map = useQuery({
-    queryKey: ['artifact-viewer', id, 'contents-map', root, currentPath.join(',')],
+    queryKey: ['artifact-viewer', id, 'contents-map', root, currentPath.join(','), pageId],
     enabled: !!root,
     staleTime: 30_000,
     retry: false,
     queryFn: async () => {
       const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/space-map', {
-        params: { path: { artifact_id: root! }, query: { current_path: currentPath.join(',') } },
+        params: {
+          path: { artifact_id: root! },
+          query: {
+            current_path: currentPath.join(','),
+            ...(pageId ? { current_page_id: pageId } : {}),
+          },
+        },
       } as never)
       if (error || !response.ok) throw new Error('The space couldn’t be loaded.')
       return data as unknown as SpaceMap
@@ -176,9 +209,9 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail }: Conte
     const full = mapHref(url, map.data.map_url)
     return (
       <ContentsTree
-        label="Contents"
-        items={treeFromMap(map.data)}
-        notice={map.data.partial ? 'Some items in this space aren’t available to you.' : undefined}
+        label="Space contents"
+        items={treeFromMap(map.data, url)}
+        notice={map.data.partial ? 'This space is too large to show in full here.' : undefined}
         link={full ? { label: 'Open full map', href: full, external: true } : undefined}
       />
     )
@@ -188,6 +221,8 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail }: Conte
   const spaces = root ? [] : (parents.data?.data ?? [])
   if (pages.isPending || (!root && parents.isPending))
     return <StateView state="loading" message="Loading contents…" />
+  if (spaces.length === 0 && pageRows.length === 0)
+    return <StateView state="empty" message="Nothing else to show for this artifact." />
   return (
     <ContentsTree
       label="Contents"
@@ -210,9 +245,11 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail }: Conte
                 id: 'home',
                 label: title,
                 icon: iconFor('artifact'),
-                current: true,
+                current: !pageId,
+                href: !pageId ? undefined : `/artifacts/${encodeURIComponent(id)}`,
                 onPath: true,
                 children: pageRows.map((p) => ({
+                  current: p.id === pageId,
                   id: p.id,
                   label: p.title,
                   icon: iconFor('page'),

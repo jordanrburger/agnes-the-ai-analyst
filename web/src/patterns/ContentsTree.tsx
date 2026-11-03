@@ -1,5 +1,5 @@
 import { ChevronRightIcon, LockIcon } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import './ContentsTree.css'
 
@@ -7,13 +7,15 @@ export interface ContentsItem {
   id: string
   label: string
   href?: string
+  /** Opens outside the app, in a new tab (the reader's full map). */
+  external?: boolean
   icon?: ReactNode
   meta?: string
   /** Undefined: listed first, above any group (an artifact's Pages). Null: no group, listed last. */
   group?: string | null
   current?: boolean
   onPath?: boolean
-  locked?: { action?: { label: string; href: string } }
+  locked?: { action?: { label: string; href: string; external?: boolean } }
   children?: ContentsItem[]
 }
 
@@ -46,6 +48,7 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
     <span className="contents-tree__name contents-tree__name--locked">
       <LockIcon aria-hidden size={12} />
       <span className="contents-tree__text">{item.label}</span>
+      <span className="tw:sr-only">, you can’t open it</span>
     </span>
   ) : item.current || !item.href ? (
     <span className="contents-tree__name" aria-current={item.current ? 'page' : undefined}>
@@ -53,7 +56,12 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
       <span className="contents-tree__text">{item.label}</span>
     </span>
   ) : (
-    <AppLink className="contents-tree__name" href={item.href} title={item.meta}>
+    <AppLink
+      className="contents-tree__name"
+      href={item.href}
+      title={item.meta}
+      {...(item.external ? { target: '_blank', rel: 'noopener' } : {})}
+    >
       {item.icon}
       <span className="contents-tree__text">{item.label}</span>
     </AppLink>
@@ -82,7 +90,11 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
         {name}
         {item.current && <span className="contents-tree__here">You are here</span>}
         {item.locked?.action && (
-          <AppLink className="contents-tree__action" href={item.locked.action.href}>
+          <AppLink
+            className="contents-tree__action"
+            href={item.locked.action.href}
+            {...(item.locked.action.external ? { target: '_blank', rel: 'noopener' } : {})}
+          >
             {item.locked.action.label}
           </AppLink>
         )}
@@ -92,25 +104,46 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
   )
 }
 
+function Group({
+  label,
+  items,
+  depth,
+}: {
+  label: string | null
+  items: ContentsItem[]
+  depth: number
+}) {
+  const id = useId()
+  return (
+    <li className="contents-tree__group">
+      {label && (
+        <div
+          id={id}
+          className="contents-tree__group-label"
+          style={{ paddingInlineStart: `calc(${depth} * var(--space-4) + 28px)` }}
+        >
+          {label}
+        </div>
+      )}
+      <ul className="contents-tree__list" aria-labelledby={label ? id : undefined}>
+        {items.map((item) => (
+          <Row key={item.id} item={item} depth={depth} />
+        ))}
+      </ul>
+    </li>
+  )
+}
+
 function List({ items, depth }: { items: ContentsItem[]; depth: number }) {
   return (
     <ul className="contents-tree__list">
       {groupsOf(items).map((group, index) => (
-        <li key={`${group.label ?? ''}-${index}`} className="contents-tree__group">
-          {group.label && (
-            <div
-              className="contents-tree__group-label"
-              style={{ paddingInlineStart: `calc(${depth} * var(--space-4) + 22px)` }}
-            >
-              {group.label}
-            </div>
-          )}
-          <ul className="contents-tree__list">
-            {group.items.map((item) => (
-              <Row key={item.id} item={item} depth={depth} />
-            ))}
-          </ul>
-        </li>
+        <Group
+          key={`${group.label ?? ''}-${index}`}
+          label={group.label}
+          items={group.items}
+          depth={depth}
+        />
       ))}
     </ul>
   )

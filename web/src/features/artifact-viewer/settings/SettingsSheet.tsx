@@ -128,9 +128,11 @@ export function SettingsSheet({
   versions,
   canManage,
   spacePath = [],
+  page,
 }: {
   canManage?: boolean
   spacePath?: string[]
+  page?: string
   details?: DetailsContext
   versions?: { ctx: VersionsContext; count: number; head: number | null }
   api: ApiClient
@@ -190,6 +192,10 @@ export function SettingsSheet({
       version: Number.isInteger(version) && version > 0 ? version : undefined,
     }
   })
+  useEffect(() => {
+    if (page)
+      setPageSel((current) => (current.id === page ? current : { id: page, version: undefined }))
+  }, [page])
   const selectPage = (next: string | undefined) => {
     setPageSel({ id: next, version: undefined })
     const url = new URL(window.location.href)

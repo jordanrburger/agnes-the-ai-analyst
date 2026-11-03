@@ -127,7 +127,11 @@ export function useArtifactViewer(
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
-    enabled: enabled && !!artifact.data && artifact.data.status !== 'trashed',
+    enabled:
+      enabled &&
+      bootstrap.artifacts?.space_reader_enabled === true &&
+      !!artifact.data &&
+      artifact.data.status !== 'trashed',
     staleTime: 60_000,
   })
   const spacesOn =
@@ -141,6 +145,7 @@ export function useArtifactViewer(
   })
   const hasContents =
     spacesOn &&
+    !trail.pending &&
     (trail.steps.length > 0 ||
       !!spaceContext.data?.is_space ||
       !!spaceContext.data?.has_pages ||
@@ -158,6 +163,7 @@ export function useArtifactViewer(
   const setContentsOpen = (open: boolean) => {
     if (narrow) {
       setPhoneContents(open)
+      if (open) setPanel(null)
       return
     }
     setContentsChoice(open)
@@ -214,6 +220,10 @@ export function useArtifactViewer(
       window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
   const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
+  const askedPage = search.page
+  useEffect(() => {
+    if (askedPage) setSettings('pd-pages')
+  }, [askedPage])
   useEffect(() => {
     const onHash = () => {
       const next = sheetTarget(window.location.hash)
@@ -526,7 +536,10 @@ export function useArtifactViewer(
   const page: ArtifactViewerState['page'] = {
     query: artifact,
     panel,
-    onPanelChange: setPanel,
+    onPanelChange: (next: string | null) => {
+      if (narrow && next) setPhoneContents(false)
+      setPanel(next)
+    },
     lastPanel,
     leading: (a) =>
       hasContents
@@ -541,6 +554,7 @@ export function useArtifactViewer(
                 shareId={a.share_id}
                 isSpace={!!spaceContext.data?.is_space}
                 trail={trail.steps}
+                pageId={search.page}
               />
             ),
           }
@@ -551,7 +565,7 @@ export function useArtifactViewer(
     onPresentingChange: setPresenting,
     bar: (a) => ({
       back: { href: backHref(), label: 'Back to Artifacts' },
-      crumbs: trail.crumbs,
+      crumbs: trail.pending ? undefined : trail.crumbs,
       lead: <Lead />,
       title: a.title || 'Untitled artifact',
       marks: (
@@ -800,6 +814,7 @@ export function useArtifactViewer(
           onClose={closeSheet}
           canManage={manage}
           spacePath={trail.steps.map((s) => s.shareId)}
+          page={search.page}
           onShare={() => setSharing(true)}
           details={data ? { api, artifact: data, viewer, manage, head } : undefined}
           versions={{

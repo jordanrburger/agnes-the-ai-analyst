@@ -76,8 +76,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--ds-radius-sm);
@@ -147,7 +147,7 @@ span.contents-tree__toggle {
 
 .contents-tree__row[data-locked] .contents-tree__action {
   flex-basis: 100%;
-  padding-inline-start: 40px;
+  padding-inline-start: 46px;
   padding-block-end: var(--space-1);
 }
 
