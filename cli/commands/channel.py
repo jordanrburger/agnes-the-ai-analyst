@@ -823,8 +823,8 @@ def _request_line(row: dict) -> str:
 def collab_changes(as_json: bool = typer.Option(False, "--json")) -> None:
     """In a member session's turn: what changed since the member last looked.
 
-    New main-session messages, new messages in the other members' sessions and the open requests for this
-    member: what is asked of them."""
+    New main-session messages and the open requests for this member: what is asked of them. Other members'
+    sessions are private and not included."""
     _show(as_json, lambda: api_get_json(f"{_COLLAB_SEAT}/changes"), lambda body: typer.echo(body.get("text") or ""))
 
 

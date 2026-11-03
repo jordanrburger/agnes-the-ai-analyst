@@ -1006,7 +1006,7 @@ def set_member_role(
 
 @router.delete("/chat-channels/{channel_id}/members/{member_user_id}", status_code=204)
 def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_person)) -> Response:
-    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their harness stops first and their editor access to the session's artifact ends too, and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. If that editor access cannot be removed, someone removing another member gets `503 artifact_access_not_revoked`: the member stays with their harness stopped, and retrying finishes it. A person leaving themselves still leaves, and the audit row records `artifact_access_revoked: false`. `409 last_owner` when the last owner would go."""
+    """Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their harness stops first and their editor access to the session's artifact ends too, and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. If that editor access cannot be removed, someone removing another member gets `503 artifact_access_not_revoked`: the member stays with their harness stopped, and retrying finishes it. A person leaving themselves still leaves, and the audit row records `artifact_access_revoke_failed: true`. `409 last_owner` when the last owner would go."""
     from src.chat_channels.collaborative import CollaborativeError, note_member_gone, revoke_artifact_access
     from src.chat_channels.contributions import is_collaborative
 
@@ -1032,12 +1032,20 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
         raise _error(404, "member_not_found") from exc
     except pg.LastOwner as exc:
         raise _error(409, "last_owner") from exc
-    channel_turns.schedule_revocation(cancelled)
-    ended = ended_first + _end_contributions_of(_channel, member_user_id, user)
+    ended = ended_first
+    try:
+        channel_turns.schedule_revocation(cancelled)
+        ended += _end_contributions_of(_channel, member_user_id, user)
+    except Exception:
+        if not leaving:
+            raise
+        logger.warning("channel %s: follow-up after %s left failed", channel_id, member_user_id, exc_info=True)
+    revoke_failed = False
     if collaborative and leaving:
         try:
             revoked = revoke_artifact_access(_channel, member_user_id)
         except CollaborativeError:
+            revoke_failed = True
             logger.warning("channel %s: %s left but keeps editor access to its artifact", channel_id, member_user_id)
     if collaborative:
         note_member_gone(_channel, member_user_id, left=leaving)
@@ -1051,6 +1059,7 @@ def remove_member(channel_id: str, member_user_id: str, user: dict = Depends(_pe
             "cancelled_turns": len(cancelled),
             "withdrawn_contributions": ended,
             "artifact_access_revoked": revoked,
+            "artifact_access_revoke_failed": revoke_failed,
         },
     )
     return Response(status_code=204)

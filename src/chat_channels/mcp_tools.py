@@ -396,8 +396,8 @@ _USER_ID = {"type": "string", "description": "A member's user id, as the session
 COLLABORATIVE_TOOLS: tuple[ChannelTool, ...] = (
     ChannelTool(
         "session_changes_since",
-        "Summarise what changed since this member session's member last looked: new main-session messages, new "
-        "messages in the other members' sessions, and the open requests addressed to this member. Only in a "
+        "Summarise what changed since this member session's member last looked: new main-session messages "
+        "and the open requests addressed to this member. Other members' sessions are private and not included. Only in a "
         "member session.",
         _schema({}),
         _build_session_changes,

@@ -398,17 +398,21 @@ def grant_artifact_access_to_members(channel: dict) -> list[str]:
     return granted
 
 
-def _revoke_on_trashed_artifact(
-    artifact_id: str, grants: list[dict], user_id: str, previous_level: str | None, owner: dict
-) -> Any:
+def _revoke_on_trashed_artifact(artifact_id: str, user_id: str, previous_level: str | None, owner: dict) -> Any:
+    from app.api.sharing import _artifact_reach_lock
+    from src.artifacts.events import record_share_events
     from src.repositories import artifacts_repo
 
     repo = artifacts_repo()
-    end_state = {g["user_id"]: g["level"] for g in grants if g["user_id"] != user_id}
-    if previous_level:
-        end_state[user_id] = previous_level
-    with repo.engine.begin() as conn:
-        return repo.replace_user_grants(conn, artifact_id, end_state, actor_id=owner["id"])
+    with _artifact_reach_lock("artifact", artifact_id):
+        end_state = {g["user_id"]: g["level"] for g in repo.user_grants_for(artifact_id) if g["user_id"] != user_id}
+        if previous_level:
+            end_state[user_id] = previous_level
+        with repo.engine.begin() as conn:
+            diff = repo.replace_user_grants(conn, artifact_id, end_state, actor_id=owner["id"])
+            record_share_events(conn, artifact_id, diff, owner)
+            repo.bump_share_generation(conn, artifact_id)
+    return diff
 
 
 def revoke_artifact_access(channel: dict, user_id: str) -> bool:
@@ -428,7 +432,7 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             return False
         owner = users_repo().get_by_id(str(artifact["owner_user_id"]))
         if artifact.get("status") == "trashed":
-            diff = _revoke_on_trashed_artifact(artifact["id"], grants, user_id, record.get("previous_level"), owner)
+            diff = _revoke_on_trashed_artifact(artifact["id"], user_id, record.get("previous_level"), owner)
         else:
             keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
             if record.get("previous_level"):
@@ -436,6 +440,10 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             _result, diff = _locked_validate_and_write_shares(
                 "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
             )
+        if diff is None or not (diff.removed or diff.lowered):
+            return False
+        _repo().take_artifact_grant(channel["id"], user_id, artifact["id"])
+        _audit_artifact_access(owner["id"], artifact["id"], channel["id"], added=None, removed=user_id)
     except Exception:
         logger.warning(
             "collaborative session %s: removing editor access to its artifact failed for %s",
@@ -444,10 +452,6 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             exc_info=True,
         )
         raise CollaborativeError(503, "artifact_access_not_revoked", user_id=user_id) from None
-    if diff is None or not (diff.removed or diff.lowered):
-        return False
-    _repo().take_artifact_grant(channel["id"], user_id, artifact["id"])
-    _audit_artifact_access(owner["id"], artifact["id"], channel["id"], added=None, removed=user_id)
     return True
 
 
