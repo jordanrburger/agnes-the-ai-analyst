@@ -15,7 +15,7 @@ def pinned_head_notice(row: dict, artifact_id: str, number: int | None) -> None:
     head = row.get("head_version")
     if row.get("head_pinned") and head is not None and head != number:
         typer.echo(
-            f"Readers still see v{head}: the head is pinned. "
+            f"Readers still see v{head}: the current version is pinned. "
             f"Show the new version with: agnes artifact head {artifact_id} latest",
             err=True,
         )

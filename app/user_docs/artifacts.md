@@ -1789,9 +1789,9 @@ agnes artifact export <id> -o q3-review.zip   # the whole artifact with its hist
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
 
-When the artifact's head is pinned to an older version, publishing a new version
+When the artifact's current version is pinned to an older one, publishing a new version
 succeeds but readers keep seeing the pinned one. `agnes artifact update` and
-`agnes artifact page update` then print which version readers still see and how to
+`agnes artifact page update` on the home page then print which version readers still see and how to
 show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
 and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
 

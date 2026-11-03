@@ -13956,7 +13956,7 @@ def register_foundation_tools(
             return {
                 **body,
                 "head_notice": (
-                    f"Readers still see v{head}: the head is pinned. "
+                    f"Readers still see v{head}: the current version is pinned. "
                     f"Show the new version with: agnes artifact head {artifact_id} latest"
                 ),
             }
