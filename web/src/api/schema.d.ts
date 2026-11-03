@@ -34647,9 +34647,6 @@ export interface paths {
          *
          *     Same anti-enumeration behavior as ``send_magic_link``: always answers
          *     "sent", regardless of whether the account exists.
-         *
-         *     ``next`` travels in the emailed link to the post-confirmation redirect
-         *     (see ``confirm_magic_link``).
          */
         post: operations["send_magic_link_web_auth_email_send_link_web_post"];
         delete?: never;
