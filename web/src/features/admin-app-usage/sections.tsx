@@ -1,11 +1,10 @@
 import {
   FactStrip,
-  IndexBody,
   TimeRange,
   Timestamp,
   TitleCell,
   type Column,
-  type DetailSection,
+  type Facet,
   type TimeRangeOption,
 } from '../../patterns'
 import { formatCount } from '../admin-adoption/sections'
@@ -27,7 +26,7 @@ function count(value: number | null | undefined): string {
   return value == null ? '—' : formatCount(value)
 }
 
-const COLUMNS: Column<AppUsageRow>[] = [
+export const APP_USAGE_COLUMNS: Column<AppUsageRow>[] = [
   {
     id: 'app',
     header: 'App',
@@ -46,63 +45,79 @@ const COLUMNS: Column<AppUsageRow>[] = [
   },
 ]
 
+export const ORDERINGS = [
+  { value: 'opens', label: 'Most opens' },
+  { value: 'people', label: 'Most people' },
+  { value: 'recent', label: 'Recently opened' },
+  { value: 'name', label: 'Name' },
+]
+
+export const DEFAULT_ORDERING = 'opens'
+
 export function measuredApps(rows: AppUsageRow[]): AppUsageRow[] {
-  return rows
-    .filter((row) => row.opens_total != null)
-    .sort((a, b) => (b.opens_total ?? 0) - (a.opens_total ?? 0))
+  return rows.filter((row) => row.opens_total != null)
 }
 
-export function appUsageSections(
-  rows: AppUsageRow[],
-  window: AppUsageWindow,
-  onWindowChange: (window: AppUsageWindow) => void,
-): DetailSection[] {
-  const apps = measuredApps(rows)
-  const opened = apps.filter((row) => (row.opens_total ?? 0) > 0).length
+export function sortApps(rows: AppUsageRow[], ordering: string): AppUsageRow[] {
+  const by = (row: AppUsageRow) => {
+    if (ordering === 'people') return row.opens_unique ?? 0
+    if (ordering === 'recent') return row.last_opened_at ? Date.parse(row.last_opened_at) : 0
+    return row.opens_total ?? 0
+  }
+  return [...rows].sort((a, b) =>
+    ordering === 'name'
+      ? a.name.localeCompare(b.name)
+      : by(b) - by(a) || a.name.localeCompare(b.name),
+  )
+}
+
+export const OPENED_FACET_VALUES = { opened: 'Opened', unopened: 'Not opened' } as const
+
+export function appUsageFacets(rows: AppUsageRow[]): Facet<AppUsageRow>[] {
   return [
     {
-      id: 'overview',
-      title: 'This window',
-      actions: <TimeRange value={window} options={APP_USAGE_OPTIONS} onChange={onWindowChange} />,
-      body: (
-        <FactStrip
-          label="App totals"
-          facts={[
-            {
-              label: 'Opens',
-              value: count(apps.reduce((sum, row) => sum + (row.opens_total ?? 0), 0)),
-            },
-            { label: 'Apps opened', value: count(opened) },
-            { label: 'Not opened', value: count(apps.length - opened) },
-          ]}
-        />
-      ),
+      key: 'owner',
+      label: 'Owner',
+      values: (row) => [row.owner_email],
+      options: [...new Set(rows.map((row) => row.owner_email))],
     },
     {
-      id: 'apps',
-      title: 'Apps',
-      meta: 'Most opened first',
-      body: (
-        <IndexBody<AppUsageRow>
-          columns={COLUMNS}
-          rows={apps}
-          rowKey={(row) => row.slug}
-          state={apps.length > 0 ? 'ready' : 'empty'}
-          tableClassName="ds-table"
-          messages={{
-            loading: 'Loading app opens…',
-            empty: 'No app opens are counted on this instance.',
-            failed: 'Failed to load app opens.',
-            blocked: 'Data apps are off on this instance.',
-          }}
-        />
-      ),
-      footer: (
-        <>
-          Also: <code>agnes admin apps usage --days N</code>. Counts need the{' '}
-          <code>open_counts</code> switch.
-        </>
-      ),
+      key: 'opened',
+      label: 'Opens',
+      single: true,
+      options: [OPENED_FACET_VALUES.opened, OPENED_FACET_VALUES.unopened],
+      values: (row) => [
+        (row.opens_total ?? 0) > 0 ? OPENED_FACET_VALUES.opened : OPENED_FACET_VALUES.unopened,
+      ],
     },
   ]
+}
+
+export function AppUsageIntro({
+  rows,
+  window,
+  onWindowChange,
+}: {
+  rows: AppUsageRow[]
+  window: AppUsageWindow
+  onWindowChange: (window: AppUsageWindow) => void
+}) {
+  const apps = measuredApps(rows)
+  const opened = apps.filter((row) => (row.opens_total ?? 0) > 0).length
+  return (
+    <>
+      <TimeRange value={window} options={APP_USAGE_OPTIONS} onChange={onWindowChange} />
+      <FactStrip
+        label="App totals"
+        facts={[
+          {
+            label: 'Opens',
+            value: count(apps.reduce((sum, row) => sum + (row.opens_total ?? 0), 0)),
+          },
+          { label: 'Apps opened', value: count(opened) },
+          { label: 'Not opened', value: count(apps.length - opened) },
+        ]}
+      />
+    </>
+  )
 }
