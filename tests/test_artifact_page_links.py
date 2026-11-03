@@ -417,3 +417,28 @@ def test_url_resolution_uses_the_supplied_page_repository(monkeypatch):
     )
     assert resolver(PAGE) == f"https://r.example/p/s/pages/{PAGE}"
     assert resolver(TRASHED) is None
+
+
+def test_decisions_tied_on_every_visible_field_render_the_same_in_any_input_order():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from src.artifacts.transfer_projection import render_decisions
+
+    def decision(identifier, revision):
+        return SimpleNamespace(
+            id=identifier,
+            title="Same",
+            statement="Same",
+            rationale="",
+            outcome="accepted",
+            decided_by_name="CEO",
+            decided_at=datetime(2026, 11, 3, tzinfo=UTC),
+            target=SimpleNamespace(page_id="home", revision=revision),
+            supersedes=None,
+            source_thread_ids=[],
+        )
+
+    first, second = decision("ad_a", 1), decision("ad_b", 2)
+    render = lambda rows: render_decisions(pages={"home": "Home"}, decisions=rows, comments=[], link=None)
+    assert render([first, second]) == render([second, first])

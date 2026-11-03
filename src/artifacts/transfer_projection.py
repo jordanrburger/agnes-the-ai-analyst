@@ -230,26 +230,29 @@ def render_comments(
         revisions = sorted({c.target.revision for c in mine}, key=lambda r: (r is None, r or 0))
         for revision in revisions:
             lines += [f"### {'Whole page' if revision is None else f'Revision {revision}'}", ""]
-            for c in sorted((c for c in mine if c.target.revision == revision), key=lambda c: (c.created_at or _EPOCH, c.author_name or "", c.body)):
-                who = _line(c.author_name or "unknown")
-                status = c.status + (f" in revision {c.addressed_in_revision}" if c.addressed_in_revision else "")
-                lines += [f"- **{who}**, {_when(c.created_at)}, {status}"]
-                exact = (c.target.selector or {}).get("exact") if isinstance(c.target.selector, dict) else None
-                if exact:
-                    lines += ["", "  Quote:", ""] + _quote_block(str(exact)[:500], None, "  ")
-                if c.title:
-                    lines += ["", f"  {_line(c.title)}"]
-                lines += [""] + _quote_block(c.body, link, "  ")
-                for reply in sorted(c.replies, key=lambda r: (r.created_at or _EPOCH, r.author_name or "", r.body)):
-                    lines += ["", f"  - **{_line(reply.author_name or 'unknown')}**, {_when(reply.created_at)}", ""]
-                    lines += _quote_block(reply.body, link, "    ")
-                lines.append("")
+            blocks = [
+                (c.created_at or _EPOCH, _comment_block(c, link)) for c in mine if c.target.revision == revision
+            ]
+            for _, block in sorted(blocks):
+                lines += block
     return "\n".join(lines).encode("utf-8")
 
 
-def _decision_key(d: Any) -> tuple:
-    original = d.provenance.original_id if d.provenance is not None and d.provenance.original_id else d.id
-    return (d.decided_at, d.title, d.statement, d.rationale, d.outcome, d.decided_by_name or "", original)
+def _comment_block(c: Any, link: Callable[[str], tuple[str, str] | None] | None) -> list[str]:
+    who = _line(c.author_name or "unknown")
+    status = c.status + (f" in revision {c.addressed_in_revision}" if c.addressed_in_revision else "")
+    lines = [f"- **{who}**, {_when(c.created_at)}, {status}"]
+    exact = (c.target.selector or {}).get("exact") if isinstance(c.target.selector, dict) else None
+    if exact:
+        lines += ["", "  Quote:", ""] + _quote_block(str(exact)[:500], None, "  ")
+    if c.title:
+        lines += ["", f"  {_line(c.title)}"]
+    lines += [""] + _quote_block(c.body, link, "  ")
+    for reply in sorted(c.replies, key=lambda r: (r.created_at or _EPOCH, r.author_name or "", r.body)):
+        lines += ["", f"  - **{_line(reply.author_name or 'unknown')}**, {_when(reply.created_at)}", ""]
+        lines += _quote_block(reply.body, link, "    ")
+    lines.append("")
+    return lines
 
 
 def render_decisions(
@@ -264,22 +267,26 @@ def render_decisions(
     titles = {d.id: d.title for d in decisions}
     threads = {c.id: f"{_line(c.author_name or 'unknown')}, {_when(c.created_at)}" for c in comments}
     lines = ["# Decisions", "", "Generated from the export. Edits here are lost; the import reads `.agnes` only.", ""]
-    for d in sorted(decisions, key=_decision_key):
-        lines += [f"## {_line(d.title) or 'Untitled'}", ""]
-        lines.append(f"- Outcome: {d.outcome}")
-        lines.append(f"- Decided by: {_line(d.decided_by_name or 'unknown')}, {_when(d.decided_at)}")
+    def block(d: Any) -> list[str]:
+        out = [f"## {_line(d.title) or 'Untitled'}", ""]
+        out.append(f"- Outcome: {d.outcome}")
+        out.append(f"- Decided by: {_line(d.decided_by_name or 'unknown')}, {_when(d.decided_at)}")
         if d.target is not None:
             where = _line(pages.get(d.target.page_id, d.target.page_id))
             revision = f", revision {d.target.revision}" if d.target.revision is not None else ""
-            lines.append(f"- Target: {where}{revision}")
+            out.append(f"- Target: {where}{revision}")
         if d.supersedes and titles.get(d.supersedes):
-            lines.append(f"- Supersedes: {_line(titles.get(d.supersedes, ''))}")
+            out.append(f"- Supersedes: {_line(titles.get(d.supersedes, ''))}")
         sources = sorted(threads[t] for t in d.source_thread_ids if t in threads)
         if sources:
-            lines.append(f"- Source comments: {'; '.join(sources)}")
+            out.append(f"- Source comments: {'; '.join(sources)}")
         if d.statement:
-            lines += ["", "Statement:", ""] + _quote_block(d.statement, link)
+            out += ["", "Statement:", ""] + _quote_block(d.statement, link)
         if d.rationale:
-            lines += ["", "Rationale:", ""] + _quote_block(d.rationale, link)
-        lines.append("")
+            out += ["", "Rationale:", ""] + _quote_block(d.rationale, link)
+        out.append("")
+        return out
+
+    for _, rendered in sorted((d.decided_at, block(d)) for d in decisions):
+        lines += rendered
     return "\n".join(lines).encode("utf-8")
