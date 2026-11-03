@@ -428,3 +428,27 @@ def test_injected_headings_stay_text_and_tied_entries_survive_a_round_trip(state
     second, _ = _zip(_export(c, importer, copy))
     for name in ("Comments.md", "Decisions.md"):
         assert first.read(name) == second.read(name), name
+
+
+def test_decisions_that_differ_only_in_outcome_keep_their_order_over_two_round_trips(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=owner).json()["id"]
+    for outcome in ("rejected", "accepted"):
+        made = c.post(
+            f"/api/artifacts/{aid}/decisions",
+            json={"title": "Same", "statement": "Same", "outcome": outcome, "decided_by_name": "CEO", "version_number": 1},
+            headers=owner,
+        )
+        assert made.status_code == 201, made.text
+    _sql("UPDATE artifact_decisions SET decided_at = now() WHERE artifact_id = :a", a=aid)
+    first, _ = _zip(_export(c, owner, aid))
+    hop1 = _import_now(c, importer, _export(c, owner, aid))
+    second, _ = _zip(_export(c, importer, hop1))
+    hop2 = _import_now(c, importer, _export(c, importer, hop1))
+    third, _ = _zip(_export(c, importer, hop2))
+    assert first.read("Decisions.md") == second.read("Decisions.md") == third.read("Decisions.md")

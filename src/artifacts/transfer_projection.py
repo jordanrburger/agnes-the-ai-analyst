@@ -247,6 +247,11 @@ def render_comments(
     return "\n".join(lines).encode("utf-8")
 
 
+def _decision_key(d: Any) -> tuple:
+    original = d.provenance.original_id if d.provenance is not None and d.provenance.original_id else d.id
+    return (d.decided_at, d.title, d.statement, d.rationale, d.outcome, d.decided_by_name or "", original)
+
+
 def render_decisions(
     *,
     pages: dict[str, str],
@@ -259,7 +264,7 @@ def render_decisions(
     titles = {d.id: d.title for d in decisions}
     threads = {c.id: f"{_line(c.author_name or 'unknown')}, {_when(c.created_at)}" for c in comments}
     lines = ["# Decisions", "", "Generated from the export. Edits here are lost; the import reads `.agnes` only.", ""]
-    for d in sorted(decisions, key=lambda d: (d.decided_at, d.title, d.statement, d.rationale)):
+    for d in sorted(decisions, key=_decision_key):
         lines += [f"## {_line(d.title) or 'Untitled'}", ""]
         lines.append(f"- Outcome: {d.outcome}")
         lines.append(f"- Decided by: {_line(d.decided_by_name or 'unknown')}, {_when(d.decided_at)}")
