@@ -5197,6 +5197,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with word matching only. Read on every call."
             ),
         },
+        "memory_max_sections": {
+            "kind": "int",
+            "default": 200000,
+            "hint": (
+                "Most artifact sections the app keeps in memory for meaning-based search on a database without "
+                "the pgvector extension (about 4 KB per section at 1,024 dimensions). Above it the search answers "
+                "with word matching only. Read on every call."
+            ),
+        },
     },
     "agent_handoffs": {
         "max_open": {

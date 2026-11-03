@@ -1680,8 +1680,8 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** When `search.embeddings.url` and `.model` are set
-and the database has the `vector` extension, the `artifacts-index` job also splits
+**Semantic search (same switch).** When `search.embeddings.url` and `.model` are set,
+the `artifacts-index` job also splits
 the head version into heading sections and stores their embeddings in
 `artifact_search_sections` (one row per section, primary key `artifact_id, page_id,
 ordinal`; `page_id` `''` is the home document). A section is the text under a `#`,
@@ -1737,16 +1737,30 @@ trashed artifact, the candidate query drops trashed artifacts whatever
 Admins), and the sweep picks up a trashed artifact that still has rows. Trashing and
 restoring an artifact enqueue its index job (with `better_search` on).
 
-**The `vector` extension added later.** Migration 0470 creates the `embedding` column as
-`vector` when it can create the extension and as `real[]` otherwise, and search stays on
-word matching while it is `real[]`. To turn semantic search on afterwards, install
+**Without the `vector` extension.** Migration 0470 creates the `embedding` column as
+`vector` when it can create the extension and as `real[]` otherwise. On `real[]` the
+index job writes the embeddings as arrays and a search ranks them in the app process:
+`src/artifacts/section_vectors.py` keeps every section vector of the current model
+fingerprint in memory (float32, normalised once, about 41 MB per 10,000 sections at 1,024
+dimensions) and scores the query by exact cosine. A background thread per process loads
+and refreshes the vectors, outside any search: it reads `artifact_id, max(generation)` per
+artifact (a delete writes a tombstone row with a new generation), reloads only the
+artifacts whose generation changed, drops the ones that disappeared and reloads everything
+when the model fingerprint changes. A search only signals that thread and uses the
+published snapshot; until the first load finishes, or when the index is above
+`search.memory_max_sections`, it answers with word matching. The best artifacts become the
+candidate pool, widened until enough accessible ones are found, and the same
+access-filtered SQL as the `vector` path ranks
+them with the similarities passed in, so access control stays in the database.
+
+**The `vector` extension added later.** To move the index into the database, install
 pgvector on the Postgres server (and run `CREATE EXTENSION vector` as a database owner
 when the Agnes role may not create it). The next index sweep with the switch on and an
 embedding model configured converts the column under the
 `artifact_search_sections:schema` advisory lock: it creates the extension when it can,
 deletes the section rows (they are derived data) and changes the column to `vector`, and
-the same sweep starts filling it again. Until the extension exists the sweep logs that
-search waits for it and changes nothing.
+the same sweep starts filling it again. Until the extension exists the search keeps
+using the in-memory path.
 
 **The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
 expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
@@ -1812,7 +1826,7 @@ Re-ranking leaves 150 ms for fetching the page; with under 50 ms left the match 
 are skipped and the rows come back without `search_snippet`. Whenever the deadline or a
 busy model slot skipped or cut a stage, the response carries `partial: true`
 (`search_mode` still says which ranking the rows have). An embedding failure, missing
-configuration, missing `vector` extension, or a candidate query or page fetch that runs
+configuration, or a candidate query or page fetch that runs
 past the deadline answers the word-matching list above with `search_mode: degraded`. A
 search that finds sections built for another model enqueues the index refresh after the
 response is sent, never on the request path. The models get the
