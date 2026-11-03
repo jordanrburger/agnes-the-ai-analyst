@@ -74,9 +74,7 @@ answers worse, and the crawl takes longer.
 - **Files with their own permissions.** Under the *Collection* read model, a
   file that SharePoint shares with fewer people than its folder is still
   readable by every reader of the collection. The connect flow marks such
-  folders *Unique permissions*. Its warning that "people only see the
-  documents SharePoint lets them open" holds only under the *Document* read
-  model. If such files matter, leave those folders out or use the *Document*
+  folders *Unique permissions*. If such files matter, leave those folders out or use the *Document*
   read model.
 - **Old files.** *Crawl files modified since* on each scope leaves out
   documents not changed since a date.
@@ -137,7 +135,9 @@ them, while the browser pages still show an admin everything.
    Choose **Connect**.
 3. **Scope.** If the app has `Sites.Selected`, add each granted site under
    **Add a site by URL** first. Then tick the sites, libraries or folders to
-   index. Each one you tick becomes its own collection. Set **Anonymize**
+   index. Each scope you tick in the connect flow becomes its own
+   collection. An admin can also put several scopes into one collection
+   through the API, or merge them later. Set **Anonymize**
    where you need it. Choose **Continue to share**.
 4. **Share.** Pick the groups for each scope, and set **Crawl files
    modified since** if you want to leave out old files. A scope with no group
@@ -166,7 +166,9 @@ them, while the browser pages still show an admin everything.
    documents** in [Instance settings](/admin/server-config) (off by default,
    and it also needs the node graph turned on) reads every document with an
    AI model and records the entities it mentions. It is the one step that
-   spends AI tokens on every document, so try it on one scope first.
+   spends AI tokens on every document. It is one setting for the whole
+   instance: once it is on, it runs after every crawl of every connection,
+   so turn it on while only a small scope is connected.
 
 ## Keeping it current
 
@@ -202,16 +204,10 @@ them, while the browser pages still show an admin everything.
 - **More folders, other groups.** The source card's **Add folders** adds
   scopes, and **Edit sharing** changes the groups.
 
-## Mirrored folders and removing a connection
+## Removing a connection
 
-Each folder's access mode is **manual**: you grant the collection to groups.
-The **mirrored** mode, which copied SharePoint permissions, can no longer be
-chosen for a folder, because switching to it removed the folder's documents;
-a folder that is already mirrored keeps working and can be switched to
-manual. The *Document* read model replaces it.
-
-Removing a SharePoint connection also removes its document permission data
-and the collection grants the permission sync created. Its collections that
+Removing a SharePoint connection also removes its document permission data.
+Its collections that
 hold documents stay in the Library: under the *Collection* read model the
 groups you granted them to keep reading them, under the *Document* read model
 only admins do. Delete them in the Library when you no longer need them. Its
@@ -253,12 +249,7 @@ person's right to read a SharePoint document is based on. It has two values.
   they can read at least one document it comes from; otherwise it answers
   like an unknown entity, also when an admin has revealed it. Every name
   shown for an entity (search, entity pages, Library facets and the entity
-  filter) comes from a document the person can read. Names recorded before
-  this release know only their collection: run `agnes admin graph
-  alias-provenance rebuild` once before switching, so they are matched to
-  their documents; a name it cannot match stays hidden in a collection with
-  SharePoint documents until that document is extracted again (the command
-  reports how many). The exception is an admin signed in through the browser, or using
+  filter) comes from a document the person can read. The exception is an admin signed in through the browser, or using
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
