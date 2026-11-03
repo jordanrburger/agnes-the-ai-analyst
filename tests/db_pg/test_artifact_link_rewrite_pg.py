@@ -8,7 +8,7 @@ from urllib.parse import quote
 import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg.test_artifact_import_pg import _auth, _export, _import_now, _knowledge, _pg
+from tests.db_pg.test_artifact_import_pg import _auth, _export, _import_now, _knowledge, _pg, _refused, _rewrite
 
 pytestmark = pytest.mark.pg_only
 
@@ -316,3 +316,79 @@ def test_the_size_limit_holds_at_the_byte_boundary_in_zip_and_agent_reads(state_
     read = c.get(f"/api/artifacts/{aid}/pages/{page}/content", headers=tok).json()
     assert read["links_omitted"] == "too_large" and not read.get("links")
     assert read["content"] == body
+
+
+def _discussed(c, tok) -> dict:
+    made = _linked_artifact(c, tok)
+    body = f"<script>alert(1)</script> [evil](http://e.example) *bold* see agnes-page:{made['one']} and agnes-page:{made['old']}"
+    thread = c.post(f"/api/artifacts/{made['id']}/comments", json={"body": body, "version": 2}, headers=tok)
+    assert thread.status_code == 201, thread.text
+    reply = c.post(f"/api/artifacts/{made['id']}/comments/{thread.json()['id']}/replies", json={"body": "Agreed"}, headers=tok)
+    assert reply.status_code == 201, reply.text
+    decision = c.post(
+        f"/api/artifacts/{made['id']}/decisions",
+        json={"title": "Go <b>now</b>", "outcome": "accepted", "decided_by_name": "CEO", "statement": "Ship it", "version_number": 2},
+        headers=tok,
+    )
+    assert decision.status_code == 201, decision.text
+    return made
+
+
+def test_comments_and_decisions_are_written_escaped_and_linked(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = _discussed(c, tok)
+    zf, manifest = _zip(_export(c, tok, made["id"]))
+    comments = zf.read("Comments.md").decode()
+    decisions = zf.read("Decisions.md").decode()
+    assert "<script>" not in comments and "\\<script\\>" in comments
+    assert "[evil](http" not in comments and "\\[evil\\]" in comments
+    assert "](Same" in comments and f"agnes-page:{made['old']}" in comments.replace("\\", "")
+    assert "Agreed" in comments and "## Plan" in comments and "### Revision 2" in comments
+    assert "<b>" not in decisions and "Outcome: accepted" in decisions and "CEO" in decisions and "Ship it" in decisions
+    kinds = {p["path"]: p["kind"] for p in manifest["projections"]}
+    assert kinds["Comments.md"] == "comments" and kinds["Decisions.md"] == "decisions"
+    readme = zf.read("README.md").decode()
+    assert "`Comments.md`" in readme and "`Decisions.md`" in readme
+
+
+def test_no_comment_and_decision_files_without_any(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Quiet"}, headers=tok).json()["id"]
+    zf, manifest = _zip(_export(c, tok, aid))
+    assert "Comments.md" not in zf.namelist() and "Decisions.md" not in zf.namelist()
+    assert not {"comments", "decisions"} & {p["kind"] for p in manifest["projections"]}
+
+
+def test_an_edited_comments_file_is_refused_on_import(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    made = _discussed(c, tok)
+    archive = _export(c, tok, made["id"])
+    edited = _rewrite(archive, lambda files, manifest: files.__setitem__("Comments.md", files["Comments.md"] + b"x"))
+    detail = _refused(c, tok, edited, "edited_projection")
+    assert "Comments.md" in detail["paths"]
+
+
+def test_a_page_titled_comments_gets_another_name_and_the_reports_survive_a_round_trip(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    made = _discussed(c, owner)
+    for title in ("Comments", "Decisions"):
+        assert c.post(f"/api/artifacts/{made['id']}/pages", json={"title": title, "markdown": f"# {title}"}, headers=owner).status_code == 201
+    first, _ = _zip(_export(c, owner, made["id"]))
+    names = first.namelist()
+    assert "Comments 2.md" in names and "Decisions 2.md" in names and "Comments.md" in names
+    assert first.read("Comments 2.md").decode().startswith("# Comments")
+    copy = _import_now(c, importer, _export(c, owner, made["id"]))
+    second, _ = _zip(_export(c, importer, copy))
+    for name in ("Comments.md", "Decisions.md", "Home.md"):
+        assert first.read(name) == second.read(name), name

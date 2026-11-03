@@ -6536,6 +6536,12 @@ binary archive.
   holds every exported revision, where `<page-id>` is `home` for the main
   document (stable on every export) and the Page's `ap_...` id otherwise.
   Trashed Pages, in the `history` scope, are projected to `.agnes/trash/<name>.md`.
+  `Comments.md` (comments and replies by Page and revision) and `Decisions.md` (the
+  decision register) are generated from the manifest, listed as projections of kind
+  `comments` and `decisions` with their checksums (an edited copy is refused on import like
+  `Home.md`), left out when there is nothing to list, and reserve their names like `Home` and
+  `README`. Comment text is Markdown-escaped so it cannot inject links or HTML; only
+  `agnes-page:` references to live Pages are turned into links. Import ignores both files.
   With the switch on, `agnes-page:` links in the Markdown reading files are
   rewritten to relative sibling paths (`link_rewrite: projections`; `none`
   otherwise). All projection names are allocated first, then

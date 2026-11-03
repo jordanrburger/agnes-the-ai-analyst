@@ -948,7 +948,8 @@ visible anywhere, not even to its owner.
 An Editor (or an admin) can download a whole artifact as one ZIP file. Unzip it
 and open the folder as a vault in Obsidian, or read it in any Markdown editor:
 `Home.md` and one file per Page show what each Page displayed when you exported,
-and a `README.md` explains the rest. The same file carries every version still
+and a `README.md` explains the rest. When the artifact has comments or decisions,
+`Comments.md` and `Decisions.md` list them for reading; they are copies like the rest. The same file carries every version still
 kept, the trashed Pages, all comments, replies and form responses, decisions,
 related links, the cover image and the artifact's settings, so another
 {{ brand }} instance can import it. Run `agnes artifact export <id>`; the file
