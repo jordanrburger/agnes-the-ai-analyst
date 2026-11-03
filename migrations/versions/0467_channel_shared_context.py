@@ -1,7 +1,7 @@
 """chat channels: members' contributions with guard rails and a record of every tool call, and Collaborative Sessions with invitations, member guard rails, member sessions, lent harnesses and the shared artifact's grants
 
-Revision ID: 0464_channel_shared_context
-Revises: 0463_agent_exchanges
+Revision ID: 0467_channel_shared_context
+Revises: 0466_artifact_space_rename
 Create Date: 2026-10-30
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0464_channel_shared_context"
-down_revision: str | Sequence[str] | None = "0463_agent_exchanges"
+revision: str = "0467_channel_shared_context"
+down_revision: str | Sequence[str] | None = "0466_artifact_space_rename"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
