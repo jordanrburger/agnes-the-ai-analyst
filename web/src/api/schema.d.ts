@@ -108281,6 +108281,8 @@ export interface operations {
                 origin?: ("comment" | "form") | null;
                 /** @description The page; the home page when omitted. */
                 page_id?: string | null;
+                /** @description Every page the caller may open instead of one. */
+                all_pages?: boolean;
             };
             header?: {
                 authorization?: string | null;

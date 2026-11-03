@@ -168871,6 +168871,18 @@
             }
           },
           {
+            "description": "Every page the caller may open instead of one.",
+            "in": "query",
+            "name": "all_pages",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Every page the caller may open instead of one.",
+              "title": "All Pages",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
