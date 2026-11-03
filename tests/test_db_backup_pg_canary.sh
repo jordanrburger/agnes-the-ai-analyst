@@ -76,8 +76,8 @@ case "$cmd" in
                 ;;
             pg_restore)
                 cat >/dev/null   # drain stdin so the redirect never blocks
-                if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -e "$FAKE_RESTORE_WATCH_FILE" ]; then
-                    echo "restore saw the log file" >> "$TRANSCRIPT"
+                if [ -n "${FAKE_RESTORE_WATCH_FILE:-}" ] && [ -f "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -L "$FAKE_RESTORE_WATCH_FILE" ] && [ ! -s "$FAKE_RESTORE_WATCH_FILE" ]; then
+                    echo "restore saw the empty log file" >> "$TRANSCRIPT"
                 fi
                 exit "${FAKE_PG_RESTORE_RC:-0}"
                 ;;
@@ -335,7 +335,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     PATH="$fake_bin:$PATH" \
     bash "$sandboxed" || fail "P: script exited non-zero with planted links"
 
-grep -qF "restore saw the log file" "$transcript" \
+grep -qF "restore saw the empty log file" "$transcript" \
     || fail "P: pg-verify.log must exist while the restore runs, Cuesta's release gate reads it"
 
 [ "$(cat "$tmp/victim")" = "host file" ] || fail "P: a planted link was written through"
