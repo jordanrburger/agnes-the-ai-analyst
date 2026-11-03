@@ -318,3 +318,135 @@ def test_the_downgrade_refuses_while_alias_rows_exist_and_runs_without_them(pg_e
     command.downgrade(cfg, "0471_artifact_home_page")
     assert "artifact_page_aliases" not in sa.inspect(engine).get_table_names()
     command.upgrade(cfg, "head")
+
+
+def _only_page(artifact_id: str) -> str:
+    return _sql("SELECT id FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=artifact_id)[0]["id"]
+
+
+def test_aliases_and_page_ids_never_collide_in_either_insertion_order(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    from src.db_pg import get_engine
+    from src.repositories import artifact_pages_repo
+    from src.repositories.artifact_pages_pg import AliasCollision
+
+    c = seeded_app_both["client"]
+    tok = _auth(seeded_app_both["analyst_token"])
+    a = _linked_source(c, tok)
+    repo = artifact_pages_repo()
+    other = "ap_" + "a" * 32
+    with get_engine().begin() as conn:
+        repo.add_aliases(conn, a["id"], a["page"], [other])
+    with pytest.raises(AliasCollision), get_engine().begin() as conn:
+        repo.create(a["id"], "Clash", page_id=other, conn=conn)
+    with pytest.raises(AliasCollision), get_engine().begin() as conn:
+        repo.add_aliases(conn, a["id"], a["page"], [_home_id(a["id"])])
+    second = c.post(f"/api/artifacts/{a['id']}/pages", json={"title": "Two", "markdown": "# T"}, headers=tok).json()
+    with pytest.raises(AliasCollision), get_engine().begin() as conn:
+        repo.add_aliases(conn, a["id"], a["page"], [second["id"]])
+
+
+def test_working_copies_and_the_space_map_accept_an_alias_or_an_old_home_id(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    from src.artifacts.working_copies import normalize_page_id
+
+    c = seeded_app_both["client"]
+    tok = _auth(seeded_app_both["analyst_token"])
+    a = _linked_source(c, tok)
+    new = _import_now(c, tok, _export(c, tok, a["id"]))
+    assert normalize_page_id(a["page"], new) == _only_page(new)
+    assert normalize_page_id(_home_id(a["id"]), new) is None
+    assert normalize_page_id("home", new) is None
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name, **kw: True if name in {"artifact_knowledge_spaces", "artifact_space_map"} else real(name, **kw),
+    )
+    ok = c.get(
+        f"/api/artifacts/{new}/space-map",
+        params={"focus_path": new, "current_path": new, "current_page_id": a["page"]},
+        headers=tok,
+    )
+    assert ok.status_code == 200, ok.text
+    gone = c.get(
+        f"/api/artifacts/{new}/space-map",
+        params={"focus_path": new, "current_path": new, "current_page_id": "ap_" + "9" * 32},
+        headers=tok,
+    )
+    assert gone.status_code == 404
+
+
+def test_256_aliases_import_and_re_export_and_257_are_refused(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    c = seeded_app_both["client"]
+    tok = _auth(seeded_app_both["analyst_token"])
+    archive = _export(c, tok, _linked_source(c, tok)["id"])
+
+    def many(count: int):
+        def edit(manifest: dict) -> None:
+            manifest["pages"][0]["aliases"] = [f"ap_{i:032x}" for i in range(count)]
+            manifest["pages"][1]["aliases"] = [f"ap_{i:032x}" for i in range(1000, 1000 + count)]
+
+        return edit
+
+    assert _post(c, tok, _rewrite(archive, many(256))).status_code == 422
+    new = _import_now(c, tok, _rewrite(archive, many(255)))
+    again = _manifest(_export(c, tok, new))
+    assert len(again["pages"][0]["aliases"]) == 256
+    assert len(again["pages"][1]["aliases"]) == 256
+
+
+def test_a_legacy_page_id_replays_without_becoming_an_alias(state_backend, seeded_app_both, monkeypatch, _artifacts_env):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    c = seeded_app_both["client"]
+    tok = _auth(seeded_app_both["analyst_token"])
+    a = _linked_source(c, tok)
+    source = _sql("SELECT id FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=a["id"])[0]["id"]
+    archive = _export(c, tok, a["id"])
+    legacy = "legacy_page_1"
+    raw = zipfile.ZipFile(io.BytesIO(archive))
+    files = {i.filename: raw.read(i.filename) for i in raw.infolist()}
+    manifest = json.loads(files[".agnes/manifest.json"])
+    manifest["pages"][1]["id"] = legacy
+    manifest["pages"][1]["aliases"] = []
+    for revision in manifest["revisions"]:
+        if revision["page_id"] == source:
+            revision["page_id"] = legacy
+            for key, ref in revision["files"].items():
+                if isinstance(ref, dict) and ref.get("path", "").startswith(f".agnes/history/{source}/"):
+                    new_path = ref["path"].replace(f"/{source}/", f"/{legacy}/")
+                    files[new_path] = files.pop(ref["path"])
+                    ref["path"] = new_path
+    for link in manifest.get("projections") or []:
+        if link.get("page_id") == source:
+            link["page_id"] = legacy
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        target.writestr(".agnes/manifest.json", json.dumps(manifest))
+        for name, payload in files.items():
+            if name != ".agnes/manifest.json":
+                target.writestr(name, payload)
+    response = _post(c, tok, out.getvalue())
+    assert response.status_code == 202, response.text
+    from src.artifacts.transfer_import import run_import
+
+    new = response.json()["artifact_id"]
+    assert run_import(new)["status"] == "complete"
+    assert _aliases(new) == {_home_id(a["id"]): _home_id(new)}

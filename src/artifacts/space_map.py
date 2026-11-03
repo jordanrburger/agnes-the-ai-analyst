@@ -376,9 +376,16 @@ class _Snapshot:
         current = self._validate_path(self.current_path)
         from src.artifacts.pages import resolve_page
 
-        if self.current_page_id is not None and resolve_page(current[-1]["id"], self.current_page_id, verify=False).is_home:
-            self.current_page_id = None
-            self.current_id = occurrence_id(self.current_path, None)
+        if self.current_page_id is not None:
+            try:
+                ref = resolve_page(current[-1]["id"], self.current_page_id)
+            except NotFound:
+                ref = None
+            if ref is not None and ref.is_home:
+                self.current_page_id = None
+                self.current_id = occurrence_id(self.current_path, None)
+            elif ref is not None:
+                self.current_page_id = ref.canonical_id
         root = focus[0]
         space = self._space(root)
         if space is None:

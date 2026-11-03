@@ -19,6 +19,7 @@ from src.artifacts.errors import (
 from src.artifacts.import_context import ImportAborted, ImportMismatch
 from src.artifacts.links import enqueue_page_index
 from src.repositories import artifact_pages_repo
+from src.repositories.artifact_pages_pg import AliasCollision
 
 
 HOME_ALIAS = "home"
@@ -593,8 +594,17 @@ class ArtifactPagesService:
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
             if create_page:
-                self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
-                self.repo.add_aliases(conn, artifact_id, page_id, list(imported.aliases))
+                try:
+                    self.repo.create(artifact_id, document.title, page_id=page_id, conn=conn)
+                    self.repo.add_aliases(conn, artifact_id, page_id, list(imported.aliases))
+                except AliasCollision as exc:
+                    from src.artifacts.transfer import ArchiveInvalid
+
+                    raise ArchiveInvalid(
+                        "a page alias collides with a page id or another alias",
+                        reason="inconsistent_manifest",
+                        member=f"pages[{imported.original_page_id}].aliases",
+                    ) from exc
                 ctx.record(conn, ["pages", imported.original_page_id], page_id)
             page = self.repo.get(artifact_id, page_id, conn=conn, lock=True)
             if page is None:

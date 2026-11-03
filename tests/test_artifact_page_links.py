@@ -281,3 +281,9 @@ def test_extraction_follows_the_builder_parser_not_the_text():
     )
     assert page_links.extract_targets(md) == [PAGE, "home", TRASHED]
     assert page_links.extract_targets("") == []
+
+
+def test_extraction_follows_the_math_mode_of_the_builder():
+    md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
+    assert page_links.extract_targets(md, math=True) == [PAGE]
+    assert page_links.extract_targets(md, math=False) == ["home", PAGE]

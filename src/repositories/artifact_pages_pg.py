@@ -8,6 +8,10 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 
+class AliasCollision(ValueError):
+    pass
+
+
 class ArtifactPagesPgRepository:
     def __init__(self, engine: Engine):
         self.engine = engine
@@ -111,6 +115,8 @@ class ArtifactPagesPgRepository:
         if conn is None:
             with self.engine.begin() as opened:
                 return self.create(artifact_id, title, page_id=page_id, position=position, conn=opened)
+        if page_id is not None and self.alias_target(artifact_id, page_id, conn=conn) is not None:
+            raise AliasCollision(f"page id {page_id} is already an alias in this artifact")
         row = (
             conn.execute(
                 sa.text(
@@ -140,6 +146,12 @@ class ArtifactPagesPgRepository:
 
     def add_aliases(self, conn: Connection, artifact_id: str, page_id: str, aliases: builtins.list[str]) -> None:
         for alias in aliases:
+            taken = conn.execute(
+                sa.text("SELECT 1 FROM artifact_pages WHERE artifact_id = :artifact AND id = :alias"),
+                {"artifact": artifact_id, "alias": alias},
+            ).first()
+            if taken is not None:
+                raise AliasCollision(f"page alias {alias} equals a page id of this artifact")
             conn.execute(
                 sa.text(
                     "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) "
@@ -148,7 +160,7 @@ class ArtifactPagesPgRepository:
                 {"artifact": artifact_id, "alias": alias, "page": page_id},
             )
             if self.alias_target(artifact_id, alias, conn=conn) != page_id:
-                raise ValueError(f"page alias {alias} already points at another page")
+                raise AliasCollision(f"page alias {alias} already points at another page")
 
     def versions(self, page_id: str) -> builtins.list[dict[str, Any]]:
         with self.engine.connect() as conn:

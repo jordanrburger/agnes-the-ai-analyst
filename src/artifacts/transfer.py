@@ -88,7 +88,7 @@ EXCLUDED: tuple[str, ...] = (
 _TEXT_ROLES = ("html", "source", "queries")
 _COVER_PATH = r"cover\.[a-z0-9]{1,5}"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
-_ALIAS = re.compile(r"ap_[0-9a-f]{32}")
+ALIAS_FORMAT = re.compile(r"ap_[0-9a-f]{32}")
 MAX_PAGE_ALIASES = 256
 _ALLOWED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
@@ -872,9 +872,16 @@ def _check_aliases(pages: list[PageEntry]) -> None:
     page_ids = {p.id for p in pages}
     seen: set[str] = set()
     for page in pages:
+        room = MAX_PAGE_ALIASES - (1 if page.id == HOME_PAGE_ID or ALIAS_FORMAT.fullmatch(page.id) else 0)
+        if len(page.aliases) > room:
+            raise ArchiveInvalid(
+                "a page carries more aliases than a later export can hold",
+                reason="inconsistent_manifest",
+                member=f"pages[{page.id}].aliases",
+            )
         for alias in page.aliases:
             where = f"pages[{page.id}].aliases"
-            if not _ALIAS.fullmatch(alias):
+            if not ALIAS_FORMAT.fullmatch(alias):
                 raise ArchiveInvalid("a page alias is not a page id", reason="inconsistent_manifest", member=where)
             if alias in page_ids or alias in seen:
                 raise ArchiveInvalid(

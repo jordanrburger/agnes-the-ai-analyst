@@ -59,11 +59,14 @@ def parse_target(href: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def extract_targets(markdown: str) -> list[str]:
+def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
+    from app.switches import switch_value
     from src.artifacts.builder import make_markdown
 
+    if math is None:
+        math = bool(switch_value("artifact_web_editor"))
     found: list[str] = []
-    for block in make_markdown().parse(markdown):
+    for block in make_markdown(math=math).parse(markdown):
         for child in block.children or ():
             if child.type == "link_open":
                 target = parse_target(str(child.attrGet("href") or ""))
