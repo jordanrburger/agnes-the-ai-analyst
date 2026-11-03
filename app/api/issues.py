@@ -2487,6 +2487,9 @@ def _resolve_report(repo: Any, row: dict, actor: dict, body: IssueResolve, *, ve
     from app.services.issue_responders import RESOLVED, close_items
 
     close_items(row["id"], RESOLVED)
+    from app.api.knowledge_reports import settle_reports_for_issue
+
+    settle_reports_for_issue(row["id"], actor.get("id"))
     return done
 
 

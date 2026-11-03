@@ -411,7 +411,9 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const [editor, setEditor] = useState<ViewEditor>(null)
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
-  const docked = Boolean(aside?.open) && !host && (frame === null || width >= ASIDE_DOCK_MIN)
+  const phone = useNarrow()
+  const docked =
+    Boolean(aside?.open) && !host && !phone && (frame === null || width >= ASIDE_DOCK_MIN)
   const legacy = aside && 'docked' in aside ? aside : undefined
   const onDockedChange = legacy?.onDockedChange
   useEffect(() => {

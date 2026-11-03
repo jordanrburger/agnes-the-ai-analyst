@@ -2179,6 +2179,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
         "control": "toggle",
     },
+    "features.knowledge_enabled": {
+        "label": "Knowledge page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
+        "control": "toggle",
+    },
     "features.agents_inbox_next_enabled": {
         "label": "Resolve in Inbox",
         "area": "look",

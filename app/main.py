@@ -813,6 +813,8 @@ from app.api.jobs import router as jobs_router
 from app.api.kai import router as kai_router
 from app.api.keboola_semantic_layer_refresh import router as keboola_semantic_layer_refresh_router
 from app.api.knowledge_digests import router as knowledge_digests_router
+from app.api.knowledge_memory import router as knowledge_memory_router
+from app.api.knowledge_reports import router as knowledge_reports_router
 from app.api.knowledge_repository import admin_router as knowledge_repository_admin_router
 from app.api.knowledge_repository import router as knowledge_repository_router
 from app.api.knowledge_repository_git import router as knowledge_repository_git_router
@@ -3960,6 +3962,8 @@ def create_app() -> FastAPI:
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)
     app.include_router(knowledge_search_router)
+    app.include_router(knowledge_memory_router)
+    app.include_router(knowledge_reports_router)
     app.include_router(stack_router)
     app.include_router(stack_views_router)
     app.include_router(initial_workspace_router)

@@ -683,6 +683,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge",
+        purpose="rollout",
+        introduced="2026-10-29",
+        issue=5316,
+        config_keys=("features", "knowledge_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Adds Knowledge to the menu (definitions, decisions and company memory in one place) and "
+            "slims the Library to data and files. Old Decisions, Memory and Semantic layer links open "
+            "the matching Knowledge tab. Off: nothing changes and /knowledge is not reachable."
+        ),
+    ),
+    Switch(
         name="agents_inbox_next",
         purpose="rollout",
         introduced="2026-10-22",

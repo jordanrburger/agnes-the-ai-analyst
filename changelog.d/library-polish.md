@@ -1,0 +1,2 @@
+### Changed
+- **The slimmed Library is easier to scan.** With the `knowledge` switch on, the All view shows at most five rows per kind with a "See all N" button that opens that kind's tab, and the "What Agnes knows" card appears on All only and steps aside while you search. A data package's side panel lists its tables. When the knowledge map is on, searching also lists matching people, clients and projects found in documents as their own group; picking one opens the map on it. On a phone, a selected item always opens full screen instead of a docked side panel.

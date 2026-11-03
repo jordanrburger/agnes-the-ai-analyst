@@ -76,6 +76,7 @@ from app.instance_config import (
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
+    get_knowledge_enabled,
     get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
@@ -267,6 +268,8 @@ def _issue_triage_enabled() -> bool:
 
 
 GUARDS: dict[str, Callable[[], bool]] = {
+    "knowledge": lambda: get_knowledge_enabled(),
+    "knowledge_decisions": lambda: get_knowledge_enabled() and company_decisions_available(),
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": issue_reporting_available,
@@ -302,6 +305,8 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 }
 NOT_FOUND_GUARDS: Final = frozenset(
     {
+        "knowledge",
+        "knowledge_decisions",
         "agnes_features",
         "artifact_web_editor",
         "metric_governance",
@@ -424,6 +429,8 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     template = agent_template_redirect(request)
     if template is not None:
         return template.headers["location"]
+    if get_knowledge_enabled() and request.query_params.get("section") == "memory_domain":
+        return knowledge_tab_target("memory", request.query_params)
     if not get_named_browse_destinations_enabled():
         return _moved_out_of_library(request) if get_plugins_destination_enabled() else None
     connections = _connections_when_named(request)
@@ -496,6 +503,35 @@ def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> 
             continue
         carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
     return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
+
+
+_KNOWLEDGE_CARRIED: Final = ("q", "sel", "entity", "from_chat")
+
+
+def knowledge_tab_target(tab: str, query_params: Mapping[str, str]) -> str:
+    params = {key: query_params[key] for key in _KNOWLEDGE_CARRIED if query_params.get(key)}
+    return f"/knowledge/{tab}" + (f"?{urlencode(params)}" if params else "")
+
+
+def _decisions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled() or not company_decisions_available():
+        return None
+    return knowledge_tab_target("decisions", request.query_params)
+
+
+def _memory_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if get_knowledge_enabled():
+        return knowledge_tab_target("memory", request.query_params)
+    return _named_destination_redirect("/library?section=memory_domain")(request, _user)
+
+
+def _definitions_into_knowledge_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_knowledge_enabled():
+        return _semantic_layer_redirect(request, _user)
+    query = request.query_params
+    if query.get("tab") or query.get("legacy"):
+        return _semantic_layer_redirect(request, _user)
+    return knowledge_tab_target("definitions", request.query_params)
 
 
 def _local_dev_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -638,13 +674,14 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "skill_builder": _skill_builder_redirect,
     "agent_builder": _agent_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
+    "decisions_into_knowledge": _decisions_into_knowledge_redirect,
+    "memory_named": _memory_into_knowledge_redirect,
+    "semantic_layer_tabs": _definitions_into_knowledge_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
     "marketplace_named": _marketplace_named_redirect,
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
-    "memory_named": _named_destination_redirect("/library?section=memory_domain"),
-    "semantic_layer_tabs": _semantic_layer_redirect,
     "artifact_ask": _artifact_ask_redirect,
 }
 PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
@@ -1212,6 +1249,26 @@ def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _definition_readable(path: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    kind, _, def_id = ref.partition("/")
+    if not def_id:
+        return False
+    if kind == "metric":
+        return _metric_readable(path, def_id, user, query)
+    if kind == "query":
+        return _certified_query_readable(path, def_id, user, query)
+    if kind == "term":
+        from app.api.glossary import glossary_term_filter
+        from src.repositories import glossary_repo
+
+        term = glossary_repo().get(def_id)
+        if term is None:
+            return False
+        visible = glossary_term_filter(user)
+        return visible is None or visible(term)
+    return False
+
+
 def _company_decision_readable(_: str, decision_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from src.company_decisions import service
     from src.company_decisions.errors import DecisionError
@@ -1337,6 +1394,11 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_certified_query_exists,
         not_found="certified_query_not_found",
         splat_exists=_certified_query_readable,
+    ),
+    "definition": EntityLookup(
+        exists=lambda value, user: False,
+        not_found="definition_not_found",
+        splat_exists=_definition_readable,
     ),
     "company_decision": EntityLookup(
         exists=lambda value, user: False,
@@ -1963,6 +2025,9 @@ def build_bootstrap(
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
+        "knowledge": get_knowledge_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
+        "company_decisions": company_decisions_available(),
         "agents_inbox_next": get_agents_inbox_next_enabled(),
         "data_app_discuss_chat": get_data_app_discuss_chat_enabled(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),

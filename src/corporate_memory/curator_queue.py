@@ -17,12 +17,12 @@ class DomainTally:
     waiting: int = 0
 
 
-def open_memory_proposals() -> list[dict[str, Any]]:
+def open_memory_proposals(*, include_admin_only: bool = False) -> list[dict[str, Any]]:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import improvement_proposals_repo
 
     return improvement_proposals_repo().list(
-        status="open", limit=None, include_admin_only=False, reader=MemoryReader.organisation()
+        status="open", limit=None, include_admin_only=include_admin_only, reader=MemoryReader.organisation()
     )
 
 

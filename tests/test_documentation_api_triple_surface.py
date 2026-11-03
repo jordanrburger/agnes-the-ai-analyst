@@ -1845,6 +1845,31 @@ _EXEMPT: dict[str, str] = {
     "/api/chat/uploads/{upload_id}/attach": (
         "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
     ),
+    "/api/knowledge/definition-usage": (
+        "read behind the Knowledge definitions side panel's 'Used in' section, web UI only — "
+        "CLI/MCP callers read a data package's own definitions through the catalog tools."
+    ),
+    "/api/knowledge/memory-items": (
+        "read behind the Knowledge Memory list, web UI only — CLI/MCP callers read the items that reach "
+        "them through the memory bundle and the memory search tools."
+    ),
+    "/api/knowledge/reports": (
+        "Report or ask on a Knowledge item, web UI only — agents file the same things through the issue, "
+        "semantic feedback, memory report, decision request and certification request tools."
+    ),
+    "/api/knowledge/reports/open": (
+        "the reports waiting on the viewer, shown on a Knowledge item's page and panel, web UI only."
+    ),
+    "/api/knowledge/reports/{report_id}/resolution": (
+        "Mark resolved on a Knowledge item's waiting report, web UI only."
+    ),
+    "/api/knowledge/reports/route": (
+        "preview of who a Knowledge report reaches, shown in the Report or ask dialog, web UI only."
+    ),
+    "/api/decisions/people": (
+        "type-ahead behind the 'Decided by' picker on the record-a-decision and decide-a-request "
+        "forms, web UI only — CLI/MCP callers name the decider by user id directly."
+    ),
     "/api/issues/{issue_id}/participant-search": (
         "type-ahead behind a report's 'Add a participant' picker, web UI only. "
         "`agnes issue participants add` and the MCP `issue_participant_add` tool "

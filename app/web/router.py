@@ -40,6 +40,7 @@ from app.instance_config import (
     get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
+    get_knowledge_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -874,6 +875,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # duplicate these. Set here (not only in _build_context), same
         # reasoning as `rail_library_bands` above.
         "named_browse_destinations": get_named_browse_destinations_enabled(),
+        "knowledge_enabled": get_knowledge_enabled(),
         # Same `config` object as _build_context — templates read
         # config.INSTANCE_NAME in <title> blocks and the header logo, which
         # rendered empty on _chrome_ctx pages ("Studio — " title).

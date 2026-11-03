@@ -1270,6 +1270,12 @@ def get_plugins_destination_enabled() -> bool:
     return bool(switch_value("plugins_destination"))
 
 
+def get_knowledge_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("knowledge"))
+
+
 def get_agents_inbox_next_enabled() -> bool:
     from app.switches import switch_value
 

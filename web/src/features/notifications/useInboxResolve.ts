@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { RESOLVE_LEAVE_MS } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { agentFixApi, refreshAgentData } from '../agent-fixes/actions'
+import { decisionsApi } from '../decisions/api'
 import { failureText } from '../user-memory/format'
 import type { NotificationItem } from './api'
 import { bodyParts } from './panels/panelFor'
@@ -11,13 +12,15 @@ import { UNDO_MS } from './rowActions'
 import { isHandled } from './state'
 
 export type AccessDecision = 'approve' | 'decline'
-export type InlineKind = 'access' | 'answer' | 'retry_task'
+export type InlineKind = 'access' | 'answer' | 'retry_task' | 'confirm'
 
 export function inlineKind(item: NotificationItem): InlineKind | null {
   if (isHandled(item) || !item.target_id) return null
   if (item.kind === 'artifact_access_request') return 'access'
   if (item.kind === 'agent_question') return 'answer'
   if (item.kind === 'agent_task_failed') return 'retry_task'
+  if (item.kind === 'decision_confirmation_requested' && item.target_type === 'company_decision')
+    return 'confirm'
   return null
 }
 
@@ -167,6 +170,18 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     [client, defer],
   )
 
+  const confirmDecision = useCallback(
+    (item: NotificationItem) => {
+      const decisionId = item.target_id
+      if (!decisionId) return
+      defer(item.id, 'Confirmed · agents follow this decision now', async (options) => {
+        await decisionsApi(api).confirm(decisionId, options)
+        await queryClient.invalidateQueries({ queryKey: ['decisions'] })
+      })
+    },
+    [api, defer, queryClient],
+  )
+
   const retryTask = useCallback(
     (item: NotificationItem) => {
       const taskId = item.target_id
@@ -214,6 +229,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     setAnswering,
     leave,
     decide,
+    confirmDecision,
     retryTask,
     answer,
     dismissAgent,

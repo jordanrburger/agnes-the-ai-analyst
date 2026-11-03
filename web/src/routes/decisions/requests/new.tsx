@@ -14,6 +14,7 @@ import type { OpenQuestion } from '../../../features/improvement/types'
 import { StateView } from '../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
+import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 
 const NO_DOMAIN = '__none__'
 const MAX_READINGS = 5
@@ -54,13 +55,14 @@ interface FormData {
 }
 
 const OUTCOME_TEXT: Record<DecisionRequestFiled['outcome'], string> = {
-  created: 'Request sent to the people who decide for its domain.',
+  created: 'Request sent to the people who decide for its area.',
   voted: 'Someone already asked this. Your vote was added to their request.',
   already_voted: 'You already asked for this decision.',
   drafted: 'Saved as a draft. Confirm it to send it.',
 }
 
 function NewDecisionRequestRoute() {
+  const requestsBack = useKnowledgeBack('decisions', REQUESTS_PATH, 'Decision requests')
   const { api } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const memory = useMemo(() => improvementApi(api), [api])
@@ -156,12 +158,12 @@ function NewDecisionRequestRoute() {
       {
         kind: 'select',
         name: 'domain_id',
-        label: 'Domain',
+        label: 'Area',
         options: [
           { value: NO_DOMAIN, label: 'Not sure (admins route it)' },
           ...data.domains.map((domain) => ({ value: domain.id, label: domain.name })),
         ],
-        help: 'The people with decision rights on this domain are asked. Without one, admins are.',
+        help: 'The people with decision rights on this area are asked. Without one, admins are.',
       },
     ],
     values: {
@@ -180,8 +182,8 @@ function NewDecisionRequestRoute() {
       header={() => ({
         eyebrow: 'Decisions',
         title: 'Ask for a decision',
-        subtitle: 'Ask the people who decide for a domain to make a decision nobody has made yet.',
-        back: { href: REQUESTS_PATH, label: 'Decision requests' },
+        subtitle: 'Ask the people who decide for an area to make a decision nobody has made yet.',
+        back: requestsBack,
       })}
       sections={(data) => [section(data)]}
       loading="Loading the request form"

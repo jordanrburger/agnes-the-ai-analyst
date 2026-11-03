@@ -26,7 +26,14 @@ export function StatementSection({ row }: { row: Decision }) {
   return (
     <>
       <p>{row.statement}</p>
-      {row.rationale && <p>{row.rationale}</p>}
+      {row.rationale && (
+        <>
+          <p>
+            <strong>Why</strong>
+          </p>
+          <p>{row.rationale}</p>
+        </>
+      )}
     </>
   )
 }
@@ -35,26 +42,30 @@ function settled(at: string | null, text: string | null): ReactNode {
   if (!at) return text
   return (
     <>
-      <Timestamp value={at} />
+      <Timestamp value={at} mode="absolute" dateOnly />
       {text && ` — ${text}`}
     </>
   )
 }
 
-function provenanceFacts(row: Decision): Fact[] {
+function provenanceFacts(row: Decision, viewerId: string | null): Fact[] {
   const facts: Fact[] = [
     {
       label: 'Decided by',
       value: (
         <>
-          {row.decided_by_name}, <Timestamp value={row.decided_at} />
+          {viewerId !== null && row.decided_by_user_id === viewerId ? 'You' : row.decided_by_name},{' '}
+          <Timestamp value={row.decided_at} mode="absolute" dateOnly />
         </>
       ),
     },
-    { label: 'Recorded', value: <Timestamp value={row.recorded_at} /> },
+    { label: 'Recorded', value: <Timestamp value={row.recorded_at} mode="absolute" dateOnly /> },
   ]
   if (row.confirmed_at) {
-    facts.push({ label: 'Confirmed', value: <Timestamp value={row.confirmed_at} /> })
+    facts.push({
+      label: 'Confirmed',
+      value: <Timestamp value={row.confirmed_at} mode="absolute" dateOnly />,
+    })
   }
   if (row.supersedes_id) {
     facts.push({
@@ -75,7 +86,10 @@ function provenanceFacts(row: Decision): Fact[] {
     })
   }
   if (row.reaffirmed_at) {
-    facts.push({ label: 'Reaffirmed', value: <Timestamp value={row.reaffirmed_at} /> })
+    facts.push({
+      label: 'Reaffirmed',
+      value: <Timestamp value={row.reaffirmed_at} mode="absolute" dateOnly />,
+    })
   }
   if (row.retired_at || row.retire_reason) {
     facts.push({ label: 'Retired', value: settled(row.retired_at, row.retire_reason) })
@@ -89,6 +103,12 @@ function provenanceFacts(row: Decision): Fact[] {
   return facts
 }
 
-export function ProvenanceSection({ row }: { row: Decision }) {
-  return <FactList facts={provenanceFacts(row)} />
+export function ProvenanceSection({
+  row,
+  viewerId = null,
+}: {
+  row: Decision
+  viewerId?: string | null
+}) {
+  return <FactList facts={provenanceFacts(row, viewerId)} layout="properties" />
 }

@@ -1,0 +1,14 @@
+{
+  "path": "/knowledge/definitions/$",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Definition",
+    "chrome": "app",
+    "guard": "knowledge",
+    "admin": false,
+    "entity": "definition"
+  }
+}

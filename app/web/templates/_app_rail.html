@@ -278,7 +278,8 @@
        query-string ("band") computations below stay exactly what they were
        — active only while named is off, same as `rail_library_bands` alone
        always was. #}
-    {% set _band_on_data_packages = _path == '/library' and request.query_params.get('section') == 'data_package' %}
+    {% set _band_on_data_packages = _path == '/library' and (request.query_params.get('section') == 'data_package'
+                                    or (knowledge_enabled|default(false) and request.query_params.get('view') == 'data')) %}
     {% set _band_on_memory = _path == '/library' and request.query_params.get('section') == 'memory_domain'
                              and not _band_on_data_packages %}
     {% set _band_on_marketplace = _path == '/library' and request.query_params.get('scope') == 'available'
@@ -286,11 +287,16 @@
     {# /skills is the Marketplace's own "+ Build" surface under the switch. #}
     {% set _on_marketplace = (_path.startswith('/marketplace') or _path == '/skills') if named_browse_destinations
                              else (rail_library_bands and _band_on_marketplace) %}
-    {% set _on_definitions = _path.startswith('/semantic-layer') or _path == '/metric-catalog' or _path.startswith('/metric-catalog/') or _path == '/certified-queries' or _path.startswith('/certified-queries/') %}
+    {% set _knowledge = knowledge_enabled|default(false) %}
+    {% set _on_definitions = not _knowledge and (_path.startswith('/semantic-layer') or _path == '/metric-catalog' or _path.startswith('/metric-catalog/') or _path == '/certified-queries' or _path.startswith('/certified-queries/')) %}
+    {% set _on_knowledge = _knowledge and (_path.startswith('/knowledge') or _path.startswith('/decisions')
+                           or _path.startswith('/memory') or _path.startswith('/semantic-layer')
+                           or _path == '/metric-catalog' or _path.startswith('/metric-catalog/')
+                           or _path == '/certified-queries' or _path.startswith('/certified-queries/')) %}
     {% set _on_data_packages = (_path.startswith('/data-packages') or _path.startswith('/catalog') or _on_definitions) if named_browse_destinations
                                else (rail_library_bands and _band_on_data_packages) %}
-    {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
-                        else (rail_library_bands and _band_on_memory) %}
+    {% set _on_memory = (_path.startswith('/memory') if named_browse_destinations
+                        else (rail_library_bands and _band_on_memory)) and not _knowledge %}
     {% set _rail_next = look_next() %}
     {% set _sectioned = home_dashboard_enabled() %}
     {% set _show_plugins = plugins_destination_enabled() and not named_browse_destinations %}
@@ -304,13 +310,13 @@
                              _path.startswith('/catalog') or _path.startswith('/memory/d')
                              or (not _show_plugins and _path.startswith('/marketplace'))
                          )))
-                         and not (_on_marketplace or _on_data_packages or _on_memory or _on_plugins) %}
+                         and not (_on_marketplace or _on_data_packages or _on_memory or _on_plugins or _on_knowledge) %}
     {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps and data_apps_enabled() and artifacts_apps_merged_enabled()) %}
-    {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
+    {% set _on_decisions = (_path == '/decisions' or _path.startswith('/decisions/')) and not _knowledge %}
     {% set _on_workflows = _path == '/workflows' or _path.startswith('/workflows/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
@@ -456,7 +462,7 @@
         {% endset %}
         {% if can_workflows and _sectioned %}{{ _workflows_row }}{% endif %}
         {% if _sectioned %}<div class="rail-gap" aria-hidden="true"></div>{% endif %}
-        {% if can_company_decisions %}
+        {% if can_company_decisions and not _knowledge %}
         <a class="rail-i {% if _on_decisions %}on{% endif %}" href="/decisions" id="nav-decisions"{% if _on_decisions %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4M5 4h12l-2.5 4.5L17 13H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Decisions</span>
@@ -482,15 +488,23 @@
             {{ agnes.icon('data') }}
             <span class="rail-i-label">Data packages</span>
         </a>
+        {% if not _knowledge %}
         <a class="rail-i {% if _on_memory %}on{% endif %}" href="/memory" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
             {{ agnes.icon('memory') }}
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
+        {% endif %}
         <a class="rail-i {% if _on_library %}on{% endif %}" href="/library" id="nav-artefacts"{% if _on_library %} aria-current="page"{% endif %}>
             {{ agnes.icon('library') }}
             <span class="rail-i-label">Library</span>
         </a>
+        {% if _knowledge %}
+        <a class="rail-i {% if _on_knowledge %}on{% endif %}" href="/knowledge" id="nav-knowledge"{% if _on_knowledge %} aria-current="page"{% endif %}>
+            {{ agnes.icon('memory') }}
+            <span class="rail-i-label">Knowledge</span>
+        </a>
+        {% endif %}
         {% if rail_library_bands and not named_browse_destinations %}
         {% if not _show_plugins %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/library?scope=available" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
@@ -498,14 +512,16 @@
             <span class="rail-i-label">Marketplace</span>
         </a>
         {% endif %}
-        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="/library?section=data_package" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
+        <a class="rail-i {% if _on_data_packages %}on{% endif %}" href="{{ '/library?view=data' if knowledge_enabled|default(false) else '/library?section=data_package' }}" id="nav-data-packages"{% if _on_data_packages %} aria-current="page"{% endif %}>
             {{ agnes.icon('data') }}
             <span class="rail-i-label">Data packages</span>
         </a>
+        {% if not _knowledge %}
         <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
             {{ agnes.icon('memory') }}
             <span class="rail-i-label">Memory</span>
         </a>
+        {% endif %}
         {% endif %}
         {% if can_wallet and not home_dashboard_enabled() %}
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>

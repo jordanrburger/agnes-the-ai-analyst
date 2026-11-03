@@ -187,6 +187,26 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
       api.GET('/api/certified-queries/{query_id}', path({ query_id: p._splat ?? '' })),
     forbiddenIsNotFound: true,
   },
+  definition: {
+    get: (api, p) => {
+      const [kind = '', ...rest] = (p._splat ?? '').split('/')
+      const id = rest.join('/')
+      if (kind === 'metric') return api.GET('/api/metrics/{metric_id}', path({ metric_id: id }))
+      if (kind === 'query')
+        return api.GET('/api/certified-queries/{query_id}', path({ query_id: id }))
+      return api.GET('/api/glossary')
+    },
+    exists: (data, p) => {
+      const [kind = '', ...rest] = (p._splat ?? '').split('/')
+      if (kind === 'metric' || kind === 'query') return true
+      if (kind !== 'term') return false
+      const id = rest.join('/')
+      return ((data as { terms?: { id: string }[] } | undefined)?.terms ?? []).some(
+        (term) => term.id === id,
+      )
+    },
+    forbiddenIsNotFound: true,
+  },
   company_decision: {
     get: (api, p) => api.GET('/api/decisions/{decision_id}', path({ decision_id: p._splat ?? '' })),
     forbiddenIsNotFound: true,

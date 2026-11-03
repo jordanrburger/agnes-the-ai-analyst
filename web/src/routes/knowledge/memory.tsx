@@ -1,0 +1,268 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import {
+  AppLink,
+  IndexPage,
+  ResourceName,
+  type Column,
+  type FacetSelection,
+  type IndexDisplay,
+} from '../../patterns'
+import { itemPath } from '../../features/improvement/paths'
+import { MEMORY_QUERY_KEY, knowledgeMemoryApi } from '../../features/knowledge/memory'
+import { taughtIn } from '../../features/received-memory/columns'
+import {
+  HIDE_BELOW,
+  StackedStatus,
+  WIDTH,
+  openOnPlainClick,
+  statusColumn,
+  textColumn,
+  updatedColumn,
+  withPanel,
+} from '../../features/knowledge/columns'
+import {
+  askAboutMemory,
+  memoryAside,
+  memoryReportTarget,
+} from '../../features/knowledge/MemoryBody'
+import { NothingFoundIn } from '../../features/knowledge/NothingFoundIn'
+import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
+import {
+  OpenImprovementLink,
+  memoryMenu,
+  useMemoryActions,
+} from '../../features/knowledge/memoryActions'
+import {
+  MEMORY_ASK_PLACEHOLDER,
+  MEMORY_FOLDED_BY_DEFAULT,
+  MEMORY_ORDERINGS,
+  NO_AREA,
+  STATUS_GROUPING,
+  areaHref,
+  foldedFor,
+  fromMemoryItem,
+  memoryAskSelection,
+  memoryAskVocabulary,
+  memoryFacets,
+  memoryGroupings,
+  metaLine,
+  type KnowledgeMemoryRow,
+} from '../../features/knowledge/memoryGroups'
+import { KNOWLEDGE_HEADER, knowledgePath, useKnowledgeViews } from '../../features/knowledge/tabs'
+import { useFolded } from '../../features/knowledge/useFolded'
+
+interface KnowledgeMemorySearch {
+  q?: string
+  sel?: string
+}
+
+export const Route = createFileRoute('/knowledge/memory')({
+  validateSearch: (raw: Record<string, unknown>): KnowledgeMemorySearch => ({
+    ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
+    ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
+  }),
+  component: KnowledgeMemoryRoute,
+})
+
+const NONE_FOLDED: ReadonlySet<string> = new Set()
+const panelHref = (itemId: string) => `${knowledgePath('memory')}?sel=${encodeURIComponent(itemId)}`
+
+const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<KnowledgeMemoryRow>[] => [
+  {
+    id: 'name',
+    header: 'Memory',
+    className: 'tw:w-full',
+    cell: (row) => {
+      const meta = metaLine(row)
+      return (
+        <ResourceName
+          kind="memory"
+          tone="memory"
+          title={row.title}
+          href={panelHref(row.key)}
+          linkProps={openOnPlainClick(row, onOpen)}
+          meta={meta ? <span title={meta}>{meta}</span> : undefined}
+          detail={<StackedStatus mark={row.mark} />}
+        />
+      )
+    },
+  },
+  textColumn(
+    'area',
+    'Area',
+    (row: KnowledgeMemoryRow) => row.areas.join(', ') || NO_AREA,
+    WIDTH.kind,
+    HIDE_BELOW.kind,
+  ),
+  statusColumn((row: KnowledgeMemoryRow) => row.mark, { tone: 'draft', label: 'Not checked' }),
+  textColumn(
+    'source',
+    'Source',
+    (row: KnowledgeMemoryRow) => taughtIn(row.item.evidence_count),
+    WIDTH.person,
+    HIDE_BELOW.person,
+  ),
+  updatedColumn((row: KnowledgeMemoryRow) => row.item.updated_at),
+]
+
+function KnowledgeMemoryRoute() {
+  const knowledgeViews = useKnowledgeViews('memory')
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => knowledgeMemoryApi(api), [api])
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const [grouping, setGrouping] = useState(STATUS_GROUPING)
+  const [ordering, setOrdering] = useState(MEMORY_ORDERINGS[0]!.id)
+  const [folded, setFolded] = useFolded('memory', MEMORY_FOLDED_BY_DEFAULT)
+  const actions = useMemoryActions(api)
+  const report = useReportOrAsk(api)
+
+  const list = useQuery({ queryKey: MEMORY_QUERY_KEY, queryFn: () => client.list() })
+  const role = list.data?.role ?? 'member'
+  const reviewer = role !== 'member'
+  const isAdmin = role === 'admin'
+  const rows = useMemo(() => list.data?.items.map(fromMemoryItem), [list.data])
+
+  const areaLinks = useMemo(() => {
+    const links = new Map<string, string>()
+    for (const row of rows ?? []) {
+      const href = areaHref(row, isAdmin)
+      if (row.area && href && !links.has(row.area)) links.set(row.area, href)
+    }
+    return links
+  }, [rows, isAdmin])
+  const groupings = useMemo(
+    () =>
+      memoryGroupings((area) => {
+        const href = areaLinks.get(area)
+        return href ? <AppLink href={href}>Open area page</AppLink> : null
+      }),
+    [areaLinks],
+  )
+
+  const select = (key: string | undefined) =>
+    void navigate({
+      search: (previous) => ({ ...previous, sel: key }),
+      replace: key === undefined,
+      resetScroll: false,
+    })
+  const open = (row: KnowledgeMemoryRow) => select(row.key)
+  const selected = rows?.find((row) => row.key === search.sel)
+
+  const term = search.q ?? ''
+  const filtering = term.trim() !== '' || Object.values(selection).some((v) => v.length > 0)
+  const display: IndexDisplay<KnowledgeMemoryRow> = {
+    grouping: { items: groupings, value: grouping, onChange: setGrouping },
+    ordering: { items: MEMORY_ORDERINGS, value: ordering, onChange: setOrdering },
+    onReset: () => {
+      setGrouping(STATUS_GROUPING)
+      setOrdering(MEMORY_ORDERINGS[0]!.id)
+    },
+  }
+
+  return (
+    <IndexPage
+      header={KNOWLEDGE_HEADER}
+      viewsModel={knowledgeViews}
+      chrome="full"
+      notice={
+        list.data?.truncated ? (
+          <p>Showing the newest 1,000 items. Older items aren&apos;t listed here.</p>
+        ) : undefined
+      }
+      search={{
+        label: 'Search memory',
+        placeholder: MEMORY_ASK_PLACEHOLDER,
+        value: term,
+        onChange: (q) =>
+          void navigate({
+            search: (previous) => ({ ...previous, q: q.trim() === '' ? undefined : q }),
+            replace: true,
+            resetScroll: false,
+          }),
+        searchText: (row: KnowledgeMemoryRow) => row.searchText,
+      }}
+      ask={{
+        vocabulary: memoryAskVocabulary(),
+        apply: (intent) => {
+          setSelection(memoryAskSelection(intent))
+          void navigate({
+            search: (previous) => ({ ...previous, q: intent.text || undefined }),
+            replace: true,
+            resetScroll: false,
+          })
+        },
+      }}
+      facets={{
+        label: 'Filter memory',
+        list: memoryFacets(rows ?? []),
+        selection,
+        noun: 'memory item',
+        onChange: setSelection,
+      }}
+      display={display}
+      aside={memoryAside({
+        row: selected,
+        ctx: { api, rows: rows ?? [], isAdmin, reviewer, hrefFor: panelHref },
+        actions,
+        onClose: () => select(undefined),
+        report: report.open,
+      })}
+      query={{
+        data: rows,
+        isPending: list.isPending,
+        isError: list.isError,
+        error: list.error,
+      }}
+      body={{
+        columns: withPanel(columnsFor(open), Boolean(search.sel)),
+        rowKey: (row: KnowledgeMemoryRow) => row.key,
+        rowActions: {
+          menu: (row: KnowledgeMemoryRow) => [
+            { label: 'Open', onSelect: () => open(row) },
+            ...(row.item.in_my_areas ? [{ label: 'Open full page', href: itemPath(row.key) }] : []),
+            { label: 'Ask Agnes about it', onSelect: () => askAboutMemory(row) },
+            ...(row.item.state === 'active'
+              ? [{ label: 'Report or ask', onSelect: () => report.open(memoryReportTarget(row)) }]
+              : []),
+            ...memoryMenu(row, actions),
+          ],
+          label: (row: KnowledgeMemoryRow) => `Actions for ${row.title}`,
+        },
+        onRowActivate: open,
+        selectedKey: selected?.key ?? search.sel ?? null,
+        sharedCells: true,
+        hideLoneHeader: true,
+        collapsed: filtering
+          ? NONE_FOLDED
+          : grouping === STATUS_GROUPING
+            ? foldedFor(rows ?? [], folded)
+            : folded,
+        onCollapsedChange: filtering ? () => undefined : setFolded,
+        emptyAction: reviewer ? <OpenImprovementLink /> : undefined,
+        messages: {
+          loading: 'Loading memory',
+          empty: reviewer
+            ? {
+                title: 'No memory yet',
+                message:
+                  'Agnes learns from conversations. Items you approve in Improvement show up here and reach the people you choose.',
+              }
+            : {
+                title: 'Nothing in Memory reaches you yet',
+                message:
+                  'Memory is what Agnes has learned about your company. Once a reviewer approves an item for you, it shows up here.',
+              },
+          nothingFound: <NothingFoundIn tab="memory" term={search.q ?? ''} />,
+          failed: 'Memory could not load. Reload the page to try again.',
+        },
+      }}
+    >
+      {actions.dialog}
+      {report.dialog}
+    </IndexPage>
+  )
+}

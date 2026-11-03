@@ -2295,9 +2295,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # the Library — so a `?source=library` drill-down would send the reader
     # "Back to library", a page that no longer lists memory. Tag them with
     # the destination they are drawn on instead.
-    from app.instance_config import get_named_browse_destinations_enabled
+    from app.instance_config import get_knowledge_enabled, get_named_browse_destinations_enabled
 
-    _memory_source = "memory" if get_named_browse_destinations_enabled() else "library"
+    _memory_source = (
+        "memory" if get_named_browse_destinations_enabled() or get_knowledge_enabled() else "library"
+    )
     for rt, type_key, type_label, glyph in (
         (ResourceType.DATA_PACKAGE, "data_package", "Data package", "data"),
         (ResourceType.MEMORY_DOMAIN, "memory_domain", "Memory", "memory"),

@@ -3,7 +3,8 @@
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
 {% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
-{% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
+{% if can_company_decisions %}{{ _sp('Decisions', '/knowledge/decisions' if knowledge_enabled|default(false) else '/decisions', 'Page', 'decision log policy') }}{% endif %}
+{% if knowledge_enabled|default(false) %}{{ _sp('Knowledge', '/knowledge', 'Page', 'definitions decisions memory glossary metrics company knowledge') }}{% endif %}
 {% if can_workflows %}{{ _sp('Workflows', '/workflows', 'Page', 'processes automation steps approvals readiness deputies') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {% if plugins_destination_enabled() %}{{ _sp('Library', '/library', 'Page', 'data knowledge files documents memory definitions metrics') }}{% else %}{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}{% endif %}

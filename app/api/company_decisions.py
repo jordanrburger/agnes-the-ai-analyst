@@ -11,12 +11,13 @@ from app.auth.session_binding import request_chat_session_id
 from app.cursor import MAX_OFFSET
 from src.audit_helpers import client_kind_from_user, identity_for_audit, log_safe
 from src.company_decisions import service
+from src.company_decisions.contradictions import settled_items
 from src.company_decisions.delivery import bundle_for
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.rights import holds_person_credential, owned_domain_ids, owns
+from src.company_decisions.rights import holds_person_credential, owned_domain_ids, owns, user_holds_rights
 from src.company_decisions.usage import record_delivered, record_retrieved
 from src.memory_rules import WRITER_PULL
-from src.repositories import memory_domains_repo
+from src.repositories import memory_domains_repo, users_repo
 from src.repositories.company_decision_usage_pg import SOURCE_ANALYST, SOURCE_API, SOURCE_CHAT
 from src.repositories.company_decisions_pg import ACTIVE
 
@@ -98,12 +99,18 @@ class CompanyDecisionRef(BaseModel):
     title: str
 
 
+class CompanyDecisionSettled(BaseModel):
+    id: str
+    title: str
+
+
 class CompanyDecisionOut(BaseModel):
     id: str
     title: str
     statement: str
     rationale: str | None
     domain_id: str | None
+    domain_name: str | None
     status: str
     binding: bool
     decided_by_user_id: str | None
@@ -128,6 +135,8 @@ class CompanyDecisionOut(BaseModel):
     request_id: str | None
     question_key: str | None
     source_refs: list[CompanyDecisionSourceRef]
+    settles_count: int
+    settles: list[CompanyDecisionSettled]
     can_manage: bool
     can_confirm: bool
 
@@ -170,15 +179,30 @@ def _decision_domains(owned: set[str] | None) -> list[DecisionDomainOut] | None:
     return sorted((DecisionDomainOut(id=r["id"], name=r["name"]) for r in rows if r is not None), key=lambda d: d.name)
 
 
+def domain_names(domain_ids: Any) -> dict[str, str]:
+    repo = memory_domains_repo()
+    found = {d: repo.get(d) for d in {d for d in domain_ids if d}}
+    return {d: r["name"] for d, r in found.items() if r is not None}
+
+
+class _Extras:
+    def __init__(self, rows: list[dict[str, Any]], owned: set[str] | None, user: Any) -> None:
+        self.names = domain_names(r["domain_id"] for r in rows)
+        self.settles = settled_items(user, rows, owned)
+
+
 def _out(
     row: dict[str, Any],
     owned: set[str] | None,
     user: Any,
     predecessors: dict[str, dict[str, Any]] | None = None,
     person_credential: bool = True,
+    extras: _Extras | None = None,
 ) -> CompanyDecisionOut:
     if predecessors is None:
         predecessors = service.visible_predecessors(user, [row], person_credential=person_credential)
+    if extras is None:
+        extras = _Extras([row], owned, user)
     predecessor = predecessors.get(row["id"])
     today = datetime.now(UTC).date()
     overdue = row["status"] == ACTIVE and row["review_by"] is not None and row["review_by"] < today
@@ -186,6 +210,9 @@ def _out(
     return CompanyDecisionOut(
         **fields,
         supersedes=None if predecessor is None else CompanyDecisionRef(id=predecessor["id"], title=predecessor["title"]),
+        domain_name=extras.names.get(row["domain_id"]) if row["domain_id"] else None,
+        settles_count=extras.settles.get(row["id"], {}).get("count", 0),
+        settles=[CompanyDecisionSettled(**item) for item in extras.settles.get(row["id"], {}).get("items", [])],
         binding=row["status"] == ACTIVE,
         review_overdue=overdue,
         can_manage=owns(owned, row["domain_id"]),
@@ -258,12 +285,47 @@ def list_decisions(
     owned = _managed(user, person_credential)
     domains = _decision_domains(owned)
     predecessors = service.visible_predecessors(user, rows, person_credential=person_credential)
+    extras = _Extras(rows, owned, user)
     return CompanyDecisionListOut(
-        items=[_out(r, owned, user, predecessors) for r in rows],
+        items=[_out(r, owned, user, predecessors, extras=extras) for r in rows],
         has_more=more,
         decision_domain_ids=None if domains is None else sorted(d.id for d in domains),
         decision_domains=domains,
     )
+
+
+class DecisionPerson(BaseModel):
+    id: str
+    name: str | None
+    email: str
+
+
+class DecisionPeopleOut(BaseModel):
+    people: list[DecisionPerson]
+
+
+@router.get("/people", response_model=DecisionPeopleOut)
+def search_decision_people(
+    request: Request,
+    q: str = Query(max_length=200),
+    domain_id: str | None = Query(default=None, max_length=64),
+    user: Any = Depends(get_current_user),
+) -> DecisionPeopleOut:
+    """Type-ahead behind the "Decided by" picker: active people by name or email. Only people who hold decision rights, or admins, may ask. With `domain_id`, only people who hold decision rights for that area are offered."""
+    from app.api._people_search import _check_rate
+
+    person_credential = _person_credential(request, user)
+    owned = _managed(user, person_credential)
+    if not person_credential or (owned is not None and not owned):
+        raise HTTPException(status_code=403, detail={"code": "decision_rights_required"})
+    query = q.strip()
+    if not 2 <= len(query) <= 64:
+        raise HTTPException(status_code=422, detail={"code": "invalid_query", "message": "q must be 2-64 characters"})
+    _check_rate("decision_people", str(user.get("id")))
+    found = users_repo().search_people(query, exclude_user_id="", limit=10 if domain_id is None else 50)
+    if domain_id is not None:
+        found = [p for p in found if user_holds_rights(p["user_id"], domain_id)][:10]
+    return DecisionPeopleOut(people=[DecisionPerson(id=p["user_id"], name=p.get("name"), email=p["email"]) for p in found])
 
 
 @router.get("/bundle", response_model=CompanyDecisionBundleOut)

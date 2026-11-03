@@ -4,11 +4,14 @@ import { useMemo } from 'react'
 import { ApiError } from '../../api/errors'
 import { errorText } from '../../features/decisions/actions'
 import { decisionsApi } from '../../features/decisions/api'
+import { deciderField } from '../../features/decisions/decider'
 import {
   type DecisionDomain,
   domainOptions,
   domainRequired,
   emptyDecisionForm,
+  forSomeoneElse,
+  pickedArea,
   NO_DOMAIN_CHOSEN,
   readDecisionForm,
   toDecisionInput,
@@ -18,6 +21,7 @@ import { improvementApi } from '../../features/improvement/api'
 import { Note, StateView } from '../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
+import { useKnowledgeBack } from '../../features/knowledge/tabs'
 
 interface NewDecisionSearch {
   supersedes?: string
@@ -48,6 +52,7 @@ function recordedText(row: Decision): string {
 }
 
 function NewDecisionRoute() {
+  const decisionsBack = useKnowledgeBack('decisions', DECISIONS_PATH)
   const { api, bootstrap } = Route.useRouteContext()
   const isAdmin = bootstrap.user.is_admin
   const client = useMemo(() => decisionsApi(api), [api])
@@ -72,8 +77,8 @@ function NewDecisionRoute() {
   const submit = async (values: FormValues) => {
     const form = readDecisionForm(values)
     if (domainRequired(superseding, isAdmin) && form.domain_id === NO_DOMAIN_CHOSEN) {
-      throw new ApiError('Choose a domain.', 422, [
-        { field: 'domain_id', message: 'Choose a domain.' },
+      throw new ApiError('Choose an area.', 422, [
+        { field: 'domain_id', message: 'Choose an area.' },
       ])
     }
     const input = toDecisionInput(form, superseding)
@@ -116,17 +121,13 @@ function NewDecisionRoute() {
       {
         kind: 'select',
         name: 'domain_id',
-        label: 'Domain',
+        label: 'Area',
         required: domainRequired(superseding, isAdmin),
         options: domainOptions(data.domains, superseding, isAdmin),
       },
-      {
-        kind: 'text',
-        name: 'decided_by_user_id',
-        label: 'Decided by (user id)',
-        placeholder: 'Leave empty if you decided it',
-        help: 'Someone else decided it? Name them; it stays pending, and binds nothing, until they confirm.',
-      },
+      deciderField(client, bootstrap.user, {
+        areaOf: (values) => pickedArea(values, data.predecessor?.domain_id),
+      }),
       {
         kind: 'text',
         name: 'review_by',
@@ -136,11 +137,11 @@ function NewDecisionRoute() {
         help: 'When to check the decision still holds. Leave empty for no review date.',
       },
     ],
-    values: emptyDecisionForm(superseding, isAdmin),
+    values: emptyDecisionForm(superseding, isAdmin, bootstrap.user.id ?? ''),
     submitLabel: superseding ? 'Supersede decision' : 'Record decision',
     submitDisabled: data.predecessor !== null && data.predecessor.status !== 'active',
     submitConfirm: (values) =>
-      String(values.decided_by_user_id ?? '').trim() === ''
+      !forSomeoneElse(values.decided_by_user_id, bootstrap.user.id ?? '')
         ? {
             title: superseding ? 'Supersede the decision now?' : 'Record this decision?',
             body: superseding
@@ -168,7 +169,7 @@ function NewDecisionRoute() {
         back:
           data.predecessor !== null
             ? { href: decisionPath(data.predecessor.id), label: data.predecessor.title }
-            : { href: DECISIONS_PATH, label: 'Decisions' },
+            : decisionsBack,
       })}
       notes={(data) =>
         data.predecessor !== null &&

@@ -34,6 +34,7 @@ import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PersonPicker, type PersonOption } from './PersonPicker'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import { UrlTabs, type UrlTab } from './UrlTabs'
@@ -107,6 +108,13 @@ export type FormField =
       tools?: CodeTool[]
     })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode; autoComplete?: 'username' })
+  | (FieldBase & {
+      kind: 'person'
+      search: (term: string, values: FormValues) => Promise<PersonOption[]>
+      source: string | ((values: FormValues) => string)
+      initial?: PersonOption | null
+      placeholder?: string
+    })
   | (FieldBase & { kind: 'custom'; render: (field: CustomFieldProps) => ReactNode })
 
 export interface CustomFieldProps {
@@ -279,6 +287,7 @@ function isComputed(spec: FormField): boolean {
   return (
     spec.visibleWhen !== undefined ||
     typeof spec.help === 'function' ||
+    (spec.kind === 'person' && typeof spec.source === 'function') ||
     (spec.kind === 'readonly' && typeof spec.value === 'function')
   )
 }
@@ -503,6 +512,42 @@ function SearchableSelect({
   )
 }
 
+function PersonField({
+  spec,
+  help,
+  errors,
+  values,
+  onChange,
+}: {
+  spec: Extract<FormField, { kind: 'person' }>
+  help: ReactNode
+  errors: readonly unknown[]
+  values: FormValues
+  onChange: (value: string) => void
+}) {
+  const inputId = useId()
+  const [chosen, setChosen] = useState<PersonOption | null>(spec.initial ?? null)
+  const messages = errors.map(errorText).filter((e): e is string => e !== undefined)
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label htmlFor={inputId}>{spec.label}</Label>
+      <PersonPicker
+        id={inputId}
+        search={(term) => spec.search(term, values)}
+        source={typeof spec.source === 'function' ? spec.source(values) : spec.source}
+        value={chosen}
+        placeholder={spec.placeholder}
+        onChange={(person) => {
+          setChosen(person)
+          onChange(person?.id ?? '')
+        }}
+      />
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
 function FieldActionButton({
   action,
   onValue,
@@ -674,6 +719,16 @@ function FieldControl({
                 help={help}
                 required={spec.required}
                 items={spec.options}
+              />
+            )
+          case 'person':
+            return (
+              <PersonField
+                spec={spec}
+                help={help}
+                errors={field.state.meta.errors}
+                values={values}
+                onChange={(next) => field.handleChange(next)}
               />
             )
           case 'secret':
