@@ -26,6 +26,7 @@ import contextlib
 import contextvars
 import functools
 import json
+import logging
 import os
 import threading
 import time
@@ -348,17 +349,24 @@ def exceeded_statement_bound(exc: BaseException) -> bool:
     return getattr(getattr(exc, "orig", exc), "sqlstate", None) in STATEMENT_BOUND_SQLSTATES
 
 
-def _apply_statement_bound(conn: sa.Connection) -> None:
+def _apply_statement_bound(conn, cursor, statement, parameters, context, executemany) -> None:
     remaining = statement_budget_ms()
-    if remaining is not None:
-        timeout_ms = max(1, remaining)
-        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {timeout_ms}")
-        conn.exec_driver_sql(f"SET LOCAL statement_timeout = {timeout_ms}")
+    if remaining is None:
+        return
+    timeout_ms = max(1, remaining)
+    try:
+        with cursor.connection.cursor() as setter:
+            setter.execute(
+                f"SELECT set_config('lock_timeout', '{timeout_ms}', true),"
+                f" set_config('statement_timeout', '{timeout_ms}', true)"
+            )
+    except Exception:
+        logging.getLogger(__name__).debug("db_pg: the statement bound was not applied", exc_info=True)
 
 
 def install_statement_bounds(engine: sa.Engine) -> None:
-    if not sa.event.contains(engine, "begin", _apply_statement_bound):
-        sa.event.listen(engine, "begin", _apply_statement_bound)
+    if not sa.event.contains(engine, "before_cursor_execute", _apply_statement_bound):
+        sa.event.listen(engine, "before_cursor_execute", _apply_statement_bound)
 
 
 def get_engine() -> sa.Engine:

@@ -66,7 +66,7 @@ def test_the_bound_is_local_to_its_transaction(bounded_engine):
 
 def test_installing_twice_registers_one_listener(bounded_engine):
     install_statement_bounds(bounded_engine)
-    assert sa.event.contains(bounded_engine, "begin", _apply_statement_bound)
+    assert sa.event.contains(bounded_engine, "before_cursor_execute", _apply_statement_bound)
 
 
 def test_nested_bounds_share_the_remaining_budget(bounded_engine):
@@ -75,4 +75,15 @@ def test_nested_bounds_share_the_remaining_budget(bounded_engine):
             conn.execute(sa.text("SELECT pg_sleep(0.2)"))
         with bounded_statements(5000), bounded_engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_sleep(1)"))
+    assert caught.value.orig.sqlstate == "57014"
+
+
+def test_each_statement_in_one_transaction_gets_the_time_left(bounded_engine):
+    with (
+        bounded_statements(300),
+        pytest.raises(sa.exc.OperationalError) as caught,
+        bounded_engine.begin() as conn,
+    ):
+        conn.execute(sa.text("SELECT pg_sleep(0.2)"))
+        conn.execute(sa.text("SELECT pg_sleep(0.2)"))
     assert caught.value.orig.sqlstate == "57014"
