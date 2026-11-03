@@ -11031,6 +11031,21 @@
             "title": "Content",
             "type": "string"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Page links in the text with what each resolves to; absent when the text links to no page.",
+            "title": "Links"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -16489,6 +16504,52 @@
           "reach"
         ],
         "title": "ArtifactPageContext",
+        "type": "object"
+      },
+      "ArtifactPageLink": {
+        "properties": {
+          "resolved_page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Page Id"
+          },
+          "status": {
+            "enum": [
+              "resolved",
+              "trashed",
+              "unpublished",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "target",
+          "status"
+        ],
+        "title": "ArtifactPageLink",
         "type": "object"
       },
       "ArtifactPeopleSearchResponse": {
@@ -78298,6 +78359,20 @@
             ],
             "title": "Kind"
           },
+          "links": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArtifactPageLink"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Links"
+          },
           "next_offset": {
             "anyOf": [
               {
@@ -124771,7 +124846,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "2026.45.0"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -39991,6 +39991,11 @@ export interface components {
             /** Content */
             content: string;
             /**
+             * Links
+             * @description Page links in the text with what each resolves to; absent when the text links to no page.
+             */
+            links?: components["schemas"]["ArtifactPageLink"][] | null;
+            /**
              * Next Offset
              * @description Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).
              */
@@ -41435,6 +41440,20 @@ export interface components {
             tags_link_to_list: boolean;
             /** Threads Open */
             threads_open: number;
+        };
+        /** ArtifactPageLink */
+        ArtifactPageLink: {
+            /** Resolved Page Id */
+            resolved_page_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "resolved" | "trashed" | "unpublished" | "unknown";
+            /** Target */
+            target: string;
+            /** Url */
+            url?: string | null;
         };
         /** ArtifactPeopleSearchResponse */
         ArtifactPeopleSearchResponse: {
@@ -62870,6 +62889,8 @@ export interface components {
             content: string;
             /** Kind */
             kind?: ("home" | "page") | null;
+            /** Links */
+            links?: components["schemas"]["ArtifactPageLink"][] | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
