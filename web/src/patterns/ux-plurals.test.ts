@@ -40,6 +40,37 @@ function isOne(expr: ts.Expression): boolean {
 }
 
 const COUNTED_ONE = /(^|[^\w.])1 [A-Za-z]/
+const NUMBER_WORDS = new Set([
+  'is are',
+  'was were',
+  'has have',
+  'it them',
+  'it they',
+  'its their',
+  'this these',
+  'that those',
+  'person people',
+])
+
+function pluralPair(a: string, b: string): boolean {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
+  if (x === y) return true
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  return (
+    long === `${short}s` ||
+    long === `${short}es` ||
+    (short.endsWith('y') && long === `${short.slice(0, -1)}ies`) ||
+    NUMBER_WORDS.has(`${x} ${y}`) ||
+    NUMBER_WORDS.has(`${y} ${x}`)
+  )
+}
+
+function pluralVariants(one: string, other: string): boolean {
+  if (one === other) return false
+  const words = (s: string) => s.split(/\s+/).map((w) => w.replace(/[.,:;!?]+$/, ''))
+  const [a, b] = [words(one), words(other)]
+  return a.length === b.length && a.every((w, i) => pluralPair(w, b[i] ?? ''))
+}
 
 function wordName(e: ts.Expression): boolean {
   if (ts.isIdentifier(e)) return WORD_NAME.test(e.text)
@@ -56,8 +87,9 @@ function literalText(e: ts.Expression): string | null {
 
 function pickedWords(a: ts.Expression, b: ts.Expression): boolean {
   const [x, y] = [unwrap(a), unwrap(b)]
-  const plain = (e: ts.Expression) => ts.isStringLiteralLike(e) || wordName(e)
-  if (plain(x) && plain(y)) return true
+  if (wordName(x) || wordName(y))
+    return (wordName(x) || ts.isStringLiteralLike(x)) && (wordName(y) || ts.isStringLiteralLike(y))
+  if (ts.isStringLiteralLike(x) && ts.isStringLiteralLike(y)) return pluralVariants(x.text, y.text)
   const [tx, ty] = [literalText(x), literalText(y)]
   if (tx === null || ty === null) return false
   return COUNTED_ONE.test(tx) || COUNTED_ONE.test(ty)
@@ -115,12 +147,12 @@ function exemptions(): Record<string, Exemption> {
 describe('plurals: detector', () => {
   it('flags a word picked by comparing a count with one', () => {
     const source = `const a = \`\${n} \${n === 1 ? 'table' : 'tables'}\`
-const b = \`item\${count !== 1 ? 's' : ''}\`
+const b = \`item\${count !== 1 ? 's' : ''}\` + (n === 1 ? 'it was' : 'they were')
 const c = n === 1 ? '1 hour' : \`\${n} hours\`
 const d = (n: number, one: string, many: string) => (n === 1 ? one : many)
 const e = rows.length === 1 ? noun.one : noun.other
 const f = n === 1 ? \`1 tool isn't available\` : \`\${n} tools aren't available\``
-    expect(manualPlurals(source)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(manualPlurals(source)).toEqual([1, 2, 2, 3, 4, 5, 6])
   })
 
   it('ignores a comparison with one that picks something other than words, or a singular sentence of its own', () => {
@@ -128,6 +160,8 @@ const f = n === 1 ? \`1 tool isn't available\` : \`\${n} tools aren't available\
 const b = calls === 1 ? TABLES : []
 const c = pluralize(n, 'table')
 const d = n === 1 ? \`Archived “\${title}”\` : \`Archived \${n} conversations\`
+const f = step === 1 ? 'make-slide__page is-on' : 'make-slide__page'
+const g = step === 1 ? '2 changes since v1' : '1 change since v2'
 const e = days === 1 ? 'yesterday' : \`\${days} days ago\``
     expect(manualPlurals(source)).toEqual([])
   })

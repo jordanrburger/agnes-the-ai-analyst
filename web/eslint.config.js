@@ -169,6 +169,37 @@ const noLoadingText = {
 const PLURAL_WORD_NAME = /^(one|many|other|singular|plural|noun|word)s?$/i
 const COUNTED_ONE = /(^|[^\w.])1 [A-Za-z]/
 const COMPARISONS = new Set(['===', '==', '!==', '!='])
+const NUMBER_WORDS = new Set([
+  'is are',
+  'was were',
+  'has have',
+  'it them',
+  'it they',
+  'its their',
+  'this these',
+  'that those',
+  'person people',
+])
+
+function pluralPair(a, b) {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
+  if (x === y) return true
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  return (
+    long === `${short}s` ||
+    long === `${short}es` ||
+    (short.endsWith('y') && long === `${short.slice(0, -1)}ies`) ||
+    NUMBER_WORDS.has(`${x} ${y}`) ||
+    NUMBER_WORDS.has(`${y} ${x}`)
+  )
+}
+
+function pluralVariants(one, other) {
+  if (one === other) return false
+  const words = (s) => s.split(/\s+/).map((w) => w.replace(/[.,:;!?]+$/, ''))
+  const [a, b] = [words(one), words(other)]
+  return a.length === b.length && a.every((w, i) => pluralPair(w, b[i] ?? ''))
+}
 
 function isOne(node) {
   return node.type === 'Literal' && node.value === 1
@@ -188,10 +219,15 @@ function templateText(node) {
 }
 
 function picksPluralWords(a, b) {
-  const plain = (n) => (n.type === 'Literal' && typeof n.value === 'string') || pluralWordName(n)
-  if (plain(a) && plain(b)) return true
-  if (a.type === 'TemplateLiteral' && a.expressions.length === 0 && plain(b)) return true
-  if (b.type === 'TemplateLiteral' && b.expressions.length === 0 && plain(a)) return true
+  const text = (n) =>
+    n.type === 'Literal' && typeof n.value === 'string'
+      ? n.value
+      : n.type === 'TemplateLiteral' && n.expressions.length === 0
+        ? n.quasis[0].value.cooked
+        : null
+  if (pluralWordName(a) || pluralWordName(b))
+    return (pluralWordName(a) || text(a) !== null) && (pluralWordName(b) || text(b) !== null)
+  if (text(a) !== null && text(b) !== null) return pluralVariants(text(a), text(b))
   const [ta, tb] = [templateText(a), templateText(b)]
   return ta !== null && tb !== null && (COUNTED_ONE.test(ta) || COUNTED_ONE.test(tb))
 }
