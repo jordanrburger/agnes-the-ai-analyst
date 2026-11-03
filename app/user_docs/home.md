@@ -48,6 +48,15 @@ When there is nothing to pick, or the number you want doesn't exist yet, choose 
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
 - Drag tiles to reorder them, and remove one from its menu (with **Undo**).
 
+## Usage numbers
+
+When your admin has turned usage numbers on, **Add a number** also has a **Usage** group: counts {{ brand }} already keeps about how it is used, with no artifact behind them. Each one counts the last 30 days and shows the change against the 30 days before.
+
+- **Your questions** and **Your agent runs finished** count only you, and the tile says *just you*.
+- People who can see the usage figures on the admin pages also get **Questions on this instance**, **Agent runs finished on this instance** and **Active people on this instance**, which count everyone and say so on the tile. Active people shows no change, because one person active in both periods can't be split between them.
+- They are counted facts only. For a figure built on assumptions, such as time saved, choose **Ask {{ brand }} to track a number…** and {{ brand }} builds an artifact whose assumptions you can see.
+- A usage tile refreshes, reorders and is removed like any other. If usage numbers are turned off, or you stop being able to see an instance-wide one, the tile says so instead of a number.
+
 ## Pinning a number from a chat answer
 
 When a chat answer comes from a query that returned exactly one number, **Pin to Home** appears among the answer's actions. One click makes a private artifact for that query, owned by you and visible to nobody else, and pins it to your Home. The value shows at once.

@@ -343,6 +343,11 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
     ),
+    "home_usage_numbers": SweptFlag(
+        ("features", "home_usage_numbers"),
+        (StatusProbe("analyst_a", "/api/me/home/usage/my_questions", (404,), (200, 501)),),
+        surface_needs_on=("home_dashboard", "artifacts"),
+    ),
     "knowledge_repository": SweptFlag(
         ("knowledge_repository", "enabled"),
         (

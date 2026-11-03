@@ -1,0 +1,2 @@
+### Added
+- Home's **Add a number** dialog can offer a **Usage** group of counted numbers that need no artifact: your questions and your agent runs finished, and for people who can see the admin usage figures the same counts for the whole instance plus active people. Each counts the last 30 days against the 30 before and says on the tile whether it counts just you or everyone. Behind the `home_usage_numbers` switch (off by default); Postgres-backed instances only.
