@@ -54,6 +54,7 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
@@ -146,6 +147,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {

@@ -1,8 +1,10 @@
-version: outfitters-mini-1
+version: outfitters-mini-2
 eval_agent: eval-agent
 answer_model: claude-sonnet-5-5
 judge_model: claude-sonnet-5-5
 second_judge_model: claude-opus-5-5
+extraction_model: claude-haiku-5-5
+ontology_model: claude-sonnet-5-5
 judge_prompt_sha256: a1c9a0af54fca2092cfed93b179c31b8e11518863e0363911a30fb9659e0256d
 runs_per_case: 3
 margin: 0.2
@@ -11,12 +13,20 @@ thresholds:
   regression_drop: 0.05
   judge_agreement: 0.8
   judge_sample: 0.2
+  test_bars:
+    platform: 0.1
+    graph: 0.05
+  graph_tool_use:
+    min_candidate_share: 0.25
 estimate:
   answer_input_tokens: 20000
   answer_cache_read_tokens: 60000
   answer_output_tokens: 1500
   judge_input_tokens: 1500
   judge_output_tokens: 120
+  extraction_output_tokens: 1500
+  extraction_retry_share: 0.15
+  ontology_output_tokens: 3000
 files:
   targets:
     path: targets.yaml
@@ -24,3 +34,19 @@ files:
   regression:
     path: regression.yaml
     sha256: 69eb31da8c331b5c7870937ddf54fa63a4e6acca3b245ffa5405b50438a91266
+  documents:
+    path: documents
+    sha256: b517421aacdf823baa3666623f69de0ff9eabb669b9516c526cff1d3af60c1dd
+  document_index:
+    path: documents.jsonl
+    sha256: 7454ef7ee33538ce9485cd9db3cab013cfa4bc9a9de84dc470831d5b1c3fab3c
+  facts:
+    path: facts.jsonl
+    sha256: 4123415a489fec4a0742b4841fb98ac0e88adf56e36d87020e35e491afacb3d3
+  split:
+    path: split.json
+    sha256: 73faa93d9b2bba1505ef23f77335f522cf06f020300f725a73dd8222f131d7a7
+  build:
+    path: saved_build
+    sha256: 6e6b7a708417975e525f161536bfb3d588edb6770aa3cc2326b8723e41209ce0
+repo_commit: af84f336dcfc6478c9c2e4c6932befe5b6c60c4c

@@ -39,13 +39,14 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes artifact page list\|show\|read\|versions` | Pages and version history live on the server; output labels server origin. |
-| `agnes artifact collection members\|parents` | Artifact Collection membership is server app-state, never pulled locally; output labels server origin. |
-| `agnes artifact collection map` | Collection membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
+| `agnes artifact space members\|parents` | Space membership is server app-state, never pulled locally; output labels server origin. |
+| `agnes artifact space map` | Space membership, Pages and effective reader roles live on the server and are never pulled locally; output labels server origin. |
 | `agnes artifact agent-access list` | Agent content grants are server app-state; output labels server origin. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
 | `agnes artifact list` | artifacts, their readership and the caller's tags are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes artifact knowledge` | the bundle is assembled on the server from an artifact's versions, decisions, comments and links, all server app-state never pulled locally; text output ends with `source: server`. |
+| `agnes artifact export` | the archive is assembled on the server from an artifact's versions, Pages, comments and decisions, all server app-state never pulled locally; text output ends with `source: server`. |
 | `agnes artifact follow list\|settings` and `agnes artifact events` | follows, the personal agent settings and the event feed are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |

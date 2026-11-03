@@ -316,27 +316,28 @@ _Avoid_: Subdirectory manifest, manifest path (Claude Code's `path` names the fi
 ## Artifacts
 
 **Artifact Page**:
-A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of an Artifact Collection.
+A page within an Artifact, with a stable reader link and its own version history. A Page can have an authored HTML presentation or be written in Markdown; agents can read its Markdown representation. Pages share the Artifact's access rules; its original document is the Home Page. A Page is not an independently shared member of a Space.
 
-**Artifact Collection**:
-A thematic published space with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a collection without changing its identity, document history or sharing. An Artifact, including another collection, may belong to several Artifact Collections; membership grants no access to their contents.
-Use the full name when distinguishing it from a Library Collection. Within an explicit Artifact context, collection is the shorthand.
+**Space**:
+A thematic published place with its own stable link, connecting independently shared Artifacts. Its Home Page can present an automatically maintained overview or authored content with its own design. An existing Artifact can become a Space without changing its identity, document history or sharing. An Artifact, including another Space, may belong to several Spaces; membership grants no access to their contents. In Czech, Prostor.
+_Avoid_: Artifact Collection, collection (a Collection holds Documents in the Library), workspace (the template a sandbox starts from), conversation space (a Chat Channel)
 
-**Artifact Collection map**:
-A reader's navigation view of an Artifact Collection, showing its nested collections, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the collection context used to reach it. The collection's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the collection's settings. Navigation names, roles and structure are also available to authored Artifact scripts that render the map; document contents and live data keep their independent access rules.
-_Avoid_: Knowledge Graph, Artifact connections (different features)
+**Space map**:
+A reader's navigation view of a Space, showing its nested Spaces, member Artifacts and their Pages, the reader's current location and their own access. A tree beside the document and a full-screen visual map follow the Space context used to reach it. The Space's audience can discover the names of its direct members, including locked members, without gaining access to their contents or seeing behind a locked branch. The author chooses whether navigation starts open; the reader can always open or close it. Editing the structure stays in the Space's settings. Navigation names, roles and structure are also available to authored Artifact scripts that render the map; document contents and live data keep their independent access rules.
+_Avoid_: Artifact Collection map, Knowledge Graph, Artifact connections (different features)
 
-**Collection navigation**:
-An optional header showing the route through Artifact Collections to the current Artifact or Artifact Page. Its breadcrumbs follow the route the reader used, rather than assigning one permanent parent to a document. The outer collection controls the header for that route; opening a nested collection directly uses that collection's choice.
+**Space navigation**:
+An optional header showing the route through Spaces to the current Artifact or Artifact Page. Its breadcrumbs follow the route the reader used, rather than assigning one permanent parent to a document. The outer Space controls the header for that route; opening a nested Space directly uses that Space's choice.
+_Avoid_: Collection navigation
 
-**Compact collection overview**:
-A denser card view of an Artifact Collection, showing the same available documents, groups and order as the ordinary card and list views.
+**Compact Space overview**:
+A denser card view of a Space, showing the same available documents, groups and order as the ordinary card and list views.
 
 **Home Page**:
-The introductory page of an Artifact or Artifact Collection. A collection can show a current overview of its available members or its authored document. The authored document keeps its own version history; the current member overview does not reconstruct historical membership.
+The introductory page of an Artifact or Space. A Space can show a current overview of its available members or its authored document. The authored document keeps its own version history; the current member overview does not reconstruct historical membership.
 
 **Artifact**:
-A document with a Home Page and optional additional Artifact Pages, published at a stable link, with presentations for people and Markdown representations for agents, versions, sharing levels and comments. Its Pages share its access rules and retain their own histories. Artifacts can connect through Artifact Collections while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
+A document with a Home Page and optional additional Artifact Pages, published at a stable link, with presentations for people and Markdown representations for agents, versions, sharing levels and comments. Its Pages share its access rules and retain their own histories. Artifacts can connect through Spaces while keeping their independent identities and permissions. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
 **Reader host**:
@@ -730,7 +731,7 @@ The kind of credential that started a chat conversation, or later drove it: a pe
 _Avoid_: Session source, channel
 
 **Private Session**:
-A chat session no other person can join, drive or receive results from, made so by the first read in it that only its starter may see, such as a Passthrough read, and never made shared again. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis. Unless it has read the starter's Personal Knowledge Repository, anyone with Transcript access still reads its transcript in the admin session viewer, and every such read is audited. A read of the starter's Personal Knowledge Repository also makes a session private, never in a session an agent opened to answer another person's agent; once it has, the admin session viewer shows only that the session exists, not its messages, and what it hands on carries the same rule.
+A chat session no other person can join, drive or receive results from, made so by the first read in it that only its starter may see, such as a Passthrough read, and never made shared again. The one exception is an answer to another person's agent that its starter approved. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis. Unless it has read the starter's Personal Knowledge Repository, anyone with Transcript access still reads its transcript in the admin session viewer, and every such read is audited. A read of the starter's Personal Knowledge Repository also makes a session private, never in a session an agent opened to answer another person's agent; once it has, the admin session viewer shows only that the session exists, not its messages, and what it hands on carries the same rule.
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 ## Agent Wallet
@@ -1350,6 +1351,19 @@ _Avoid_: Channel grant, channel access, channel permissions
 **Channel Thread**:
 One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. The interface calls it a "team topic" and lists them as "Team topics"; marking one done affects everyone in the channel. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
+
+**Agent Channel**:
+A Chat Channel of exactly two people where their agents ask each other things for them, one Channel Thread per matter. It is created by the first question between the two and reused for every later one, in either direction, and both people read it and can write in it. The answering agent answers by itself, or asks its owner first when it must. Exists only where agent exchanges are turned on.
+The interface prefixes its name with *A2A* and lists it under an *Agent channels* label.
+_Avoid_: Agent chat, team channel (a Chat Channel with one shared agent), delegation (a private sub-request under the caller's identity)
+
+**Sharing Rules**:
+What a person allows their answering agent to share when another person's agent asks: their own words, together with who may ask and which of their other agents it may consult. Without them nobody's agent can ask that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must. Exists only where agent exchanges are turned on.
+_Avoid_: Privacy settings, permissions (those are grants), standing instructions (preferences for how an agent works for its own owner)
+
+**Agent Handoff**:
+Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
+_Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.

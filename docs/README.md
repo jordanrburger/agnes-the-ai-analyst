@@ -60,6 +60,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`RBAC.md`](RBAC.md) — access control: groups, members, resource grants
 - [`embedded-pages.md`](embedded-pages.md) — the reviewed list of older pages Agnes may frame inside its own Inbox pane, and the rule that keeps every other page unframeable
 - [`facts-fragmentation-audit.md`](facts-fragmentation-audit.md) — read-only report on duplicate nodes in the fact graph: surplus nodes per type, which clusters span disjoint collections, and what today's ingest rules already catch
+- [`facts-quality-report.md`](facts-quality-report.md) — read-only before-and-after measure of Knowledge Graph quality: counts, known Entities, named checks and a capped evidence sample, with what each number can't tell you
 - [`table-access-policies.md`](table-access-policies.md) — per-table SQL policies: row filtering + column masking by caller identity
 - [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential, refusals and their next steps
 - [`user-documentation.md`](user-documentation.md) — the end-user guide shipped in every instance (`app/user_docs/`, served at `/documentation`): page format, the per-instance rules, and how to keep it true

@@ -66,7 +66,7 @@ mount or absorb them.
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [x] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
-- [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (decided: design-system `AnswerActions` copies; "Message copied" toast on success, failure is the design system's)
+- [x] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions` (React: design-system `AnswerActions` copies; "Message copied" from `onCopy` once the copy succeeded, "Couldn't copy to clipboard" from `onCopyError`, design 17.1.0, TEAG-1078)
 - [x] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
 - [x] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls` (design-system `AnswerActions`)
 - [x] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
@@ -109,7 +109,8 @@ mount or absorb them.
 - [x] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
 - [x] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
 - [x] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
-- [x] Silent background reconnect, exponential backoff, 3 attempts, then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [x] Silent background reconnect, exponential backoff, 3 attempts (2 minutes after a restart notice, see below), then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [x] After a `server_restarting` error frame, reconnect keeps retrying with backoff (1 s doubling to 10 s) for up to 2 minutes before the failure copy; an info notice "<brand> is restarting…" shows meanwhile and turns into a "back" notice on `ready` (no Retry: the crash-respawn path redelivers the pending question itself) — `scheduleRestartReconnect`, `RESTARTING_NOTICE_ID`
 - [x] Close 4404 / 4409: no retry, same failure copy — `wsCloseAction`, `WS_CLOSE_REJECTED`
 - [x] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
 - [x] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`
@@ -255,7 +256,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 - [x] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx` (decided: the design-system `QuestionBlock` sits in the answer, scrolled into view; the composer reads "Pick an answer above…")
 - [x] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
-- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle)
+- [x] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx` (decided: the design-system block steps through the questions, "1 of N" with Back/Next, instead of a Show/Hide toggle; confirmed by Evgeniia, 2026-11-02, U37)
 - [x] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland` (React: answering, or the close button to dismiss)
 - [x] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx` (React: `AnswerSummary` with the island's words — Skipped, Timed out, Not answered, Nobody could answer)
 - [x] Refused answer reopens the card — `reopenQuestionCard`
@@ -398,7 +399,7 @@ No @mentions or mode chips exist on the Jinja page.
 ### Hero
 
 - [x] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting` (React: `greeting.ts`)
-- [x] Orb, brand mark or brand monogram — `#chat-hero` (decided: a branded instance shows the brand monogram through `LogoOrMonogram`; the bootstrap carries `has_logo`, not the mark SVG)
+- [x] Orb, brand mark or brand monogram — `#chat-hero` (React: a branded instance shows `logo_mark_svg` through `LogoOrMonogram` `src`, from `nav.brand.logo_mark` (an uploaded `<img>` mark resolved to its image by `rail_model._logo_image_uri`), and the monogram only when no mark is set; ported, U12, TEAG-1187)
 - [x] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar` (`AgentAvatar` `track`)
 - [x] Agent name as the page heading and picker — `#chat-agent-select` (slice 2's `AgentPicker`, moved into the hero as its `h1`)
 - [x] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription` (topic copy on an empty topic too)

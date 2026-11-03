@@ -89,7 +89,7 @@ const GLYPHS: Record<FlowGlyph, ComponentType<{ size?: number; 'aria-hidden'?: b
   workflow: WorkflowIcon,
   check: CheckIcon,
   end: FlagIcon,
-  collection: Folder,
+  space: Folder,
   artifact: FileText,
   page: File,
   locked: Lock,

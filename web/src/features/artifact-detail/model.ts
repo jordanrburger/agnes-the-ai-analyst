@@ -70,21 +70,21 @@ export const shareLinks = (artifact: ArtifactDetail): ShareLink[] =>
       ]
     : []
 
-const hasCollectionShareId = (value: string | null | undefined): value is string =>
+const hasSpaceShareId = (value: string | null | undefined): value is string =>
   Boolean(value && /^[A-Za-z0-9_-]{1,128}$/.test(value))
 
-export const collectionPath = (
-  collection: unknown,
+export const spacePath = (
+  space: unknown,
   value: unknown,
   currentShareId?: string | null,
 ): string[] => {
-  if (!hasCollectionShareId(typeof collection === 'string' ? collection : undefined)) return []
-  const parent = collection as string
+  if (!hasSpaceShareId(typeof space === 'string' ? space : undefined)) return []
+  const parent = space as string
   if (parent === currentShareId) return []
   if (typeof value !== 'string' || value.length > 1031) return [parent]
   const ids = value.split(',')
   return ids.length <= 8 &&
-    ids.every(hasCollectionShareId) &&
+    ids.every(hasSpaceShareId) &&
     new Set(ids).size === ids.length &&
     ids.at(-1) === parent &&
     !ids.includes(currentShareId ?? '')
@@ -92,35 +92,35 @@ export const collectionPath = (
     : [parent]
 }
 
-export const memberCollectionPath = (ancestors: string[], shareId?: string | null): string[] => {
-  if (!hasCollectionShareId(shareId)) return []
+export const memberSpacePath = (ancestors: string[], shareId?: string | null): string[] => {
+  if (!hasSpaceShareId(shareId)) return []
   const path = [...ancestors, shareId]
   return path.length <= 8 && new Set(path).size === path.length ? path : [shareId]
 }
 
-export const collectionManageHref = (
+export const spaceManageHref = (
   artifactId: string,
-  collectionShareId?: string | null,
+  spaceShareId?: string | null,
   path?: string[],
 ) => {
   const canonical = `/artifacts/${encodeURIComponent(artifactId)}`
-  const ids = collectionPath(collectionShareId, path?.join(','))
+  const ids = spacePath(spaceShareId, path?.join(','))
   if (!ids.length) return canonical
-  const query = new URLSearchParams({ collection: ids.at(-1)! })
-  if (path?.length) query.set('collection_path', ids.join(','))
+  const query = new URLSearchParams({ space: ids.at(-1)! })
+  if (path?.length) query.set('space_path', ids.join(','))
   return `${canonical}?${query}`
 }
 
-export const collectionReaderHref = (
+export const spaceReaderHref = (
   memberUrl: string | null | undefined,
-  collectionUrl: string | null | undefined,
-  collectionShareId?: string | null,
+  spaceUrl: string | null | undefined,
+  spaceShareId?: string | null,
   path?: string[],
   hints?: Record<string, string>,
 ): string | null => {
   if (!memberUrl) return null
   try {
-    const homepage = new URL(collectionUrl || memberUrl)
+    const homepage = new URL(spaceUrl || memberUrl)
     const member = new URL(memberUrl, homepage)
     if (
       !['https:', 'http:'].includes(homepage.protocol) ||
@@ -130,17 +130,16 @@ export const collectionReaderHref = (
       )
     )
       return memberUrl
-    const ids = collectionPath(collectionShareId, path?.join(','), member.pathname.split('/')[2])
+    const ids = spacePath(spaceShareId, path?.join(','), member.pathname.split('/')[2])
     const query = new URLSearchParams()
     for (const key of ['v', 'vs']) {
       const value = member.searchParams.get(key)
       if (value && /^[1-9]\d{0,8}$/.test(value)) query.set(key, value)
     }
     if (ids.length) {
-      query.set('collection', ids.at(-1)!)
-      if (path?.length) query.set('collection_path', ids.join(','))
-      for (const [key, value] of Object.entries(collectionViewHints(hints ?? {})))
-        query.set(key, value)
+      query.set('space', ids.at(-1)!)
+      if (path?.length) query.set('space_path', ids.join(','))
+      for (const [key, value] of Object.entries(spaceViewHints(hints ?? {}))) query.set(key, value)
     }
     member.search = query.toString()
     member.hash = ''
@@ -160,12 +159,12 @@ export const readerVersion = (value: unknown): number | undefined => {
   return Number.isSafeInteger(number) && number > 0 && number <= 999999999 ? number : undefined
 }
 
-export const collectionViewHints = (raw: Record<string, unknown>): Record<string, string> => {
+export const spaceViewHints = (raw: Record<string, unknown>): Record<string, string> => {
   const result: Record<string, string> = {}
   for (const [key, maximum, minimum] of [
-    ['collection_position', 10000000, 0],
-    ['collection_offset', 100000, 0],
-    ['collection_limit', 100, 1],
+    ['space_position', 10000000, 0],
+    ['space_offset', 100000, 0],
+    ['space_limit', 100, 1],
   ] as const) {
     const input = raw[key]
     const value = typeof input === 'number' && Number.isSafeInteger(input) ? String(input) : input
@@ -177,8 +176,7 @@ export const collectionViewHints = (raw: Record<string, unknown>): Record<string
     )
       result[key] = String(Number(value))
   }
-  if (typeof raw.collection_q === 'string' && raw.collection_q.length <= 200)
-    result.collection_q = raw.collection_q
+  if (typeof raw.space_q === 'string' && raw.space_q.length <= 200) result.space_q = raw.space_q
   return result
 }
 

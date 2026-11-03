@@ -426,6 +426,36 @@ class ConversationArtifact(BaseModel):
     comment_url: str | None = None
 
 
+class AgentExchangeChoice(BaseModel):
+    """One answer the owner can send to another person's agent with one click."""
+
+    answer: str
+    label: str
+    text: str
+
+
+class AgentExchangeCardLabels(BaseModel):
+    """The card's words in the owner's language."""
+
+    card_status: str
+    card_answered: str
+    btn_send: str
+    btn_edit: str
+    btn_decline: str
+    btn_send_edited: str
+    btn_cancel: str
+
+
+class AgentExchangeCard(BaseModel):
+    """A decision brief: the answers the owner can send to another person's agent."""
+
+    lang: str
+    choices: list[AgentExchangeChoice]
+    edit_prefix: str
+    edit_text: str
+    labels: AgentExchangeCardLabels
+
+
 class AgentQuestionCard(BaseModel):
     """A question an agent put to this reader, and whether it is still open."""
 
@@ -435,6 +465,8 @@ class AgentQuestionCard(BaseModel):
     expires_at: ChatStamp | None = None
     answered: bool
     answered_late: bool
+    for_owner: bool = False
+    exchange: AgentExchangeCard | None = None
 
 
 class StandingInstructionEvent(BaseModel):

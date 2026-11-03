@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import type { AdminTablesClient } from './api'
+import { filtersProblem } from './whereFilters'
 
 type RegisterRequest = components['schemas']['RegisterTableRequest']
 
@@ -259,6 +260,7 @@ export function validateRegister(form: RegisterForm): string | null {
     return 'A partition-by column is required for the partitioned strategy.'
   if (shape.filter && parseFilters(form.whereFilters) === null)
     return 'The row filter must be a JSON array of filters.'
+  if (shape.filter) return filtersProblem(form.whereFilters)
   return null
 }
 

@@ -9,7 +9,7 @@ import {
   cardWho,
 } from './columns'
 import { addMenu, newFolderAction, offersUpload } from './addMenu'
-import { displayName, humanize } from './display'
+import { displayName, humanize, publishedByOrganization } from './display'
 import { accessLabel, inReview, ownerLine } from './sharing'
 import { describe, expect, it } from 'vitest'
 import { dropKind, dragOf } from './drag'
@@ -510,5 +510,17 @@ describe('a share waiting for an admin', () => {
     expect(inReview(entry('p1', { visibility: 'private', visibility_label: 'Private' }))).toBe(
       false,
     )
+  })
+})
+
+describe('organization trust mark', () => {
+  it('marks what the organization published, never a connection it registered', () => {
+    expect(publishedByOrganization(entry('p', { trust_level: 'org' }))).toBe(true)
+    expect(publishedByOrganization(entry('b', { marketplace_builtin: true }))).toBe(true)
+    expect(
+      publishedByOrganization(
+        entry('c', { trust_level: 'org' }, { section: { ...SECTION, key: 'mcp_source' } }),
+      ),
+    ).toBe(false)
   })
 })

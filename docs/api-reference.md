@@ -2901,12 +2901,19 @@ refused with `409 facts_exclude_paths_disabled` and a stored list is ignored.
 removes up to `sweep_limit` edges and nodes left with no evidence, with the
 end-of-pass orphan sweep's rule and 15-minute grace period. Repeat until
 `done` is true. `dry_run` returns `files_excluded`, `files_with_claims` and
-`claims` and writes nothing. Collections another SharePoint connection also
-routes into are left alone and counted as `shared_collections_skipped`. `404`
-while the switch is off; `409 facts_exclude_paths_empty` when the connection
-has no exclude paths; `409 facts_extraction_running` while a facts pass runs
-for it and `409 facts_batch_in_flight` while any of its documents sit in a
-submitted batch. CLI:
+`claims` and writes nothing, and counts exactly what a real call deletes. In a
+collection other SharePoint connections also route into, a file is pruned only
+when every one of them excludes it; a collection where another connection has
+no exclude paths can match nothing and is counted as
+`shared_collections_skipped`. An excluded file holding claims is left in place
+when a byte-identical copy in its collection is not excluded, because that
+copy's evidence sits on it and nothing would re-extract the copy; a dry run and
+the `done` call count these as `files_kept_for_copy` and
+`claims_kept_for_copy`. `404` while the switch is off;
+`409 facts_exclude_paths_empty` when the connection has no exclude paths;
+`409 facts_extraction_running` while a facts pass runs for it or another
+connection feeding a pruned collection, and `409 facts_batch_in_flight` while
+any of their documents sit in a submitted batch. CLI:
 `agnes admin sharepoint facts-config <id> --exclude-path '<glob>'` and
 `agnes admin sharepoint facts-prune-excluded <id> [--dry-run]`, which repeats
 the call until done.
@@ -5772,16 +5779,17 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/pages/{page_id} — `GET` reads page metadata under parent access. `DELETE` (Editor) moves it to the bin, `204`, retaining versions.
 - /api/artifacts/{artifact_id}/pages/{page_id}/content — `GET ?version=&offset=0&limit=40000` returns `{artifact_id, page_id, title, version, representation, sha256, total_chars, offset, truncated, next_offset, content}`. Offsets are characters; limit is 1-200000. Continue at `next_offset` when truncated. Content is untrusted text.
 - /api/artifacts/{artifact_id}/pages/{page_id}/versions — `GET` returns `{data: [...]}` revision history under parent access. `POST {markdown, base_version, title?, note?}` (Editor) publishes a revision and returns updated page metadata; stale bases are refused.
+- /api/artifacts/{artifact_id}/archive — `GET` (Editor or admin) the whole artifact as one ZIP (`application/zip`, attachment `<id>.zip`), `agnes-artifact-export` schema 3: a readable vault (`README.md`, `Home.md`, one Markdown file per Page) plus `.agnes/manifest.json` and the byte-exact history under `.agnes/history/`; `?scope=history` (default) holds every retained revision, all Pages including trashed, comments with replies and form responses, decisions, related and Space links, cover and settings, `?scope=current` only each Page's displayed revision (`422` for another value); people by display name only, no ids, emails, sharing, passwords, webhooks or live-data settings. Built from one database snapshot and verified before it is sent: `409 export_incomplete` when a stored file is missing, `413 too_large` over `artifacts.limits.max_transfer_bytes` (default 512 MiB), `413 export_too_large` when the metadata alone passes `artifacts.limits.max_transfer_manifest_bytes` (default 128 MiB). One unit of the caller's hourly ZIP budget (all artifacts together) per ZIP (`429 quota_exceeded`). Behind the rollout switch `artifact_knowledge_spaces`: `404 artifact_knowledge_spaces_disabled` while it is off. CLI `agnes artifact export`; no MCP tool (binary archive). Audited as `artifact.exported`.
 - /api/artifacts/{artifact_id}/pages/{page_id}/restore — `POST` (Editor) restores a trashed page, `204`. All page routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. MCP: `artifact_page_list`, `artifact_page_get`, `artifact_page_read`, `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`, `artifact_page_restore`, `artifact_page_versions`, hidden while the switch is off. Pages have no separate sharing or live-data execution.
 - /api/artifacts/{artifact_id}/agent-content-grants — `GET` returns `{data: [{artifact_id, agent_id, granted_by, created_at}]}`; human artifact owner only. CLI `agnes artifact agent-access list`; MCP `artifact_agent_content_grants`.
 - /api/artifacts/{artifact_id}/agent-content-grants/{agent_id} — `PUT` explicitly grants content editing and `DELETE` revokes it, both `204`; human artifact owner only. Agent principals and agent PATs cannot grant themselves access. The agent still needs current read access to the artifact; this grant gives no sharing or settings authority. CLI `agnes artifact agent-access grant|revoke`; MCP `artifact_agent_content_grant|artifact_agent_content_revoke`. Postgres-only, behind `artifact_knowledge_spaces`.
-- /api/artifacts/{artifact_id}/collection — `PUT {enabled: bool}` marks an ordinary artifact as an Artifact Collection, or disables that marker; Editor required, `204`. Disable requires an empty collection (`409 invalid_state`). Its content, versions, comments and sharing stay independent of its membership.
-- /api/artifacts/{artifact_id}/collection-members — `GET` (Reader) returns `{data: [{id, title, share_id, status, position}], partial}` in membership order. Only independently readable members appear; `partial: true` indicates unavailable members without disclosing their identities or titles.
-- /api/artifacts/{artifact_id}/collection-curation — `GET` (Reader) returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation, members: [{id, group_label}], partial}`. `PUT` (Editor) accepts `{base_revision, base_incarnation, home_mode, index_layout, members, navigation_enabled?, map_initially_open?}` and atomically saves the complete ordered membership, optional group labels and homepage settings. Modes are `authored` or `index`; layouts are `cards`, `compact` or `list`. Omitted optional preferences retain their current value. `map_initially_open` controls only the initial map state and requires the map rollout when supplied; the reader can always toggle the map. Copy both concurrency tokens unchanged. A stale token or inaccessible existing membership returns generic `409 collection_curation_conflict`; new members need independent read access. At most 1,000 members may be curated together. Existing authored content, versions and sharing are retained.
-- /api/artifacts/{artifact_id}/collection-index — `GET` (Reader) returns the current independently readable member overview as JSON, or with `representation=markdown`. `limit` is 1–100, `offset` addresses visible items and `next_offset` signals continuation. Optional `q` (at most 200 characters) matches all terms against accessible titles, summaries and groups before pagination, with case and diacritic folding. More than 1,000 source memberships returns `409 collection_index_too_large`. This effective read does not change authored source, version or export semantics. Both new operations require `artifact_collection_reader` as well as `artifact_knowledge_spaces`; off returns `404 artifact_collection_reader_disabled`. MCP: `artifact_collection_curation`, `artifact_collection_curate`, `artifact_collection_index`; CLI: `agnes artifact collection curation|curate|index`.
-- /api/artifacts/{artifact_id}/collection-map — `GET` (Reader) returns a bounded hierarchy snapshot with `root`, `current_id`, `current_url`, `initially_open`, occurrence-based `nodes`, typed `edges`, `focus_path`, `offset`, `limit`, `has_more`, continuation URLs, `map_url`, `partial` and `source="server"`. Optional `focus_path` and `current_path` are comma-separated share IDs including the root, at most eight unique IDs and 1031 characters. `current_page_id` and positive `current_version` retain the shown Page/document identity. `limit` is 1–100 (default 50) independently for the focused branch’s Page and member lists; `offset` is 0–100000 and advances both slices until both are exhausted. The snapshot is capped at 400 occurrences with explicit branch continuations. `include_links=false` by default; enabled reference edges connect only readable loaded Artifacts. A readable collection exposes direct live member titles in this map even when locked, but no locked descendants or contents. Navigation metadata may also be rendered inside authored HTML and read by its scripts; no document bodies, query SQL, live results or reader credentials are included. Ordinary member/index APIs retain their filtered-title policy. Requires `artifact_collection_map` as well as the two existing knowledge-space/reader rollouts; off returns `404 artifact_collection_map_disabled`. MCP: `artifact_collection_map`; CLI: `agnes artifact collection map`. Audited as `artifact.read`.
-- /api/artifacts/{artifact_id}/collection-members/{member_id} — `PUT {position?: int|null}` (Editor on the Artifact Collection and independent read access to the member) adds or updates membership, `204`. Omitted position appends a new member or preserves an existing member's position; an explicit position is nonnegative. Self-membership is refused. `DELETE` (Editor on the Artifact Collection) removes membership idempotently, `204`, without deleting the member or changing grants.
-- /api/artifacts/{artifact_id}/collections — `GET` (Reader on the artifact) returns `{data: [{id, title, share_id, status, position}], partial}` for readable Artifact Collections containing it. The artifact can belong to several. These collection routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. Membership never grants access: use the existing source artifact sharing or access-request flow for an explicit grant by its owner or an admin. MCP: `artifact_collection_set`, `artifact_collection_members`, `artifact_collection_member_add`, `artifact_collection_member_remove`, `artifact_collections`; hidden while the switch is off. No live embeds.
+- /api/artifacts/{artifact_id}/space — `PUT {enabled: bool}` marks an ordinary artifact as a Space, or disables that marker; Editor required, `204`. Disable requires an empty Space (`409 invalid_state`). Its content, versions, comments and sharing stay independent of its membership.
+- /api/artifacts/{artifact_id}/space-members — `GET` (Reader) returns `{data: [{id, title, share_id, status, position}], partial}` in membership order. Only independently readable members appear; `partial: true` indicates unavailable members without disclosing their identities or titles.
+- /api/artifacts/{artifact_id}/space-curation — `GET` (Reader) returns `{home_mode, index_layout, navigation_enabled, map_enabled, map_initially_open, revision, incarnation, members: [{id, group_label}], partial}`. `PUT` (Editor) accepts `{base_revision, base_incarnation, home_mode, index_layout, members, navigation_enabled?, map_initially_open?}` and atomically saves the complete ordered membership, optional group labels and homepage settings. Modes are `authored` or `index`; layouts are `cards`, `compact` or `list`. Omitted optional preferences retain their current value. `map_initially_open` controls only the initial map state and requires the map rollout when supplied; the reader can always toggle the map. Copy both concurrency tokens unchanged. A stale token or inaccessible existing membership returns generic `409 space_curation_conflict`; new members need independent read access. At most 1,000 members may be curated together. Existing authored content, versions and sharing are retained.
+- /api/artifacts/{artifact_id}/space-index — `GET` (Reader) returns the current independently readable member overview as JSON, or with `representation=markdown`. `limit` is 1–100, `offset` addresses visible items and `next_offset` signals continuation. Optional `q` (at most 200 characters) matches all terms against accessible titles, summaries and groups before pagination, with case and diacritic folding. More than 1,000 source memberships returns `409 space_index_too_large`. This effective read does not change authored source, version or export semantics. Both new operations require `artifact_space_reader` as well as `artifact_knowledge_spaces`; off returns `404 artifact_space_reader_disabled`. MCP: `artifact_space_curation`, `artifact_space_curate`, `artifact_space_index`; CLI: `agnes artifact space curation|curate|index`.
+- /api/artifacts/{artifact_id}/space-map — `GET` (Reader) returns a bounded hierarchy snapshot with `root`, `current_id`, `current_url`, `initially_open`, occurrence-based `nodes`, typed `edges`, `focus_path`, `offset`, `limit`, `has_more`, continuation URLs, `map_url`, `partial` and `source="server"`. Optional `focus_path` and `current_path` are comma-separated share IDs including the root, at most eight unique IDs and 1031 characters. `current_page_id` and positive `current_version` retain the shown Page/document identity. `limit` is 1–100 (default 50) independently for the focused branch’s Page and member lists; `offset` is 0–100000 and advances both slices until both are exhausted. The snapshot is capped at 400 occurrences with explicit branch continuations. `include_links=false` by default; enabled reference edges connect only readable loaded Artifacts. A readable Space exposes direct live member titles in this map even when locked, but no locked descendants or contents. Navigation metadata may also be rendered inside authored HTML and read by its scripts; no document bodies, query SQL, live results or reader credentials are included. Ordinary member/index APIs retain their filtered-title policy. Requires `artifact_space_map` as well as the two existing knowledge-space/reader rollouts; off returns `404 artifact_space_map_disabled`. MCP: `artifact_space_map`; CLI: `agnes artifact space map`. Audited as `artifact.read`.
+- /api/artifacts/{artifact_id}/space-members/{member_id} — `PUT {position?: int|null}` (Editor on the Space and independent read access to the member) adds or updates membership, `204`. Omitted position appends a new member or preserves an existing member's position; an explicit position is nonnegative. Self-membership is refused. `DELETE` (Editor on the Space) removes membership idempotently, `204`, without deleting the member or changing grants.
+- /api/artifacts/{artifact_id}/spaces — `GET` (Reader on the artifact) returns `{data: [{id, title, share_id, status, position}], partial}` for readable Spaces containing it. The artifact can belong to several. These Space routes are Postgres-only and behind `artifact_knowledge_spaces`; off returns `404 artifact_knowledge_spaces_disabled`. Membership never grants access: use the existing source artifact sharing or access-request flow for an explicit grant by its owner or an admin. MCP: `artifact_space_set`, `artifact_space_members`, `artifact_space_member_add`, `artifact_space_member_remove`, `artifact_spaces`; hidden while the switch is off. No live embeds.
 - /api/artifacts/{artifact_id}/related — `POST {target}` (artifact id, share id or link) links another artifact as `related`; Editor of this artifact, and the caller must be able to read the target (`404` otherwise). `201 {id, title, status, created}`; `400` for a link to itself.
 - /api/artifacts/{artifact_id}/related/{target_id} — `DELETE` removes the related link between the two (`204`; `404 link_not_found`); Editor of `artifact_id`.
 - /api/artifacts/{artifact_id}/comments/mentionable — `GET ?q=&thread=` the people matching `q` (1-64 characters) who can read `thread` (or a new thread the caller would start): `{data: [{user_id, email, name}]}`. Browser-only type-ahead for the review page's `@` autocomplete.
@@ -10249,6 +10257,13 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 `null`). The shared-session and agent row filters continue to return no
 internal rows; audit attribution does not grant the owner's access.
 
+On Postgres at most `query.internal_max_concurrent` statements over built-in
+tables hold a copy of their rows at once. Others wait up to
+`query.internal_queue_timeout_s`, and beyond that, or beyond
+`query.internal_max_queued` waiting statements, answer `429` with `Retry-After`
+and `detail: "Internal query rejected: too many queries over built-in tables are
+running; retry shortly"`. See [`CONFIGURATION.md`](CONFIGURATION.md#queries-over-built-in-tables).
+
 Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
 `detail: "Query error: query timed out"`. When the client disconnects, the
@@ -10258,7 +10273,8 @@ query that enters the shared query cache's single flight) and the audit row reco
 the remaining deadline and retain their shorter engine limits. BigQuery
 extension interruption is best effort, with its job timeout as a backstop.
 The limit covers statement execution, not the preparation of catalog routing,
-BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
+BigQuery dry runs. On Postgres an internal-table copy has its own timer of the
+same length. It does not cap concurrent queries.
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path
@@ -10383,8 +10399,12 @@ already needs and that bind. A statement on the internal tables
 tables a real run reads. Where a real run first copies the readable rows into
 a per-request database (always on Postgres; on DuckDB for every caller except
 an admin who reads every referenced table with no row filter or column mask),
-the dry run builds that copy too, up to the 1,000,000-row cap, and is refused
-over the cap as a real run is. The `200` body is
+the dry run binds over a copy with the same columns and types and is refused
+over the 1,000,000-row cap as a real run is. On Postgres that copy holds no
+rows when every column's type can be told without them, so the dry run costs
+a count of the readable rows; a table with a non-NULL `numeric` or array value
+(`agnes_llm_calls`, `agnes_issues`) and every DuckDB copy hold the same rows as
+a real run's. The `200` body is
 `QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
 (`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
 `estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
@@ -11817,6 +11837,46 @@ Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (
 - /api/v1/agents/{agent_id}/contacts/{email}
 - /api/v1/agent-tasks/ask
 - /api/v1/agent-questions/{question_id}/answer
+
+### `/api/v1/agent-exchanges` — questions between people's agents
+
+A person's agent asks another person's agent in an **Agent Channel**, a Chat Channel of the two people, one thread per matter. Behind the `agent_exchanges` switch (needs `chat_channels` and `autonomous_agent`); Postgres only. Off: every route answers `404 agent_exchanges_disabled`.
+
+`GET|PUT|DELETE /api/v1/me/agent-exchange-policy` — a person's own consent with their own sign-in or personal access token: which of their agents answers (`agent`), `accept_from` (`everyone` or `listed` with `allowed_emails`), `consult_agents`, `rules` (the Sharing Rules, up to 4000 characters) and `approval` (`always`, the default, or `when_needed`). Without a policy nobody's agent can ask the person (`409 colleague_not_accepting`). Audited as `agent.exchange.policy_set`. CLI `agnes agent exchange rules show|set|off`.
+
+`GET|PUT /api/v1/own-sharing-rules` — the same policy from the answering agent's own live session, written only in a chat the owner types (`403 sharing_rules_need_owner_chat`). MCP `my_sharing_rules_get`, `my_sharing_rules_set`.
+
+`POST /api/v1/agent-exchanges` — `{colleague_email, question, why, thread_id?, agent?}` → `201 {status: asked, exchange_id, channel_id, thread_id, url, …}`. From a live session of the asking agent's owner, or as a person (the question is then posted under their name). `colleague_email` also takes a name as written; several matches answer `409 colleague_ambiguous` with `candidates`. Opens an answering task of the colleague's agent that runs as the colleague, read-only (the broker refuses its writes with `exchange_answer_read_only`). The reply is posted into the asker's conversation the moment it lands, with status notes meanwhile (`agent_exchanges.checkin_minutes`, doubling to 8 hours, until `agent_exchanges.wait_days`). Limits `agent_exchanges.max_turns_per_thread` and `max_per_day`. Audited as `agent.exchange.ask`. CLI `agnes agent exchange ask`, MCP `ask_colleague_agent`.
+
+`GET /api/v1/agent-exchanges` and `GET /api/v1/agent-exchanges/{exchange_id}` — questions in both directions with `status` (`queued`, `running`, `retrying`, `waiting_for_approval`, `stalled`, `expired`, `answered`, `declined`, `cancelled`) and `status_text`; the draft only for the answering owner. A person sees their own; an agent session sees the questions that agent asked or answers. CLI `agnes agent exchange list|show`, MCP `agent_exchanges_list`, `agent_exchange_get`.
+
+`POST /api/v1/agent-exchanges/propose` and `POST /api/v1/agent-exchanges/send` — the answering run's own tools: propose a draft with `reasoning`, an optional `decision` and up to three `options` (a decision brief card in the owner's main conversation with the agent, in the owner's language), or, only under `approval: when_needed`, send the answer with its `sources`. MCP `channel_reply_propose`, `channel_reply_send`. Audited as `agent.exchange.propose`, `agent.exchange.send`.
+
+`POST /api/v1/agent-exchanges/{exchange_id}/answer` — `{text}`: the answering owner decides with their own credential: `ok` sends exactly the draft, `no` declines, `send:<n>` sends option `n`, `send-text:<text>` sends edited text, anything else is guidance. `POST /api/v1/agent-exchanges/{exchange_id}/reply` — `{text | decline}` from the owner's own live chat with the answering agent, only the owner's words or an approved proposal (`409 reply_not_verbatim`). `POST /api/v1/agent-exchanges/{exchange_id}/withdraw` — the asker drops the question: check-ins stop, the card closes. CLI `agnes agent exchange approve|decline|revise|withdraw`, MCP `agent_exchange_answer`, `agent_exchange_reply`, `agent_exchange_withdraw`.
+
+`GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. MCP `colleagues_find`.
+
+Task-held waits: asked from a run that holds a task, `POST /api/v1/agent-exchanges` also takes `wait_until` and answers `waiting: true`; the task sleeps until the reply (or `wait_until`, else `agent_exchanges.wait_days`, capped by `autonomous_agent.task_wait_max_days`) and a new run continues with the reply in its note. `POST /api/v1/agent-thread-waits` — `{thread_id, until, note?, after_seq?}` from such a run: the task waits until `until` or until someone else writes in the thread (the owner must be a member). Audited as `agent.thread.wait`. MCP `channel_thread_wait`.
+
+- /api/v1/me/agent-exchange-policy
+- /api/v1/own-sharing-rules
+- /api/v1/agent-exchanges
+- /api/v1/agent-exchanges/propose
+- /api/v1/agent-exchanges/send
+- /api/v1/agent-exchanges/{exchange_id}
+- /api/v1/agent-exchanges/{exchange_id}/answer
+- /api/v1/agent-exchanges/{exchange_id}/reply
+- /api/v1/agent-exchanges/{exchange_id}/withdraw
+- /api/v1/colleagues
+- /api/v1/agent-thread-waits
+
+### `/api/v1/agent-handoffs` — work one agent hands to another agent of the same owner
+
+Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
+
+`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
+
+- /api/v1/agent-handoffs
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 
