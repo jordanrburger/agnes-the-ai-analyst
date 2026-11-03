@@ -769,7 +769,7 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Retention",
         "tier": "advanced",
-        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them.",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
