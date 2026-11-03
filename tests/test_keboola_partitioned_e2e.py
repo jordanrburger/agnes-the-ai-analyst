@@ -313,7 +313,7 @@ def test_failed_partitioned_sync_keeps_the_previous_precision_notice(tmp_path, m
 
 def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_rest(tmp_path, monkeypatch):
     from connectors.keboola.client import KeboolaClient
-    from connectors.keboola.partitioned import extract_partitioned
+    from connectors.keboola.partitioned import extract_partitioned, read_precision_notice
 
     schema = pa.schema([
         pa.field("id", pa.int64()),
@@ -339,6 +339,7 @@ def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_res
 
     monkeypatch.setattr(KeboolaClient, "__init__", lambda self, **kw: None)
     monkeypatch.setattr(KeboolaClient, "export_table", fake_export)
+    monkeypatch.setattr(KeboolaClient, "numeric_columns", lambda self, tid: ["amount"])
     monkeypatch.setattr(KeboolaClient, "get_pyarrow_schema", lambda self, tid, **kw: schema)
     monkeypatch.setattr(KeboolaClient, "get_pandas_dtypes", lambda self, tid: {"id": "Int64"})
     monkeypatch.setattr(KeboolaClient, "get_date_columns", lambda self, tid: ["date"])
@@ -364,3 +365,4 @@ def test_timestamp_history_reload_replaces_reloaded_partitions_and_keeps_the_res
     assert pq.read_table(out_dir / "2026_05.parquet").column("ts").null_count == 0
     assert not (tmp_path / ".reload-sales").exists()
     assert not (out_dir / ".reload_pending").exists()
+    assert read_precision_notice(out_dir) == ["amount"]

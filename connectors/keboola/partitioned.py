@@ -381,7 +381,7 @@ def _extract_partitioned(
                 table_id,
                 stale,
             )
-            return _reload_history_into_staging(
+            result = _reload_history_into_staging(
                 client=client,
                 table_id=table_id,
                 output_dir=output_dir,
@@ -395,6 +395,9 @@ def _extract_partitioned(
                 max_history_days=table_config.get("max_history_days"),
                 now=now,
             )
+            if decimal_columns is not None:
+                write_precision_notice(output_dir, decimal_columns)
+            return result
 
     if last_sync is None:
         result = _first_sync_chunked(
