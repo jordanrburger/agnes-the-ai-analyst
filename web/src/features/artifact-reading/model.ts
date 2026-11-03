@@ -1,4 +1,5 @@
 import { formatTimestamp, parseTimestamp } from '../../patterns/timeFormat'
+import { pluralize } from '../../patterns/pluralize'
 
 export interface ChangeItem {
   id: string
@@ -106,7 +107,7 @@ export function newComments(threads: ThreadLike[], seen: Seen, me: string | null
   return count
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const plural = (n: number, one: string, many = `${one}s`) => pluralize(n, one, many)
 
 export function whatChanged(
   boot: ReadingBoot,

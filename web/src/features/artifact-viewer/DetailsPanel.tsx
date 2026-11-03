@@ -33,6 +33,7 @@ import { joinValues } from '../artifacts-filters/state'
 import type { ArtifactView, ViewerContext } from './api'
 import { AiOff } from './DecisionsPanel'
 import { humanError } from '../../api/errorMessages'
+import { pluralize } from '../../patterns/pluralize'
 
 interface LinkRow {
   id: string
@@ -380,7 +381,7 @@ export function Related({ ctx }: { ctx: DetailsContext }) {
         title="Add related artifacts"
         kinds={[{ key: 'artifact', label: 'Artifacts', glyph: 'page', search }]}
         noun={{ one: 'artifact', other: 'artifacts' }}
-        submitLabel={(n) => (n === 1 ? 'Add 1 artifact' : `Add ${n} artifacts`)}
+        submitLabel={(n) => `Add ${pluralize(n, 'artifact')}`}
         busyLabel="Adding…"
         source="artifact-related"
         onDismiss={() => setPicking(false)}

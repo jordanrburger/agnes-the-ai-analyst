@@ -18,6 +18,7 @@ import {
   type SettingsContext,
 } from './model'
 import { humanError } from '../../../api/errorMessages'
+import { pluralize } from '../../../patterns/pluralize'
 
 interface SaveProps {
   api: ApiClient
@@ -278,7 +279,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
     slides == null
       ? 'Whether readers can turn this document into slides.'
       : slides > 0
-        ? `This document marks ${slides} slide${slides === 1 ? '' : 's'} of its own and plays them as written.${presentation !== 'start' ? ' Choose “Open as a presentation” so readers start in it.' : ''}`
+        ? `This document marks ${pluralize(slides, 'slide')} of its own and plays them as written.${presentation !== 'start' ? ' Choose “Open as a presentation” so readers start in it.' : ''}`
         : 'Not built as slides: presentation mode cuts the document into slides itself.'
   return (
     <SidePanelSection title="Reader view" description="What people see when they open it.">

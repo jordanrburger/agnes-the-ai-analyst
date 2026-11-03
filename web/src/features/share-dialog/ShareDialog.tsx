@@ -61,6 +61,7 @@ import {
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
+import { pluralWord } from '../../patterns/pluralize'
 
 const C = {
   text: 'var(--ds-text-primary)',
@@ -320,7 +321,7 @@ export function ShareDialog({
       const ok = await clearDeclines(model)
       setBusy(false)
       if (!ok) return
-      toast(cleared === 1 ? 'Decline cleared.' : 'Declines cleared.', 'success')
+      toast(pluralWord(cleared, 'Decline cleared.', 'Declines cleared.'), 'success')
       onClose()
       return
     }

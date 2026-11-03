@@ -26,6 +26,7 @@ import {
   type SettingsContext,
 } from './model'
 import { humanError } from '../../../api/errorMessages'
+import { pluralize, pluralWord } from '../../../patterns/pluralize'
 
 type DataResponse = components['schemas']['ArtifactDataResponse']
 type Review = components['schemas']['ArtifactCodeReview']
@@ -158,7 +159,7 @@ export function DataSection({
   const accountsLink = isAdmin ? (
     <AppLink href="/admin/users#sa-table" target="_blank" rel="noopener noreferrer">
       {ctx.other_service_accounts > 0
-        ? `${ctx.other_service_accounts} other service account${ctx.other_service_accounts === 1 ? ' is' : 's are'} not enabled. Enable one in Service accounts ↗`
+        ? `${pluralize(ctx.other_service_accounts, 'other service account')} ${pluralWord(ctx.other_service_accounts, 'is', 'are')} not enabled. Enable one in Service accounts ↗`
         : 'Manage service accounts ↗'}
     </AppLink>
   ) : null

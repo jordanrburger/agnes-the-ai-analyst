@@ -7,8 +7,9 @@ import {
   type RowAction,
 } from '../../patterns'
 import { useMotionEnv } from '../../patterns/motion/motionEnv'
-import { ageInDays, plural } from './format'
+import { ageInDays } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const STALE_PULL_DAYS = 7
 
@@ -57,7 +58,7 @@ function Groups({ user }: { user: AdminUser }) {
 
 function DataAccess({ user }: { user: AdminUser }) {
   const count = user.data_package_count ?? 0
-  if (count > 0) return <>{plural(count, 'package', 'packages')}</>
+  if (count > 0) return <>{pluralize(count, 'package', 'packages')}</>
   if (user.is_admin) {
     return (
       <span className="tw:text-muted-foreground" title="Admins reach everything without a grant">

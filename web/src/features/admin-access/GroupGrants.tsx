@@ -18,6 +18,7 @@ import type { AccessApi, AccessOverview, OverviewGroup } from './api'
 import { curatedDomainName, warnUnreachedCuration } from './curationWarning'
 import { loses, notRequirable, pickerKinds, unavailableFor, type GroupGrant } from './groups'
 import { groupName, isTiered, kindGlyph, resourceKey } from './model'
+import { pluralize } from '../../patterns/pluralize'
 
 const TIERS: { value: GrantTier; label: string }[] = [
   { value: 'available', label: TIER_LABEL.available },
@@ -145,7 +146,7 @@ export function GrantTable({ items, mode, group, client, refresh }: GrantTablePr
         body={
           group.is_everyone
             ? 'Every account loses it, unless a group also grants it.'
-            : `${group.member_count} ${group.member_count === 1 ? 'member' : 'members'} of ${name} ${loses(group.member_count)} it, unless another group also grants it.`
+            : `${pluralize(group.member_count, 'member')} of ${name} ${loses(group.member_count)} it, unless another group also grants it.`
         }
         confirmLabel="Revoke"
         busyLabel="Revoking…"
@@ -230,11 +231,11 @@ export function GrantPicker({
         const what = chosen.length === 1 ? (chosen[0]?.name ?? '1 item') : `${chosen.length} items`
         const note =
           downgraded.length > 0
-            ? ` ${downgraded.length === 1 ? '1 item was' : `${downgraded.length} items were`} added as ${TIER_LABEL.available}: only organization-published items can be ${TIER_LABEL.required}.`
+            ? ` ${pluralize(downgraded.length, 'item was', 'items were')} added as ${TIER_LABEL.available}: only organization-published items can be ${TIER_LABEL.required}.`
             : ''
         if (result.follow_up_failed.length > 0)
           toast.error(
-            `${name} now gets ${what}. The grants are saved, but ${result.follow_up_failed.length === 1 ? '1 follow-up step' : `${result.follow_up_failed.length} follow-up steps`} did not finish; members pick them up on their next sync.${note}`,
+            `${name} now gets ${what}. The grants are saved, but ${pluralize(result.follow_up_failed.length, 'follow-up step')} did not finish; members pick them up on their next sync.${note}`,
           )
         else toast.success(`${name} now gets ${what}.${note}`)
         warnUnreachedCuration(

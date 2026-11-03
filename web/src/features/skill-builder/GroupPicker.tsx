@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ResourcePicker } from '../../patterns'
 import type { SkillBuilder } from './useSkillBuilder'
+import { pluralize } from '../../patterns/pluralize'
 
 export function GroupPicker({ builder }: { builder: SkillBuilder }) {
   const { client, draft, pickerOpen, setPickerOpen, addGroups } = builder
@@ -40,7 +41,7 @@ export function GroupPicker({ builder }: { builder: SkillBuilder }) {
           can. Need a group that is not here? Only an admin can create one or add you to it.
         </p>
       }
-      submitLabel={(count) => (count === 1 ? 'Add 1 group' : `Add ${count} groups`)}
+      submitLabel={(count) => `Add ${pluralize(count, 'group')}`}
       onSubmit={(chosen) => addGroups(chosen.map((item) => ({ id: item.id, name: item.name })))}
       onDismiss={() => setPickerOpen(null)}
     />

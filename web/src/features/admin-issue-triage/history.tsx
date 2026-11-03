@@ -27,6 +27,7 @@ import type {
   ResponderHistorySummary,
 } from './api'
 import { reportCell, responderName } from './sections'
+import { pluralize } from '../../patterns/pluralize'
 
 const HISTORY_DAYS = 30
 
@@ -315,7 +316,7 @@ export function historySections({
       title: 'Moves',
       meta:
         page && !query.isPlaceholderData
-          ? `${total} ${total === 1 ? MOVES.one : MOVES.other} ${filtered ? 'match' : 'in the period'}, newest first.`
+          ? `${pluralize(total, MOVES.one, MOVES.other)} ${filtered ? 'match' : 'in the period'}, newest first.`
           : undefined,
       actions:
         filtered || total > 0 ? (

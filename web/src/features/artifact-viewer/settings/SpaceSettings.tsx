@@ -17,6 +17,7 @@ import { toast } from '../../../patterns/toast'
 import { artifactDetailApi, KEYS } from '../../artifact-detail/api'
 import { spaceManageHref } from '../../artifact-detail/model'
 import { SelectRow, SwitchRow, errorText } from './autosave'
+import { pluralize } from '../../../patterns/pluralize'
 
 type Curation = components['schemas']['SpaceCuration']
 type CurationInput = components['schemas']['SpaceCurationInput']
@@ -333,7 +334,7 @@ export function SpaceSettings({
         </div>
       </SidePanelSection>
       <SidePanelSection
-        title={count === 1 ? '1 document' : `${count} documents`}
+        title={pluralize(count, 'document')}
         description={
           locked
             ? 'Some documents here aren’t visible to you, so the order and groups can’t be changed.'
@@ -404,7 +405,7 @@ export function SpaceSettings({
                 ? 'Already in this space.'
                 : null
           }
-          submitLabel={(n) => `Add ${n} ${n === 1 ? 'document' : 'documents'}`}
+          submitLabel={(n) => `Add ${pluralize(n, 'document')}`}
           onDismiss={() => setPicking(false)}
           onSubmit={async (chosen) => {
             let added = 0

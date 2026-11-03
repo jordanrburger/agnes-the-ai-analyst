@@ -26,6 +26,7 @@ import {
 } from './bundle'
 import { useKeyedRows } from './keyedRows'
 import type { Group, PackageOption } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 export type Seed = 'one' | 'bucket' | 'none'
 
@@ -36,7 +37,7 @@ interface Listing<T> {
 }
 
 const UNNAMED = 'Unnamed package'
-const tablesText = (n: number) => `${n} ${n === 1 ? 'table' : 'tables'}`
+const tablesText = (n: number) => pluralize(n, 'table')
 
 export interface BundleBodyProps {
   board: Board
@@ -189,7 +190,7 @@ function AddedNote({ added }: { added: readonly BundledPackage[] }) {
   if (added.length === 0) return null
   return (
     <Note tone="neutral">
-      {`Added ${added.map((p) => `${tablesText(p.tables)} to “${p.name}”`).join(', ')}. ${added.length === 1 ? 'Its sharing is' : 'Their sharing is'} unchanged.`}
+      {`Added ${added.map((p) => `${tablesText(p.tables)} to “${p.name}”`).join(', ')}. ${pluralWord(added.length, 'Its sharing is', 'Their sharing is')} unchanged.`}
     </Note>
   )
 }
@@ -339,7 +340,7 @@ export function PackagesOutcome({ bundled, shares, groups, shareErrors }: Packag
       )}
       {bundled.leftOut > 0 && (
         <p>
-          {`${tablesText(bundled.leftOut)} ${bundled.leftOut === 1 ? 'is' : 'are'} in no package, so nobody gets ${bundled.leftOut === 1 ? 'it' : 'them'} yet.`}
+          {`${tablesText(bundled.leftOut)} ${pluralWord(bundled.leftOut, 'is', 'are')} in no package, so nobody gets ${pluralWord(bundled.leftOut, 'it', 'them')} yet.`}
         </p>
       )}
     </>

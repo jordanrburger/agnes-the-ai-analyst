@@ -23,6 +23,7 @@ import { artifactDetailApi } from '../../artifact-detail/api'
 import { WebhookForm } from '../../artifact-detail/WebhookForm'
 import { SwitchRow, useArtifactSave } from './autosave'
 import { humanError } from '../../../api/errorMessages'
+import { pluralize } from '../../../patterns/pluralize'
 
 type Reads = components['schemas']['ArtifactReadsResponse']
 type Webhook = components['schemas']['ArtifactWebhook']
@@ -121,7 +122,7 @@ export function AnalyticsSection({
                   sub={[
                     !r.anonymous && r.name && r.email ? r.email : null,
                     r.version_number ? `v${r.version_number}` : null,
-                    `${r.opens} open${r.opens === 1 ? '' : 's'}`,
+                    pluralize(r.opens, 'open'),
                     r.last_read_at ? relativeAgo(r.last_read_at) : null,
                   ]
                     .filter(Boolean)

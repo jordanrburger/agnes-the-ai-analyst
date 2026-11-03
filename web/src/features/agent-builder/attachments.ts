@@ -1,4 +1,5 @@
 import { ATTACHED_MARK, MAX_MSG_CHARS } from './conversation'
+import { pluralWord } from '../../patterns/pluralize'
 
 export const MAX_CHAT_FILE_BYTES = 512 * 1024
 export const MAX_CHAT_IMAGE_BYTES = 640 * 1024
@@ -54,7 +55,7 @@ export const fmtSize = (bytes: number): string =>
 export function attachMeta(file: ChatAttachment): string {
   if (file.kind === 'image') return fmtSize(file.size)
   const words = file.text.split(/\s+/).filter(Boolean).length
-  if (!file.truncated) return `${words.toLocaleString()} ${words === 1 ? 'word' : 'words'}`
+  if (!file.truncated) return `${words.toLocaleString()} ${pluralWord(words, 'word')}`
   return `first ${MAX_ATTACH_CHARS.toLocaleString()} of ${file.totalChars.toLocaleString()} characters`
 }
 
@@ -164,7 +165,7 @@ export function judgeText(text: string): string | null {
 
 export function oneAtATime(taken: string, others: readonly string[]): string | null {
   if (others.length === 0) return null
-  return `Took ${taken} — one file at a time, so ${others.join(', ')} ${others.length === 1 ? 'was' : 'were'} not attached. Drop another when this one is sent.`
+  return `Took ${taken} — one file at a time, so ${others.join(', ')} ${pluralWord(others.length, 'was', 'were')} not attached. Drop another when this one is sent.`
 }
 
 export type LongText =

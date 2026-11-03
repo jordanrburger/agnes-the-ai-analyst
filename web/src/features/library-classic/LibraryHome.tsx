@@ -35,6 +35,7 @@ import { LibraryOrbit, orbitItems, prefersReducedMotion } from './LibraryOrbit'
 import { tabOfSection } from './state'
 import { ResourceChip, type ResourceKind } from '../../patterns/ResourceChip'
 import { isChild, isFolder, IN_STACK, type Entry, type ViewId } from './types'
+import { pluralWord, pluralize } from '../../patterns/pluralize'
 
 const PICKS = 3
 const CARD_NAMES = 5
@@ -84,10 +85,6 @@ export interface LedgerColumn {
   items: LedgerItem[]
 }
 
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
-}
-
 const NUMBER = new Intl.NumberFormat('en-US')
 
 const documentsIn = (entry: Entry) => (isFolder(entry) ? entry.page.file_count : 1)
@@ -110,23 +107,23 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
     {
       view: 'data',
       count: data.length,
-      label: data.length === 1 ? 'Data source' : 'Data sources',
-      noun: data.length === 1 ? 'data source' : 'data sources',
+      label: pluralWord(data.length, 'Data source'),
+      noun: pluralWord(data.length, 'data source'),
       items: names(data),
     },
     {
       view: 'files',
       count: documents,
       rows: files.length,
-      label: documents === 1 ? 'Document' : 'Documents',
-      noun: documents === 1 ? 'document' : 'documents',
+      label: pluralWord(documents, 'Document'),
+      noun: pluralWord(documents, 'document'),
       items: names(files),
     },
     {
       view: 'skills',
       count: skills.length,
-      label: skills.length === 1 ? 'Skill on' : 'Skills on',
-      noun: skills.length === 1 ? 'skill' : 'skills',
+      label: pluralWord(skills.length, 'Skill on', 'Skills on'),
+      noun: pluralWord(skills.length, 'skill'),
       items: names(skills),
     },
     {
@@ -134,7 +131,7 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
       count: ready.length,
       of: connections.length,
       label: 'Tools ready',
-      noun: ready.length === 1 ? 'tool' : 'tools',
+      noun: pluralWord(ready.length, 'tool'),
       items: [...ready, ...connections.filter((e) => !ready.includes(e))]
         .slice(0, CARD_NAMES)
         .map((e) => ({ name: displayName(e), ready: ready.includes(e), entry: e })),
@@ -142,8 +139,8 @@ export function ledger(entries: readonly Entry[]): LedgerColumn[] {
     {
       view: 'apps',
       count: apps.length,
-      label: apps.length === 1 ? 'App' : 'Apps',
-      noun: apps.length === 1 ? 'app' : 'apps',
+      label: pluralWord(apps.length, 'App'),
+      noun: pluralWord(apps.length, 'app'),
       items: names(apps),
     },
   ]
@@ -183,7 +180,7 @@ export function kindLine(entry: Entry): string {
   const kind =
     entry.section.key === 'plugin'
       ? count
-        ? `Bundle of ${plural(count, 'skill', 'skills')}`
+        ? `Bundle of ${pluralize(count, 'skill', 'skills')}`
         : 'Bundle of skills'
       : 'Skill'
   const owner = entry.page.owner_label
@@ -329,7 +326,7 @@ function isAdded(entry: Entry): boolean {
 function usedBy(entry: Entry): string {
   const n = people(entry)
   if (n === 0) return 'New to your team'
-  return `Used by ${n} ${n === 1 ? 'teammate' : 'teammates'}`
+  return `Used by ${pluralize(n, 'teammate')}`
 }
 
 const ARRIVED_KEY = 'agnes.library-home.arrived'
@@ -559,8 +556,10 @@ export function LibraryHome({
     event.preventDefault()
     onDetails(entry)
   }
-  const orbitLabel = `${brand} and ${plural(orbit.length, 'thing', 'things')} it can use${
-    signIn.length > 0 ? `, ${plural(signIn.length, 'tool', 'tools')} waiting for your sign-in` : ''
+  const orbitLabel = `${brand} and ${pluralize(orbit.length, 'thing', 'things')} it can use${
+    signIn.length > 0
+      ? `, ${pluralize(signIn.length, 'tool', 'tools')} waiting for your sign-in`
+      : ''
   }`
   return (
     <div

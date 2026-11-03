@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Note } from '../../patterns'
 import type { certificationApi } from './certificationApi'
 import type { EditorMetric } from './types'
+import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
 
 type Client = ReturnType<typeof certificationApi>
@@ -66,7 +67,7 @@ export function RequestCertification({ client, metric, toast }: RequestCertifica
     <div className="tw:flex tw:flex-col tw:gap-3">
       {existing && (
         <Note tone="neutral">
-          {`Already requested (${existing.votes} vote${existing.votes === 1 ? '' : 's'}). Filing adds your vote.`}
+          {`Already requested (${pluralize(existing.votes, 'vote')}). Filing adds your vote.`}
         </Note>
       )}
       {queries.length > 0 && (

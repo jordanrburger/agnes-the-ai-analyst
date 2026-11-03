@@ -17,6 +17,7 @@ import {
   ReachSection,
   ReadersSection,
 } from './sections'
+import { pluralize } from '../../../patterns/pluralize'
 
 export const SHEET_TARGETS = [
   'pd-sheet',
@@ -259,7 +260,7 @@ export function SettingsSheet({
           hint: spaces.is_space
             ? 'A space'
             : appears > 0
-              ? `In ${appears} ${appears === 1 ? 'space' : 'spaces'}`
+              ? `In ${pluralize(appears, 'space')}`
               : undefined,
           body: (
             <div id="sheet-pd-space">

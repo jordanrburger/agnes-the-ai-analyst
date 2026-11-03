@@ -30,6 +30,7 @@ import {
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import { humanError } from '../../api/errorMessages'
+import { pluralize } from '../../patterns/pluralize'
 
 type Decision = components['schemas']['app__api__artifact_decisions__DecisionOut']
 type Draft = components['schemas']['DecisionDraft']
@@ -287,7 +288,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                 sub={d.statement}
                 note={
                   d.source_thread_ids.length
-                    ? `Based on ${d.source_thread_ids.length} comment${d.source_thread_ids.length === 1 ? '' : 's'}`
+                    ? `Based on ${pluralize(d.source_thread_ids.length, 'comment')}`
                     : undefined
                 }
                 mark={<OutcomeMark d={d} />}

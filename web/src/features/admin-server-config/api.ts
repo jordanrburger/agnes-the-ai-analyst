@@ -7,6 +7,7 @@ import {
   type SettingsChange,
   type SettingValue,
 } from '../../patterns/settingsParts'
+import { pluralize } from '../../patterns/pluralize'
 
 export type SettingsResponse = components['schemas']['ServerConfigSettingsResponse']
 export type ApiSetting = SettingsResponse['settings'][number]
@@ -237,7 +238,7 @@ export function serverConfigApi(api: ApiClient) {
         const r = await unwrap(api.POST('/api/admin/keboola/test-connection'))
         return {
           ok: true,
-          text: `Agnes reached Keboola and can see ${r.bucket_count} bucket${r.bucket_count === 1 ? '' : 's'}.`,
+          text: `Agnes reached Keboola and can see ${pluralize(r.bucket_count, 'bucket')}.`,
         }
       } catch (err) {
         return { ok: false, text: testFailure(err, 'Keboola') }

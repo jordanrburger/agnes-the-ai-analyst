@@ -19,6 +19,7 @@ import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
+import { pluralize } from '../../patterns/pluralize'
 
 type Diff = components['schemas']['ArtifactDiffJson']
 
@@ -335,7 +336,7 @@ export function CompareView({
         {tab === 'side' && !same && count !== null && (
           <span className="tw:flex tw:items-center tw:gap-1 tw:text-sm tw:text-muted-foreground">
             <span role="status">
-              {count === 0 ? 'No text changes' : `${count} ${count === 1 ? 'change' : 'changes'}`}
+              {count === 0 ? 'No text changes' : pluralize(count, 'change')}
             </span>
             {count > 0 && (
               <>

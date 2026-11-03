@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { DetailHeader, PageHeaderFact } from '../../patterns'
 import { modelHref } from './links'
 import type { SemanticObjectDetail } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 function status(detail: SemanticObjectDetail): DetailHeader['status'] {
   if (!detail.is_imported || detail.sync_mode !== 'detached') return undefined
@@ -13,7 +14,7 @@ function status(detail: SemanticObjectDetail): DetailHeader['status'] {
 }
 
 function count(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+  return pluralize(n, noun)
 }
 
 function specificFacts(detail: SemanticObjectDetail): PageHeaderFact[] {

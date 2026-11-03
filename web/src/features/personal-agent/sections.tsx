@@ -14,7 +14,7 @@ import {
   type Fact,
 } from '../../patterns'
 import type { FormSection, FormSections, FormValues, SelectOption } from '../../patterns/FormPage'
-import { plural } from '../admin-users/format'
+
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
 import {
   agentState,
@@ -24,6 +24,7 @@ import {
   settingsValues,
   wakeStateText,
 } from './format'
+import { pluralize } from '../../patterns/pluralize'
 
 export function agentHeader(
   status: AgentStatus,
@@ -210,7 +211,7 @@ function wakesBody(status: AgentStatus) {
         label: wakeStateText(wake),
         value: (
           <>
-            <Timestamp value={wake.created_at} /> — {plural(wake.events, 'event', 'events')}:{' '}
+            <Timestamp value={wake.created_at} /> — {pluralize(wake.events, 'event', 'events')}:{' '}
             {dispositionText(wake.dispositions)}
           </>
         ),
@@ -285,7 +286,7 @@ function digestDetail(
         })}
       {digest.unavailable_count > 0 && (
         <p>
-          {plural(
+          {pluralize(
             digest.unavailable_count,
             'item no longer available',
             'items no longer available',

@@ -468,6 +468,7 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export { pluralize, pluralWord } from './pluralize'
 export {
   Composer,
   type ComposerHandle,

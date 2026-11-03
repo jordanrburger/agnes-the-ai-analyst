@@ -15,6 +15,7 @@ import { AskAgentLink } from '../wallet/assist/AskAgentLink'
 import { draftAnswerPrompt } from './draftPrompt'
 import { questionLink } from './paths'
 import type { Domain, OpenQuestion, OpenQuestionSample, OpenQuestionWording } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 const NO_DOMAIN = ''
 
@@ -32,9 +33,7 @@ export interface QuestionPanelHandlers {
 }
 
 function counts(people: number, conversations: number): string {
-  return `${people} ${people === 1 ? 'person' : 'people'} · ${conversations} ${
-    conversations === 1 ? 'conversation' : 'conversations'
-  }`
+  return `${pluralize(people, 'person', 'people')} · ${pluralize(conversations, 'conversation')}`
 }
 
 function owners(question: OpenQuestion): string {

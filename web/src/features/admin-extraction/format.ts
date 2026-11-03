@@ -1,4 +1,5 @@
 import type { FactsInfo, RunInfo } from './types'
+import { pluralize } from '../../patterns/pluralize'
 
 export function fmtRate(rate: number | null | undefined): string {
   return rate == null ? '—' : rate.toFixed(1)
@@ -66,8 +67,7 @@ export function factsText(facts: FactsInfo | null | undefined): string {
   }
   if (done != null) {
     const swept = facts.orphans_swept
-    const sweptNote =
-      swept != null && swept > 0 ? ` (${swept} orphan${swept === 1 ? '' : 's'} swept)` : ''
+    const sweptNote = swept != null && swept > 0 ? ` (${pluralize(swept, 'orphan')} swept)` : ''
     return `${done} (0 pending)${sweptNote} ${throughput}`.trim()
   }
   return throughput ? `— ${throughput}` : '—'
@@ -85,7 +85,7 @@ export function phaseText(run: RunInfo): string {
   if (phase === 'planning' && run.planning_progress) {
     const done = run.planning_progress.folders_done || 0
     const total = run.planning_progress.folders_total || 0
-    return `planning ${done}/${total} folder${total === 1 ? '' : 's'}`
+    return `planning ${done}/${pluralize(total, 'folder')}`
   }
   return phase
 }

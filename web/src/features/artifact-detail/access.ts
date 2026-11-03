@@ -2,6 +2,7 @@ import { ApiError } from '../../api/errors'
 import { SHARING_LABEL } from '../../patterns'
 import { LEVELS } from '../share-dialog/model'
 import type { ArtifactDetail } from './api'
+import { pluralize } from '../../patterns/pluralize'
 
 export type Reach = 'public' | 'everyone' | 'private'
 
@@ -53,7 +54,7 @@ export function groupAudience(group: {
 }): string | null {
   if (group.is_everyone) return SHARING_LABEL.everyone
   if (group.members == null) return null
-  return `${group.members} ${group.members === 1 ? 'member' : 'members'}`
+  return pluralize(group.members, 'member')
 }
 
 export function addPersonProblem(
