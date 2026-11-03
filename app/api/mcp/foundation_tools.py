@@ -15418,8 +15418,9 @@ def register_foundation_tools(
 
         A password protects a PUBLIC link only (a signed-in-only artifact
         answers ``409 password_requires_public_link``); ``clear=True`` works
-        on any artifact. Never invent a password: use the one the user gave
-        you, and do not repeat it back in chat.
+        on any artifact. A new password needs at least 8 characters
+        (``400 invalid_content``). Never invent a password: use the one the
+        user gave you, and do not repeat it back in chat.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.

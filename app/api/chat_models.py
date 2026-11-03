@@ -413,7 +413,7 @@ class MessageFile(BaseModel):
 
 
 class ConversationArtifact(BaseModel):
-    """One artifact of the "Artifacts in this conversation" strip."""
+    """One artifact this conversation touched, as the chat lists it under Artifacts."""
 
     artifact_id: str
     share_id: str | None = None

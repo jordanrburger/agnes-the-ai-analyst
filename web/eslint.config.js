@@ -200,6 +200,19 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
   message: pageCssMessage,
 }))
 
+const clipboardMessage =
+  'Copy through `copyText` / `useCopy` / `CopyValue` from web/src/patterns: they confirm the copy and handle a blocked clipboard (docs/ux-principles/copy-confirms.md).'
+const clipboard = [
+  {
+    selector: "MemberExpression[object.name='navigator'][property.name='clipboard']",
+    message: clipboardMessage,
+  },
+  {
+    selector:
+      "ImportDeclaration[source.value='@keboola/design'] ImportSpecifier[imported.name='copyToClipboard']",
+    message: clipboardMessage,
+  },
+]
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
@@ -357,12 +370,23 @@ export default defineConfig([
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
     rules: {
-      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss],
+      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss, ...clipboard],
     },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss, ...clipboard] },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/patterns/**',
+      'src/routes/**',
+      'src/features/**',
+      '**/*.test.{ts,tsx}',
+      '**/*.stories.tsx',
+    ],
+    rules: { 'no-restricted-syntax': ['error', ...clipboard] },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

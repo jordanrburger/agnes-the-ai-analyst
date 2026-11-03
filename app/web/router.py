@@ -229,7 +229,6 @@ def _cant_answer_reports_available() -> bool:
 templates.env.globals["admin_setup_rail"] = admin_setup_rail
 templates.env.globals["journey_rail"] = journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
-templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
@@ -242,6 +241,14 @@ def _look_next_global(ctx) -> bool:
 
 
 templates.env.globals["look_next"] = _look_next_global
+
+
+@jinja2.pass_context
+def _home_dashboard_global(ctx) -> bool:
+    return get_home_dashboard_enabled(ctx.get("request"))
+
+
+templates.env.globals["home_dashboard_enabled"] = _home_dashboard_global
 
 
 templates.env.globals["onboarding_enabled"] = onboarding_enabled

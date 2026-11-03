@@ -2392,7 +2392,8 @@ def password(
 
     A password protects a public link only: on a signed-in-only artifact the
     server refuses it (409 password_requires_public_link), because sharing
-    already decides who may open it. --clear works on any artifact.
+    already decides who may open it. A new password needs at least 8 characters.
+    --clear works on any artifact.
     """
     if clear:
         resp = api_delete(f"{_BASE}/{artifact_id}/password")

@@ -93,6 +93,14 @@ three kinds of table:
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
+A partitioned Keboola table keeps its NUMERIC, DECIMAL and NUMBER columns as
+floating point, so large values can lose digits. When the `Mark partitioned
+Keboola tables whose numbers lose precision` setting on
+[Instance settings](/admin/server-config) is on, such a table shows a
+**Precision** mark in its sync column, naming the columns. Change the table
+to a full refresh or an incremental sync to store them exactly; the mark goes
+once the table has synced again.
+
 A table that came from a spreadsheet or CSV uploaded to a collection belongs
 to that file. It cannot be unregistered or moved to another source on Tables;
 to remove it, delete the file from its collection and the table goes with it.
@@ -462,6 +470,19 @@ or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
+
+**Backup schedules.** On a VM deployed with the Terraform module, the nightly
+backup restores everything except the rows of the tables in
+**Tables skipped by the quick check** into a scratch database, and reads those
+rows from the dump without loading them. Also list any table that references a
+skipped table through a foreign key, or the check fails on a healthy dump.
+**Full restore test schedule** sets when
+the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
+free disk about the size of the database while it runs. If it fails or is
+interrupted, the nightly backup job reports a failure until a later restore
+passes. Schedules are systemd calendar expressions and apply within 5 minutes. An
+expression the VM rejects saves here, but the default runs and the VM's
+`agnes-db-backup-schedule.service` fails.
 
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file

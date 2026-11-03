@@ -102,6 +102,10 @@ def test_startup_script_installs_every_module_file():
         "agnes-db-verify.py",
         "agnes-watchdog.timer",
         "agnes-db-backup.timer",
+        "agnes-db-restore-full.service",
+        "agnes-db-restore-full.timer",
+        "agnes-db-backup-schedule.service",
+        "agnes-db-backup-schedule.timer",
     ]:
         assert name in tpl, f"startup-script does not install {name}"
     assert "enable_watchdog" in tpl

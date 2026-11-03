@@ -283,6 +283,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_precision_notice",
+        purpose="rollout",
+        issue=5723,
+        introduced="2026-11-02",
+        config_keys=("features", "keboola_precision_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A partitioned Keboola table with NUMERIC, DECIMAL or NUMBER columns keeps them as floating "
+            "point, so large values can lose digits. On: the Tables page marks such a table with a "
+            "precision notice naming the columns, and the admin registry carries them in precision_notice. "
+            "Off: nothing is shown. The table's data is the same either way."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -601,7 +620,8 @@ SWITCHES: tuple[Switch, ...] = (
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
             "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
             "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
-            "and moves Wallet into the account menu. Off: /dashboard keeps "
+            "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
+            "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
         ),
     ),
@@ -639,7 +659,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The new look: a tinted shell with a raised content panel, one type scale and accent, "
-            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "the sidebar ordered by use, the Home page, and the chat, chat list, Inbox count and switched-off page "
             "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
             "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
             "gets it, and ?look=current still takes one browser back to today's look."

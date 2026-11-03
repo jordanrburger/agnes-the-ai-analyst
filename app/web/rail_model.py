@@ -185,7 +185,7 @@ def rail_model(ctx: Mapping[str, Any], *, admin_attention: bool) -> dict[str, An
             **{key: bool(ctx.get(key)) for key in CAPABILITIES},
             "data_apps": data_apps_nav_enabled(),
             "onboarding": onboarding_enabled(),
-            "home_dashboard": bool(get_home_dashboard_enabled()),
+            "home_dashboard": get_home_dashboard_enabled(ctx.get("request")),
             "plugins_destination": bool(get_plugins_destination_enabled()),
             "apps_in_artifacts": bool(get_artifacts_apps_merged_enabled()),
             "look_next": look_next(ctx.get("request")),

@@ -30,7 +30,7 @@ way, so existence never leaks. Handle both codes.
 | `retention_full` | 409 | Version cap reached | Delete an old version (ask first), then publish. |
 | `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. |
 | `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
-| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, or a summary or keyword over its limit | Fix the payload. |
+| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, a summary or keyword over its limit, or a password under 8 characters | Fix the payload; ask the user for a longer password. |
 | `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
 | `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
 | `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |

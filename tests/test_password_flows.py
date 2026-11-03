@@ -8,6 +8,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.helpers.auth import LINK_PAGE_CSRF_HEADERS
+
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
 
 
 @pytest.fixture
@@ -164,6 +167,7 @@ class TestResetConfirm:
                 "password": "brand-new-pwd",
                 "confirm_password": "brand-new-pwd",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         assert not resp.headers["location"].startswith("/login")
@@ -182,6 +186,7 @@ class TestResetConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "Invalid or expired" in resp.text
@@ -196,6 +201,7 @@ class TestResetConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "expired" in resp.text.lower()
@@ -210,6 +216,7 @@ class TestResetConfirm:
                 "password": "onething",
                 "confirm_password": "another1",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "do not match" in resp.text
@@ -224,6 +231,7 @@ class TestResetConfirm:
                 "password": "short",
                 "confirm_password": "short",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "at least 8" in resp.text
@@ -260,6 +268,7 @@ class TestResetConfirm:
                     "password": payload_password,
                     "confirm_password": payload_password,
                 },
+                headers=LINK_PAGE_CSRF_HEADERS,
             )
             results.append((resp.status_code, resp.text))
 
@@ -365,6 +374,7 @@ class TestSetupConfirm:
                 "confirm_password": "new-password-x",
                 "name": "Seth One",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 302
         assert resp.headers["location"] == "/home#connect"
@@ -416,6 +426,7 @@ class TestSetupConfirm:
                     "password": password,
                     "confirm_password": password,
                 },
+                headers=LINK_PAGE_CSRF_HEADERS,
             )
             results.append((resp.status_code, resp.text))
             if resp.status_code == 302:
@@ -478,8 +489,9 @@ class TestSetupConfirm:
             "password": "first-password-x",
             "confirm_password": "first-password-x",
         }
-        assert app_client.post("/auth/password/setup/confirm", data=payload).status_code == 302
-        second = app_client.post("/auth/password/setup/confirm", data=payload)
+        first = app_client.post("/auth/password/setup/confirm", data=payload, headers=LINK_PAGE_CSRF_HEADERS)
+        assert first.status_code == 302
+        second = app_client.post("/auth/password/setup/confirm", data=payload, headers=LINK_PAGE_CSRF_HEADERS)
         assert second.status_code == 400
         assert "Invalid or expired" in second.text
 
@@ -495,6 +507,7 @@ class TestSetupConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "expired" in resp.text.lower()
@@ -509,6 +522,7 @@ class TestSetupConfirm:
                 "password": "abcdefgh",
                 "confirm_password": "abcdefgh",
             },
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert resp.status_code == 400
         assert "Invalid" in resp.text
@@ -759,7 +773,8 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
         self._two_variants_password_on_newer()
         r = app_client.post(
             "/auth/password/login/web",
-            data={"email": "ada@example.com", "password": "correct-horse-battery"},
+            data={"email": "ada@example.com", "password": "correct-horse-battery", "csrf_token": _LOGIN_CSRF},
+            cookies={"web_csrf": _LOGIN_CSRF},
             follow_redirects=False,
         )
         assert r.status_code == 302
@@ -820,6 +835,7 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
                 "name": "Cleo",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code in (302, 303), r.text
 
@@ -975,6 +991,7 @@ class TestADeactivatedIdentityShadowsEveryVariant:
                 "confirm_password": "brand-new-password",
             },
             follow_redirects=False,
+            headers=LINK_PAGE_CSRF_HEADERS,
         )
         assert r.status_code == 400, r.text
         assert "Invalid or expired reset link" in r.text, r.text[:400]
@@ -1061,6 +1078,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
             "confirm_password": "correct-horse-battery-9",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert not repo.get_by_id("no-password").get("password_hash")
 
@@ -1073,6 +1091,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
             "confirm_password": "correct-horse-battery-9",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert (redeemed.status_code, redeemed.headers["location"]) == (303, "/auth/google/login")
     assert not repo.get_by_id("no-password").get("password_hash")
@@ -1094,6 +1113,7 @@ def test_allowed_domain_cannot_self_serve_a_password_but_a_holder_and_an_admin_l
             "confirm_password": "correct-horse-battery-9",
         },
         follow_redirects=False,
+        headers=LINK_PAGE_CSRF_HEADERS,
     )
     assert confirmed.status_code in (200, 302)
     assert repo.get_by_id("no-password").get("password_hash")

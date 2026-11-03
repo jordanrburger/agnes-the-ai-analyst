@@ -1079,6 +1079,7 @@ POSTURE: dict[str, str] = {
     "POST /auth/email/send-link": "auth.magic_link_sent",
     "POST /auth/email/send-link/web": "auth.magic_link_sent",
     "POST /auth/email/verify": "login_success",
+    "POST /auth/email/verify/confirm": "login_success",
     # -- app.auth.providers.password -------------------------------------------
     "POST /auth/password/change": "password_changed",
     "POST /auth/password/login": "login_success",

@@ -229,7 +229,7 @@ export const Transcript = ({
           if (hidden > 0) flush()
           else if (hasOlder) onOlder()
         }}
-        className={`tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
+        className={`chat-gutter tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"

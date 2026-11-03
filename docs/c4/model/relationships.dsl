@@ -164,3 +164,6 @@ nativeRuntimeHost -> stateDisk "Reads the admin-selected runtime settings and im
 nativeRuntimeHost -> appState "Verifies conversation revisions and backup restoration" "SQL"
 nativeRuntimeHost -> appsRunner "Recreates the pinned runner as part of the selected host topology" "Docker socket"
 nativeRuntimeHost -> kaiAgent "Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback" "Docker socket"
+
+dbBackupJobs -> appState "Dumps the database and restores it into scratch databases" "Docker socket"
+dbBackupJobs -> stateDisk "Writes dated dumps; reads the backup settings in instance.yaml" "Filesystem"

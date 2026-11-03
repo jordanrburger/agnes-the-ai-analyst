@@ -181,15 +181,14 @@ export function AppRail({ nav }: { nav: Nav }) {
   const overflow = usePopover(placeOverflow)
 
   const toggleCollapsed = () => {
+    const next = held ? false : !collapsed
     setHeld(false)
-    setCollapsed((was) => {
-      try {
-        localStorage.setItem(COLLAPSED_KEY, was ? '0' : '1')
-      } catch {
-        return !was
-      }
-      return !was
-    })
+    setCollapsed(next)
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0')
+    } catch {
+      return
+    }
   }
 
   useEffect(() => {
