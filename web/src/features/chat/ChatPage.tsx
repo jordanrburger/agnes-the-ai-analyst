@@ -638,17 +638,16 @@ export const ChatPage = ({
   })
 
   const feedback: SendFeedback = async (turnId, verdict, comment) => {
-    if (!chatId) return false
+    if (!chatId) throw new Error('No chat to send feedback to')
     try {
       await client.feedback(chatId, turnId, verdict, comment)
-      return true
     } catch (error: unknown) {
       toast.warning(
         errorStatus(error) === 501
           ? 'Feedback needs the Postgres app-state backend.'
           : "Couldn't send feedback.",
       )
-      return false
+      throw error
     }
   }
 
