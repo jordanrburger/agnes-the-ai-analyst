@@ -52,6 +52,9 @@ class _Pages:
     def version(self, page_id, number):
         return {"number": number, "state": "live"}
 
+    def alias_target(self, artifact_id, alias):
+        return None
+
 
 @pytest.fixture
 def linked(reader_state, monkeypatch):
@@ -267,3 +270,32 @@ def test_buffering_stops_once_the_head_meta_is_seen():
     stream = page_links.rewrite_stream(source(), lambda t: None)
     next(stream)
     assert len(pulled) == 1
+
+
+def test_extraction_follows_the_builder_parser_not_the_text():
+    md = (
+        f"[a](agnes-page:{PAGE}) [h](agnes-page:home) [again](agnes-page:{PAGE})\n\n"
+        f"[ref][r] and [bad](agnes-page:homex) and [q](agnes-page:home?x=1) and `[c](agnes-page:{TRASHED})`\n\n"
+        f"```\n[f](agnes-page:{FOREIGN})\n```\n\n"
+        f"agnes-page:{DRAFT} plain\n\n[r]: agnes-page:{TRASHED}\n\n[unused]: agnes-page:{DRAFT}\n"
+    )
+    assert page_links.extract_targets(md) == [PAGE, "home", TRASHED]
+    assert page_links.extract_targets("") == []
+
+
+def test_extraction_follows_the_math_mode_of_the_builder():
+    md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
+    assert page_links.extract_targets(md, math=True) == [PAGE]
+    assert page_links.extract_targets(md, math=False) == ["home", PAGE]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_extraction_uses_the_editor_switch_when_math_is_not_given(monkeypatch, on):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name, **kw: on if name == "artifact_web_editor" else real(name, **kw)
+    )
+    md = "$[x](agnes-page:home)$ and [y](agnes-page:" + PAGE + ")"
+    assert page_links.extract_targets(md) == ([PAGE] if on else ["home", PAGE])

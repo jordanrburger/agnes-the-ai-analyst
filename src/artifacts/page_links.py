@@ -59,6 +59,22 @@ def parse_target(href: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
+    from app.switches import switch_value
+    from src.artifacts.builder import make_markdown
+
+    if math is None:
+        math = bool(switch_value("artifact_web_editor"))
+    found: list[str] = []
+    for block in make_markdown(math=math).parse(markdown):
+        for child in block.children or ():
+            if child.type == "link_open":
+                target = parse_target(str(child.attrGet("href") or ""))
+                if target and target not in found:
+                    found.append(target)
+    return found
+
+
 class PageLinkResolver:
     def __init__(self, artifact: dict | None, *, base_url: str | None) -> None:
         self._artifact = artifact
@@ -78,6 +94,7 @@ class PageLinkResolver:
             return None
         from src.artifacts.errors import NotFound
         from src.artifacts.pages import resolve_page
+        from src.repositories import artifact_pages_repo
 
         try:
             ref = resolve_page(artifact["id"], target, verify=False)
@@ -89,9 +106,14 @@ class PageLinkResolver:
 
         if not reader_enabled():
             return None
-        from src.repositories import artifact_pages_repo
-
         repo = artifact_pages_repo()
+        try:
+            ref = resolve_page(artifact["id"], target, repo=repo)
+        except NotFound:
+            return None
+        if ref.is_home:
+            return self._base
+        target = ref.canonical_id
         page = repo.get(artifact["id"], target)
         if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
             return None

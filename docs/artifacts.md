@@ -6467,6 +6467,20 @@ binary archive.
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.
+- **Page aliases.** `pages[].aliases` lists the ids that earlier generations of the
+  archive used for the page: every alias row of the page, and for the home page also
+  its real `ap_` id on the exporting instance (`[]` when none; a reader treats an
+  omitted field as empty). On import each page receives its archive id plus the listed
+  aliases as `artifact_page_aliases` rows, inside the transaction that creates the
+  page and records import progress (the home aliases in one step of their own); links
+  written against any earlier generation keep resolving after a second export and
+  import. An alias that is not an `ap_` id, repeats, or equals a page id of the same
+  archive refuses the whole import (`archive_invalid`, member `pages[..].aliases`).
+  The resolver tries the live page id first and an alias second, and only with
+  `artifact_knowledge_spaces` on. The migration's downgrade refuses while alias rows
+  exist; deploy with writers stopped. `page_links.extract_targets` lists the link
+  targets of a Markdown source with the builder's parser (code, plain text and
+  malformed destinations excluded).
 - **Manifest.** Envelope: `format`, `schema`, `scope`, `export_id`, `exported_at`,
   `source` (base URL, artifact id, Agnes version), `required_capabilities` (a reader
   refuses any it does not know; none today), `link_rewrite`, `complete` and

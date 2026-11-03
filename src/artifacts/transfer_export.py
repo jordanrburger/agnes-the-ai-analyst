@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -212,6 +213,12 @@ def snapshot(
                     budget,
                     "SELECT id, title, position, trashed_at, latest_version, head_version FROM artifact_pages "
                     "WHERE artifact_id = :id AND kind = 'page'" + live_pages + " ORDER BY position, created_at, id",
+                    id=artifact_id,
+                ),
+                "aliases": _rows(
+                    conn,
+                    budget,
+                    "SELECT alias, page_id FROM artifact_page_aliases WHERE artifact_id = :id ORDER BY page_id, alias",
                     id=artifact_id,
                 ),
                 "page_versions": _rows(
@@ -511,9 +518,14 @@ def _build_manifest(
     for row in snap["versions"]:
         revisions.append(_revision(row, page_id=HOME_PAGE_ID, builder=builder, res=res, valid=live, scope=scope))
     home_title = (head_row or {}).get("title") or art["title"]
+    aliases: dict[str, list[str]] = {}
+    for row in snap["aliases"]:
+        aliases.setdefault(row["page_id"], []).append(row["alias"])
+    home_canonical = "ap_" + hashlib.md5(f"home:{art['id']}".encode()).hexdigest()
     pages: list[PageEntry] = [
         PageEntry(
             id=HOME_PAGE_ID,
+            aliases=[home_canonical, *aliases.get(home_canonical, [])],
             title=home_title,
             position=0,
             trashed=False,
@@ -546,6 +558,7 @@ def _build_manifest(
                     trashed_at=_iso(page.get("trashed_at")),
                     displayed_revision=displayed,
                     latest_revision=page.get("latest_version"),
+                    aliases=aliases.get(page["id"], []),
                 ),
                 row,
                 trashed,
