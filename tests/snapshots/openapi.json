@@ -20687,6 +20687,11 @@
       },
       "Body_password_login_web_auth_password_login_web_post": {
         "properties": {
+          "csrf_token": {
+            "default": "",
+            "title": "Csrf Token",
+            "type": "string"
+          },
           "email": {
             "title": "Email",
             "type": "string"
