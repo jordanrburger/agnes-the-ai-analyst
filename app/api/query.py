@@ -3298,7 +3298,7 @@ def _materialized_hint_for_query_error(
         views = {name.lower() for name in local_view_names(analytics)}
     except Exception:
         return None
-    rows = [r for r in rows if not _registry_row_names(r) & views]
+    rows = [r for r in rows if (view_name_for_registry_row(r) or "").lower() not in views]
     sql_l = sql.lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
