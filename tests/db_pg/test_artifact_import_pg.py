@@ -288,7 +288,7 @@ def test_round_trip_keeps_bytes_history_head_statuses_and_original_names(
     assert first["decided_by_name"] == "CEO" and first["recorded_by"] == "admin1"
     assert first["imported_recorder_name"] == "Analyst"
 
-    pages = {r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id", id=new)}
+    pages = {r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)}
     assert set(pages) == {"Appendix", "Old"} and pages["Appendix"]["id"] != source["page"]
     assert pages["Appendix"]["head_version"] == 2 and pages["Appendix"]["trashed_at"] is None
     assert pages["Old"]["trashed_at"] is not None
@@ -1553,7 +1553,7 @@ def test_round_trip_of_an_html_only_home_and_collision_prone_page_titles(
     old = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=aid)[0]
     assert version["source_type"] == "html" and version["source_key"] is None
     assert fake_store.objects[version["html_key"]] == fake_store.objects[old["html_key"]]
-    imported = sorted(r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id", id=new))
+    imported = sorted(r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new))
     assert imported == sorted(titles)
 
 
@@ -1570,7 +1570,7 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     versions = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)
     assert [(v["number"], v["imported_original_id"]) for v in versions] == [(1, "3")]
     assert versions[0]["base_version"] is None
-    pages = _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id", id=new)
+    pages = _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
     assert [p["title"] for p in pages] == ["Appendix"] and pages[0]["head_version"] == 1
     assert _one("SELECT count(*) FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == 4
     assert _one("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id", id=new) == 2
@@ -1799,7 +1799,7 @@ def test_an_unedited_vault_zipped_again_by_hand_imports_and_an_edit_inside_it_is
     archive = _export(c, tok, aid)
     again = _repacked(archive, wrapper="My vault", junk=True, nfd=True)
     new = _import_now(c, tok, again)
-    assert [r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id", id=new)] == [
+    assert [r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)] == [
         "Caf\u00e9 \u2615 notes"
     ]
 

@@ -192,7 +192,7 @@ class Artifact(Base):
     import_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     import_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     import_progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    home_page_id: Mapped[str] = mapped_column(String, Computed("'ap_' || md5('home:' || id)", persisted=True))
+    home_page_id: Mapped[str] = mapped_column(Text, Computed("'ap_' || md5('home:' || id)", persisted=True))
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -1304,7 +1304,7 @@ class ArtifactPage(Base):
     )
     id: Mapped[str] = mapped_column(String, primary_key=True)
     artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
-    kind: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'page'"))
+    kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'page'"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     head_version: Mapped[int | None] = mapped_column(Integer)
