@@ -77,7 +77,13 @@ function ContentSystemRoute() {
       )}
       sections={(page) => (page.example ? [] : guideSections(page))}
       loading="Loading content system…"
-      notFound={<StateView state="empty" message="Content system not found." />}
+      notFound={<StateView state="not_found" message="Content system not found." />}
+      failed={
+        <StateView
+          state="failed"
+          message="Failed to load the content system. Reload to try again."
+        />
+      }
     >
       {query.data?.example && (
         <UrlTabs
