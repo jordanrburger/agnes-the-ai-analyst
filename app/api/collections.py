@@ -728,7 +728,9 @@ def get_collection(
 def _purge_derived_tabular_rows(corpus_id: str) -> None:
     """Remove derived table_registry rows + parquet files for a corpus.
 
-    After removing registry rows we call ``orchestrator.rebuild_source`` so the master views
+    Called synchronously from both ``delete_file`` (single-file variant, by
+    table_id) and ``delete_collection`` (corpus-wide variant). After removing
+    registry rows we call ``orchestrator.rebuild_source`` so the master views
     in ``analytics.duckdb`` no longer expose the deleted table(s). Best-effort:
     a rebuild failure is logged but not raised — the durable artifacts (registry
     + parquet) are already gone.
@@ -2531,35 +2533,34 @@ def reingest_file(
     from app.roles import Role, role_enabled
     from src.ingest.runner import mark_reingest_requested
 
-    if role_enabled(Role.WORKER):
-        with _corpus_file_write_lock:
-            row = cf_repo.get(file_id)
-            if not row or row.get("corpus_id") != collection_id:
-                raise HTTPException(status_code=404, detail="file_not_found")
+    with _corpus_file_write_lock:
+        row = cf_repo.get(file_id)
+        if not row or row.get("corpus_id") != collection_id:
+            raise HTTPException(status_code=404, detail="file_not_found")
+        if role_enabled(Role.WORKER):
             _purge_derived_tabular_row_for_file(collection_id, file_id)
             mark_reingest_requested(file_id, row.get("processing_detail"))
-            current = cf_repo.get(file_id)
 
-        from src.ingest.runner import ingest_file
+            from src.ingest.runner import ingest_file
 
-        background_tasks.add_task(ingest_file, file_id)
-    else:
-        from src.repositories import jobs_repo
+            background_tasks.add_task(ingest_file, file_id)
+        else:
+            from src.repositories import jobs_repo
 
-        pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
-        try:
-            jobs_repo().enqueue(
-                "collections-purge",
-                payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
-                idempotency_key=f"collections-purge:{collection_id}:{file_id}",
-            )
-        except Exception:
-            current = cf_repo.get(file_id) or {}
-            if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
-                cf_repo.set_status(
-                    file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+            pending_detail = mark_reingest_requested(file_id, row.get("processing_detail"))
+            try:
+                jobs_repo().enqueue(
+                    "collections-purge",
+                    payload={"corpus_id": collection_id, "file_id": file_id, "reingest_after_purge": True},
+                    idempotency_key=f"collections-purge:{collection_id}:{file_id}",
                 )
-            raise
+            except Exception:
+                current = cf_repo.get(file_id) or {}
+                if current.get("processing_status") == "pending" and current.get("processing_detail") == pending_detail:
+                    cf_repo.set_status(
+                        file_id, status=row.get("processing_status") or "pending", detail=row.get("processing_detail")
+                    )
+                raise
         current = cf_repo.get(file_id)
 
     if current is None:
