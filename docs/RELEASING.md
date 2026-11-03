@@ -1352,9 +1352,11 @@ is one verdict message per candidate, posted at the end.
   - **S0 readiness.** Validates the inputs, requires rc-qa's `/api/version` to
     name the candidate's build tag (the digest is recorded as handed over, not
     checked against the instance), reads qa-baseline's version to learn the
-    previous release `<prev>`, and lists the test ids of `v<prev>` into
-    `prev_release_nodes.txt` so a test that did not exist there is "new
-    coverage". It takes `tests/remote/shards.yaml` from the candidate's tree and
+    previous release `<prev>` (refusing a qa-baseline that runs the candidate),
+    and lists the test ids of qa-baseline's build into `prev_release_nodes.txt`
+    so a test that did not exist there is "new coverage". The build is the
+    commit of the Release run named by the last field of the version's local
+    segment, or the `v<prev>` tag when the version names no build. It takes `tests/remote/shards.yaml` from the candidate's tree and
     checks that every test file of the candidate is in exactly one shard; a
     mismatch is "no verdict (S0)". It also fetches the newest `l2-culprits` artifact, when one exists.
   - **S1 align.** Removes what earlier attempts of the run left, applies
@@ -1391,7 +1393,7 @@ is one verdict message per candidate, posted at the end.
 - **Classes of a failure**, in the order they are tried: `flaky` (failed, then
   passed on the re-run: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
-  `v<prev>`), `regression` (failed twice on the candidate, passed twice on
+  qa-baseline's build), `regression` (failed twice on the candidate, passed twice on
   qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
   failed UI page variant of one test is one finding.
 - **Verdict.**
