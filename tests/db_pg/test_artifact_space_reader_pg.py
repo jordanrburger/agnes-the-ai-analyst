@@ -316,7 +316,7 @@ def test_navigation_pages_migration_downgrade_preserves_markdown_companions(pg_e
     with pg_engine.connect() as conn:
         assert (
             conn.execute(
-                sa.text("SELECT index_layout FROM artifact_spaces WHERE artifact_id = 'nav-migration-artifact'")
+                sa.text("SELECT index_layout FROM artifact_collections WHERE artifact_id = 'nav-migration-artifact'")
             ).scalar_one()
             == "cards"
         )

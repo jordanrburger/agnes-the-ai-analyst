@@ -167,7 +167,7 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     assert [v["number"] for v in _home(manifest)] == [1, 3]
     home_page = next(p for p in manifest["pages"] if p["id"] == "home")
     assert (home_page["displayed_revision"], home_page["latest_revision"], home_page["head_mode"]) == (3, 3, "latest")
-    assert manifest["schema"] == 2 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
+    assert manifest["schema"] == 3 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
     assert manifest["required_capabilities"] == [] and manifest["assets"] == []
     assert manifest["complete"] is False and "unavailable_reference:base_version:home:v3:2" in manifest["omissions"]
     with pg_engine.connect() as conn:
