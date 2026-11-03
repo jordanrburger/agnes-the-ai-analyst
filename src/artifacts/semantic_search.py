@@ -16,7 +16,7 @@ from src.artifacts.search_models import (
     reranker_config,
     start_query_embedding,
 )
-from src.artifacts.search_sections import section_body
+from src.artifacts.search_sections import HEADING_SEPARATOR, section_body
 from src.db_pg import bounded_statements, exceeded_statement_bound
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,12 @@ class SearchOutcome:
     reranked: bool = False
     partial: bool = False
     refresh_index: bool = False
+
+
+def _pages_enabled() -> bool:
+    from app.artifacts.knowledge import enabled
+
+    return enabled()
 
 
 class _Cut(Exception):
@@ -139,13 +145,21 @@ def _snippets(repo: Any, ids: list[str], query: str, deadline: float, outcome: S
     return {}
 
 
-def _best_section(candidate: dict[str, Any], row: dict[str, Any]) -> dict[str, str] | None:
+def _best_section(candidate: dict[str, Any], row: dict[str, Any]) -> dict[str, str | None] | None:
     sections_found = candidate.get("sections") or []
     if not sections_found or candidate.get("version_number") != row.get("head_version"):
         return None
     best = sections_found[0]
-    body = section_body(best["text"], best["heading"], row.get("title") or "")
-    return {"heading": best["heading"], "snippet": " ".join(body.split())[:SNIPPET_CHARS]}
+    page_id = best.get("page_id") or None
+    page_title = (best.get("page_title") or "").strip() if page_id else ""
+    title = HEADING_SEPARATOR.join(part for part in ((row.get("title") or "").strip(), page_title) if part)
+    body = section_body(best["text"], best["heading"], title)
+    return {
+        "heading": best["heading"],
+        "snippet": " ".join(body.split())[:SNIPPET_CHARS],
+        "page_id": page_id,
+        "page_title": page_title or None,
+    }
 
 
 def _semantic(
@@ -188,6 +202,7 @@ def _semantic(
             include_ids=list(lexical),
             dimensions=config.dimensions,
             ann_sections=ANN_SECTIONS,
+            include_pages=_pages_enabled(),
             **filters,
         )
         by_id = {c["id"]: c for c in candidates}

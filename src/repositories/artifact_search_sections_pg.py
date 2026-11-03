@@ -39,6 +39,10 @@ def _is_vector(kind: object) -> bool:
 
 
 def hnsw_index_name(dimensions: int) -> str:
+    return f"ix_artifact_search_sections_hnsw_{int(dimensions)}"
+
+
+def _home_only_index_name(dimensions: int) -> str:
     return f"ix_artifact_search_sections_embedding_hnsw_{int(dimensions)}"
 
 
@@ -82,9 +86,11 @@ class ArtifactSearchSectionsPgRepository:
         if not 0 < dims <= HNSW_MAX_DIMENSIONS or not self.vector_enabled():
             return False
         with self._engine.connect() as conn:
-            if hnsw_index_state(conn, dims) is True:
-                return True
+            built = hnsw_index_state(conn, dims) is True
         name = hnsw_index_name(dims)
+        if built:
+            self._drop_home_only_index(dims)
+            return True
         with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_INDEX_BUILD_LOCK})")).scalar():
                 return False
@@ -98,12 +104,23 @@ class ArtifactSearchSectionsPgRepository:
                     sa.text(
                         f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON artifact_search_sections "
                         f"USING hnsw ((embedding::vector({dims})) vector_cosine_ops) "
-                        f"WHERE page_id = '' AND vector_dims(embedding) = {dims}"
+                        f"WHERE vector_dims(embedding) = {dims}"
                     )
                 )
-                return hnsw_index_state(conn, dims) is True
+                if hnsw_index_state(conn, dims) is not True:
+                    return False
+                conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {_home_only_index_name(dims)}"))
+                return True
             finally:
                 conn.execute(sa.text(f"SELECT pg_advisory_unlock({_INDEX_BUILD_LOCK})"))
+
+    def _drop_home_only_index(self, dims: int) -> None:
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if (
+                conn.execute(sa.text("SELECT to_regclass(:name)"), {"name": _home_only_index_name(dims)}).scalar()
+                is not None
+            ):
+                conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {_home_only_index_name(dims)}"))
 
     @staticmethod
     def _lock(conn: sa.Connection, artifact_id: str) -> bool:

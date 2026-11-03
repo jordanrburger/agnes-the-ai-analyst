@@ -13666,7 +13666,8 @@ export interface paths {
          *     then carries ``search_snippet``). With the ``better_search`` switch on and
          *     a search ranked by relevance, the response adds ``search_mode``:
          *     ``semantic`` when the configured embedding model ranked the results by
-         *     meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
+         *     meaning (each row may then carry ``best_section``
+         *     ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
          *     paging covers at most 200 results and ``reranked`` says whether the
          *     re-ranking model reordered them), ``degraded`` when it fell back to
          *     word matching, and ``partial`` is true when the search deadline cut or
@@ -39721,7 +39722,7 @@ export interface components {
         };
         /**
          * ArtifactBestSection
-         * @description The section of the current document that best matches a semantic search.
+         * @description The section of the current document, or of one of its Pages, that best matches a semantic search.
          */
         ArtifactBestSection: {
             /**
@@ -39729,6 +39730,16 @@ export interface components {
              * @description Heading path of the section, levels joined by ' > '; empty before the first heading.
              */
             heading: string;
+            /**
+             * Page Id
+             * @description The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.
+             */
+            page_id?: string | null;
+            /**
+             * Page Title
+             * @description Title of that Page; null for the home document.
+             */
+            page_title?: string | null;
             /**
              * Snippet
              * @description The start of the section's text, plain text.

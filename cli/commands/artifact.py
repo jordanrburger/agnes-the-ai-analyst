@@ -779,6 +779,8 @@ def list_artifacts(
             f"{updated:<12}{owner[:21]:<22}{title}"
         )
         best = r.get("best_section") or {}
+        if best.get("page_id"):
+            typer.echo(f"{'':<25}page: {' '.join(str(best.get('page_title') or best['page_id']).split())[:100]}")
         if best.get("heading"):
             typer.echo(f"{'':<25}section: {' '.join(str(best['heading']).split())[:100]}")
         snippet = r.get("search_snippet")
@@ -2391,7 +2393,9 @@ def _wait_for_import(artifact_id: str) -> dict:
 
 @artifact_app.command("import", rich_help_panel=_SECTION_PUBLISH)
 def import_cmd(
-    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="ZIP made by `agnes artifact export`"),
+    file: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, readable=True, help="ZIP made by `agnes artifact export`"
+    ),
     as_copy: bool = typer.Option(False, "--as-copy", help="Import again even if this export was imported before"),
     no_wait: bool = typer.Option(False, "--no-wait", help="Return as soon as the import is accepted"),
     as_json: bool = typer.Option(False, "--json"),

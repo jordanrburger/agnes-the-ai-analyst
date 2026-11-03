@@ -197,12 +197,17 @@ class ArtifactCapabilities(_Out):
 
 
 class ArtifactBestSection(_Out):
-    """The section of the current document that best matches a semantic search."""
+    """The section of the current document, or of one of its Pages, that best matches a semantic search."""
 
     heading: str = Field(
         description="Heading path of the section, levels joined by ' > '; empty before the first heading."
     )
     snippet: str = Field(description="The start of the section's text, plain text.")
+    page_id: str | None = Field(
+        default=None,
+        description="The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.",
+    )
+    page_title: str | None = Field(default=None, description="Title of that Page; null for the home document.")
 
 
 class ArtifactListItem(ArtifactDetail):

@@ -1470,7 +1470,9 @@ a minus still needs every other word.
 When your admin has also connected a search model, search understands what you
 mean, not only the words you typed: an artifact that answers your question in
 other words still comes up, and the part of it that matched best is named under
-the result (in `agnes artifact list`, as `section:`). A search ranked this way
+the result (in `agnes artifact list`, as `section:`). The artifact's Pages are
+searched too: when the best match is on a Page, the result names that Page (in
+`agnes artifact list`, as `page:`). A search ranked this way
 shows at most 200 results. If the search model is not reachable, the search
 falls back to matching words and still answers.
 

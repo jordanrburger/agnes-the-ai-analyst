@@ -575,7 +575,8 @@ def list_artifacts(
     then carries ``search_snippet``). With the ``better_search`` switch on and
     a search ranked by relevance, the response adds ``search_mode``:
     ``semantic`` when the configured embedding model ranked the results by
-    meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
+    meaning (each row may then carry ``best_section``
+    ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
     paging covers at most 200 results and ``reranked`` says whether the
     re-ranking model reordered them), ``degraded`` when it fell back to
     word matching, and ``partial`` is true when the search deadline cut or

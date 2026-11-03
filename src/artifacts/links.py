@@ -4,14 +4,14 @@ import html as html_lib
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
 from src.artifacts.errors import NotFound
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import EmbeddingsConfig, SearchModelError, embed, embeddings_config
-from src.artifacts.search_sections import split_sections
+from src.artifacts.search_sections import HEADING_SEPARATOR, Section, split_sections
 from src.artifacts.selectors import text_of_html
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,8 @@ SWEEP_BATCH = 100
 SWEEP_BATCHES_PER_RUN = 10
 INDEX_EMBED_TIMEOUT_S = 60.0
 SECTION_SWEEP_BUDGET_S = 120.0
+MAX_PAGE_TEXT_CHARS = 400_000
+MAX_PAGE_SECTIONS = 200
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -185,6 +187,7 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
         if t != artifact_id
     ]
     repo.replace_reference_links(artifact_id, number, targets)
+    pages_before = _page_stamp(artifact_id) if config is not None else ()
     if config is not None:
         try:
             _write_sections(
@@ -196,19 +199,59 @@ def index_artifact(svc: Any, artifact_id: str, _attempt: int = 1, *, strict_sect
                 markdown=markdown,
                 text=body_text,
                 decisions=decision_text,
+                pages=_page_sections(svc, artifact_id, artifact.get("title") or ""),
             )
         except SearchModelError as exc:
             _sections_repo().delete(artifact_id, generation=generation)
             if strict_sections:
                 raise
             log.warning("artifacts: section embeddings for %s skipped: %s", artifact_id, exc)
-    if svc.decisions.repo.index_stamp(artifact_id) != stamp:
+    if svc.decisions.repo.index_stamp(artifact_id) != stamp or (
+        config is not None and _page_stamp(artifact_id) != pages_before
+    ):
         return (
             index_artifact(svc, artifact_id, _attempt + 1, strict_sections=strict_sections)
             if _attempt < MAX_INDEX_ATTEMPTS
             else "indexed"
         )
     return "indexed"
+
+
+def _live_pages(artifact_id: str) -> list[dict]:
+    from app.artifacts.knowledge import enabled
+    from src.repositories import artifact_pages_repo
+
+    if not enabled():
+        return []
+    return [p for p in artifact_pages_repo().list(artifact_id) if p.get("head_version") is not None]
+
+
+def _page_stamp(artifact_id: str) -> tuple:
+    return tuple((p["id"], p["head_version"], p.get("title") or "") for p in _live_pages(artifact_id))
+
+
+def _page_sections(svc: Any, artifact_id: str, title: str) -> list[Section]:
+    from src.repositories import artifact_pages_repo
+
+    pages_repo = artifact_pages_repo()
+    budget = MAX_PAGE_TEXT_CHARS
+    out: list[Section] = []
+    for page in _live_pages(artifact_id)[:MAX_PAGE_SECTIONS]:
+        if budget <= 0 or len(out) >= MAX_PAGE_SECTIONS:
+            break
+        row = pages_repo.version(page["id"], int(page["head_version"]))
+        if row is None or not row.get("source_key"):
+            continue
+        key = row["source_key"]
+        raw = svc.store.get_bytes(key)
+        if raw is None:
+            continue
+        text = raw[: budget * 4].decode("utf-8", errors="ignore")[:budget]
+        budget -= len(text)
+        page_title = (page.get("title") or row.get("title") or "").strip()
+        prefix = HEADING_SEPARATOR.join(part for part in (title.strip(), page_title) if part)
+        out.extend(split_sections(prefix, markdown=text, page_id=page["id"], max_sections=MAX_PAGE_SECTIONS - len(out)))
+    return out
 
 
 def _sections_repo() -> Any:
@@ -260,10 +303,12 @@ def _write_sections(
     markdown: str | None,
     text: str,
     decisions: str,
+    pages: Sequence[Section] = (),
 ) -> bool:
     from src.repositories.artifact_search_sections_pg import SectionRow
 
-    sections = split_sections(title, markdown=markdown, text=text, decisions=decisions)
+    home = split_sections(title, markdown=markdown, text=text, decisions=decisions)
+    sections = [*home, *pages]
     vectors = (
         embed(config, [s.text for s in sections], timeout_s=max(config.timeout_ms / 1000, INDEX_EMBED_TIMEOUT_S))
         if sections
@@ -272,7 +317,9 @@ def _write_sections(
     rows = [
         SectionRow(page_id=s.page_id, ordinal=s.ordinal, heading_path=s.heading_path, text=s.text, embedding=v)
         for s, v in zip(sections, vectors, strict=True)
-    ] or [SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None)]
+    ]
+    if not home:
+        rows.insert(0, SectionRow(page_id="", ordinal=0, heading_path="", text="", embedding=None))
     return bool(
         _sections_repo().replace(
             artifact_id,
@@ -348,6 +395,13 @@ def run_index_job(payload: dict) -> dict:
     if indexed:
         enqueue_index(continuation=True)
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+
+
+def enqueue_page_index(artifact_id: str) -> None:
+    from app.switches import switch_value
+
+    if switch_value("better_search"):
+        enqueue_index(artifact_id)
 
 
 def enqueue_index(artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False) -> None:

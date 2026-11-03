@@ -12723,8 +12723,9 @@ def register_foundation_tools(
                     ``partial`` (true when the search deadline skipped or cut
                     a stage, e.g. snippets or re-ranking) and a
                     semantic row may carry ``best_section``
-                    ``{heading, snippet}``: the part of the document that
-                    matched best.
+                    ``{heading, snippet, page_id, page_title}``: the part of
+                    the document, or of one of its Pages (``page_id`` set),
+                    that matched best.
             tag:    Only artifacts carrying this one of your private labels
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
