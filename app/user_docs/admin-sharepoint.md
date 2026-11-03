@@ -15,8 +15,11 @@ what to index and how to plan access in general, see
 
 - You connect a Microsoft 365 tenant once (a **connection**) and pick the
   sites, document libraries or folders to index (each one is a **scope**).
-- Each scope becomes its own **collection** in the [Library](/library),
-  named `<connection name>: <folder path>`.
+- Each scope you tick in the connect flow becomes its own **collection** in
+  the [Library](/library), named `<connection name>: <folder path>`. Through
+  the API an admin can also put many scopes into one collection, or merge a
+  connection's collections into one later. Sharing is set per collection, so
+  the scopes in one collection share their readers.
 - A **crawl** reads the scopes, converts each document to text and indexes
   it. Later crawls read only what changed.
 - People find the documents when they search or ask the agent, if they may
@@ -66,7 +69,8 @@ answers worse, and the crawl takes longer.
 
 - **Plan collections by audience.** Under the *Collection* read model,
   everyone who can read a collection can read every document in it. If two
-  groups must not see the same documents, connect them as two scopes.
+  groups must not see the same documents, put them in two scopes with two
+  separate collections.
 - **Files with their own permissions.** Under the *Collection* read model, a
   file that SharePoint shares with fewer people than its folder is still
   readable by every reader of the collection. The connect flow marks such
