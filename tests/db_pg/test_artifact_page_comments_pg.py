@@ -583,6 +583,79 @@ def test_a_passage_comment_without_a_revision_defaults_to_the_selected_pages_hea
     assert svc.comment_default_revision(aid, "home") == 3
 
 
+def test_decision_citations_hide_threads_of_trashed_pages_and_of_pages_while_the_switch_is_off(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from tests.db_pg.test_artifacts_api_pg import _shared_with_reader
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub, reader = _shared_with_reader(c, owner, "# Q3\n\nIntro.")
+    aid = pub["id"]
+    page = c.post(
+        f"/api/artifacts/{aid}/pages", json={"title": "Notes", "markdown": "More text"}, headers=owner
+    ).json()["id"]
+    made = _comment(c, owner, aid, page_id=page, selector={"exact": "More"}, version=1)
+    assert made.status_code == 201, made.text
+    url = f"/api/artifacts/{aid}/decisions"
+    decision = c.post(url, json={"title": "D", "source_thread_ids": [made.json()["id"]]}, headers=owner).json()
+
+    def sources(headers):
+        return c.get(f"{url}/{decision['id']}", headers=headers).json()["source_threads"]
+
+    assert sources(owner)[0]["available"] is True and sources(reader)[0]["available"] is True
+    assert c.delete(f"/api/artifacts/{aid}/pages/{page}", headers=owner).status_code == 204
+    assert sources(reader) == [{"available": False}]
+    assert sources(owner)[0]["available"] is True
+    assert c.post(f"/api/artifacts/{aid}/pages/{page}/restore", headers=owner).status_code == 204
+    _knowledge(monkeypatch, False)
+    assert sources(owner) == [{"available": False}] and sources(reader) == [{"available": False}]
+
+
+def test_a_status_change_holds_the_artifact_lock_so_a_version_delete_waits_for_it(
+    state_backend, seeded_app_both, monkeypatch
+):
+    import threading
+
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _page = _setup(c, tok, home_versions=3)
+    svc = _service()
+    thread = svc.create_comment(actor=OWNER, artifact_id=aid, body="q", version_number=2, selector={"exact": "alpha"})
+    svc.set_comment_status(actor=OWNER, artifact_id=aid, thread_id=thread["id"], status="dismissed")
+    original = svc._status_guard
+    seen: dict = {}
+
+    def guarded(*args, **kwargs):
+        inner = original(*args, **kwargs)
+
+        def run(conn):
+            inner(conn)
+
+            def delete():
+                try:
+                    svc.delete_live_version(actor=OWNER, artifact_id=aid, number=2)
+                except Exception as exc:
+                    seen["error"] = exc
+
+            seen["thread"] = threading.Thread(target=delete)
+            seen["thread"].start()
+            seen["thread"].join(1.5)
+            seen["waited"] = seen["thread"].is_alive()
+
+        return run
+
+    monkeypatch.setattr(svc, "_status_guard", guarded)
+    svc.set_comment_status(actor=OWNER, artifact_id=aid, thread_id=thread["id"], status="open")
+    seen["thread"].join(15)
+    assert seen["waited"] is True
+    assert isinstance(seen.get("error"), InvalidState)
+    assert _one("SELECT count(*) FROM artifact_versions WHERE artifact_id = :id AND number = 2", id=aid) == 1
+    assert svc.comments.get_thread(thread["id"])["status"] == "open"
+
+
 def test_reopening_or_addressing_cannot_outlive_the_revision_it_needs(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)

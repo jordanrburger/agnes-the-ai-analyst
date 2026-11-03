@@ -359,7 +359,8 @@ class Decisions:
         see_all = may_see_all_comments(self.svc._level(actor, artifact), artifact)
         own_id = self.svc._comment_author_id(actor)
         out: dict[str, dict] = {}
-        for thread in self.svc.comments.list_threads(artifact["id"]):
+        level = self.svc._level(actor, artifact)
+        for thread in self.svc.comment_page_filter(artifact, level, self.svc.comments.list_threads(artifact["id"])):
             if thread["id"] not in wanted:
                 continue
             if see_all or (own_id and thread.get("author_user_id") == own_id):
