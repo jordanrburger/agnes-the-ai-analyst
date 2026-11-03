@@ -277,9 +277,10 @@ copy the token anywhere.
   it in place. Show the operator the printed plan before `--apply`;
   convergence never changes a model: when the plan would change the
   effective value of `ai.model` (or `chat.llm.model`) on either instance to
-  another model, stop and fix the profile to the value the instances already
-  have (writing the model an instance already runs as an overlay is no
-  change); when the two instances
+  another model, stop, copy the profile to `$RUN/baseline/regression-profile.yaml`,
+  set the model there to the value the instances already have and pass that copy
+  with `--profile` on both instances, leaving the repository file alone (writing
+  the model an instance already runs as an overlay is no change); when the two instances
   disagree, stop and ask the operator. A setting the save marks
   restart-bound takes effect only after a restart of the processes the save
   response's `restart_targets` names, with the operator's OK and recorded in
