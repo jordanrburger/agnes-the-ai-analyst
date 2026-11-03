@@ -1679,6 +1679,7 @@ flowchart LR
         e_apiArtifactsSharing["Artifacts sharing<br/>[Component: Python]"]
         e_apiArtifactsLiveData["Artifacts live data<br/>[Component: Python, DuckDB]"]
         e_apiArtifactsBlobStore["Artifacts blob store<br/>[Component: Python, S3]"]
+        e_apiSearchModelClient["Search model client<br/>[Component: Python, httpx]"]
         e_apiContentSystems["Content systems<br/>[Component: Python]"]
       end
     end
@@ -1710,7 +1711,9 @@ flowchart LR
   e_apiWorkflows -->|"Searches one pinned collection as the workflow owner for…"| e_apiKnowledgeSearch
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
   e_apiArtifacts -->|"Usage telemetry test send [HTTPS]"| e_otlpCollector
-  e_apiArtifacts -->|"Embeds a search query and re-ranks the best artifacts the caller may read…"| e_searchModels
+  e_apiArtifacts -->|"Embeds a search query and re-ranks the best artifacts the caller may read…"| e_apiSearchModelClient
+  e_apiSearchModelClient -->|"Embedding and re-ranking requests from a separate worker process per call…"| e_searchModels
+  e_apiSearchModelClient -->|"Reads the search model API key from the vault on every call [SQL]"| e_appState
   e_apiArtifacts -->|"Artifacts tables, and the editor assistant's per-day spend reservations [SQL]"| e_appState
   e_apiArtifacts -->|"Uploads design-system bundle versions; probes the store [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifacts -->|"Reads data manifests and snapshots; queues a shared refresh [in-process]"| e_apiArtifactsLiveData
@@ -1777,6 +1780,7 @@ flowchart LR
   e_wkDeliveries -->|"Watch merge rules and share_notify email and chat sends [in-process]"| e_apiArtifactsSharing
   e_wkArtifactsJobs -->|"Deletes and lists artifact objects [in-process]"| e_apiArtifactsBlobStore
   e_wkArtifactsJobs -->|"Reads version content and records review state [in-process]"| e_apiArtifactsService
+  e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search…"| e_apiSearchModelClient
   e_cliPublish -->|"Artifacts, design systems and content systems [HTTPS]"| e_apiArtifacts
   e_cliPublish -->|"Pages, Space membership and explicit owner-managed agent content editing…"| e_apiArtifactKnowledgeSpaces
   e_cliAdminContent -->|"Artifacts administration [HTTPS]"| e_apiArtifacts
@@ -1789,7 +1793,7 @@ flowchart LR
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
+  class e_spaArtifacts,e_spaWorkflows,e_spaPersonal,e_apiConfig,e_apiPatResolver,e_apiAccess,e_apiGrants,e_apiRepositories,e_apiQuery,e_apiRemoteEngines,e_apiPolicies,e_apiSourceAccess,e_apiCollectionsApi,e_apiKnowledgeSearch,e_apiMcp,e_apiMcpSources,e_apiMcpConnector,e_apiArtifactKnowledgeSpaces,e_apiArtifacts,e_apiWorkflows,e_apiArtifactsReader,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiContentSystems,e_apiStackApi,e_apiMarketplaceApi,e_apiStore,e_apiProductEvents,e_apiNotify,e_apiVoice,e_apiWeb,e_apiChatClient,e_gwChatApi,e_gwArtifactChat,e_wkRuntime,e_wkPersonalAgent,e_wkWorkflowWatcher,e_wkDeliveries,e_wkMirror,e_wkLlmClient,e_wkArtifactsJobs,e_cliPublish,e_cliAdminContent component
   class e_appState,e_stateDisk datastore
   class e_gcp,e_jira,e_searchModels,e_objectStore,e_smtpRelay,e_publicWeb,e_replyMailbox,e_webhookReceivers,e_otlpCollector,e_clientApp external
   class e_coordination infra
@@ -3186,7 +3190,6 @@ Components of `worker` in the group Content and analytics.
 
 ```mermaid
 flowchart LR
-  e_searchModels["Search model server<br/>[Software System]"]
   e_marketplaceRepos["Marketplace git repositories<br/>[Software System]"]
   e_webhookReceivers["Webhook receivers<br/>[Software System]"]
   e_otlpCollector["OTLP collector<br/>[Software System]"]
@@ -3201,6 +3204,7 @@ flowchart LR
   e_apiArtifacts["Artifacts API<br/>[Component in role: api: FastAPI]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_apiArtifactsBlobStore["Artifacts blob store<br/>[Component in role: api: Python, S3]"]
+  e_apiSearchModelClient["Search model client<br/>[Component in role: api: Python, httpx]"]
   e_apiMarketplaceApi["Marketplace and Store API<br/>[Component in role: api: FastAPI]"]
   e_apiMarketplaceServer["Aggregated marketplace server<br/>[Component in role: api: FastAPI, git]"]
   e_apiBuiltinMarketplace["Built-in marketplace plugins<br/>[Component in role: api: Claude Code plugins]"]
@@ -3294,14 +3298,14 @@ flowchart LR
   e_wkArtifactsJobs -->|"Artifact usage as OTLP logs [HTTPS]"| e_otlpCollector
   e_wkArtifactsJobs -->|"artifacts-reconcile lease [Redis]"| e_coordination
   e_wkArtifactsJobs -->|"Blob-deletion outbox, reserved versions, counters, usage records, the search…"| e_appState
-  e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search, each…"| e_searchModels
+  e_wkArtifactsJobs -->|"Embeds heading sections of home documents and Pages for semantic search…"| e_apiSearchModelClient
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiEgressSafety,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiBroker,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsBlobStore,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
+  class e_apiEgressSafety,e_apiManifest,e_apiSemanticEngine,e_apiKnowledgeApi,e_apiDecisions,e_apiKnowledgeRepository,e_apiAgentsApi,e_apiBroker,e_apiArtifacts,e_apiArtifactsService,e_apiArtifactsBlobStore,e_apiSearchModelClient,e_apiMarketplaceApi,e_apiMarketplaceServer,e_apiBuiltinMarketplace,e_apiInstanceAdmin,e_apiUsage,e_apiSessionTelemetry,e_apiSessionPipeline,e_apiNotify,e_gwChatManager,e_wkRuntime,e_wkDeliveries,e_wkAnonymize,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkKnowledgeRepositoryIndex,e_wkArtifactsJobs component
   class e_appState,e_stateDisk datastore
-  class e_searchModels,e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
+  class e_marketplaceRepos,e_webhookReceivers,e_otlpCollector external
   class e_coordination infra
 ```
 

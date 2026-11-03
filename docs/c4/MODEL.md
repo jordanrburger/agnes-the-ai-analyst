@@ -1198,7 +1198,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
-  - → `searchModels` Search model server — Embeds a search query and re-ranks the best artifacts the caller may read, each call from a separate worker process killed at its deadline [HTTPS]
+  - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
@@ -1350,6 +1350,19 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
   - ← `apiArtifactsService` Artifacts service — Writes and streams version blobs; presigns raw downloads [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — One JSON object per query for shared snapshots [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Deletes and lists artifact objects [in-process]
+
+##### Search model client — `apiSearchModelClient`
+
+*Component · Python, httpx*
+
+src/artifacts/search_models.py: the embedding and re-ranking calls of artifact search. Each call runs in a separate Python worker process (src/artifacts/search_model_worker.py, started with -I, a small pool of idle workers kept warm) that receives the request and the API key over stdin; the caller kills the process at its deadline or when it is abandoned, and at most eight calls run at once, so a stalled model server can never hold a request or job past its budget. The key is read from the vault on every call, never placed in argv or the environment. Behind better_search.
+
+- Uses:
+  - → `searchModels` Search model server — Embedding and re-ranking requests from a separate worker process per call, killed at its deadline [HTTPS]
+  - → `appState` App state — Reads the search model API key from the vault on every call [SQL]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Embeds heading sections of home documents and Pages for semantic search [in-process]
 
 ##### Content systems — `apiContentSystems`
 
@@ -2925,7 +2938,7 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - → `otlpCollector` OTLP collector — Artifact usage as OTLP logs [HTTPS]
   - → `coordination` Coordination backend — artifacts-reconcile lease [Redis]
   - → `appState` App state — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections [SQL]
-  - → `searchModels` Search model server — Embeds heading sections of home documents and Pages for semantic search, each call from a separate worker process killed at its deadline [HTTPS]
+  - → `apiSearchModelClient` Search model client — Embeds heading sections of home documents and Pages for semantic search [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Queues an admin-triggered GC [job queue]
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
@@ -3195,6 +3208,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
   - ← `apiMcpConnector` Universal MCP connector — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
   - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
+  - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
@@ -3736,7 +3750,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
-- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiArtifacts`, `wkArtifactsJobs`.
+- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.
