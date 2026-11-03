@@ -60,6 +60,7 @@ import { TransferSection } from './TransferSection'
 import { VersionsSection } from './VersionsSection'
 import { WatchSection } from './WatchSection'
 import { WebhooksSection } from './WebhooksSection'
+import { humanError } from '../../api/errorMessages'
 
 export interface ArtifactPage {
   artifact: ArtifactDetail
@@ -287,7 +288,7 @@ export function useArtifactDetailPage(
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
     },
-    onError: (error) => toast(`Could not open the editor: ${error.message}`, 'error'),
+    onError: (error) => toast(`Could not open the editor: ${humanError(error)}`, 'error'),
   })
 
   const context = page.data?.context

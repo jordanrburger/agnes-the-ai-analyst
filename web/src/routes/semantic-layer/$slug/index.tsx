@@ -19,6 +19,7 @@ import {
   type OverviewTab,
   type PendingAction,
 } from '../../../features/semantic-model-overview/types'
+import { humanError } from '../../../api/errorMessages'
 
 function validateSearch(raw: Record<string, unknown>): OverviewSearch {
   const tab = OVERVIEW_TABS.find((t) => t === raw.tab)
@@ -73,7 +74,7 @@ function SemanticModelOverviewRoute() {
       toast('Model detached', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
   const reattach = useMutation({
     mutationFn: () => client.reattach(modelRef),
@@ -82,7 +83,7 @@ function SemanticModelOverviewRoute() {
       toast('Model re-attached', 'success')
       return refresh()
     },
-    onError: (e: Error) => toast(e.message, 'error'),
+    onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
   const isAdmin = bootstrap.user.is_admin

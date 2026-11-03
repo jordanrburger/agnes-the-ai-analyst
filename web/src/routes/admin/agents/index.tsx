@@ -35,6 +35,7 @@ import {
   WAITING_FACET_VALUE,
 } from '../../../features/admin-agents/columns'
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
+import { humanError } from '../../../api/errorMessages'
 
 const SUBTITLE =
   "Every agent on this instance: what people built, then the platform's own. An agent works within its owner's access, plus anything an admin granted it directly, so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
@@ -164,7 +165,7 @@ function AdminAgentsRoute() {
       )
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not revoke the tokens: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not revoke the tokens: ' + humanError(e), 'error'),
   })
 
   const transfer = useMutation({
@@ -180,7 +181,7 @@ function AdminAgentsRoute() {
       toast(`“${agentName(row, brand)}” now belongs to ${owner.label}.${moved}`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not transfer the agent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not transfer the agent: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -191,7 +192,7 @@ function AdminAgentsRoute() {
       toast(`Deleted “${row.name}”.`, 'success')
       return invalidate()
     },
-    onError: (e: Error) => toast('Could not delete the agent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not delete the agent: ' + humanError(e), 'error'),
   })
 
   const inventory = q.data

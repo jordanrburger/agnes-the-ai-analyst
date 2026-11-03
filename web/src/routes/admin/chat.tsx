@@ -7,6 +7,7 @@ import { adminChatApi } from '../../features/admin-chat/api'
 import { CHAT_SESSION_COLUMNS, chatSessionRowActions } from '../../features/admin-chat/columns'
 import { SessionTail } from '../../features/admin-chat/SessionTail'
 import type { ChatSession } from '../../features/admin-chat/types'
+import { humanError } from '../../api/errorMessages'
 
 const QUERY_KEY = ['admin-chat-sessions'] as const
 const REFRESH_MS = 5000
@@ -30,7 +31,8 @@ function AdminChatRoute() {
   })
 
   useEffect(() => {
-    if (sessions.error) toast('Failed to load chat sessions: ' + sessions.error.message, 'error')
+    if (sessions.error)
+      toast('Failed to load chat sessions: ' + humanError(sessions.error), 'error')
   }, [sessions.error])
 
   const kill = useMutation({
@@ -39,7 +41,7 @@ function AdminChatRoute() {
       setKilling((current) => (current?.id === id ? null : current))
       return queryClient.invalidateQueries({ queryKey: QUERY_KEY })
     },
-    onError: (e: Error) => toast('Kill failed: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Kill failed: ' + humanError(e), 'error'),
   })
 
   const closeConfirm = useCallback(() => setKilling(null), [])

@@ -15,6 +15,7 @@ import {
   type CertificationRequestRow,
   type ResolutionKind,
 } from './certificationApi'
+import { humanError } from '../../api/errorMessages'
 const KINDS: { value: ResolutionKind; label: string; ref?: string }[] = [
   { value: 'approved_metric', label: 'A metric was approved', ref: 'Metric id' },
   {
@@ -113,7 +114,7 @@ export function useCertificationQueue(
       close()
       await queryClient.invalidateQueries({ queryKey: ['certification-requests'] })
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Resolving failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Resolving failed.', 'error')
     } finally {
       setBusy(false)
     }
