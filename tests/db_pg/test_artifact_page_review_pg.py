@@ -231,3 +231,67 @@ def test_page_comment_links_open_page_review_and_the_menu_comment_link_follows_t
     page = client.get(world["base"] + "/v/1", headers=world["commenter"])
     menu = BeautifulSoup(page.text, "html.parser").select_one('script[src="/_static/reader-menu.js"]')
     assert menu["data-may-comment"] == "1" and menu["data-page"] == world["page"]["id"] and menu["data-version"] == "1"
+
+
+def test_the_default_resolution_follows_the_displayed_head_and_home_stays_plain(client, world):
+    _publish(world, JOURNAL.replace("bravo", "echo"), 1)
+    assert _comment(client, world, version=1, exact="bravo").status_code == 201
+    plain = client.get(
+        f"/p/{world['share']}/comments", headers=world["commenter"], params={"page_id": world["page"]["id"]}
+    ).json()
+    assert plain["threads"][0]["resolution"] == {"revision": 2, "state": "missing"}
+    assert plain["threads"][0]["anchor"]["revision"] == 1
+    home = client.get(f"/p/{world['share']}/comments", headers=world["commenter"], params={"page_id": "home"})
+    assert home.status_code == 200 and all("resolution" not in t for t in home.json()["threads"])
+
+
+def test_a_trashed_page_is_hidden_from_readers_with_and_without_a_revision(client, world):
+    world["repo"].trash(world["member"]["id"], world["page"]["id"], trashed=True)
+    for revision in (None, 1):
+        params = {"page_id": world["page"]["id"], **({"revision": revision} if revision else {})}
+        assert client.get(f"/p/{world['share']}/comments", headers=world["commenter"], params=params).status_code == 404
+
+
+def test_a_numbered_comment_on_an_unpublished_page_is_refused(client, world):
+    with world["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_pages SET head_version = NULL WHERE id = :id"), {"id": world["page"]["id"]}
+        )
+    assert _comment(client, world, version=1, body="still accepted").status_code == 404
+    with world["engine"].connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM artifact_comment_threads")).scalar() == 0
+
+
+def test_page_comment_calls_follow_the_switches_and_the_threads_page(client, world, monkeypatch):
+    thread = _comment(client, world, version=1, exact="bravo").json()
+    base = f"/p/{world['share']}/comments/{thread['id']}"
+    page = world["page"]["id"]
+    ok = client.post(
+        base + "/status",
+        headers=world["commenter"],
+        json={"status": "addressed", "addressed_in_version": 1, "page_id": page, "revision": 1},
+    )
+    assert ok.status_code == 200, ok.text
+    other = "ap_" + "0" * 32
+    for body in ({"page_id": other}, {"page_id": page, "revision": 9}):
+        refused = client.post(base + "/replies", headers=world["commenter"], json={"body": "x", **body})
+        assert refused.status_code == 404, body
+    with monkeypatch.context() as off:
+        off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
+        params = {"page_id": page}
+        assert client.get(f"/p/{world['share']}/comments", headers=world["commenter"], params=params).status_code == 404
+        assert _comment(client, world, version=1, exact="bravo").status_code == 404
+        reply = client.post(base + "/replies", headers=world["commenter"], json={"body": "x", "page_id": page})
+        assert reply.status_code == 404
+
+
+def test_a_repeated_quote_with_distinct_context_is_found(client, world):
+    _publish(world, "<html><body><p>red apple</p><p>green apple</p></body></html>", 1)
+    assert _comment(client, world, version=2, exact="apple", prefix="green ").status_code == 201
+    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "found"
+
+
+def test_the_page_frame_carries_no_form_helper_even_when_form_responses_are_on(client, world):
+    world["service"].update_settings(actor={"id": OWNER}, artifact_id=world["member"]["id"], form_responses=True)
+    inner = client.get(world["base"] + "/review/frame?v=1", headers=world["commenter"])
+    assert "form-responses" not in inner.text and "agnes-artifact.js" not in inner.text

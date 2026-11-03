@@ -265,7 +265,7 @@
   }
 
   function withPage(body) {
-    if (PAGE_MODE) { body.page_id = PAGE; }
+    if (PAGE_MODE) { body.page_id = PAGE; body.revision = REVISION; }
     return body;
   }
 
@@ -962,7 +962,7 @@
 
     function setStatus(node, body) {
       run(node, function () {
-        return send(base + "/status", { method: "POST", body: body }, threadHooks).then(loadThreads);
+        return send(base + "/status", { method: "POST", body: withPage(body) }, threadHooks).then(loadThreads);
       });
     }
 
@@ -976,7 +976,7 @@
         run(node, function () {
           return send(base + "/replies", {
             method: "POST",
-            body: { body: replyBody, mentions: replyMentions.collect() }
+            body: withPage({ body: replyBody, mentions: replyMentions.collect() })
           }, {
             onWait: threadHooks.onWait,
             landed: function (list) { return countReplies(list, thread.id, replyBody) > repliesBefore; }
@@ -992,7 +992,7 @@
     actions.appendChild(copyButton(function () { return threadLink(thread.id); }));
     if (canModerate) {
       if (thread.status === "open") {
-        var addressVersion = PAGE_MODE ? PAGE_HEAD : headVersion;
+        var addressVersion = headVersion;
         if (addressVersion) {
           button("Addressed in v" + addressVersion, "", function (node) {
             setStatus(node, { status: "addressed", addressed_in_version: addressVersion });
@@ -1196,7 +1196,7 @@
     /* Only passage comments have a quote to highlight. */
     var list = visibleThreads().filter(function (thread) {
       if (thread.kind === "document") { return false; }
-      return !(PAGE_MODE && thread.resolution && thread.resolution.state === "missing");
+      return !(PAGE_MODE && thread.resolution && thread.resolution.state !== "found");
     }).map(function (thread) {
       var selector = thread.selector || {};
       return {

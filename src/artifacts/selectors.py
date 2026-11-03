@@ -443,7 +443,19 @@ def anchor_present(selector: Selector, text: str) -> bool:
     return needle in _squash(text)
 
 
-def _shared_run(left: str, right: str) -> int:
+MAX_LOCATE_OCCURRENCES = 64
+
+
+def _shared_suffix(left: str, right: str) -> int:
+    count = 0
+    for a, b in zip(reversed(left), reversed(right), strict=False):
+        if a != b:
+            break
+        count += 1
+    return count
+
+
+def _shared_prefix(left: str, right: str) -> int:
     count = 0
     for a, b in zip(left, right, strict=False):
         if a != b:
@@ -452,25 +464,33 @@ def _shared_run(left: str, right: str) -> int:
     return count
 
 
-def locate(selector: Selector, text: str) -> str:
+def locate(selector: Selector, text: str, *, squashed: bool = False) -> str:
     needle = _squash(selector.exact)
     if not needle:
         return "missing"
-    haystack = _squash(text)
-    starts: list[int] = []
-    at = haystack.find(needle)
-    while at != -1:
+    haystack = text if squashed else _squash(text)
+    first = haystack.find(needle)
+    if first == -1:
+        return "missing"
+    starts = [first]
+    at = haystack.find(needle, first + 1)
+    while at != -1 and len(starts) <= MAX_LOCATE_OCCURRENCES:
         starts.append(at)
         at = haystack.find(needle, at + 1)
-    if not starts:
-        return "missing"
     if len(starts) == 1:
         return "found"
-    before = _squash(selector.prefix)[::-1]
+    if len(starts) > MAX_LOCATE_OCCURRENCES:
+        return "ambiguous"
+    before = _squash(selector.prefix)
     after = _squash(selector.suffix)
     scores = [
-        _shared_run(before, haystack[:start][::-1]) + _shared_run(after, haystack[start + len(needle) :])
+        _shared_suffix(before, haystack[max(0, start - len(before)) : start])
+        + _shared_prefix(after, haystack[start + len(needle) : start + len(needle) + len(after)])
         for start in starts
     ]
     best = max(scores)
     return "found" if best > 0 and scores.count(best) == 1 else "ambiguous"
+
+
+def squash_text(text: str) -> str:
+    return _squash(text)

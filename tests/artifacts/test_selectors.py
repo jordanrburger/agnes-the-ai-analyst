@@ -428,3 +428,20 @@ class TestLocate:
         text = "one apple here. one apple there."
         assert locate(Selector(exact="apple", prefix="one "), text) == "ambiguous"
         assert locate(Selector(exact="apple"), text) == "ambiguous"
+
+    def test_a_long_repeated_quote_is_resolved_without_scanning_every_occurrence(self):
+        import time
+
+        from src.artifacts.selectors import Selector, locate
+
+        text = "a" * 40000
+        started = time.perf_counter()
+        assert locate(Selector(exact="a", prefix="aa"), text) == "ambiguous"
+        assert locate(Selector(exact="a"), text) == "ambiguous"
+        assert time.perf_counter() - started < 0.5
+
+    def test_context_picks_one_of_many_repeats(self):
+        from src.artifacts.selectors import Selector, locate
+
+        text = "one apple. " * 5 + "two apple. " + "one apple. " * 5
+        assert locate(Selector(exact="apple", prefix="two "), text) == "found"

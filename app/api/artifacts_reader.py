@@ -3685,6 +3685,29 @@ def _may_comment_now(ctx: ReaderContext) -> bool:
     )
 
 
+def _require_page_switch(ctx: ReaderContext, page_id: Any) -> None:
+    from src.artifacts.pages import HOME_ALIAS, home_page_id
+
+    if not isinstance(page_id, str) or page_id in (HOME_ALIAS, home_page_id(ctx.artifact_id)):
+        return
+    if not _page_comments_enabled():
+        raise NotFound("Page not found")
+
+
+def _bind_thread(ctx: ReaderContext, thread_id: str, body: dict) -> None:
+    page_id = body.get("page_id")
+    if page_id is None:
+        return
+    if not isinstance(page_id, str):
+        raise NotFound("no such comment thread")
+    _require_page_switch(ctx, page_id)
+    raw = body.get("revision")
+    revision = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+    _service().require_thread_binding(
+        actor=ctx.service_actor, artifact_id=ctx.artifact_id, thread_id=thread_id, page_id=page_id, revision=revision
+    )
+
+
 def _visible_threads(ctx: ReaderContext) -> list[dict]:
     """The threads this caller may see (service rule: everyone while comments
     are visible to everyone, else Editors all and the rest their own)."""
@@ -3704,11 +3727,12 @@ def list_comments(
 
     With ``page_id`` and ``revision`` every passage thread also carries its
     immutable ``anchor`` and a ``resolution`` computed against that revision."""
+    _require_page_switch(ctx, page_id)
     out = _service().list_comments(
         actor=ctx.service_actor, artifact_id=ctx.artifact_id, status=status, kind=kind, page_id=page_id
     )
     resolutions = None
-    if revision is not None and page_id is not None:
+    if page_id is not None:
         resolutions = _service().anchor_resolutions(ctx.artifact_id, page_id, revision, out["data"])
     names = _author_names(ctx.artifact_id, out["data"])
     response = JSONResponse(
@@ -3783,6 +3807,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     page_id = body.get("page_id")
     if page_id is not None and not isinstance(page_id, str):
         page_id = ""
+    _require_page_switch(ctx, page_id)
 
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -3835,6 +3860,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
 async def reply(thread_id: str, request: Request, ctx: ReaderContext = _READ) -> Response:
     _require_comment_gate(ctx)
     body = await _json_body(request)
+    await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
 
     def _reply() -> dict:
         # Blocking database work: run off the event loop (review #9).
@@ -3862,6 +3888,7 @@ async def comment_status(thread_id: str, request: Request, ctx: ReaderContext = 
     — the service's rule (Editors; an author withdrawing their own open
     comment) is the authority here."""
     body = await _json_body(request)
+    await asyncio.to_thread(_bind_thread, ctx, thread_id, body)
     raw_version = body.get("addressed_in_version")
 
     def _set_status() -> dict:
