@@ -115,6 +115,7 @@ from src.artifacts.selectors import (
     Selector,
     anchor_present,
     anchorable_text_of_html,
+    visible_text_of_html,
     locate,
     parse_selector,
     squash_text,
@@ -3315,7 +3316,7 @@ class ArtifactsService:
         passages = [t for t in threads if t.get("selector")]
         if not passages:
             return {}
-        text = squash_text(anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version)))
+        text = squash_text(visible_text_of_html(self._comment_revision_text(artifact_id, page, version)))
         return {
             str(t["id"]): {
                 "revision": int(revision),

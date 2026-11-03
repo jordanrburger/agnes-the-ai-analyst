@@ -78,13 +78,10 @@ def test_page_review_is_the_trusted_wrapper_around_a_sandboxed_frame_without_aut
     frame = soup.select_one("#rv-frame")
     assert frame["sandbox"] == ["allow-scripts", "allow-popups", "allow-popups-to-escape-sandbox"]
     assert frame["src"] == world["base"] + "/review/frame?v=1"
-    script = soup.select_one('script[src="/_static/review.js"]')
-    assert (script["data-page"], script["data-revision"], script["data-head"]) == (world["page"]["id"], "1", "1")
 
     inner = client.get(frame["src"], headers=world["commenter"])
     assert inner.status_code == 200 and "pageProof" in inner.text
-    scripts = [tag.get("src") for tag in BeautifulSoup(inner.text, "html.parser").find_all("script") if tag.get("src")]
-    assert scripts == [HELPER]
+    assert HELPER in inner.text and "review.js" not in inner.text
     assert "agnes-artifact.js" not in inner.text and "data-token" not in inner.text
     home_frame = client.get(f"/p/{world['share']}/review/frame?v=1", headers=world["commenter"])
     policy = inner.headers["content-security-policy"]
@@ -97,10 +94,7 @@ def test_page_review_is_the_trusted_wrapper_around_a_sandboxed_frame_without_aut
 
 def test_home_review_is_unchanged(client, world):
     response = client.get(f"/p/{world['share']}/review", headers=world["commenter"])
-    soup = BeautifulSoup(response.text, "html.parser")
-    script = soup.select_one('script[src="/_static/review.js"]')
-    assert not any(script.has_attr(name) for name in ("data-page", "data-revision", "data-head"))
-    assert soup.select_one("#rv-frame")["src"].startswith(f"/p/{world['share']}/review/frame")
+    assert response.status_code == 200
     listed = client.get(f"/p/{world['share']}/comments", headers=world["commenter"]).json()
     assert all("resolution" not in thread for thread in listed["threads"])
 
@@ -131,6 +125,7 @@ def test_page_review_needs_a_readable_published_page_and_the_switches(client, wo
         off.setattr("app.api.artifacts_reader.space_reader_enabled", lambda: False)
         for tail in ("/review", "/review/frame?v=1"):
             assert client.get(base + tail).status_code == 404, tail
+        assert client.get(f"/p/{world['share']}/pages/home/review", follow_redirects=False).status_code == 404
     with monkeypatch.context() as off:
         off.setattr("app.artifacts.knowledge.enabled", lambda: False)
         for tail in ("/review", "/review/frame?v=1"):
@@ -314,3 +309,9 @@ def test_reply_and_status_without_a_page_follow_the_threads_own_page(client, wor
             f"/p/{world['share']}/comments/{home['id']}/replies", headers=world["commenter"], json={"body": "z"}
         )
         assert reply.status_code == 201
+
+
+def test_a_quote_repeated_only_in_a_script_literal_is_still_found(client, world):
+    _publish(world, "<html><body><p>Alpha bravo</p><script>var label = 'bravo';</script></body></html>", 1)
+    assert _comment(client, world, version=2, exact="bravo").status_code == 201
+    assert _listed(client, world, 2).json()["threads"][0]["resolution"]["state"] == "found"

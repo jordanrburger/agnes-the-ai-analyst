@@ -3498,6 +3498,8 @@ def _page_review_route(
 ) -> tuple[Response | None, dict, dict]:
     from app.artifacts.knowledge import enabled
 
+    if not _page_comments_enabled():
+        raise NotFound("Page not found")
     ref = resolve_page(ctx.artifact_id, page_id)
     if not frame:
         moved = _canonical_page_redirect(request, ctx, ref, page_id, number)

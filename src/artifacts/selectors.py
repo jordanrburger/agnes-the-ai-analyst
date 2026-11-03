@@ -432,6 +432,10 @@ def anchorable_text_of_html(html: str) -> str:
     return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
+def visible_text_of_html(html: str) -> str:
+    return _normalize(text_of_html(html))
+
+
 def _squash(value: str) -> str:
     return "".join((value or "").split())
 
