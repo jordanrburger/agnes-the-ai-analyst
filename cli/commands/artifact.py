@@ -745,6 +745,8 @@ def list_artifacts(
             payload["search_mode"] = body["search_mode"]
         if "reranked" in body:
             payload["reranked"] = body["reranked"]
+        if "partial" in body:
+            payload["partial"] = body["partial"]
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:
@@ -792,6 +794,8 @@ def list_artifacts(
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
     if body.get("search_mode") == "degraded":
         typer.echo("search: word matching only (semantic search unavailable)")
+    if body.get("partial"):
+        typer.echo("search: partial (the search deadline skipped or cut a stage)")
     typer.echo("source: server")
 
 

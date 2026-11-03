@@ -1726,12 +1726,24 @@ snippet}` (only when the section belongs to the head version the row shows), and
 response says `search_mode: semantic` with `reranked: true` when the re-ranking model
 reordered the results, `false` when it is not configured, failed or ran out of time and
 the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a
-monotonic start: each model call gets the smaller of its own timeout and the time left
-and is abandoned when that runs out (a slowly trickling answer included), each database
-step runs under a `statement_timeout` of the time left, and re-ranking leaves 150 ms for
-fetching the page. An embedding failure, missing configuration, missing `vector`
-extension, or a candidate query or page fetch that runs past the deadline answers the
-word-matching list above with `search_mode: degraded`. The models get the
+monotonic start. The deadline bounds model calls and database statements; a response may
+come back partial. Each model call gets the smaller of its own timeout and the time left,
+asks for an unencoded answer (`Accept-Encoding: identity`) so every received chunk is
+checked against the deadline and the size cap, and is closed from the caller's side when
+the time runs out (a slowly trickling answer included). At most eight model calls run at
+once per process; a search that finds every slot taken does not wait: without an
+embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
+fused order with `reranked: false`. Every database statement of the search runs under a
+`statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
+the one budget, and waiting for a free pooled connection is bounded by it too.
+Re-ranking leaves 150 ms for fetching the page; with under 50 ms left the match snippets
+are skipped and the rows come back without `search_snippet`. Whenever the deadline or a
+busy model slot skipped or cut a stage, the response carries `partial: true`
+(`search_mode` still says which ranking the rows have). An embedding failure, missing
+configuration, missing `vector` extension, or a candidate query or page fetch that runs
+past the deadline answers the word-matching list above with `search_mode: degraded`. A
+search that finds sections built for another model enqueues the index refresh after the
+response is sent, never on the request path. The models get the
 optional vault row `search/api_key` as a bearer token, and their hosts must be in
 `AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist of the AI base URL.
 

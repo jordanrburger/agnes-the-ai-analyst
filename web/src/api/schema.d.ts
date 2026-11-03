@@ -13669,7 +13669,9 @@ export interface paths {
          *     meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
          *     paging covers at most 200 results and ``reranked`` says whether the
          *     re-ranking model reordered them), ``degraded`` when it fell back to
-         *     word matching; ``tag`` filters to one
+         *     word matching, and ``partial`` is true when the search deadline cut or
+         *     skipped a stage (re-ranking, snippets, or the meaning ranking itself);
+         *     ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
          *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
          *     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -41138,6 +41140,11 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /**
+             * Partial
+             * @description Only with search_mode set: true when the search deadline skipped or cut a stage (the meaning ranking, re-ranking or the match snippets), so the results are complete but carry less ranking or fewer snippets.
+             */
+            partial?: boolean | null;
             /**
              * Reranked
              * @description Only with search_mode semantic: true when the re-ranking model reordered the best results, false when it is not configured, failed or ran out of time and the results keep the order of the meaning and word ranking combined.

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -15,7 +17,10 @@ SECRET_NAME = "search/api_key"
 PROMPT_TEMPLATES = ("none", "qwen3")
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
-_CALLS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="search-model")
+MODEL_CALL_SLOTS = 8
+
+_CALLS = ThreadPoolExecutor(max_workers=MODEL_CALL_SLOTS, thread_name_prefix="search-model")
+_SLOTS = threading.BoundedSemaphore(MODEL_CALL_SLOTS)
 
 _QWEN3_QUERY_PREFIX = (
     "<|im_start|>system\nJudge whether the Document meets the requirements based on the Query and the Instruct "
@@ -27,6 +32,33 @@ _QWEN3_DOCUMENT_SUFFIX = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>
 
 class SearchModelError(Exception):
     pass
+
+
+class SearchModelSkipped(SearchModelError):
+    pass
+
+
+class _Call:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._response: Any = None
+        self.closed = False
+
+    def attach(self, response: Any) -> None:
+        with self._lock:
+            if not self.closed:
+                self._response = response
+                return
+        response.close()
+        raise SearchModelSkipped("search deadline exhausted")
+
+    def close(self) -> None:
+        with self._lock:
+            self.closed = True
+            response, self._response = self._response, None
+        if response is not None:
+            with contextlib.suppress(Exception):
+                response.close()
 
 
 @dataclass(frozen=True)
@@ -124,24 +156,38 @@ def _require_allowed(url: str) -> None:
         raise SearchModelError("search model host is not allowlisted")
 
 
-def _receive(url: str, body: dict[str, Any], headers: dict[str, str], deadline: float) -> Any:
+def _receive(url: str, body: dict[str, Any], headers: dict[str, str], deadline: float, call: _Call) -> Any:
+    try:
+        return _read(url, body, headers, deadline, call)
+    finally:
+        call.close()
+        _SLOTS.release()
+
+
+def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: float, call: _Call) -> Any:
     remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise SearchModelError("search deadline exhausted")
+    if remaining <= 0 or call.closed:
+        raise SearchModelSkipped("search deadline exhausted")
     received = bytearray()
     try:
         with httpx.stream(
             "POST", url, json=body, headers=headers, timeout=remaining, follow_redirects=False
         ) as response:
+            call.attach(response)
             if response.status_code != 200:
                 raise SearchModelError(f"search model answered {response.status_code}")
-            for chunk in response.iter_bytes():
+            encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
+            if encoding != "identity":
+                raise SearchModelError("search model answered with an encoded body")
+            for chunk in response.iter_raw():
                 received.extend(chunk)
                 if len(received) > MAX_RESPONSE_BYTES:
                     raise SearchModelError("search model answer is too large")
-                if time.monotonic() > deadline:
-                    raise SearchModelError("search deadline exhausted")
+                if call.closed or time.monotonic() > deadline:
+                    raise SearchModelSkipped("search deadline exhausted")
     except httpx.HTTPError as exc:
+        if call.closed:
+            raise SearchModelSkipped("search deadline exhausted") from None
         raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
     try:
         return json.loads(bytes(received))
@@ -151,18 +197,27 @@ def _receive(url: str, body: dict[str, Any], headers: dict[str, str], deadline: 
 
 def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
     if deadline - time.monotonic() <= 0:
-        raise SearchModelError("search deadline exhausted")
+        raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
     key = _api_key()
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    future = _CALLS.submit(_receive, url, body, headers, deadline)
+    if not _SLOTS.acquire(blocking=False):
+        raise SearchModelSkipped("every search model slot is busy")
+    call = _Call()
+    try:
+        future = _CALLS.submit(_receive, url, body, headers, deadline, call)
+    except BaseException:
+        _SLOTS.release()
+        raise
     try:
         return future.result(timeout=max(0.0, deadline - time.monotonic()))
     except FutureTimeout:
-        future.cancel()
-        raise SearchModelError("search deadline exhausted") from None
+        call.close()
+        if future.cancel():
+            _SLOTS.release()
+        raise SearchModelSkipped("search deadline exhausted") from None
 
 
 def embed(

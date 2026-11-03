@@ -12719,7 +12719,9 @@ def register_foundation_tools(
                     the matches in ``<mark>``). Where better search is on,
                     the answer adds ``search_mode`` (``semantic`` = ranked by
                     meaning, then ``reranked`` says whether the re-ranking
-                    model reordered it; ``degraded`` = word matching only) and a
+                    model reordered it; ``degraded`` = word matching only),
+                    ``partial`` (true when the search deadline skipped or cut
+                    a stage, e.g. snippets or re-ranking) and a
                     semantic row may carry ``best_section``
                     ``{heading, snippet}``: the part of the document that
                     matched best.

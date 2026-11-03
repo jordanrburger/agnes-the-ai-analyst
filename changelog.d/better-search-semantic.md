@@ -5,5 +5,7 @@
   artifacts are indexed by heading section, a search ranks them by meaning, each result names the section that matched
   best and the list says `search_mode: semantic` (with `reranked: false` when the re-ranking model failed or ran out
   of time and the results keep the combined meaning and word order). When the embedding model is not reachable or the
-  search runs past `search.deadline_ms`, it falls back to word matching and says `search_mode: degraded`. An instance
+  search runs past `search.deadline_ms`, it falls back to word matching and says `search_mode: degraded`. The deadline
+  bounds model calls and database statements rather than discarding results: a stage it skips or cuts (re-ranking,
+  match snippets, or the meaning ranking when every model slot is busy) leaves `partial: true` on the answer. An instance
   that gains the `vector` extension later switches its section index over on the next index sweep.

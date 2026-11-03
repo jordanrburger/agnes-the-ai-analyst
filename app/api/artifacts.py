@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SkipValidation
 from starlette.concurrency import run_in_threadpool
@@ -543,6 +543,7 @@ def _principal_row(principal: Any, row: dict, *, opens_for_all: bool = False) ->
 
 @router.get("", response_model=ArtifactListResponse, response_model_exclude_unset=True)
 def list_artifacts(
+    background: BackgroundTasks,
     view: ListView = "all",
     status: Literal["draft", "final", "trashed"] | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -577,7 +578,9 @@ def list_artifacts(
     meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
     paging covers at most 200 results and ``reranked`` says whether the
     re-ranking model reordered them), ``degraded`` when it fell back to
-    word matching; ``tag`` filters to one
+    word matching, and ``partial`` is true when the search deadline cut or
+    skipped a stage (re-ranking, snippets, or the meaning ranking itself);
+    ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -622,12 +625,12 @@ def list_artifacts(
         "artifact_id": id,
         **filters,
     }
-    search_mode = None
-    reranked = False
+    outcome = None
     if semantic_search.applies(q, sort):
-        rows, total, search_mode, reranked = semantic_search.search(
-            svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs
-        )
+        outcome = semantic_search.search(svc.repo, uid, q=q or "", limit=limit, offset=offset, list_kwargs=list_kwargs)
+        rows, total = outcome.rows, outcome.total
+        if outcome.refresh_index:
+            background.add_task(enqueue_index)
     else:
         rows, total = svc.repo.list_view(uid, q=q, sort=sort, limit=limit, offset=offset, **list_kwargs)
     from app.instance_config import artifact_chat_enabled
@@ -667,10 +670,11 @@ def list_artifacts(
         "offset": offset,
         "view": view,
     }
-    if search_mode is not None:
-        response["search_mode"] = search_mode
-    if search_mode == semantic_search.SEMANTIC:
-        response["reranked"] = reranked
+    if outcome is not None:
+        response["search_mode"] = outcome.mode
+        response["partial"] = outcome.partial
+        if outcome.mode == semantic_search.SEMANTIC:
+            response["reranked"] = outcome.reranked
     return response
 
 

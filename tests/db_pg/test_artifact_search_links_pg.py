@@ -537,13 +537,61 @@ def test_semantic_search_gives_up_on_a_trickling_model_at_the_deadline(state_bac
             served.append(piece)
             yield piece
 
+    sent_headers: list[dict] = []
+
     @contextlib.contextmanager
-    def slow(method, url, **_kwargs):
-        yield types.SimpleNamespace(status_code=200, iter_bytes=trickle)
+    def slow(method, url, **kwargs):
+        sent_headers.append(kwargs.get("headers") or {})
+        yield types.SimpleNamespace(status_code=200, headers={}, iter_raw=trickle, close=lambda: None)
 
     monkeypatch.setattr(httpx, "stream", slow)
 
     body = c.get("/api/artifacts", params={"q": "okapi"}, headers=me).json()
     assert body["search_mode"] == "degraded"
+    assert body["partial"] is True
     assert [r["id"] for r in body["data"]] == [one["id"]]
     assert len(served) < 5
+    assert sent_headers[0]["Accept-Encoding"] == "identity"
+
+
+def test_semantic_search_degrades_at_once_when_every_model_slot_is_busy(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import threading
+    import types
+
+    import httpx
+
+    from app import switches
+    from src.artifacts import search_models, semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories.artifact_search_sections_pg import ArtifactSearchSectionsPgRepository
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _create(c, me, "Notes", "The pangolin budget was approved.")
+    _index()
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "better_search" else real(name))
+    config = EmbeddingsConfig(url="http://models.test/v1/embeddings", model="m", dimensions=4, timeout_ms=900, batch=8)
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(ArtifactSearchSectionsPgRepository, "vector_enabled", lambda self: True)
+    monkeypatch.setenv("AGNES_LLM_BASE_URL_HOST_ALLOWLIST", "models.test")
+    frozen = types.SimpleNamespace(monotonic=lambda: 1000.0)
+    monkeypatch.setattr(search_models, "time", frozen)
+    monkeypatch.setattr(semantic_search, "time", frozen)
+    busy = threading.BoundedSemaphore(2)
+    assert busy.acquire(blocking=False) and busy.acquire(blocking=False)
+    monkeypatch.setattr(search_models, "_SLOTS", busy)
+    calls: list[str] = []
+
+    def endpoint(method, url, **_kwargs):
+        calls.append(url)
+        raise AssertionError("no model call may start while every slot is busy")
+
+    monkeypatch.setattr(httpx, "stream", endpoint)
+
+    body = c.get("/api/artifacts", params={"q": "pangolin"}, headers=me).json()
+    assert calls == []
+    assert body["search_mode"] == "degraded"
+    assert body["partial"] is True
+    assert [r["id"] for r in body["data"]] == [one["id"]]

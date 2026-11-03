@@ -280,10 +280,14 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
         slots = self._thread_slots
         if slots is None or _reserved_loop is None or _on_reserved_loop():
             return super().connect()
-        if not slots.acquire(timeout=max(self._timeout, 0)):
+        timeout = max(self._timeout, 0)
+        budget = statement_budget_ms()
+        if budget is not None:
+            timeout = min(timeout, budget / 1000)
+        if not slots.acquire(timeout=timeout):
             raise sa.exc.TimeoutError(
                 f"no database connection is free off the app's event loop; the pool keeps "
-                f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {self._timeout}s",
+                f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {timeout:g}s",
                 code="3o7r",
             )
         try:
@@ -311,16 +315,30 @@ def _release_thread_slot_on_detach(dbapi_connection, connection_record) -> None:
     _release_thread_slot_on_checkin(dbapi_connection, connection_record)
 
 
-_statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
+_statement_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "agnes_pg_statement_deadline", default=None
+)
 
 
 @contextlib.contextmanager
 def bounded_statements(timeout_ms: int) -> Iterator[None]:
-    token = _statement_bound_ms.set(max(0, int(timeout_ms)))
+    outer = _statement_deadline.get()
+    deadline = outer
+    if int(timeout_ms) > 0:
+        own = time.monotonic() + int(timeout_ms) / 1000
+        deadline = own if outer is None else min(own, outer)
+    token = _statement_deadline.set(deadline)
     try:
         yield
     finally:
-        _statement_bound_ms.reset(token)
+        _statement_deadline.reset(token)
+
+
+def statement_budget_ms() -> int | None:
+    deadline = _statement_deadline.get()
+    if deadline is None:
+        return None
+    return max(0, int((deadline - time.monotonic()) * 1000))
 
 
 STATEMENT_BOUND_SQLSTATES = frozenset({"55P03", "57014"})
@@ -331,8 +349,9 @@ def exceeded_statement_bound(exc: BaseException) -> bool:
 
 
 def _apply_statement_bound(conn: sa.Connection) -> None:
-    timeout_ms = _statement_bound_ms.get()
-    if timeout_ms > 0:
+    remaining = statement_budget_ms()
+    if remaining is not None:
+        timeout_ms = max(1, remaining)
         conn.exec_driver_sql(f"SET LOCAL lock_timeout = {timeout_ms}")
         conn.exec_driver_sql(f"SET LOCAL statement_timeout = {timeout_ms}")
 

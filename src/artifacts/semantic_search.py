@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
 
-from src.artifacts.links import enqueue_index
 from src.artifacts.search_models import (
     SearchModelError,
+    SearchModelSkipped,
     deadline_ms,
     embed_with_deadline,
     embeddings_config,
@@ -28,6 +29,7 @@ MAX_RESULTS = 200
 RERANK_SECTION_CHARS = 2500
 SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
+SNIPPET_FLOOR_MS = 50
 
 SEMANTIC = "semantic"
 DEGRADED = "degraded"
@@ -48,6 +50,20 @@ def fuse(vector_ids: list[str], lexical_ids: list[str]) -> list[str]:
     return sorted(scores, key=lambda artifact_id: (-scores[artifact_id], artifact_id))[:MAX_RESULTS]
 
 
+@dataclass
+class SearchOutcome:
+    rows: list[dict[str, Any]]
+    total: int
+    mode: str
+    reranked: bool = False
+    partial: bool = False
+    refresh_index: bool = False
+
+
+class _Cut(Exception):
+    pass
+
+
 def _remaining_ms(deadline: float) -> int:
     return int((deadline - time.monotonic()) * 1000)
 
@@ -55,7 +71,7 @@ def _remaining_ms(deadline: float) -> int:
 def _budget_ms(deadline: float) -> int:
     remaining = _remaining_ms(deadline)
     if remaining <= 0:
-        raise SearchModelError("search deadline exhausted")
+        raise _Cut("search deadline exhausted")
     return remaining
 
 
@@ -65,10 +81,19 @@ def _rerank_document(title: str, sections: list[dict[str, Any]], fallback: str) 
 
 
 def _reranked(
-    query: str, fused: list[str], by_id: dict[str, Any], lexical: dict[str, Any], deadline: float
+    query: str,
+    fused: list[str],
+    by_id: dict[str, Any],
+    lexical: dict[str, Any],
+    deadline: float,
+    outcome: SearchOutcome,
 ) -> list[str] | None:
     reranker = reranker_config()
     if reranker is None or not fused:
+        return None
+    if _remaining_ms(deadline) <= HYDRATION_RESERVE_MS:
+        log.info("artifacts: re-ranking skipped: the search deadline left no time for it")
+        outcome.partial = True
         return None
     head = fused[: reranker.top_n]
     documents = []
@@ -79,6 +104,10 @@ def _reranked(
         documents.append(_rerank_document(title, found.get("sections") or [], row.get("head_summary") or ""))
     try:
         scores = rerank(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
+    except SearchModelSkipped as exc:
+        log.info("artifacts: re-ranking skipped: %s", exc)
+        outcome.partial = True
+        return None
     except SearchModelError as exc:
         log.info("artifacts: re-ranking skipped: %s", exc)
         return None
@@ -86,13 +115,39 @@ def _reranked(
     return [head[i] for i in order] + fused[len(head) :]
 
 
+def _snippets(repo: Any, ids: list[str], query: str, deadline: float, outcome: SearchOutcome) -> dict[str, str]:
+    if not ids:
+        return {}
+    remaining = _remaining_ms(deadline)
+    if remaining < SNIPPET_FLOOR_MS:
+        log.info("artifacts: search snippets skipped: %d ms of the search deadline left", max(remaining, 0))
+        outcome.partial = True
+        return {}
+    try:
+        with bounded_statements(remaining):
+            return repo.search_snippets(ids, query)
+    except sa.exc.DBAPIError as exc:
+        if not exceeded_statement_bound(exc):
+            raise
+    log.info("artifacts: search snippets cut: the search deadline cancelled the query")
+    outcome.partial = True
+    return {}
+
+
 def _semantic(
-    repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs: dict[str, Any]
-) -> tuple[list[dict[str, Any]], int, bool]:
+    repo: Any,
+    uid: str,
+    *,
+    q: str,
+    limit: int,
+    offset: int,
+    list_kwargs: dict[str, Any],
+    deadline: float,
+    outcome: SearchOutcome,
+) -> None:
     from src.repositories import artifact_search_sections_repo
     from src.repositories.artifact_search_sections_pg import vector_literal
 
-    deadline = time.monotonic() + deadline_ms() / 1000
     config = embeddings_config()
     if config is None:
         raise SearchModelError("embeddings are not configured")
@@ -100,16 +155,14 @@ def _semantic(
     with bounded_statements(_budget_ms(deadline)):
         if not sections.vector_enabled():
             raise SearchModelError("the section index has no vector support")
-        stale = bool(sections.stale_ids(config.fingerprint, 1))
-    if stale:
-        enqueue_index()
-    query = q.strip()
-    [vector] = embed_with_deadline(config, [query], deadline)
-    with bounded_statements(_budget_ms(deadline)):
+        outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1))
+        query = q.strip()
+        [vector] = embed_with_deadline(config, [query], deadline)
+        _budget_ms(deadline)
         lexical_rows, _ = repo.list_view(uid, q=query, sort="relevance", limit=CANDIDATES, offset=0, **list_kwargs)
-    lexical = {row["id"]: row for row in lexical_rows}
-    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
-    with bounded_statements(_budget_ms(deadline)):
+        lexical = {row["id"]: row for row in lexical_rows}
+        filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
+        _budget_ms(deadline)
         candidates = repo.semantic_candidates(
             uid,
             query_vector=vector_literal(vector),
@@ -118,31 +171,23 @@ def _semantic(
             include_ids=list(lexical),
             **filters,
         )
-    _budget_ms(deadline)
-    by_id = {c["id"]: c for c in candidates}
-    fused = fuse([c["id"] for c in candidates[:CANDIDATES]], list(lexical))
-    reordered = _reranked(query, fused, by_id, lexical, deadline)
-    if reordered is not None:
-        fused = reordered
-    page_ids = fused[offset : offset + limit]
-    if not page_ids:
-        return [], len(fused), reordered is not None
-    with bounded_statements(_budget_ms(deadline)):
+        by_id = {c["id"]: c for c in candidates}
+        fused = fuse([c["id"] for c in candidates[:CANDIDATES]], list(lexical))
+        reordered = _reranked(query, fused, by_id, lexical, deadline, outcome)
+        if reordered is not None:
+            fused = reordered
+        page_ids = fused[offset : offset + limit]
+        outcome.mode = SEMANTIC
+        outcome.reranked = reordered is not None
+        outcome.total = len(fused)
+        if not page_ids:
+            return
+        _budget_ms(deadline)
         rows, _ = repo.list_view(
             uid, sort="updated", limit=len(page_ids), offset=0, artifact_ids=page_ids, **list_kwargs
         )
-    _budget_ms(deadline)
     found_rows = {row["id"]: row for row in rows}
-    snippets: dict[str, str] = {}
-    remaining = _remaining_ms(deadline)
-    if remaining > 0:
-        try:
-            with bounded_statements(remaining):
-                snippets = repo.search_snippets(list(found_rows), query)
-        except sa.exc.DBAPIError as exc:
-            if not exceeded_statement_bound(exc):
-                raise
-    out: list[dict[str, Any]] = []
+    snippets = _snippets(repo, list(found_rows), query, deadline, outcome)
     for artifact_id in page_ids:
         row = found_rows.get(artifact_id)
         if row is None:
@@ -154,16 +199,20 @@ def _semantic(
             best = sections_found[0]
             body = section_body(best["text"], best["heading"], row.get("title") or "")
             row["best_section"] = {"heading": best["heading"], "snippet": " ".join(body.split())[:SNIPPET_CHARS]}
-        out.append(row)
-    return out, len(fused), reordered is not None
+        outcome.rows.append(row)
 
 
-def search(
-    repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs: dict[str, Any]
-) -> tuple[list[dict[str, Any]], int, str, bool]:
+def search(repo: Any, uid: str, *, q: str, limit: int, offset: int, list_kwargs: dict[str, Any]) -> SearchOutcome:
+    deadline = time.monotonic() + deadline_ms() / 1000
+    outcome = SearchOutcome(rows=[], total=0, mode=DEGRADED)
     try:
-        rows, total, reranked = _semantic(repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs)
-        return rows, total, SEMANTIC, reranked
+        _semantic(
+            repo, uid, q=q, limit=limit, offset=offset, list_kwargs=list_kwargs, deadline=deadline, outcome=outcome
+        )
+        return outcome
+    except (SearchModelSkipped, _Cut, sa.exc.TimeoutError) as exc:
+        log.info("artifacts: semantic search degraded: %s", exc)
+        outcome.partial = True
     except SearchModelError as exc:
         log.info("artifacts: semantic search degraded: %s", exc)
     except sa.exc.DBAPIError as exc:
@@ -171,7 +220,10 @@ def search(
             log.exception("artifacts: semantic search failed")
         else:
             log.info("artifacts: semantic search degraded: the search deadline cancelled a query")
+            outcome.partial = True
     except Exception:
         log.exception("artifacts: semantic search failed")
     rows, total = repo.list_view(uid, q=q, sort="relevance", limit=limit, offset=offset, **list_kwargs)
-    return rows, total, DEGRADED, False
+    return SearchOutcome(
+        rows=rows, total=total, mode=DEGRADED, partial=outcome.partial, refresh_index=outcome.refresh_index
+    )

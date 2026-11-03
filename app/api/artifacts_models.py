@@ -281,6 +281,13 @@ class ArtifactListResponse(_Out):
             "ranking combined."
         ),
     )
+    partial: bool | None = Field(
+        default=None,
+        description=(
+            "Only with search_mode set: true when the search deadline skipped or cut a stage (the meaning ranking, "
+            "re-ranking or the match snippets), so the results are complete but carry less ranking or fewer snippets."
+        ),
+    )
 
 
 class ArtifactFacetStatus(_Out):
