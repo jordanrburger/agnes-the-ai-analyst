@@ -39,10 +39,13 @@ def prepare(source: bytes | str | None) -> RevisionLinks:
 
 def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: RevisionLinks) -> None:
     from src.repositories import artifact_revision_links_repo
+    from src.repository_errors import RequiresPostgresBackend
 
-    artifact_revision_links_repo().record(
-        conn, artifact_id, page_id, revision, list(links.targets), truncated=links.truncated
-    )
+    try:
+        repo = artifact_revision_links_repo()
+    except RequiresPostgresBackend:
+        return
+    repo.record(conn, artifact_id, page_id, revision, list(links.targets), truncated=links.truncated)
 
 
 def enqueue_backfill(*, continuation: bool = False) -> None:

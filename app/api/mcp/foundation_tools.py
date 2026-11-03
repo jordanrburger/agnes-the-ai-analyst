@@ -14098,7 +14098,7 @@ def register_foundation_tools(
         body = await _artifact_call("get", f"{await _artifact_page_path(artifact_id, page_id)}/versions")
         return _artifact_page_data(body)
 
-    @tool(read_only=True, title="Artifact Page Links And Backlinks")
+    @tool(read_only=True, title="List Artifact Page Links And Backlinks")
     async def artifact_page_links(artifact_id: str, page_id: str) -> dict:
         """List the pages one page links to and the pages that link to it, within one artifact.
 
