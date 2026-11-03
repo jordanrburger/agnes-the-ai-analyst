@@ -1,10 +1,11 @@
-import { Button, copyToClipboard } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
+import { copyText } from '../../../patterns/useCopy'
 import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
 interface SecretRow {
@@ -109,10 +110,7 @@ function CopyManifest({ label, text }: { label: string; text: string }) {
       variant="secondary"
       size="small"
       onClick={() => {
-        copyToClipboard(text).then(
-          () => setCopied(true),
-          () => setCopied(false),
-        )
+        void copyText(text, { copied: null, failed: null }).then(setCopied)
       }}
     >
       {copied === true ? 'Copied' : copied === false ? "Couldn't copy, try again" : label}
