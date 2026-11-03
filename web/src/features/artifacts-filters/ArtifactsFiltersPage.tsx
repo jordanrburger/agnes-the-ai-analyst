@@ -1,5 +1,6 @@
 import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
 import {
   keepPreviousData,
@@ -903,11 +904,8 @@ export function ArtifactsFiltersPage({
     } catch {
       href = ''
     }
-    if (!href || !navigator.clipboard) return toast.error('No link to copy')
-    navigator.clipboard
-      .writeText(href)
-      .then(() => toast.success('Link copied'))
-      .catch(fail)
+    if (!href) return toast.error('No link to copy')
+    void copyText(href, { copied: 'Link copied' })
   }
 
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set())
