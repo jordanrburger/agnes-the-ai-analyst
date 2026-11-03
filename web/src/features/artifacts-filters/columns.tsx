@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Shield,
   Users,
+  LayersIcon,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import {
@@ -28,6 +29,8 @@ import {
   KIND_HINTS,
   NOT_PUBLISHED,
   PAGE,
+  SPACE,
+  kindOf,
   appStatus,
   isUnpublished,
   visibleAsAdmin,
@@ -60,6 +63,7 @@ export interface RowContext {
   onShareApp?: (row: ArtifactRowData) => void
   canWebEdit?: (row: ArtifactRowData) => boolean
   onWebEdit?: (row: ArtifactRowData) => void
+  onAddToSpace?: (rows: ArtifactRowData[]) => void
   modifierOpen?: boolean
   look?: boolean
   kinds?: boolean
@@ -272,13 +276,28 @@ function ArtifactState({ row }: { row: ArtifactRowData }) {
 }
 
 function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32 }) {
+  const kind = kindOf(row)
   return (
-    <Tooltip tooltip={KIND_HINTS[row.app ? APP : PAGE]} triggerAsChild>
-      <span className="tw:inline-flex tw:shrink-0" aria-label={row.app ? APP : PAGE} role="img">
-        <KindTile kind={row.app ? 'app' : 'page'} size={size} />
+    <Tooltip tooltip={KIND_HINTS[kind]} triggerAsChild>
+      <span className="tw:inline-flex tw:shrink-0" aria-label={kind} role="img">
+        <KindTile kind={row.app ? 'app' : 'page'} size={size}>
+          {kind === SPACE ? <LayersIcon aria-hidden size={size >= 28 ? 16 : 13} /> : undefined}
+        </KindTile>
       </span>
     </Tooltip>
   )
+}
+
+/** What a row's place among spaces says: a space's size, or the spaces it sits in. */
+export function spaceFacts(row: ArtifactRowData): string | null {
+  if (row.is_space) {
+    const n = row.space_member_count ?? 0
+    return n === 1 ? '1 document' : `${n} documents`
+  }
+  const spaces = row.spaces ?? []
+  if (spaces.length === 0) return null
+  if (spaces.length <= 2) return `In ${spaces.map((space) => space.title).join(', ')}`
+  return `In ${spaces[0]?.title} and ${spaces.length - 1} more spaces`
 }
 
 function AppStatus({ row }: { row: ArtifactRowData }) {
@@ -360,6 +379,20 @@ function TitleLine({
 }
 
 function SummaryLine({ row }: { row: ArtifactRowData }) {
+  const facts = spaceFacts(row)
+  if (facts)
+    return (
+      <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
+        <span style={{ color: T.textMuted }}>{facts}</span>
+        {row.head_summary && !row.search_snippet ? ` · ${row.head_summary}` : null}
+        {row.search_snippet ? (
+          <>
+            {' · '}
+            <Snippet html={row.search_snippet} />
+          </>
+        ) : null}
+      </span>
+    )
   if (row.search_snippet)
     return (
       <span className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary }}>
@@ -421,7 +454,9 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
-  const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  const summary =
+    (seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)) ||
+    Boolean(spaceFacts(row))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
@@ -656,6 +691,11 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {!trashed && !app && (
           <DropdownMenu.Item asChild>
             <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
+          </DropdownMenu.Item>
+        )}
+        {!trashed && !app && ctx.onAddToSpace && (
+          <DropdownMenu.Item onSelect={() => ctx.onAddToSpace?.([row])}>
+            Add to space…
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&

@@ -1,6 +1,6 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
-import { APP, APP_STATES, HOSTING, PAGE, appStateWord, hostingOf, kindOf } from './appRows'
+import { APP, APP_STATES, HOSTING, PAGE, SPACE, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -73,8 +73,14 @@ export function rowFacets(
       label: 'Kind',
       values: (row) =>
         !row.app && (row.verifiable_numbers ?? 0) > 0 ? [kindOf(row), REPORT] : [kindOf(row)],
-      order: [PAGE, REPORT, APP],
-      options: [PAGE, REPORT, APP],
+      order: [PAGE, SPACE, REPORT, APP],
+      options: [PAGE, SPACE, REPORT, APP],
+    },
+    {
+      key: 'space',
+      label: 'In space',
+      values: (row) => (row.spaces ?? []).map((space) => space.title),
+      multi: true,
     },
     {
       key: 'hosting',

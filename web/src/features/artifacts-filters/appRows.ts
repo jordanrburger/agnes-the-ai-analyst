@@ -4,24 +4,28 @@ import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
 
-export const PAGE = 'Page'
+export const PAGE = 'Artifact'
+export const SPACE = 'Space'
 export const APP = 'App'
-export const KINDS = [PAGE, APP] as const
+export const KINDS = [PAGE, SPACE, APP] as const
+/** Kind words older links and saved views still carry. */
+export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
 export const HOSTED = 'Hosted'
 export const LINKED = 'Linked'
 export const HOSTING = [HOSTED, LINKED] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
-  [PAGE]: 'Page: something to read, comment on and present.',
+  [PAGE]: 'Artifact: something to read, comment on and present.',
+  [SPACE]: 'Space: a set of artifacts with a path through them.',
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
 } as const
 
 const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
 
-export function kindOf(row: ArtifactRowData): typeof PAGE | typeof APP {
-  return row.app ? APP : PAGE
+export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeof APP {
+  return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
 export function appDetailsHref(app: DataAppRow): string {

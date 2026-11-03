@@ -91,6 +91,7 @@ import {
   APP,
   KIND_HINTS,
   PAGE,
+  SPACE,
   appDetailsHref,
   appInPlace,
   appMatches,
@@ -98,9 +99,10 @@ import {
   mergeRows,
 } from './appRows'
 import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './Systems'
-import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
+import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
+import { AddToSpaceDialog } from './AddToSpaceDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -578,9 +580,15 @@ export function ArtifactsFiltersPage({
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
   const appsOff = !appsMerged || apps.data?.enabled === false
-  const itemNoun = appsMerged ? 'page' : 'artifact'
+  const itemNoun = 'artifact'
   const kinds = lookNext || appsMerged
-  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
+  const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
+  const kindOptions = [
+    PAGE,
+    ...(spacesOn ? [SPACE] : []),
+    ...(reportsOn ? [REPORT] : []),
+    ...(appsOff ? [] : [APP]),
+  ]
   const facets = rowFacets(
     me,
     place,
@@ -614,6 +622,8 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
+        artifact: PAGE,
+        ...(spacesOn ? { space: SPACE } : {}),
         report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
@@ -786,6 +796,7 @@ export function ArtifactsFiltersPage({
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newSpaceOpen, setNewSpaceOpen] = useState(false)
+  const [spacing, setSpacing] = useState<ArtifactRowData[] | null>(null)
   const [bulkRef, bulkHeight] = useElementHeight()
   const [newArtifactPreset, setNewArtifactPreset] = useState<
     { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
@@ -1112,6 +1123,10 @@ export function ArtifactsFiltersPage({
     modifierOpen: instanceSettings?.web_editor === true && !isLibrary,
     look: lookNext,
     kinds,
+    onAddToSpace:
+      instanceSettings?.space_reader_enabled === true && !isLibrary
+        ? (rows) => setSpacing(rows)
+        : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1641,6 +1656,20 @@ export function ArtifactsFiltersPage({
                 >
                   Watch
                 </Button>
+                {instanceSettings?.space_reader_enabled === true && !isLibrary && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !checkedRows.some((row) => !row.app)}
+                    disabledReason={
+                      checkedRows.some((row) => !row.app) ? undefined : 'Apps can’t go in a space.'
+                    }
+                    onClick={() => setSpacing(checkedRows.filter((row) => !row.app))}
+                  >
+                    Add to space…
+                  </Button>
+                )}
                 {anyEditable && (
                   <Button
                     type="button"
@@ -1908,7 +1937,7 @@ export function ArtifactsFiltersPage({
                     hint: 'Opens a chat that drafts a report page with you.',
                   },
                   {
-                    label: appsMerged ? 'New page' : 'New artifact',
+                    label: 'New artifact',
                     onClick: openNewArtifactDialog,
                     hint: KIND_HINTS[PAGE],
                   },
@@ -2327,6 +2356,9 @@ export function ArtifactsFiltersPage({
             window.location.assign(`/apps/detail/${encodeURIComponent(slug)}`)
           }}
         />
+        {spacing && (
+          <AddToSpaceDialog api={client} artifacts={spacing} onDone={() => setSpacing(null)} />
+        )}
         {newSpaceOpen && instanceSettings?.space_reader_enabled && (
           <NewSpaceDialog
             client={client}
@@ -2357,8 +2389,6 @@ export function ArtifactsFiltersPage({
     </TooltipProvider>
   )
   return (
-    <NewArtifactContext.Provider value={openNewArtifactDialog}>
-      <PageWordsContext.Provider value={appsMerged}>{page}</PageWordsContext.Provider>
-    </NewArtifactContext.Provider>
+    <NewArtifactContext.Provider value={openNewArtifactDialog}>{page}</NewArtifactContext.Provider>
   )
 }

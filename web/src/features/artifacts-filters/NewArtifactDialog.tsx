@@ -17,7 +17,6 @@ import { Note } from '../../patterns'
 import { startWriting } from '../artifact-editor/WorkingCopiesSection'
 import { NEW_REPORT_PATH } from './api'
 import type { DesignSystemRow } from './DesignSystems'
-import { PageWordsContext } from './Menus'
 import {
   clearNewArtifactDraft,
   contentSystemItems,
@@ -181,7 +180,6 @@ function NewArtifactForm({
   onCreated: (artifact: CreatedArtifact) => void
 }) {
   const api = newArtifactApi(client)
-  const pages = useContext(PageWordsContext)
   const [draft] = useState(readNewArtifactDraft)
   const [mode, setMode] = useState<Mode>(draft ? 'paste' : 'upload')
   const [file, setFile] = useState<File | null>(null)
@@ -256,7 +254,7 @@ function NewArtifactForm({
   return (
     <>
       <Modal.Header description="Upload an HTML or Markdown file, or paste Markdown directly.">
-        {pages ? 'New page' : 'New artifact'}
+        New artifact
       </Modal.Header>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">

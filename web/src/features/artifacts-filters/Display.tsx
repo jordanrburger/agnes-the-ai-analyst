@@ -228,7 +228,7 @@ export interface RowGroup {
 }
 
 const DAY_MS = 86_400_000
-const KIND_ORDER = ['Page', 'App']
+const KIND_ORDER = ['Artifact', 'Space', 'App']
 const STATUS_ORDER = [
   'Draft',
   'Final',

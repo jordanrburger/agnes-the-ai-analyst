@@ -1,4 +1,5 @@
 import type { FacetSelection } from '../../patterns/facets'
+import { LEGACY_KINDS, PAGE } from './appRows'
 import type { ArtifactRowData, ListQuery } from './types'
 
 export type Scope = 'all' | 'mine' | 'shared' | 'instance'
@@ -36,6 +37,7 @@ export const FACET_KEYS = [
   'access',
   'edited',
   'comments',
+  'space',
 ] as const
 export type FacetKey = (typeof FACET_KEYS)[number]
 
@@ -186,6 +188,8 @@ export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
               ? topicOf(raw.keyword)
               : undefined
     if (legacy && !values.includes(legacy)) values.push(legacy)
+    if (key === 'kind')
+      values.splice(0, values.length, ...new Set(values.map((v) => LEGACY_KINDS[v] ?? v)))
     const joined = joinValues(values)
     if (joined) out[key] = joined
   }
@@ -293,7 +297,7 @@ export function listQuery(search: FiltersSearch): ListQuery {
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
   const kinds = splitValues(search.kind)
-  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
+  if (kinds.includes(REPORT) && !kinds.includes(PAGE)) query.report = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]
