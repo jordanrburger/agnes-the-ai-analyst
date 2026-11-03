@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 import re
 from pathlib import Path
@@ -16,6 +17,7 @@ TEST_JOBS = ("suite", "suite-exclusive", "rerun")
 CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun")
 
 
+@functools.cache
 def _workflow(name: str = NAME) -> dict:
     data = yaml.safe_load((WORKFLOWS / name).read_text())
     data["on"] = data.pop(True)
