@@ -31,6 +31,9 @@ each artifact publishes its entities and connections as part of publishing.
     in the loop (tickets 02, 08).
   - Declared claims turn any approved publisher into a graph writer. Today
     `POST /api/graph/ingest` is admin-only (ticket 02).
+  - Few artifacts would hit a publish-time route. On the internal instance 2 of 989
+    came through an agent profile and 595 of the 782 this profile can read are migrated
+    from Confluence, so they never fire a publish hook (ticket 11).
   - Tables and metrics are already reachable through the catalog and semantic
     tools. Copying them into the graph only pays if questions cross them with
     other sources (ticket 07).
@@ -58,6 +61,7 @@ each artifact publishes its entities and connections as part of publishing.
 
 - [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read.
 - [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Scope is Jordan's call. Graph tool results need untrusted marking first, whichever way that goes.
+- [11 — Does each remaining source kind have a read rule an anchor can use?](issues/11-source-readers-for-remaining-kinds.md) — Tables, metrics, semantic relationships, plugins, plugin skills, agents and memory can; Store items need their rule moved out of a route. People and groups should not be kinds. Artifact-to-table links are clean but reach only 16 of 989 artifacts on internal.
 - [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 
 ## Not yet specified

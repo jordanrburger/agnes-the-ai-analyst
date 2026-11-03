@@ -30,10 +30,12 @@ claim can only say "this artifact is about that entity". It carries no attribute
 cannot connect two other entities. This is a recommendation; the scope limit is Jordan's
 call, because his example was "entities and connections".
 
-The most useful connections do not need declaring at all. An artifact's data queries
-already name the tables it reads (`Manifest.queries`, used by
-`ArtifactsService.tables_unreadable_by`), so artifact-to-table links can come from the
-record route with no author trust and no tokens. Ticket 11 should confirm how far that goes.
+Some connections need no declaring. An artifact's data queries already name the tables it
+reads (`Manifest.queries`, used by `ArtifactsService.tables_unreadable_by`), so those links can
+come from the record route with no author trust and no tokens. They are rare, though:
+[ticket 11](11-source-readers-for-remaining-kinds.md) found them on 16 of 989 artifacts on the
+internal instance. So they do not replace this route. Ticket 11 also proposes a cheaper
+candidate, matching existing keywords against an entity list.
 
 ### What was read
 

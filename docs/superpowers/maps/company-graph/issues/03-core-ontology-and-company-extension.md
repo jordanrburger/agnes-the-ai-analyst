@@ -18,4 +18,6 @@ model and may refer to core types but not redefine them. Treat per-collection on
 filter on which company types apply, not a separate graph, so entities still resolve across
 collections.
 
-Open point for the conversation: does "person" belong in core, given ticket 06?
+Person and team can be core types, but [ticket 11](11-source-readers-for-remaining-kinds.md) found no rule
+that lets a non-admin list people or see who is in a group. So recommend neither gets an anchor or membership
+edges: a person or team is named only through an object the caller can already read.
