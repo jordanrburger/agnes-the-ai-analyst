@@ -5672,7 +5672,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "*-*-* 03:17:00",
             "hint": (
                 "When the VM's daily backup and its quick restore check run, as a systemd calendar "
-                "expression in the VM's time zone (UTC unless the expression names another). Applied "
+                "expression in the VM's time zone (UTC unless the expression names another). Keep it at "
+                "least daily unless your backup monitoring allows a longer gap. Applied "
                 "within 5 minutes without a restart. An expression the VM's systemd rejects is saved "
                 "here, but the default runs and agnes-db-backup-schedule.service fails. Applies to "
                 "instances deployed with the Terraform customer-instance module."

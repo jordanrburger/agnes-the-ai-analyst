@@ -1784,6 +1784,8 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   - **Schedules are systemd calendar expressions** in the VM's time zone (UTC
     unless the expression names one). `agnes-db-backup-schedule.timer` re-reads
     `backup.daily_schedule` and `backup.full_restore_schedule` every 5 minutes.
+    A monitor on the backup heartbeat has to allow for a daily schedule that
+    runs less often than once a day, or it reports the job as stopped.
     A value the host's systemd rejects logs a warning, the default applies and
     `agnes-db-backup-schedule.service` fails, which Datadog reports. Moving a schedule
     to a time before the next run can start a missed run straight away, because
