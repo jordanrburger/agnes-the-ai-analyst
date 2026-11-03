@@ -242,11 +242,13 @@ describe('Topic page', () => {
 })
 
 describe('All topics', () => {
-  it('lists every topic as the first kind in Everything', async () => {
+  it('lists every topic right after All in Everything', async () => {
     mount('/knowledge/topics')
     expect(await screen.findByText('Annual Recurring Revenue')).toBeInTheDocument()
     expect(screen.getByText('Fiscal year')).toBeInTheDocument()
     const views = screen.getByRole('navigation', { name: 'Views' })
-    expect(within(views).getAllByRole('link')[0]).toHaveTextContent('Topics')
+    const tabs = within(views).getAllByRole('link')
+    expect(tabs[0]).toHaveTextContent('All')
+    expect(tabs[1]).toHaveTextContent('Topics')
   })
 })
