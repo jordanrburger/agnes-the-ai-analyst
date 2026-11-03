@@ -23,7 +23,7 @@ INDEX_FORMAT = 2
 _PAGE_STAMP = (
     "CAST(:format AS text) || ':' || md5(coalesce((SELECT string_agg(ap.id || chr(9) || ap.head_version::text "
     "|| chr(9) || coalesce(ap.title, ''), chr(10) ORDER BY ap.id COLLATE \"C\") FROM artifact_pages ap "
-    "WHERE ap.artifact_id = p.id AND ap.head_version IS NOT NULL AND ap.trashed_at IS NULL AND :pages), ''))"
+    "WHERE ap.artifact_id = p.id AND ap.kind = 'page' AND ap.head_version IS NOT NULL AND ap.trashed_at IS NULL AND :pages), ''))"
 )
 
 

@@ -345,7 +345,7 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
                  s.version_number, 1 - (s.embedding <=> CAST(:qv AS vector)) AS sim, {near} AS near
             FROM artifact_search_sections s
             JOIN artifacts p ON p.id = s.artifact_id
-            LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id
+            LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
             {_HEAD_VERSION_JOIN}
            WHERE {where}
@@ -884,7 +884,7 @@ class ArtifactsPgRepository:
                 sa.text(
                     "UPDATE artifact_pages SET title = :title, position = :position, head_version = :head, "
                     "trashed_at = :trashed_at, updated_at = current_timestamp "
-                    "WHERE id = :page AND artifact_id = :id"
+                    "WHERE id = :page AND artifact_id = :id AND kind = 'page'"
                 ),
                 {
                     "id": artifact_id,
@@ -2522,7 +2522,7 @@ class ArtifactsPgRepository:
             pending_pages = (
                 conn.execute(
                     sa.text(
-                        "SELECT id FROM artifact_pages WHERE head_version IS NULL AND created_at < :cutoff "
+                        "SELECT id FROM artifact_pages WHERE kind = 'page' AND head_version IS NULL AND created_at < :cutoff "
                         "AND NOT EXISTS (SELECT 1 FROM artifacts ia WHERE ia.id = artifact_pages.artifact_id "
                         "AND ia.import_state IS NOT NULL) "
                         "FOR UPDATE SKIP LOCKED"
@@ -2535,7 +2535,7 @@ class ArtifactsPgRepository:
             for page_id in pending_pages:
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_pages WHERE id = :page AND head_version IS NULL "
+                        "DELETE FROM artifact_pages WHERE id = :page AND kind = 'page' AND head_version IS NULL "
                         "AND NOT EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page)"
                     ),
                     {"page": page_id},
@@ -2616,7 +2616,7 @@ class ArtifactsPgRepository:
                             SELECT p.artifact_id, v.html_bytes, v.source_bytes
                               FROM artifact_pages p
                               JOIN artifact_page_versions v ON v.page_id = p.id
-                             WHERE v.state = 'live'
+                             WHERE v.state = 'live' AND p.kind = 'page'
                         )
                         SELECT p.owner_user_id,
                                COUNT(DISTINCT p.id) AS artifacts,
