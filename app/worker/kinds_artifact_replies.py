@@ -108,7 +108,9 @@ def run_reply_delivery(payload: dict) -> None:
         return
     if recipient_id == reply.get("author_user_id") or email_choice(str(recipient_id)) != "all":
         return
-    if not user_can_read_thread(str(recipient_id), artifact, author_user_id=thread.get("author_user_id")):
+    if not user_can_read_thread(
+        str(recipient_id), artifact, author_user_id=thread.get("author_user_id"), thread=thread
+    ):
         return
     recipient = users_repo().get_by_id(str(recipient_id))
     if not (recipient or {}).get("email"):

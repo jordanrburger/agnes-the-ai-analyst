@@ -52,7 +52,7 @@ def _prepare(mention: dict) -> dict[str, Any] | None:
     if (
         thread is None
         or artifact is None
-        or not user_can_read_thread(recipient_id, artifact, author_user_id=thread.get("author_user_id"))
+        or not user_can_read_thread(recipient_id, artifact, author_user_id=thread.get("author_user_id"), thread=thread)
     ):
         return None
     sender_user = users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
