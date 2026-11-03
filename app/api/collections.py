@@ -1402,11 +1402,11 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
 
 def _upsert_corpus_file_serialized(
     collection_id: str, upload: UploadFile, *, rejected_detail: dict | None = None, **fields: Any
-) -> tuple[dict, bool, int]:
+) -> tuple[dict, bool, int] | None:
     storage_path = fields.get("storage_path")
     with _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
-            raise HTTPException(status_code=404, detail="collection_not_found")
+            return None
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
@@ -2001,6 +2001,7 @@ async def upload_files(
 
     results = []
     any_rejected = False
+    collection_gone = False
     _to_ingest: list[str] = []
 
     for idx, upload in enumerate(files):
@@ -2039,7 +2040,7 @@ async def upload_files(
             # path/source anchor.
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
-            row, _, claims_purged = await run_in_threadpool(
+            upserted = await run_in_threadpool(
                 _upsert_corpus_file_serialized,
                 collection_id,
                 upload,
@@ -2055,6 +2056,10 @@ async def upload_files(
                 storage_path=storage_path,
                 sources_repo=sources_repo,
             )
+            if upserted is None:
+                collection_gone = True
+                break
+            row, _, claims_purged = upserted
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             any_rejected = True
 
@@ -2086,7 +2091,7 @@ async def upload_files(
             # Match-then-insert-or-update-in-place. `needs_processing` is
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
-            row, needs_processing, claims_purged = await run_in_threadpool(
+            upserted = await run_in_threadpool(
                 _upsert_corpus_file_serialized,
                 collection_id,
                 upload,
@@ -2102,6 +2107,10 @@ async def upload_files(
                 sources_repo=sources_repo,
                 defer_row_purge=_defer_purge_to_ordered_job,
             )
+            if upserted is None:
+                collection_gone = True
+                break
+            row, needs_processing, claims_purged = upserted
             file_id = row["id"]
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
@@ -2141,11 +2150,14 @@ async def upload_files(
         for fid in _to_ingest:
             background_tasks.add_task(ingest_file, fid)
 
+    from fastapi.responses import JSONResponse
+
+    if collection_gone:
+        return JSONResponse(status_code=404, content={"detail": "collection_not_found"})
+
     if any_rejected:
         # Return 422 with full result list so clients know which files
         # succeeded and which were rejected.
-        from fastapi.responses import JSONResponse
-
         return JSONResponse(status_code=422, content=results)
 
     return results
@@ -2278,15 +2290,14 @@ def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
     )
 
 
-def _move_conflict(actual_corpus_id: str) -> HTTPException:
-    return HTTPException(
-        status_code=409,
-        detail={
-            "error": "move_conflict",
-            "message": "The file was moved by someone else while this move was in progress.",
-            "collection_id": actual_corpus_id,
-        },
-    )
+def _move_conflict(actual_corpus_id: str, user) -> HTTPException:
+    detail = {
+        "error": "move_conflict",
+        "message": "The file was moved by someone else while this move was in progress.",
+    }
+    if can_user_access_collection(user, actual_corpus_id):
+        detail["collection_id"] = actual_corpus_id
+    return HTTPException(status_code=409, detail=detail)
 
 
 @router.post("/{collection_id}/files/{file_id}/move")
@@ -2316,8 +2327,8 @@ def move_file(
 
     Answers ``409 move_conflict`` when someone else moved the same file while
     this request was in flight. The response names the collection the file
-    actually ended up in, so a client can re-target or refresh rather than
-    retry blindly into the same race.
+    actually ended up in when the caller can reach it, so a client can
+    re-target or refresh rather than retry blindly into the same race.
     """
     target_id = payload.target_collection_id
     if target_id == collection_id:
@@ -2337,10 +2348,13 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     row = cf_repo.get(file_id)
     if row is None:
         raise HTTPException(status_code=404, detail="file_not_found")
+    _require_sp_readable_file(file_id, user)
     if row.get("corpus_id") != collection_id:
-        raise _move_conflict(row["corpus_id"])
+        raise _move_conflict(row["corpus_id"], user)
     if fc_repo.get(collection_id) is None:
         raise HTTPException(status_code=404, detail="file_not_found")
+    if not can_user_edit_collection(user, collection_id):
+        raise collection_edit_refusal(collection_id)
 
     target = fc_repo.get(target_id)
     if not target:
@@ -2360,6 +2374,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     managing = source_managing_connection(target_id)
     if managing is not None:
         _refuse_source_managed(managing)
+    if fc_repo.get(target_id) is None:
+        raise HTTPException(status_code=404, detail="target_not_found")
 
     # Two columns are denormalized from `corpus_files.corpus_id` and do not
     # follow the file on their own: `corpus_chunks.corpus_id` (what body
@@ -2441,7 +2457,7 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
             target_id,
             current["corpus_id"],
         )
-        raise _move_conflict(current["corpus_id"])
+        raise _move_conflict(current["corpus_id"], user)
 
     source_emptied = False
     try:

@@ -1529,15 +1529,31 @@ def test_delete_collection_purges_all_derived_table_registry_rows(seeded_app):
     assert rows_after == [], "All derived table_registry rows must be purged on collection delete"
 
 
-async def _during_held_step(c, entered, released, held_request, overlapping_request):
+def _signal_when_move_reaches_its_lock(monkeypatch, entered):
+    reached = threading.Event()
+    real_check = collections_api._require_sp_readable_file
+
+    def _signalling_check(file_id, user):
+        real_check(file_id, user)
+        if entered.is_set():
+            reached.set()
+
+    monkeypatch.setattr(collections_api, "_require_sp_readable_file", _signalling_check)
+    return reached
+
+
+async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
     transport = httpx.ASGITransport(app=c.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         held = asyncio.create_task(held_request(client))
-        assert await asyncio.to_thread(entered.wait, 30)
-        overlapping = asyncio.create_task(overlapping_request(client))
-        await asyncio.wait({overlapping}, timeout=1)
-        health = await asyncio.wait_for(client.get("/api/health"), timeout=10)
-        released.set()
+        overlapping = None
+        try:
+            assert await asyncio.to_thread(entered.wait, 30)
+            overlapping = asyncio.create_task(overlapping_request(client))
+            await settled(overlapping)
+            health = await asyncio.wait_for(client.get("/api/health"), timeout=10)
+        finally:
+            released.set()
         return await held, await overlapping, health
 
 
@@ -1564,6 +1580,7 @@ def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(se
         released.wait(30)
 
     monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
 
     deleted, moved, health = asyncio.run(
         _during_held_step(
@@ -1576,6 +1593,7 @@ def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(se
                 json={"target_collection_id": target_id},
                 headers=admin,
             ),
+            lambda _move: asyncio.to_thread(reached.wait, 30),
         )
     )
 
@@ -1631,8 +1649,11 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
         return real_upsert(*args, **kwargs)
 
     monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
 
-    uploaded, moved, health = asyncio.run(_during_held_step(c, entered, released, upload, move))
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
+    )
 
     assert uploaded.status_code == 201, uploaded.text
     assert moved.status_code == 200, moved.text
@@ -1656,7 +1677,9 @@ def test_upload_past_its_check_is_refused_once_the_source_is_retired(seeded_app,
 
     monkeypatch.setattr(collections_api, "store_corpus_file", _held_store)
 
-    uploaded, moved, health = asyncio.run(_during_held_step(c, entered, released, upload, move))
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(c, entered, released, upload, move, lambda move_task: asyncio.wait({move_task}, timeout=30))
+    )
 
     assert moved.status_code == 200, moved.text
     assert moved.json()["source_emptied"] is True
