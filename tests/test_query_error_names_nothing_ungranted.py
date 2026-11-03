@@ -117,17 +117,14 @@ def test_an_admin_keeps_the_full_suggestion():
     assert _query_error_for_caller(error, []) == without_catalog_suggestion(error)
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
+def test_every_catalog_suggestion_shape_is_removed():
+    for error in (
         'Catalog Error: Table with name zz does not exist!\nDid you mean "secret.hidden"?\n\nLINE 1: from zz',
         'Catalog Error: Schema with name zz does not exist!\nDid you mean "hidden"?',
         'Invalid Input Error: wrapped\nDid you mean "hidden"?',
         'Catalog Error: unrecognized configuration parameter "zz"\n\nDid you mean: "hidden"',
-    ],
-)
-def test_every_catalog_suggestion_shape_is_removed(error):
-    assert "hidden" not in without_catalog_suggestion(error)
+    ):
+        assert "hidden" not in without_catalog_suggestion(error)
 
 
 def test_a_function_suggestion_stays():
