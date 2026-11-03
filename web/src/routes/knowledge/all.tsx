@@ -1,5 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import { KEYS, libraryApi } from '../../features/library/api'
+import { entriesOf } from '../../features/library/types'
 import {
   IndexPage,
   ResourceName,
@@ -41,7 +44,8 @@ export const Route = createFileRoute('/knowledge/all')({
 
 interface AllRow {
   sel: string
-  kind: 'Definition' | 'Decision' | 'Memory'
+  href?: string
+  kind: 'Definition' | 'Decision' | 'Memory' | 'Data' | 'Document'
   kindLabel: string
   glyph: { kind: string; tone: string }
   title: string
@@ -52,11 +56,18 @@ interface AllRow {
   needsYou: boolean
 }
 
-const KIND_ORDER = ['Definition', 'Decision', 'Memory'] as const
+const KIND_ORDER = ['Definition', 'Decision', 'Memory', 'Data', 'Document'] as const
+
+const DATA_SECTIONS = new Set(['data_package', 'recipe'])
 
 function useRows() {
   const { api, bootstrap } = Route.useRouteContext()
   const data = useTopics(api, bootstrap, true)
+  const library = useQuery({
+    queryKey: KEYS.page(),
+    queryFn: () => libraryApi(api).page(),
+    staleTime: 5 * 60_000,
+  })
   const rows = useMemo<AllRow[]>(() => {
     const topicOf = new Map<string, Topic>()
     for (const t of data.topics) {
@@ -113,12 +124,32 @@ function useRows() {
         needsYou: m.needsAction,
       })
     }
+    for (const section of library.data?.sections ?? []) {
+      const isData = DATA_SECTIONS.has(section.key)
+      if (!isData && section.key !== 'files') continue
+      for (const entry of entriesOf(section)) {
+        if (entry.parentKey) continue
+        out.push({
+          sel: `library:${entry.key}`,
+          href: `/library?${new URLSearchParams({ view: isData ? 'data' : 'files', sel: entry.key }).toString()}`,
+          kind: isData ? 'Data' : 'Document',
+          kindLabel: isData ? 'Data' : 'Document',
+          glyph: { kind: 'library', tone: 'library' },
+          title: entry.name,
+          summary: entry.description,
+          area: null,
+          mark: null,
+          topic: undefined,
+          needsYou: false,
+        })
+      }
+    }
     return out.sort(
       (a, b) =>
         Number(b.needsYou) - Number(a.needsYou) ||
         a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }),
     )
-  }, [data.topics, data.definitionRows, data.decisionRows, data.memoryRows])
+  }, [data.topics, data.definitionRows, data.decisionRows, data.memoryRows, library.data])
   return { rows, data, api, bootstrap }
 }
 
@@ -132,7 +163,7 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
         kind={row.glyph.kind as never}
         tone={row.glyph.tone as never}
         title={row.title}
-        href={selHref(row.sel)}
+        href={row.href ?? selHref(row.sel)}
         meta={row.summary ? <span title={row.summary}>{row.summary}</span> : undefined}
         detail={<StackedStatus mark={row.mark} kind={row.kindLabel} />}
       />
@@ -151,8 +182,12 @@ const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
 
 const FACETS: Facet<AllRow>[] = [
   { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
-  { key: 'area', label: 'Area', values: (row) => [row.area ?? 'No area yet'] },
-  { key: 'status', label: 'Status', values: (row) => [row.mark?.label ?? 'Not reviewed'] },
+  { key: 'area', label: 'Area', values: (row) => (row.href ? [] : [row.area ?? 'No area yet']) },
+  {
+    key: 'status',
+    label: 'Status',
+    values: (row) => (row.href ? [] : [row.mark?.label ?? 'Not reviewed']),
+  },
 ]
 
 function AllRoute() {
@@ -218,14 +253,16 @@ function AllRoute() {
       body={{
         columns: columnsFor(selHref),
         rowKey: (row: AllRow) => row.sel,
-        onRowActivate: (row: AllRow) => select(row.sel),
+        onRowActivate: (row: AllRow) =>
+          row.href ? void navigate({ href: row.href }) : select(row.sel),
         selectedKey: search.sel ?? null,
         sharedCells: true,
         messages: {
           loading: 'Loading everything',
           empty: {
             title: 'Nothing here yet',
-            message: 'Definitions, decisions and memory show up here as your company adds them.',
+            message:
+              'Definitions, decisions, memory, data and documents show up here as your company adds them.',
           },
           failed: 'Knowledge could not load. Reload the page to try again.',
         },

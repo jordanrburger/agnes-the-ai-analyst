@@ -18,19 +18,73 @@ import {
 } from '../../features/decisions/form'
 import { DECISIONS_PATH, decisionPath, type Decision } from '../../features/decisions/types'
 import { improvementApi } from '../../features/improvement/api'
-import { Note, StateView } from '../../patterns'
+import { AppLink, Note, StateView, foldText } from '../../patterns'
+import {
+  decideRequestPath,
+  decisionRequestsApi,
+  type DecisionRequest,
+} from '../../features/decisions/requests'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { useKnowledgeBack } from '../../features/knowledge/tabs'
 
 interface NewDecisionSearch {
   supersedes?: string
+  area?: string
+  about?: string
+  topic?: string
 }
 
+const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+
 function validateSearch(raw: Record<string, unknown>): NewDecisionSearch {
-  return typeof raw.supersedes === 'string' && raw.supersedes !== ''
-    ? { supersedes: raw.supersedes }
-    : {}
+  const supersedes = text(raw.supersedes)
+  const area = text(raw.area)
+  const about = text(raw.about)
+  const topic = text(raw.topic)
+  return {
+    ...(topic ? { topic } : {}),
+    ...(supersedes ? { supersedes } : {}),
+    ...(area ? { area } : {}),
+    ...(about ? { about } : {}),
+  }
+}
+
+const SMALL_WORDS = new Set([
+  'about',
+  'above',
+  'below',
+  'from',
+  'with',
+  'that',
+  'this',
+  'what',
+  'when',
+  'which',
+])
+
+function topicWords(about: string): string[] {
+  return foldText(about)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 4 && !SMALL_WORDS.has(w))
+}
+
+function openRequestFor(
+  requests: readonly DecisionRequest[],
+  area: string | undefined,
+  about: string | undefined,
+): DecisionRequest | null {
+  if (!about) return null
+  const words = topicWords(about)
+  if (words.length === 0) return null
+  return (
+    requests.find((r) => {
+      if (!r.can_decide) return false
+      if (area !== undefined && r.domain_name !== null && r.domain_name !== area) return false
+      const question = foldText(r.question)
+      return words.some((w) => question.includes(w))
+    }) ?? null
+  )
 }
 
 export const Route = createFileRoute('/decisions/new')({
@@ -41,6 +95,7 @@ export const Route = createFileRoute('/decisions/new')({
 interface FormData {
   domains: DecisionDomain[]
   predecessor: Decision | null
+  openRequest: DecisionRequest | null
 }
 
 const REVIEW_DATE = { regex: '^\\d{4}-\\d{2}-\\d{2}$', message: 'Use a date like 2027-01-31.' }
@@ -59,17 +114,25 @@ function NewDecisionRoute() {
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const navigate = Route.useNavigate()
-  const { supersedes } = Route.useSearch()
+  const { supersedes, area, about, topic } = Route.useSearch()
   const superseding = supersedes !== undefined
+  const requests = useMemo(() => decisionRequestsApi(api), [api])
 
   const query = useQuery({
-    queryKey: ['decisions', 'form', supersedes ?? ''],
+    queryKey: ['decisions', 'form', supersedes ?? '', area ?? '', about ?? ''],
     queryFn: async (): Promise<FormData> => {
-      const [domains, predecessor] = await Promise.all([
+      const [domains, predecessor, routed] = await Promise.all([
         client.decisionDomains().then((owned) => owned ?? memory.domains()),
         supersedes ? client.detail(supersedes) : Promise.resolve(null),
+        !supersedes && (area || about)
+          ? requests.list({ scope: 'routed', status: 'open' }).catch(() => null)
+          : Promise.resolve(null),
       ])
-      return { domains, predecessor }
+      return {
+        domains,
+        predecessor,
+        openRequest: openRequestFor(routed?.items ?? [], area, about),
+      }
     },
     retry: false,
   })
@@ -137,7 +200,17 @@ function NewDecisionRoute() {
         help: 'When to check the decision still holds. Leave empty for no review date.',
       },
     ],
-    values: emptyDecisionForm(superseding, isAdmin, bootstrap.user.id ?? ''),
+    values: {
+      ...emptyDecisionForm(superseding, isAdmin, bootstrap.user.id ?? ''),
+      ...(area && !superseding
+        ? Object.fromEntries(
+            data.domains
+              .filter((domain) => domain.name === area)
+              .slice(0, 1)
+              .map((domain) => ['domain_id', domain.id]),
+          )
+        : {}),
+    },
     submitLabel: superseding ? 'Supersede decision' : 'Record decision',
     submitDisabled: data.predecessor !== null && data.predecessor.status !== 'active',
     submitConfirm: (values) =>
@@ -165,17 +238,29 @@ function NewDecisionRoute() {
         title: superseding ? 'Supersede a decision' : 'Record a decision',
         subtitle: superseding
           ? 'Record the decision that replaces this one.'
-          : 'Record what was decided, so every agent follows it.',
+          : about
+            ? `Record what was decided about ${about}, so every agent follows it.`
+            : 'Record what was decided, so every agent follows it.',
         back:
           data.predecessor !== null
             ? { href: decisionPath(data.predecessor.id), label: data.predecessor.title }
-            : decisionsBack,
+            : topic && about
+              ? { href: `/knowledge/topics/${encodeURIComponent(topic)}`, label: about }
+              : decisionsBack,
       })}
       notes={(data) =>
-        data.predecessor !== null &&
-        data.predecessor.status !== 'active' && (
+        data.predecessor !== null && data.predecessor.status !== 'active' ? (
           <Note tone="warn">This decision is no longer binding, so it cannot be superseded.</Note>
-        )
+        ) : data.openRequest ? (
+          <Note tone="warn">
+            {data.openRequest.requested_by_name ?? 'Someone'} already asked “
+            {data.openRequest.question}”.{' '}
+            <AppLink href={decideRequestPath(data.openRequest.id)}>
+              Answer the request instead
+            </AppLink>
+            , so they hear back.
+          </Note>
+        ) : null
       }
       sections={(data) => [section(data)]}
       loading="Loading the decision form"

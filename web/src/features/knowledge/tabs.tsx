@@ -4,15 +4,29 @@ import type { IndexViewsModel } from '../../patterns'
 import type { Bootstrap } from '../../bootstrap'
 import { useKnowledgeMatches, useKnowledgeNeeds } from './needsYou'
 
-export type KnowledgeTabId = 'all' | 'topics' | 'definitions' | 'decisions' | 'memory'
+export type KnowledgeTabId =
+  | 'all'
+  | 'topics'
+  | 'definitions'
+  | 'decisions'
+  | 'memory'
+  | 'data'
+  | 'documents'
 
 export const KNOWLEDGE_PATH = '/knowledge'
 
-export const knowledgePath = (tab: KnowledgeTabId) => `${KNOWLEDGE_PATH}/${tab}`
+const LIBRARY_TABS: Partial<Record<KnowledgeTabId, string>> = {
+  data: '/library?view=data',
+  documents: '/library?view=files',
+}
+
+export const knowledgePath = (tab: KnowledgeTabId) =>
+  LIBRARY_TABS[tab] ?? `${KNOWLEDGE_PATH}/${tab}`
 
 export const KNOWLEDGE_HEADER = {
   title: 'Everything',
-  subtitle: 'Every topic, definition, decision and memory item, by kind.',
+  subtitle:
+    'Every topic, definition, decision and memory item, and the data and documents Agnes reads.',
   back: { href: KNOWLEDGE_PATH, label: 'Knowledge' },
   help: <KnowledgeHelp />,
 }
@@ -23,6 +37,8 @@ const TABS: readonly { id: KnowledgeTabId; label: string }[] = [
   { id: 'definitions', label: 'Definitions' },
   { id: 'decisions', label: 'Decisions' },
   { id: 'memory', label: 'Memory' },
+  { id: 'data', label: 'Data' },
+  { id: 'documents', label: 'Documents' },
 ]
 
 export const knowledgeOn = (bootstrap?: Pick<Bootstrap, 'switches'>): boolean =>
@@ -44,7 +60,8 @@ export function knowledgeTabs(bootstrap?: Pick<Bootstrap, 'switches'>): readonly
 
 export function knowledgeTabHref(tab: KnowledgeTabId, q?: string): string {
   const term = q?.trim()
-  return term ? `${knowledgePath(tab)}?q=${encodeURIComponent(term)}` : knowledgePath(tab)
+  const path = knowledgePath(tab)
+  return term ? `${path}${path.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}` : path
 }
 
 export function useKnowledgeViews(active: KnowledgeTabId): IndexViewsModel {

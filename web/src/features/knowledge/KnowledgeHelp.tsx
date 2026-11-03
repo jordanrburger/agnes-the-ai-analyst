@@ -51,8 +51,8 @@ export function KnowledgeHelp() {
         <p>
           A <strong>topic</strong> gathers everything about one business idea: its definition, the
           decisions about it, what Agnes learned, ready answers and the data that uses it.{' '}
-          <strong>Everything</strong> lists every item by kind. <strong>Data and documents</strong>{' '}
-          are the tables and files Agnes reads.
+          <strong>Everything</strong> lists every item by kind, including the data and documents
+          Agnes reads.
         </p>
         <ul className="knowledge-help__list">
           {STATUSES.map((s) => (

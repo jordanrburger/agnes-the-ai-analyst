@@ -10,7 +10,21 @@ def test_with_knowledge_the_review_item_opens_knowledge_memory():
     payload = curator_notify._payload("md_data", "Data", _tally(1, 2), in_knowledge=True)
     assert payload["url"] == "/knowledge/memory"
     assert payload["body"] == "2 proposals to review · 1 checked and ready"
-    assert payload["title"] == "Data memory review"
+    assert payload["title"] == "Data memory: 2 to review"
+
+
+def test_one_waiting_proposal_is_named_in_the_inbox_item():
+    payload = curator_notify._payload("md_data", "Data", _tally(0, 1), in_knowledge=True, only="Keep “Daily active means a calendar day”")
+    assert payload["title"] == "Keep “Daily active means a calendar day”"
+    assert payload["body"] == "Data memory · waiting for your review"
+
+
+def test_the_named_proposal_is_one_the_curator_can_decide():
+    proposals = [
+        {"title": "Elsewhere", "payload": {"domain_ids": ["md_sales"]}},
+        {"payload": {"title": "Retire the calendar-year fiscal note", "domain_ids": ["md_data"]}},
+    ]
+    assert curator_notify._only_title(proposals, frozenset({"md_data"}), "md_data") == "Retire the calendar-year fiscal note"
 
 
 def test_without_knowledge_the_review_item_keeps_improvement():

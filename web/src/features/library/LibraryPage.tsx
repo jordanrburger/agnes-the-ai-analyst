@@ -1,6 +1,11 @@
 import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './state'
 import { ALL_LABEL, SLIM_LIBRARY_SUBTITLE, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
-import { knowledgePath, useKnowledge as useKnowledgeSwitch } from '../knowledge/tabs'
+import {
+  KNOWLEDGE_HEADER,
+  knowledgePath,
+  useKnowledge as useKnowledgeSwitch,
+  useKnowledgeViews,
+} from '../knowledge/tabs'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
 import { copyText } from '../../patterns/useCopy'
@@ -268,7 +273,14 @@ export function useLibraryPage({
     () => new Set(VIEW_IDS.filter((id) => allEntries.some((e) => inView(id, e)))),
     [allEntries],
   )
-  const asked = sliceOf(search, surface)
+  const askedSlice = sliceOf(search, surface)
+  const picked = search.sel ? everyEntry.find((e) => e.key === search.sel) : undefined
+  const asked: ViewId | null =
+    slim && askedSlice === null && !narrowedPage
+      ? picked && inView('files', picked)
+        ? 'files'
+        : 'data'
+      : askedSlice
   const slice: ViewId | null =
     narrowedPage || (asked && data && !slim && !heldKinds.has(asked)) ? null : asked
   const viewEntries = useMemo(
@@ -435,9 +447,13 @@ export function useLibraryPage({
   const seeAll = (view: ViewId) => change({ view, sel: undefined })
   const openEntry = (entry: Entry) =>
     isGraphEntry(entry) ? exploreRef.current(entry.id) : change({ sel: entry.key })
-  const defaultGroup = MULTI_KIND_VIEWS.has(slice) ? GROUP_KIND : GROUP_NONE
+  const defaultGroup =
+    MULTI_KIND_VIEWS.has(slice) || (slim && slice === 'files' && term.trim() !== '')
+      ? GROUP_KIND
+      : GROUP_NONE
   const groupingId = search.group ?? defaultGroup
-  const graphOn = slim && knowledgeOn && slice === null && groupingId === GROUP_KIND
+  const graphOn =
+    slim && knowledgeOn && (slice === null || slice === 'files') && groupingId === GROUP_KIND
   const graphFound = useGraphMatches(api, term, graphOn)
   const graphRows = useMemo(
     () => (graphOn && graphFound.data ? graphEntries(graphFound.data, term) : []),
@@ -590,6 +606,7 @@ export function useLibraryPage({
       })
   }
   const path = destination?.path ?? SURFACE_PATHS[surface]
+  const knowledgeViews = useKnowledgeViews(slice === 'files' ? 'documents' : 'data')
   const viewsModel: IndexViewsModel = {
     tabs: showSlices
       ? [
@@ -807,9 +824,7 @@ export function useLibraryPage({
         }
       : slim
         ? {
-            title: 'Data and documents',
-            subtitle: 'The tables and files Agnes reads.',
-            back: { href: '/knowledge', label: 'Knowledge' },
+            ...KNOWLEDGE_HEADER,
             ...(narrowedPage ? { count: 'auto' as const } : {}),
           }
         : narrowedPage
@@ -822,7 +837,12 @@ export function useLibraryPage({
       narrowedPage ? 'files' : slice,
       heldKinds.has('files'),
     ),
-    viewsModel: showSlices || savedHere.length > 0 ? viewsModel : undefined,
+    viewsModel:
+      slim && !narrowedPage
+        ? knowledgeViews
+        : showSlices || savedHere.length > 0
+          ? viewsModel
+          : undefined,
     notice: (
       <>
         <MissingMemoryNote

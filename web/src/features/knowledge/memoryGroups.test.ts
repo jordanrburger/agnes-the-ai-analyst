@@ -96,7 +96,7 @@ describe('memory rows', () => {
 describe('memory grouping', () => {
   it('pins Needs you first, then Conflicts, In use and History', () => {
     const status = memoryGroupings(() => null).find((g) => g.id === 'status')!
-    expect(status.order).toEqual(['Needs you', 'Conflicts', 'In use', 'History'])
+    expect(status.order).toEqual(['Needs you', 'Conflicts', 'Out of date', 'In use', 'History'])
     expect(status.groupOf!(row({ needs_action: true }))).toBe('Needs you')
     expect(status.groupOf!(row({ disputed: true }))).toBe('Conflicts')
     expect(status.groupOf!(row({}))).toBe('In use')

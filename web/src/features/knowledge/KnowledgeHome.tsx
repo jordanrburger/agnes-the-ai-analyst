@@ -13,6 +13,7 @@ import {
   StatusMark,
   foldText,
   matchesAllTerms,
+  momentText,
   useNarrow,
   type KnowledgeMapGroup,
   type KnowledgeMapLink,
@@ -21,7 +22,15 @@ import {
 import { askAgnes } from '../../patterns/askHandoff'
 import { knowledgeStatus } from './KnowledgeStatus'
 import { knowledgePath } from './tabs'
-import { familyLine, topicHref, type Disagreement, type Topic } from './topics'
+import {
+  NO_OWNER_FLAG,
+  OUT_OF_DATE_FLAG,
+  familyLine,
+  topicFlags,
+  topicHref,
+  type Disagreement,
+  type Topic,
+} from './topics'
 import { topicMark } from './topicParts'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
@@ -69,10 +78,10 @@ function leadText(t: Topic): string {
 }
 
 function whoActs(d: Disagreement): string {
-  if (d.canSettle) return 'You can settle this.'
+  if (d.canSettle) return 'You can settle this'
   return d.why === 'settled'
-    ? 'Agents follow the decision. A curator retires the other item.'
-    : 'Agents can’t tell which is right. A curator picks one.'
+    ? 'Agents follow the decision. Waiting on a curator to retire the learned item.'
+    : 'Waiting on a curator to pick one.'
 }
 
 function useMapData(topics: readonly Topic[], usedFor: ReturnType<typeof useTopics>['usedFor']) {
@@ -110,7 +119,7 @@ export function KnowledgeHome({
   bootstrap: Pick<Bootstrap, 'switches' | 'user'> & { instance?: { brand?: string } }
 }) {
   const navigate = useNavigate()
-  const { topics, pending, failed, usedFor } = useTopics(api, bootstrap, true)
+  const { topics, pending, failed, usedFor, role } = useTopics(api, bootstrap, true)
   const [q, setQ] = useState('')
   const narrow = useNarrow()
   const terms0 = q.trim()
@@ -131,32 +140,47 @@ export function KnowledgeHome({
       .slice(0, 6)
   }, [library.data, terms0])
   const map = useMapData(topics, usedFor)
-  const showMap = !narrow && map.links.length > 0
-  const unsettled = useMemo(
+  const showMap = map.links.length > 0
+  const curator = bootstrap.user.is_admin === true || (role !== null && role !== 'member')
+  const conflicts = useMemo(
     () =>
       topics.flatMap((t) =>
         t.disagreements.filter((d) => d.why === 'conflict').map((d) => ({ topic: t, d })),
       ),
     [topics],
   )
+  const outOfDate = useMemo(
+    () =>
+      topics.flatMap((t) =>
+        t.disagreements.filter((d) => d.why === 'settled').map((d) => ({ topic: t, d })),
+      ),
+    [topics],
+  )
   const terms = q.trim()
-  const shown = useMemo(() => {
-    if (!terms) return topics
+  const ranked = useMemo((): { t: Topic; r: number }[] => {
+    if (!terms) return topics.map((t) => ({ t, r: 9 }))
     const needle = foldText(terms)
     const rank = (t: Topic) => {
       const name = foldText(t.name)
       if (name === needle || name.startsWith(needle)) return 0
-      if (name.includes(needle)) return 1
-      if (t.aliases.some((a) => foldText(a).includes(needle))) return 2
-      return 3
+      if (t.aliases.some((a) => foldText(a).startsWith(needle))) return 1
+      if (name.includes(needle)) return 2
+      if (t.aliases.some((a) => foldText(a).includes(needle))) return 3
+      return 4
     }
     return topics
       .filter((t) => matchesAllTerms(searchText(t), terms))
-      .sort((a, b) => rank(a) - rank(b))
+      .map((t) => ({ t, r: rank(t) }))
+      .sort((a, b) => a.r - b.r)
   }, [topics, terms])
+  const best = terms ? ranked[0] : undefined
+  const pinned = best && best.r <= 1 ? best.t : undefined
   const featured = terms
-    ? shown
-    : shown.filter((t) => t.state !== 'conflict').slice(0, narrow ? FEATURED_NARROW : FEATURED)
+    ? ranked.map(({ t }) => t).filter((t) => t !== pinned)
+    : [...topics]
+        .filter((t) => t.state !== 'conflict')
+        .sort((a, b) => b.size - a.size)
+        .slice(0, narrow ? FEATURED_NARROW : FEATURED)
 
   if (failed)
     return (
@@ -174,8 +198,8 @@ export function KnowledgeHome({
         }}
       >
         <SearchInput
-          aria-label="Search topics or ask Agnes"
-          placeholder="Search topics or ask Agnes"
+          aria-label="Search or ask"
+          placeholder="Search or ask"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -186,15 +210,44 @@ export function KnowledgeHome({
         ) : null}
       </form>
 
-      {!terms && (showMap || unsettled.length > 0 || pending) ? (
+      {!terms && curator && !pending ? <HealthStrip topics={topics} /> : null}
+
+      {!terms && (conflicts.length > 0 || outOfDate.length > 0) ? (
+        <section aria-labelledby="kh-conflicts" className="knowledge-home__issues">
+          {conflicts.length > 0 ? (
+            <>
+              <div className="knowledge-home__head">
+                <h2 id="kh-conflicts">Conflicts</h2>
+                <span>Agents may answer these inconsistently</span>
+              </div>
+              <IssueCards items={conflicts} />
+            </>
+          ) : null}
+          {outOfDate.length > 0 ? (
+            <>
+              <div className="knowledge-home__head knowledge-home__head--sub">
+                {conflicts.length > 0 ? (
+                  <h3>Out of date</h3>
+                ) : (
+                  <h2 id="kh-conflicts">Out of date</h2>
+                )}
+                <span>A decision replaced something Agnes learned</span>
+              </div>
+              <IssueCards items={outOfDate} />
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
+      {!terms ? (
         <div
-          className={`knowledge-home__hero${showMap && (unsettled.length > 0 || pending) ? '' : ' knowledge-home__hero--one'}`}
+          className={`knowledge-home__hero${showMap || pending ? '' : ' knowledge-home__hero--one'}`}
         >
-          {showMap ? (
+          {showMap || pending ? (
             <div className="knowledge-home__map">
               <KnowledgeMap
-                title="What Agnes knows"
-                meta={`The ${map.groups[0]?.count ?? 0} topics that use data, and anything unsettled. Pick one to open it.`}
+                title="Map"
+                meta={`${map.groups[0]?.count ?? 0} of ${topics.length} topics use data. Pick one to open it.`}
                 label="Map of topics and the data packages they use"
                 loading={pending}
                 nodes={map.nodes}
@@ -204,54 +257,54 @@ export function KnowledgeHome({
                   if (!id) return
                   if (id.startsWith('topic:')) void navigate({ href: topicHref(id.slice(6)) })
                   else if (id.startsWith('pkg:'))
-                    void navigate({ href: `/catalog/p/${encodeURIComponent(id.slice(4))}` })
+                    void navigate({
+                      href: `/library?view=data&q=${encodeURIComponent(map.nodes.find((n) => n.id === id)?.label ?? '')}`,
+                    })
                 }}
-                height={320}
-                legend
+                height={narrow ? 220 : 280}
+                legend={!narrow}
               />
             </div>
           ) : null}
-          {pending || unsettled.length > 0 ? (
-            <section className="knowledge-home__unsettled" aria-labelledby="kh-unsettled">
-              <div className="knowledge-home__head">
-                <h2 id="kh-unsettled">Unsettled</h2>
-                <span>Agents may answer these inconsistently</span>
-              </div>
-              {pending ? (
-                <StateView state="loading" message="Checking for disagreements" />
-              ) : (
-                <ul className="knowledge-home__cards">
-                  {unsettled.map(({ topic, d }) => (
-                    <li key={d.key}>
-                      <AppLink href={topicHref(topic.id)} className="knowledge-home__conflict">
-                        <span className="knowledge-home__conflict-title">{topic.name}</span>
-                        <span className="knowledge-home__versus">
-                          <span>{d.a.title}</span>
-                          <span className="knowledge-home__vs" aria-label="versus">
-                            vs
-                          </span>
-                          <span>{d.b.title}</span>
-                        </span>
-                        <span className="knowledge-home__who">{whoActs(d)}</span>
-                      </AppLink>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          ) : null}
+          <section aria-labelledby="kh-sources">
+            <div className="knowledge-home__head">
+              <h2 id="kh-sources">Sources</h2>
+              <span>What Agnes reads</span>
+            </div>
+            <ul className="knowledge-home__sources knowledge-home__sources--stack">
+              <li>
+                <AppLink href="/library?view=data" className="knowledge-home__source">
+                  <span className="knowledge-home__source-name">Data</span>
+                  <span>Governed tables and recipes Agnes can query</span>
+                </AppLink>
+              </li>
+              <li>
+                <AppLink href="/library?view=files" className="knowledge-home__source">
+                  <span className="knowledge-home__source-name">Documents</span>
+                  <span>Folders and files Agnes reads</span>
+                </AppLink>
+              </li>
+              <li>
+                <AppLink href="/library?map=open" className="knowledge-home__source">
+                  <span className="knowledge-home__source-name">People and projects</span>
+                  <span>Clients, people and projects found in your documents</span>
+                </AppLink>
+              </li>
+            </ul>
+          </section>
         </div>
       ) : null}
 
       <section aria-labelledby="kh-topics">
+        {pinned ? <PinnedTopic topic={pinned} /> : null}
         <div className="knowledge-home__head">
-          <h2 id="kh-topics">{terms ? `Topics matching “${terms}”` : 'Topics'}</h2>
+          <h2 id="kh-topics">{terms ? (pinned ? 'More topics' : 'Topics') : 'Topics'}</h2>
           <span>
             {terms
               ? pending
                 ? 'Searching…'
-                : `${shown.length} found`
-              : 'Everything Agnes knows about one concept, in one place'}
+                : `${featured.length} found`
+              : 'Most used, each gathering everything about one concept'}
           </span>
           {terms || pending ? null : (
             <AppLink href={knowledgePath('topics')} className="knowledge-home__more">
@@ -264,39 +317,24 @@ export function KnowledgeHome({
         ) : featured.length === 0 ? (
           <p className="knowledge-home__calm">
             {terms
-              ? 'No topic matches. Press Enter to ask Agnes instead.'
+              ? pinned
+                ? 'No other topic matches.'
+                : 'No topic matches. Press Enter to ask Agnes instead.'
               : 'Topics appear as you agree on definitions and decisions.'}
           </p>
         ) : (
           <ul className="knowledge-home__topics">
-            {featured.map((t) => {
-              const mark = topicMark(t)
-              return (
-                <li key={t.id}>
-                  <AppLink href={topicHref(t.id)} className="knowledge-home__topic">
-                    <span className="knowledge-home__topic-row">
-                      <span className="knowledge-home__topic-name">{t.name}</span>
-                      {mark ? (
-                        <span className="knowledge-home__topic-mark">
-                          <StatusMark {...knowledgeStatus(mark)} />
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="knowledge-home__topic-lead">{lead(t)}</span>
-                    <span className="knowledge-home__topic-foot">
-                      {t.area ? <span className="knowledge-home__chip">{t.area}</span> : null}
-                      <span>{countLine(t)}</span>
-                    </span>
-                  </AppLink>
-                </li>
-              )
-            })}
+            {featured.map((t) => (
+              <li key={t.id}>
+                <TopicCard topic={t} />
+              </li>
+            ))}
           </ul>
         )}
         {terms && sources.length > 0 ? (
           <div className="knowledge-home__found">
             <div className="knowledge-home__head">
-              <h2>In data and documents</h2>
+              <h2>Data and documents</h2>
               <span>{sources.length === 1 ? '1 match' : `${sources.length} matches`}</span>
             </div>
             <ul className="topic-rows">
@@ -311,6 +349,11 @@ export function KnowledgeHome({
                       {[entry.section.label, entry.description].filter(Boolean).join(' · ')}
                     </span>
                   </AppLink>
+                  {entry.page.added_iso ? (
+                    <span className="topic-row__note">
+                      Added {momentText(entry.page.added_iso)}
+                    </span>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -319,50 +362,125 @@ export function KnowledgeHome({
         {terms ? (
           <p className="knowledge-home__elsewhere">
             Also look in{' '}
-            <AppLink href={`/library?q=${encodeURIComponent(terms)}`}>data and documents</AppLink>{' '}
-            or{' '}
-            <AppLink href={`/knowledge/all?q=${encodeURIComponent(terms)}`}>
-              every definition, decision and memory item
-            </AppLink>
-            .
+            <AppLink href={`/knowledge/all?q=${encodeURIComponent(terms)}`}>Everything</AppLink>.
           </p>
         ) : null}
       </section>
-
-      {!terms ? (
-        <section aria-labelledby="kh-sources">
-          <div className="knowledge-home__head">
-            <h2 id="kh-sources">Sources</h2>
-            <span>What Agnes reads</span>
-          </div>
-          <ul className="knowledge-home__sources">
-            <li>
-              <AppLink href="/library?view=data" className="knowledge-home__source">
-                <span className="knowledge-home__source-name">Data</span>
-                <span>Governed tables and recipes Agnes can query</span>
-              </AppLink>
-            </li>
-            <li>
-              <AppLink href="/library?view=files" className="knowledge-home__source">
-                <span className="knowledge-home__source-name">Documents</span>
-                <span>Folders and files Agnes reads</span>
-              </AppLink>
-            </li>
-            <li>
-              <AppLink href="/library?map=open" className="knowledge-home__source">
-                <span className="knowledge-home__source-name">People and projects</span>
-                <span>Clients, people and projects found in your documents</span>
-              </AppLink>
-            </li>
-            <li>
-              <AppLink href="/knowledge/all" className="knowledge-home__source">
-                <span className="knowledge-home__source-name">Everything</span>
-                <span>Every definition, decision and memory item</span>
-              </AppLink>
-            </li>
-          </ul>
-        </section>
-      ) : null}
     </div>
+  )
+}
+
+function TopicCard({ topic: t }: { topic: Topic }) {
+  const mark = topicMark(t)
+  return (
+    <AppLink href={topicHref(t.id)} className="knowledge-home__topic">
+      <span className="knowledge-home__topic-row">
+        <span className="knowledge-home__topic-name">{t.name}</span>
+        {mark ? (
+          <span className="knowledge-home__topic-mark">
+            <StatusMark {...knowledgeStatus(mark)} />
+          </span>
+        ) : null}
+      </span>
+      <span className="knowledge-home__topic-lead">{lead(t)}</span>
+      <span className="knowledge-home__topic-foot">
+        {t.area ? <span className="knowledge-home__chip">{t.area}</span> : null}
+        <span>{countLine(t)}</span>
+      </span>
+    </AppLink>
+  )
+}
+
+function PinnedTopic({ topic: t }: { topic: Topic }) {
+  const mark = topicMark(t)
+  const use = t.agentsUse
+  return (
+    <AppLink href={topicHref(t.id)} className="knowledge-home__pinned">
+      <span className="knowledge-home__topic-row">
+        <span className="knowledge-home__topic-name">{t.name}</span>
+        {mark ? <StatusMark {...knowledgeStatus(mark)} /> : null}
+      </span>
+      <span className="knowledge-home__pinned-text">{lead(t)}</span>
+      <span className="knowledge-home__pinned-from">
+        {t.family
+          ? 'Related measures'
+          : use
+            ? use.agreed
+              ? 'What agents use'
+              : 'What agents use · Not agreed yet'
+            : 'Nothing is agreed yet'}{' '}
+        · Open the topic →
+      </span>
+    </AppLink>
+  )
+}
+
+function IssueCards({ items }: { items: { topic: Topic; d: Disagreement }[] }) {
+  return (
+    <ul className="knowledge-home__cards knowledge-home__cards--wide">
+      {items.map(({ topic, d }) => (
+        <li key={d.key}>
+          <AppLink
+            href={topicHref(topic.id)}
+            className={`knowledge-home__conflict${d.why === 'settled' ? ' knowledge-home__conflict--old' : ''}`}
+          >
+            <span className="knowledge-home__conflict-title">{topic.name}</span>
+            <span className="knowledge-home__versus">
+              <span>{d.why === 'settled' ? d.b.title : d.a.title}</span>
+              <span
+                className="knowledge-home__vs"
+                aria-label={d.why === 'settled' ? 'replaced by' : 'versus'}
+              >
+                {d.why === 'settled' ? '→ replaced by' : 'vs'}
+              </span>
+              <span>{d.why === 'settled' ? d.a.title : d.b.title}</span>
+            </span>
+            <span className="knowledge-home__who">{whoActs(d)}</span>
+          </AppLink>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function HealthStrip({ topics }: { topics: readonly Topic[] }) {
+  const count = (pred: (t: Topic) => boolean) => topics.filter(pred).length
+  const cells = [
+    { n: count((t) => t.state === 'agreed'), label: 'agreed', href: '?status=Agreed' },
+    { n: count((t) => t.state === 'waiting'), label: 'waiting', href: '?status=Waiting' },
+    {
+      n: count((t) => t.state === 'not_reviewed'),
+      label: 'not reviewed',
+      href: '?status=Not%20reviewed',
+    },
+    {
+      n: count((t) => t.state === 'conflict'),
+      label: count((t) => t.state === 'conflict') === 1 ? 'conflict' : 'conflicts',
+      href: '?status=Conflict',
+    },
+    {
+      n: count((t) => topicFlags(t).includes(OUT_OF_DATE_FLAG)),
+      label: 'out of date',
+      href: `?flag=${encodeURIComponent(OUT_OF_DATE_FLAG)}`,
+    },
+    {
+      n: count((t) => topicFlags(t).includes(NO_OWNER_FLAG)),
+      label: 'without an owner',
+      href: `?flag=${encodeURIComponent(NO_OWNER_FLAG)}`,
+    },
+  ]
+  return (
+    <nav className="knowledge-health" aria-label="Knowledge health">
+      {cells.map((c) => (
+        <AppLink
+          key={c.label}
+          href={`${knowledgePath('topics')}${c.href}`}
+          className="knowledge-health__cell"
+        >
+          <span className="knowledge-health__n">{c.n}</span>
+          <span className="knowledge-health__label">{c.label}</span>
+        </AppLink>
+      ))}
+    </nav>
   )
 }

@@ -134,15 +134,14 @@ function mount(path: string, knowledge: boolean) {
 }
 
 describe('Library polish behind the knowledge switch', () => {
-  it('caps each kind at five rows on All and sends See all to that tab', async () => {
+  it('opens on the Data tab of Everything and lists every file on Documents', async () => {
     const router = mount('/library', true)
-    await screen.findByText('Report 0')
-    expect(screen.getByText('Report 4')).toBeInTheDocument()
-    expect(screen.queryByText('Report 5')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'See all 7 Files' }))
+    await screen.findByRole('heading', { name: 'Everything' })
+    expect(screen.queryByText('Report 0')).not.toBeInTheDocument()
+    await userEvent.click(screen.getAllByRole('link', { name: /^Documents/ })[0]!)
     expect(await screen.findByText('Report 6')).toBeInTheDocument()
     expect(router.state.location.search).toMatchObject({ view: 'files' })
-    expect(screen.queryByRole('button', { name: /See all/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Topics/ }).length).toBeGreaterThan(0)
   })
 
   it('leaves the All list uncapped with the switch off', async () => {
@@ -153,7 +152,7 @@ describe('Library polish behind the knowledge switch', () => {
 
   it('leaves the map to the Knowledge home and links back to it', async () => {
     mount('/library', true)
-    expect(await screen.findByRole('heading', { name: 'Data and documents' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Everything' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Knowledge/ })).toHaveAttribute('href', '/knowledge')
     expect(screen.queryByText('What Agnes knows')).not.toBeInTheDocument()
   })
@@ -177,7 +176,7 @@ describe('Library polish behind the knowledge switch', () => {
   })
 
   it('shows graph matches as a result group that opens the map', async () => {
-    const router = mount('/library?q=pinecrest', true)
+    const router = mount('/library?view=files&q=pinecrest', true)
     const hit = await screen.findByText('Pinecrest Care')
     expect(screen.getByText('Found in documents')).toBeInTheDocument()
     expect(screen.getByText(/Client · 2 mentions/)).toBeInTheDocument()
@@ -189,18 +188,17 @@ describe('Library polish behind the knowledge switch', () => {
     )
   })
 
-  it('keeps graph matches off the other tabs', async () => {
-    mount('/library?q=pinecrest', true)
+  it('keeps graph matches off the Data tab', async () => {
+    mount('/library?view=files&q=pinecrest', true)
     await screen.findByText('Pinecrest Care')
-    await userEvent.click(screen.getAllByRole('link', { name: /^Files/ })[0]!)
+    await userEvent.click(screen.getAllByRole('link', { name: /^Data/ })[0]!)
     await waitFor(() => expect(screen.queryByText('Pinecrest Care')).not.toBeInTheDocument())
   })
 
-  it('keeps a selected row visible past the cap on All', async () => {
+  it('opens a selected file on the Documents tab', async () => {
     mount('/library?sel=files%3Af6', true)
     const table = await screen.findByRole('table')
     expect(await within(table).findByText('Report 6')).toBeInTheDocument()
-    expect(within(table).queryByText('Report 4')).not.toBeInTheDocument()
   })
 
   it('does not search the graph without the map or the switch', async () => {

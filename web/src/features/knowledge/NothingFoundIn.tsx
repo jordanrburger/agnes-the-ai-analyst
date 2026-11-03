@@ -12,6 +12,8 @@ const NAMES: Record<KnowledgeTabId, string> = {
   definitions: 'Definitions',
   decisions: 'Decisions',
   memory: 'Memory',
+  data: 'Data',
+  documents: 'Documents',
 }
 
 export function NothingFoundIn({ tab, term }: { tab: KnowledgeTabId; term: string }) {

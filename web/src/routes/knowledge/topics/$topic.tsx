@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCuratorReview } from '../../../features/knowledge/curatorReview'
+import { useDecisionRights } from '../../../features/knowledge/decisionRights'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { TopicItemPanel } from '../../../features/knowledge/TopicItemPanel'
 import {
@@ -27,10 +28,11 @@ function TopicRoute() {
   const { query, usedFor, actions, role, topics } = useTopicPage(api, bootstrap, topic)
   const report = useReportOrAsk(api)
   const review = useCuratorReview(api, role !== null && role !== 'member')
+  const rights = useDecisionRights(api, bootstrap.switches?.company_decisions !== false)
   return (
     <DetailPage<Topic>
       query={query}
-      header={(t) => topicHeader(t, report.open)}
+      header={(t) => topicHeader(t, report.open, { canRecord: rights.canRecordIn(t.area) })}
       sections={(t) => topicSections(t, { actions, report: report.open, usedFor, review })}
       aside={(t) => topicAside(t, topics)}
       loading="Gathering this topic"

@@ -18,16 +18,24 @@ import {
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../../features/knowledge/tabs'
 import { topicMark } from '../../../features/knowledge/topicParts'
 import { NO_AREA } from '../../../features/knowledge/TopicPage'
-import { familyLine, topicHref, type Topic } from '../../../features/knowledge/topics'
+import { familyLine, topicFlags, topicHref, type Topic } from '../../../features/knowledge/topics'
 import { useTopics } from '../../../features/knowledge/useTopics'
 
 interface TopicsSearch {
   q?: string
+  status?: string
+  flag?: string
 }
 
+const str = (value: unknown) => (typeof value === 'string' && value !== '' ? value : undefined)
+
 export const Route = createFileRoute('/knowledge/topics/')({
-  validateSearch: (raw: Record<string, unknown>): TopicsSearch =>
-    typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {},
+  validateSearch: (raw: Record<string, unknown>): TopicsSearch => {
+    const q = str(raw.q)
+    const status = str(raw.status)
+    const flag = str(raw.flag)
+    return { ...(q ? { q } : {}), ...(status ? { status } : {}), ...(flag ? { flag } : {}) }
+  },
   component: TopicsRoute,
 })
 
@@ -75,12 +83,16 @@ const COLUMNS: Column<Topic>[] = [
 const FACETS: Facet<Topic>[] = [
   { key: 'area', label: 'Area', values: (t) => [t.area ?? NO_AREA] },
   { key: 'status', label: 'Status', values: (t) => [topicMark(t)?.label ?? 'Not reviewed'] },
+  { key: 'flag', label: 'Attention', values: topicFlags },
 ]
 
 function TopicsRoute() {
-  const [selection, setSelection] = useState<FacetSelection>({})
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
+  const [selection, setSelection] = useState<FacetSelection>(() => ({
+    ...(search.status ? { status: [search.status] } : {}),
+    ...(search.flag ? { flag: [search.flag] } : {}),
+  }))
   const navigate = Route.useNavigate()
   const views = useKnowledgeViews('topics')
   const { topics, pending, failed } = useTopics(api, bootstrap)

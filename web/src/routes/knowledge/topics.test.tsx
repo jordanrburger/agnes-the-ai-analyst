@@ -181,13 +181,14 @@ function mount(path: string) {
 }
 
 describe('Knowledge home', () => {
-  it('keeps a decision that replaced a learned item out of Unsettled and shows the topics', async () => {
+  it('lists a learned item a decision replaced under Out of date, not Conflicts, and shows the topics', async () => {
     mount('/knowledge')
-    expect(await screen.findByRole('link', { name: /Fiscal year/ })).toHaveAttribute(
-      'href',
-      '/knowledge/topics/fiscal-year',
+    const fiscal = await screen.findAllByRole('link', { name: /Fiscal year/ })
+    expect(fiscal.every((a) => a.getAttribute('href') === '/knowledge/topics/fiscal-year')).toBe(
+      true,
     )
-    expect(screen.queryByRole('region', { name: 'Unsettled' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Conflicts' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Out of date' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Annual Recurring Revenue/ })).toHaveAttribute(
       'href',
       '/knowledge/topics/annual-recurring-revenue',
@@ -198,17 +199,26 @@ describe('Knowledge home', () => {
     )
   })
 
-  it('searches inside topics and points to data and documents', async () => {
+  it('searches inside topics and points to Everything', async () => {
     mount('/knowledge')
     await screen.findByRole('link', { name: /Annual Recurring Revenue/ })
-    await userEvent.type(screen.getByLabelText('Search topics or ask Agnes'), 'plan FX')
-    expect(await screen.findByText('Topics matching “plan FX”')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Search or ask'), 'plan FX')
+    expect(await screen.findByRole('heading', { name: 'Topics' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Annual Recurring Revenue/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'data and documents' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Everything' })).toHaveAttribute(
       'href',
-      '/library?q=plan%20FX',
+      '/knowledge/all?q=plan%20FX',
     )
     expect(screen.getByRole('button', { name: 'Ask Agnes' })).toBeInTheDocument()
+  })
+
+  it('pins the topic and what agents use above other results on a strong match', async () => {
+    mount('/knowledge')
+    await screen.findByRole('link', { name: /Annual Recurring Revenue/ })
+    await userEvent.type(screen.getByLabelText('Search or ask'), 'fiscal')
+    const pinned = await screen.findByRole('link', { name: /Open the topic/ })
+    expect(pinned).toHaveAttribute('href', '/knowledge/topics/fiscal-year')
+    expect(pinned).toHaveTextContent('What agents use')
   })
 })
 
@@ -217,8 +227,9 @@ describe('Topic page', () => {
     mount('/knowledge/topics/fiscal-year')
     expect(await screen.findByRole('heading', { name: 'Fiscal year' })).toBeInTheDocument()
     expect(
-      screen.getByText('From the decision “Fiscal year starts 1 February”.'),
-    ).toBeInTheDocument()
+      screen.getAllByRole('link', { name: 'Fiscal year starts 1 February' })[0],
+    ).toHaveAttribute('href', expect.stringContaining('sel=decision'))
+    expect(screen.getByRole('heading', { name: 'Out of date' })).toBeInTheDocument()
     expect(screen.getAllByText(/Out of date/).length).toBeGreaterThan(0)
     expect(screen.getByText(/the agreed decision has replaced/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Retire/ })).toBeNull()

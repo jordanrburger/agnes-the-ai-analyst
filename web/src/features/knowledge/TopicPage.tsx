@@ -8,6 +8,7 @@ import {
   FactList,
   StateView,
   StatusMark,
+  shortDate,
   type DetailHeader,
   type DetailSection,
 } from '../../patterns'
@@ -25,7 +26,15 @@ import { pageActions, ReportFooter, type ReportOpener } from './panelParts'
 import type { ReportTarget } from './report'
 import { KNOWLEDGE_PATH } from './tabs'
 import { topicMark } from './topicParts'
-import { familyLine, topicHref, type Disagreement, type Topic, type TopicSide } from './topics'
+import {
+  familyLine,
+  topicHref,
+  topicOwners,
+  type Disagreement,
+  type Topic,
+  type TopicSide,
+  type UseSource,
+} from './topics'
 import { topicItemKey } from './TopicItemPanel'
 import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
@@ -63,9 +72,31 @@ const topicTarget = (t: Topic): ReportTarget => {
   return memoryReportTarget(t.memory[0]!)
 }
 
-export function topicHeader(t: Topic, report?: ReportOpener): DetailHeader {
+export function agreedLine(t: Topic): string | null {
+  const use = t.agentsUse
+  if (!use?.agreed || !use.by) return null
+  const on = use.on ? new Date(use.on) : null
+  return on && !Number.isNaN(on.getTime())
+    ? `Agreed by ${use.by} on ${shortDate(on)}`
+    : `Agreed by ${use.by}`
+}
+
+export function recordDecisionHref(t: Pick<Topic, 'area' | 'name' | 'id'>): string {
+  const params = new URLSearchParams({ about: t.name, topic: t.id })
+  if (t.area) params.set('area', t.area)
+  return `/decisions/new?${params.toString()}`
+}
+
+export function topicHeader(
+  t: Topic,
+  report?: ReportOpener,
+  opts: { canRecord?: boolean } = {},
+): DetailHeader {
   const mark = topicMark(t)
-  const meta = ['Topic', t.area ?? NO_AREA].filter(Boolean).join(' · ')
+  const owners = topicOwners(t)
+  const meta = ['Topic', t.area, agreedLine(t), owners.length ? `Owner ${owners.join(', ')}` : null]
+    .filter(Boolean)
+    .join(' · ')
   return {
     title: t.name,
     subtitle: meta,
@@ -76,6 +107,7 @@ export function topicHeader(t: Topic, report?: ReportOpener): DetailHeader {
       report,
       target: topicTarget(t),
       link: window.location.href,
+      menu: opts.canRecord ? [{ label: 'Record a decision', href: recordDecisionHref(t) }] : [],
     }),
   }
 }
@@ -241,11 +273,13 @@ function Row({
   title,
   detail,
   mark,
+  note,
 }: {
   href: string
   title: string
   detail?: string
   mark?: ReactNode
+  note?: string
 }) {
   return (
     <li className="topic-row">
@@ -253,66 +287,121 @@ function Row({
         <span className="topic-row__title">{title}</span>
         {detail && detail !== title ? <span className="topic-row__detail">{detail}</span> : null}
       </AppLink>
+      {note ? <span className="topic-row__note">{note}</span> : null}
       {mark ? <span className="topic-row__mark">{mark}</span> : null}
     </li>
   )
 }
 
+const SOURCE_NOTE = 'Source of the answer above'
+
 const markOf = (
   m: { tone: Parameters<typeof StatusMark>[0]['tone']; label: string } | null | undefined,
 ) => (m ? <StatusMark {...knowledgeStatus(m)} /> : null)
 
-function definitionRows(base: string, defs: readonly DefinitionRow[]) {
+function definitionRows(
+  base: string,
+  defs: readonly DefinitionRow[],
+  sources: ReadonlySet<string>,
+) {
   return (
     <ul className="topic-rows">
-      {defs.map((d) => (
-        <Row
-          key={d.key}
-          href={selHref(base, topicItemKey.definition(d.key))}
-          title={d.name}
-          detail={[d.kind === 'metric' ? 'Metric' : 'Term', d.glossary?.text || d.summary]
-            .filter(Boolean)
-            .join(' · ')}
-          mark={markOf(d.status)}
-        />
-      ))}
+      {defs.map((d) => {
+        const sel = topicItemKey.definition(d.key)
+        const source = sources.has(sel)
+        return (
+          <Row
+            key={d.key}
+            href={selHref(base, sel)}
+            title={d.name}
+            detail={
+              source
+                ? undefined
+                : [d.kind === 'metric' ? 'Metric' : 'Term', d.glossary?.text || d.summary]
+                    .filter(Boolean)
+                    .join(' · ')
+            }
+            note={source ? SOURCE_NOTE : undefined}
+            mark={markOf(d.status)}
+          />
+        )
+      })}
     </ul>
   )
 }
 
-const decisionRows = (base: string, rows: readonly KnowledgeDecisionRow[]) => (
+const decisionRows = (
+  base: string,
+  rows: readonly KnowledgeDecisionRow[],
+  sources: ReadonlySet<string>,
+) => (
   <ul className="topic-rows">
-    {rows.map((r) => (
-      <Row
-        key={r.key}
-        href={selHref(base, topicItemKey.decision(r.decision?.id ?? r.key))}
-        title={r.title}
-        detail={[r.area ?? 'Organization-wide', r.summary].join(' · ')}
-        mark={markOf(r.mark)}
-      />
-    ))}
+    {rows.map((r) => {
+      const sel = topicItemKey.decision(r.decision?.id ?? r.key)
+      const source = sources.has(sel)
+      return (
+        <Row
+          key={r.key}
+          href={selHref(base, sel)}
+          title={r.title}
+          detail={source ? undefined : [r.area ?? 'Organization-wide', r.summary].join(' · ')}
+          note={source ? SOURCE_NOTE : undefined}
+          mark={markOf(r.mark)}
+        />
+      )
+    })}
   </ul>
 )
 
-const memoryRows = (
+const memoryRow = (base: string, r: KnowledgeMemoryRow, detail: string) => (
+  <Row
+    key={r.key}
+    href={selHref(base, topicItemKey.memory(r.item.id))}
+    title={r.title}
+    detail={detail}
+    mark={markOf(r.mark)}
+  />
+)
+
+function memoryRows(
   base: string,
   rows: readonly KnowledgeMemoryRow[],
   duplicates: readonly string[],
-) => (
-  <ul className="topic-rows">
-    {rows.map((r) => (
-      <Row
-        key={r.key}
-        href={selHref(base, topicItemKey.memory(r.item.id))}
-        title={r.title}
-        detail={
-          duplicates.includes(r.item.id) ? 'Says the same as the agreed decision.' : r.statement
-        }
-        mark={markOf(r.mark)}
-      />
-    ))}
-  </ul>
-)
+) {
+  const plain = rows.filter((r) => !duplicates.includes(r.item.id))
+  const dups = rows.filter((r) => duplicates.includes(r.item.id))
+  return (
+    <>
+      {plain.length > 0 ? (
+        <ul className="topic-rows">{plain.map((r) => memoryRow(base, r, r.statement))}</ul>
+      ) : null}
+      {dups.length > 0 ? (
+        <details className="topic-fold">
+          <summary>
+            {dups.length === 1
+              ? '1 says the same as an agreed decision'
+              : `${dups.length} say the same as an agreed decision`}
+          </summary>
+          <ul className="topic-rows">
+            {dups.map((r) => memoryRow(base, r, 'Says the same as the agreed decision.'))}
+          </ul>
+        </details>
+      ) : null}
+    </>
+  )
+}
+
+function SourceChips({ base, sources }: { base: string; sources: readonly UseSource[] }) {
+  return (
+    <span className="topic-uses__chips">
+      {sources.map((src) => (
+        <AppLink key={src.sel} href={selHref(base, src.sel)} className="topic-uses__chip">
+          {src.name}
+        </AppLink>
+      ))}
+    </span>
+  )
+}
 
 const answerRows = (base: string, rows: readonly DefinitionRow[]) => (
   <ul className="topic-rows">
@@ -349,9 +438,13 @@ export function topicSections(
   const base = topicHref(t.id)
   const target = topicTarget(t)
   const sections: DetailSection[] = []
+  const use = t.agentsUse
+  const sources = new Set<string>(
+    use?.agreed ? [use.source.sel, ...use.rules.map((r) => r.source.sel)] : [],
+  )
   sections.push({
     id: 'agents-use',
-    title: 'What agents use',
+    title: use && !use.agreed ? 'What agents use · Not agreed yet' : 'What agents use',
     frame: false,
     body: t.family ? (
       <div className="topic-uses topic-uses--none">
@@ -360,20 +453,20 @@ export function topicSections(
           Agents use each one by its own name. Open one to see what is agreed for it.
         </p>
       </div>
-    ) : t.agentsUse ? (
-      <div className="topic-uses">
-        <p className="topic-uses__text">{t.agentsUse.text}</p>
-        <p className="topic-uses__from">From {t.agentsUse.from}.</p>
-        {t.agentsUse.rules.length > 0 ? (
+    ) : use ? (
+      <div className={use.agreed ? 'topic-uses' : 'topic-uses topic-uses--none'}>
+        <p className="topic-uses__text">{use.text}</p>
+        {use.rules.length > 0 ? (
           <ul className="topic-uses__rules">
-            {t.agentsUse.rules.map((r) => (
-              <li key={r.from}>
-                <span>{r.text}</span>
-                <span className="topic-uses__from">From {r.from}.</span>
-              </li>
+            {use.rules.map((r) => (
+              <li key={r.source.sel}>{r.text}</li>
             ))}
           </ul>
         ) : null}
+        <p className="topic-uses__from">
+          From <SourceChips base={base} sources={[use.source, ...use.rules.map((r) => r.source)]} />
+          {use.agreed ? null : <span> Nobody has agreed it yet.</span>}
+        </p>
       </div>
     ) : (
       <div className="topic-uses topic-uses--none">
@@ -387,10 +480,9 @@ export function topicSections(
   if (t.disagreements.length > 0)
     sections.push({
       id: 'disagrees',
-      title:
-        t.disagreements.length === 1
-          ? 'Something disagrees'
-          : `${t.disagreements.length} things disagree`,
+      title: t.disagreements.some((d) => d.why === 'conflict')
+        ? 'Two meanings in use'
+        : 'Out of date',
       frame: false,
       body: (
         <div className="topic-conflicts">
@@ -413,21 +505,23 @@ export function topicSections(
       id: 'definitions',
       frame: false,
       title: t.family ? 'Measures' : t.definitions.length === 1 ? 'Definition' : 'Definitions',
-      body: definitionRows(base, t.definitions),
+      body: definitionRows(base, t.definitions, sources),
     })
   if (t.decisions.length)
     sections.push({
       id: 'decisions',
       frame: false,
       title: 'Decisions',
-      body: decisionRows(base, t.decisions),
+      body: decisionRows(base, t.decisions, sources),
     })
-  if (t.memory.length)
+  const inCard = new Set(t.disagreements.flatMap((d) => [d.a.id, d.b.id]))
+  const learned = t.memory.filter((m) => !inCard.has(m.item.id))
+  if (learned.length)
     sections.push({
       id: 'learned',
       frame: false,
       title: 'What Agnes learned',
-      body: memoryRows(base, t.memory, t.duplicates),
+      body: memoryRows(base, learned, t.duplicates),
     })
   if (t.answers.length)
     sections.push({
@@ -463,10 +557,10 @@ export function topicSections(
   return sections
 }
 
-export const NO_AREA = 'No area yet'
+export const NO_AREA = '—'
 
 export function topicAside(t: Topic, all: readonly Topic[]): DetailSection[] {
-  const owners = [...new Set(t.definitions.map((d) => d.owner).filter(Boolean))] as string[]
+  const owners = topicOwners(t)
   const facts = [
     { label: 'Area', value: t.area ?? NO_AREA },
     ...(owners.length ? [{ label: 'Owner', value: owners.join(', ') }] : []),

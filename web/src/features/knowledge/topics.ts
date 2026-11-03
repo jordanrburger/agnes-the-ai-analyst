@@ -22,11 +22,20 @@ export interface Disagreement {
   canSettle: boolean
 }
 
+export interface UseSource {
+  sel: string
+  name: string
+}
+
 export interface AgentsUse {
   text: string
   from: string
   kind: 'decision' | 'definition'
-  rules: { text: string; from: string }[]
+  rules: { text: string; from: string; source: UseSource }[]
+  agreed: boolean
+  by: string | null
+  on: string | null
+  source: UseSource
 }
 
 export interface TopicShape {
@@ -153,20 +162,43 @@ function agentsUseOf(
   if (family) return null
   const agreed = decs.filter((d) => d.decision?.binding)
   const definition = defs.find((d) => d.review === 'agreed')
+  const decisionSource = (d: KnowledgeDecisionRow): UseSource => ({
+    sel: `decision:${d.decision!.id}`,
+    name: d.title,
+  })
+  const definitionSource = (d: DefinitionRow): UseSource => ({
+    sel: `definition:${d.key}`,
+    name: d.name,
+  })
   const rule = (d: KnowledgeDecisionRow) => ({
     text: d.decision!.statement || d.title,
     from: `the decision “${d.title}”`,
+    source: decisionSource(d),
   })
-  if (definition)
-    return {
-      text: definition.glossary?.text || definition.summary,
-      from: `the agreed ${definition.kind === 'metric' ? 'metric' : 'term'} “${definition.name}”`,
-      kind: 'definition',
-      rules: agreed.map(rule),
-    }
+  const defUse = (d: DefinitionRow, isAgreed: boolean): AgentsUse => ({
+    text: d.glossary?.text || d.summary,
+    from: `the ${isAgreed ? 'agreed ' : ''}${d.kind === 'metric' ? 'metric' : 'term'} “${d.name}”`,
+    kind: 'definition',
+    rules: agreed.map(rule),
+    agreed: isAgreed,
+    by: isAgreed ? d.approver : null,
+    on: isAgreed ? d.approvedAt : null,
+    source: definitionSource(d),
+  })
+  if (definition) return defUse(definition, true)
   const [first, ...rest] = agreed
-  if (first) return { ...rule(first), kind: 'decision', rules: rest.map(rule) }
-  return null
+  if (first)
+    return {
+      ...rule(first),
+      kind: 'decision',
+      rules: rest.map(rule),
+      agreed: true,
+      by: first.decision!.decided_by_name || null,
+      on: first.decision!.confirmed_at ?? first.decision!.decided_at,
+    }
+  const worded = defs.filter((d) => d.kind !== 'query' && (d.glossary?.text || d.summary))
+  const fallback = worded.find((d) => d.kind === 'term') ?? worded[0]
+  return fallback ? defUse(fallback, false) : null
 }
 
 export function assembleTopics(shapes: readonly TopicShape[], rows: TopicRows): Topic[] {
@@ -199,7 +231,7 @@ export function assembleTopics(shapes: readonly TopicShape[], rows: TopicRows): 
         ? 'conflict'
         : decs.some((d) => !d.decision?.binding)
           ? 'waiting'
-          : agentsUse
+          : agentsUse?.agreed
             ? 'agreed'
             : 'not_reviewed'
     topics.push({
@@ -240,3 +272,22 @@ export function familyLine(t: Pick<Topic, 'definitions'>): string {
 }
 
 export const topicHref = (id: string) => `/knowledge/topics/${encodeURIComponent(id)}`
+
+export const OUT_OF_DATE_FLAG = 'Out of date'
+export const NO_OWNER_FLAG = 'No owner yet'
+
+export function topicFlags(t: Topic): string[] {
+  const flags: string[] = []
+  if (t.disagreements.some((d) => d.why === 'settled')) flags.push(OUT_OF_DATE_FLAG)
+  if (topicOwners(t).length === 0) flags.push(NO_OWNER_FLAG)
+  return flags
+}
+
+export function topicOwners(t: Pick<Topic, 'definitions' | 'decisions'>): string[] {
+  const owners = t.definitions.map((d) => d.owner).filter((o): o is string => Boolean(o))
+  const deciders = t.decisions
+    .filter((d) => d.decision?.binding)
+    .map((d) => d.decider)
+    .filter((o): o is string => Boolean(o))
+  return [...new Set(owners.length ? owners : deciders)]
+}

@@ -38,23 +38,46 @@ def _in_knowledge(user_id: str) -> bool:
     return user is not None and not metric_owner_scope(user)
 
 
-def _payload(domain_id: str, name: str, tally: DomainTally, in_knowledge: bool = False) -> dict[str, Any]:
+def _payload(
+    domain_id: str,
+    name: str,
+    tally: DomainTally,
+    in_knowledge: bool = False,
+    only: str | None = None,
+) -> dict[str, Any]:
+    title = f"{name} memory review"
     if in_knowledge:
-        parts = [f"{tally.waiting} {'proposal' if tally.waiting == 1 else 'proposals'} to review"]
-        if tally.ready:
-            parts.append(f"{tally.ready} checked and ready")
+        if tally.waiting == 1 and only:
+            title = only
+            parts = [f"{name} memory", "checked and ready" if tally.ready else "waiting for your review"]
+        else:
+            title = f"{name} memory: {tally.waiting} to review"
+            parts = [f"{tally.waiting} {'proposal' if tally.waiting == 1 else 'proposals'} to review"]
+            if tally.ready:
+                parts.append(f"{tally.ready} checked and ready")
     else:
         parts = [f"{tally.ready} ready to decide"] if tally.ready else []
         parts.append(f"{tally.waiting} waiting")
     return {
         "kind": KIND,
         "event_key": event_key(domain_id),
-        "title": f"{name} memory review"[:200],
+        "title": title[:200],
         "body": " · ".join(parts),
         "url": KNOWLEDGE_REVIEW_URL if in_knowledge else review_url(name),
         "target_type": TARGET_TYPE,
         "target_id": domain_id,
     }
+
+
+def _only_title(proposals: list[dict[str, Any]], curated: frozenset[str], domain_id: str) -> str | None:
+    from src.corporate_memory.curator_queue import decidable_domains
+
+    for proposal in proposals:
+        if domain_id in decidable_domains(proposal, curated):
+            payload = proposal.get("payload") or {}
+            title = str(proposal.get("title") or payload.get("title") or "").strip()
+            return title or None
+    return None
 
 
 def _close(user_id: str, domain_id: str, resolution: str) -> None:
@@ -97,7 +120,9 @@ def run_curator_notifications(admin_ids: set[str]) -> dict[str, Any]:
         for domain_id, tally in tally_by_domain(proposals, curated).items():
             if domain_id not in names or (tally.waiting == 0 and (user_id, domain_id) not in open_items):
                 continue
-            payload = _payload(domain_id, names[domain_id], tally, in_knowledge.setdefault(user_id, _in_knowledge(user_id)))
+            knows = in_knowledge.setdefault(user_id, _in_knowledge(user_id))
+            only = _only_title(proposals, curated, domain_id) if knows and tally.waiting == 1 else None
+            payload = _payload(domain_id, names[domain_id], tally, knows, only)
             if announce_count(user_id, payload, tally.waiting, resolution=NOTHING_LEFT, armed_by=tally.ready):
                 announced += 1
     return {"status": "ok", "curators": len(curators), "announced": announced}

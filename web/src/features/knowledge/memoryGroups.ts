@@ -27,6 +27,7 @@ const STATE_HINTS: Record<string, string> = {
   [NEEDS_MY_ACTION]: 'Waiting on you.',
   [CONFLICTS]: 'Two items disagree.',
   [IN_USE]: 'Agents use these when they answer.',
+  [OUT_OF_DATE]: 'A decision replaced these. Agents follow the decision.',
   [HISTORY]: 'Retired, or dismissed by you. Agents do not use them for you.',
 }
 
@@ -53,6 +54,8 @@ export function memoryStateOf(item: Pick<KnowledgeMemoryItem, 'state' | 'dismiss
 export function memoryMark(item: KnowledgeMemoryItem): { tone: StatusTone; label: string } | null {
   if (item.state === 'retired' || item.dismissed) return null
   if (item.disputed) return { tone: 'failed', label: CONFLICT }
+  if (item.settled_by && item.settled_by.status !== 'pending')
+    return { tone: 'needs-you', label: OUT_OF_DATE }
   if (item.verification === 'failing') return { tone: 'needs-you', label: OUT_OF_DATE }
   if (item.verification === 'verified') return { tone: 'nothing-new', label: CHECKED }
   return null
@@ -113,8 +116,10 @@ export const memoryGroupings = (
           ? NEEDS_MY_ACTION
           : row.mark.label === CONFLICT
             ? CONFLICTS
-            : IN_USE,
-    order: [NEEDS_MY_ACTION, CONFLICTS, IN_USE, HISTORY],
+            : row.mark.label === OUT_OF_DATE
+              ? OUT_OF_DATE
+              : IN_USE,
+    order: [NEEDS_MY_ACTION, CONFLICTS, OUT_OF_DATE, IN_USE, HISTORY],
     head: (label) => ({ hint: STATE_HINTS[label] }),
   },
   {

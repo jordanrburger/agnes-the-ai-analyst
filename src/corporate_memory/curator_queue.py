@@ -26,7 +26,7 @@ def open_memory_proposals(*, include_admin_only: bool = False) -> list[dict[str,
     )
 
 
-def _decidable_domains(proposal: Mapping[str, Any], curated: frozenset[str]) -> list[str]:
+def decidable_domains(proposal: Mapping[str, Any], curated: frozenset[str]) -> list[str]:
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
         return []
@@ -38,14 +38,14 @@ def tally_by_domain(proposals: Iterable[Mapping[str, Any]], curated: frozenset[s
     tallies = {domain_id: DomainTally() for domain_id in curated}
     for proposal in proposals:
         ready = proposal.get("status") == STATUS_VERIFIED
-        for domain_id in _decidable_domains(proposal, curated):
+        for domain_id in decidable_domains(proposal, curated):
             current = tallies[domain_id]
             tallies[domain_id] = DomainTally(current.ready + int(ready), current.waiting + 1)
     return tallies
 
 
 def ready_count(proposals: Iterable[Mapping[str, Any]], curated: frozenset[str]) -> int:
-    return sum(1 for p in proposals if p.get("status") == STATUS_VERIFIED and _decidable_domains(p, curated))
+    return sum(1 for p in proposals if p.get("status") == STATUS_VERIFIED and decidable_domains(p, curated))
 
 
 def review_url(domain_name: str) -> str:
