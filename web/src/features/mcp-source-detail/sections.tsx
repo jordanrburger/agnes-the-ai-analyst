@@ -581,7 +581,6 @@ function linkedAppsSection(source: MCPSourceDetail): DetailSection {
   return {
     id: 'linked-apps',
     title: 'Apps this server lists',
-    description: 'Read its list and choose the apps and the groups that get them on Publish apps.',
     actions: (
       <RowActions
         actions={[
@@ -592,7 +591,12 @@ function linkedAppsSection(source: MCPSourceDetail): DetailSection {
         ]}
       />
     ),
-    body: null,
+    body: (
+      <Muted>
+        This server lists apps. Read its list and choose the apps and the groups that get them on
+        Publish apps.
+      </Muted>
+    ),
   }
 }
 
