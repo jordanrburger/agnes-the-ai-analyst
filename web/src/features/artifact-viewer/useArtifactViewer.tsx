@@ -596,9 +596,10 @@ export function useArtifactViewer(
           />
         </>
       ),
-      secondaryAction:
+      assistant:
         a.viewer?.ask_url && !trashed ? (
           <AskAgnesButton
+            compact
             href={
               showing !== null && showing !== head
                 ? `${a.viewer.ask_url}?v=${showing}`
@@ -620,7 +621,7 @@ export function useArtifactViewer(
       panelEntry: {
         tab: 'comments',
         text: 'Comments',
-        icon: <MessageSquare aria-hidden size={14} />,
+        icon: <MessageSquare aria-hidden size={16} />,
         count: comments.counts?.open || undefined,
       },
       present: false,

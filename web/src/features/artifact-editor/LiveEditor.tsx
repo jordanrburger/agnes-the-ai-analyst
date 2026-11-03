@@ -26,7 +26,7 @@ import {
   type Prepared,
 } from './document'
 import { downloadMarkdown } from './download'
-import { EditorSidePanel } from './EditorSidePanel'
+import { EditorSidePanel, panelToggles } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
 import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
@@ -40,7 +40,7 @@ import { RefusedView } from './RefusedView'
 import { captureSnapshot } from './snapshot'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
-import { TopBar } from './TopBar'
+import { ModeSwitch, TopBar } from './TopBar'
 import {
   applyRange,
   candidateHolds,
@@ -74,6 +74,7 @@ export function LiveEditor({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const narrow = useNarrow()
+  const phoneBar = useNarrow('(max-width: 767px)')
   const rootRef = useRef<HTMLDivElement>(null)
   const height = useViewportRest(rootRef)
 
@@ -712,8 +713,6 @@ export function LiveEditor({
       : null
   const assistantTab = useAssistantTab(slotContext)
   const tabs = [commentsTab, assistantTab].filter((tab): tab is PanelTab => tab !== null)
-  const panelEntry = commentsTab ? 'comments' : (tabs[0]?.value ?? null)
-  const entryOpen = panelOpen && (activeTab === panelEntry || tabs.length === 1)
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -739,23 +738,17 @@ export function LiveEditor({
         mode={mode}
         onMode={changeMode}
         busy={busy || !ready}
-        panel={
-          panelEntry
-            ? {
-                kind: panelEntry === 'comments' ? 'comments' : 'assistant',
-                open: entryOpen,
-                count: comments.state.counts?.open,
-                onToggle: () => {
-                  if (entryOpen) setPanelOpen(false)
-                  else {
-                    setActiveTab(panelEntry)
-                    setPanelOpen(true)
-                  }
-                },
-              }
-            : null
-        }
-        actions={slotContext ? <PageButton context={slotContext} /> : null}
+        panels={panelToggles({
+          tabs,
+          open: panelOpen,
+          active: activeTab,
+          openCount: comments.state.counts?.open,
+          onShow: (value) => {
+            setActiveTab(value)
+            setPanelOpen(true)
+          },
+          onClose: () => setPanelOpen(false),
+        })}
         backLabel={artifactId ? 'Back to the artifact' : 'Back to Artifacts'}
         editingVersion={publishedRevision === revision ? null : baseVersion}
         publishedAs={
@@ -770,20 +763,32 @@ export function LiveEditor({
         localBackup={localBackup}
       />
       {editor && (
-        <div style={{ padding: '6px 16px', borderBottom: '1px solid var(--ds-border)' }}>
-          <Toolbar
-            editor={editor}
-            mode={mode}
-            lockedReason={
-              !ready
-                ? 'The editor is still loading.'
-                : conflict
-                  ? 'Someone else changed this page. Resolve the conflict first.'
-                  : undefined
-            }
-            onLink={() => setDialog('link')}
-            onImage={() => setDialog('image')}
-          />
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 16px',
+            borderBottom: '1px solid var(--ds-border)',
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Toolbar
+              editor={editor}
+              mode={mode}
+              lockedReason={
+                !ready
+                  ? 'The editor is still loading.'
+                  : conflict
+                    ? 'Someone else changed this page. Resolve the conflict first.'
+                    : undefined
+              }
+              onLink={() => setDialog('link')}
+              onImage={() => setDialog('image')}
+            />
+          </div>
+          {!phoneBar && <ModeSwitch mode={mode} onMode={changeMode} />}
+          {slotContext && <PageButton context={slotContext} />}
         </div>
       )}
       {behind && dialog !== 'rebase' && (
@@ -812,7 +817,7 @@ export function LiveEditor({
           minHeight: 0,
           display: 'grid',
           gridTemplateColumns:
-            panelOpen && tabs.length > 0 && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
+            panelOpen && tabs.length > 0 && !narrow ? 'minmax(0, 1fr) 400px' : 'minmax(0, 1fr)',
         }}
       >
         {
@@ -842,13 +847,22 @@ export function LiveEditor({
             </div>
           </div>
         }
-        {panelOpen && tabs.length > 0 && (
-          <EditorSidePanel
-            tabs={tabs}
-            active={activeTab}
-            onActive={setActiveTab}
-            onClose={() => setPanelOpen(false)}
-          />
+        {panelOpen && tabs.length > 0 && narrow && (
+          <EditorSidePanel tabs={tabs} active={activeTab} onClose={() => setPanelOpen(false)} />
+        )}
+        {panelOpen && tabs.length > 0 && !narrow && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: 0,
+              padding: 'var(--space-3) var(--space-4) 0',
+              borderLeft: '1px solid var(--ds-border)',
+              background: 'var(--ds-surface)',
+            }}
+          >
+            <EditorSidePanel tabs={tabs} active={activeTab} onClose={() => setPanelOpen(false)} />
+          </div>
         )}
       </div>
       {editor && (

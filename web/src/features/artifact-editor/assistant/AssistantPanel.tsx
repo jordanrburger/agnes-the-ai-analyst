@@ -17,6 +17,8 @@ import {
   wordDiff,
   type DiffLine,
 } from '../../../patterns/lineDiff'
+import { SparklesIcon } from '@keboola/design/icons'
+import { SectionEmpty } from '../../../patterns/SectionEmpty'
 import type { EditRow } from './blockEdit'
 import { editShown, focusEditBlock } from './editPreview'
 import {
@@ -673,11 +675,10 @@ export function AssistantPanel({
             </Note>
           )}
           {empty && (
-            <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-              Tell Agnes what you want: ask about the document, ask her to add something, or select
-              text to change it. You can also ask Agnes to split the whole document into slides or
-              add a summary.
-            </span>
+            <SectionEmpty icon={<SparklesIcon />} title="Ask Agnes about this document">
+              She answers questions, writes new parts and rewrites text you select. Nothing changes
+              until you accept it.
+            </SectionEmpty>
           )}
 
           {state.transcript.map((entry, index) => (
@@ -1093,25 +1094,15 @@ export function AssistantPanel({
             Diagram
           </Button>
           <InfoTip label="What is sent to Agnes">
-            <span style={{ ...stack, gap: 6 }}>
+            <span style={{ ...stack, gap: 6, maxWidth: 300, textAlign: 'left' }}>
               <span>
-                Split into slides: Agnes only picks where each slide starts. Your text is not
-                changed.
+                Agnes reads the document as text with your selection. Embedded drawings and images
+                are not sent.
               </span>
               <span>
-                Add a summary at the top: the document is sent to the AI model without code, images
-                or embedded blocks. You accept the text before it is added.
+                Split into slides only picks where slides start. Your text stays the same.
               </span>
-              <span>
-                A message you type: Agnes reads it with your selection and the whole document as
-                text, including the addresses of links and images but not the contents of embedded
-                drawings and images. She can propose to move, delete or change any part of it. You
-                see every change and accept it before anything in the document changes.
-              </span>
-              <span>
-                Diagram: Agnes draws it from what you type or from the selected text, and also reads
-                a little of the text around it. You accept the drawing before it is added.
-              </span>
+              <span>You accept every change before it’s added.</span>
             </span>
           </InfoTip>
         </div>

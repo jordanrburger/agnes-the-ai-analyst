@@ -1,15 +1,42 @@
 import { SidePanel } from '../../patterns'
 import type { PanelTab } from './slots'
+import type { TopBarPanel } from './TopBar'
+
+export function panelToggles({
+  tabs,
+  open,
+  active,
+  openCount,
+  onShow,
+  onClose,
+}: {
+  tabs: PanelTab[]
+  open: boolean
+  active: string
+  openCount?: number
+  onShow: (value: string) => void
+  onClose: () => void
+}): TopBarPanel[] {
+  const shown = (tabs.find((tab) => tab.value === active) ?? tabs[0])?.value
+  return tabs.map((tab) => {
+    const pressed = open && shown === tab.value
+    const comments = tab.value === 'comments'
+    return {
+      kind: comments ? 'comments' : 'assistant',
+      open: pressed,
+      count: comments ? openCount : undefined,
+      onToggle: () => (pressed ? onClose() : onShow(tab.value)),
+    }
+  })
+}
 
 export function EditorSidePanel({
   tabs,
   active,
-  onActive,
   onClose,
 }: {
   tabs: PanelTab[]
   active: string
-  onActive: (value: string) => void
   onClose: () => void
 }) {
   const current = tabs.find((tab) => tab.value === active) ?? tabs[0]
@@ -21,16 +48,6 @@ export function EditorSidePanel({
       open
       title={current.title ?? current.label}
       onOpenChange={(next) => !next && onClose()}
-      tabs={
-        tabs.length > 1
-          ? {
-              label: 'Side panel',
-              value: current.value,
-              onChange: onActive,
-              items: tabs.map(({ value, label, flag }) => ({ value, label, flag })),
-            }
-          : undefined
-      }
     >
       {current.body}
     </SidePanel>

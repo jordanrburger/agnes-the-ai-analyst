@@ -1,7 +1,13 @@
 import { Button, TextInput, ToggleGroup } from '@keboola/design'
-import { EyeIcon, MessageSquareIcon, SparklesIcon } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
-import { IconButton, KindTile, RecordBar, useNarrow, type OverflowMenuItem } from '../../patterns'
+import { EyeIcon, MessageSquareIcon } from '@keboola/design/icons'
+import {
+  AgnesSparkle,
+  IconButton,
+  KindTile,
+  RecordBar,
+  useNarrow,
+  type OverflowMenuItem,
+} from '../../patterns'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
 
@@ -34,8 +40,7 @@ export function TopBar({
   mode,
   onMode,
   busy,
-  panel,
-  actions,
+  panels,
   backLabel,
   editingVersion,
   publishedAs,
@@ -53,8 +58,7 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
-  panel: TopBarPanel | null
-  actions?: ReactNode
+  panels: TopBarPanel[]
   backLabel: string
   editingVersion: number | null
   publishedAs: number | null
@@ -108,11 +112,6 @@ export function TopBar({
       }
       marks={
         <>
-          {editingVersion !== null && (
-            <span style={{ fontSize: 13, color: 'var(--ds-text-secondary)', whiteSpace: 'nowrap' }}>
-              Editing v{editingVersion}
-            </span>
-          )}
           <span
             role="status"
             aria-live="polite"
@@ -124,7 +123,9 @@ export function TopBar({
           >
             {publishedAs !== null && status.state === 'saved'
               ? `Published as v${publishedAs}`
-              : statusWord(status)}
+              : editingVersion !== null
+                ? `Editing v${editingVersion} · ${statusWord(status)}`
+                : statusWord(status)}
           </span>
           {!localBackup && (
             <span style={{ fontSize: 12, color: 'var(--ds-warn-ink)', whiteSpace: 'nowrap' }}>
@@ -135,19 +136,6 @@ export function TopBar({
       }
       tools={
         <>
-          <ToggleGroup
-            type="single"
-            size="small"
-            aria-label="Document type"
-            value={mode}
-            onValueChange={(next) => {
-              if (next === 'document' || next === 'slides') onMode(next)
-            }}
-          >
-            <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
-            <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
-          </ToggleGroup>
-          {!narrow && actions}
           <IconButton
             label="Preview"
             variant="invisible"
@@ -161,7 +149,6 @@ export function TopBar({
       }
       primaryAction={
         <>
-          {narrow && actions}
           {!narrow && canDiscard && (
             <Button
               type="button"
@@ -185,24 +172,48 @@ export function TopBar({
         </>
       }
       menu={menu}
-      panel={
-        panel
-          ? panel.kind === 'comments'
-            ? {
-                open: panel.open,
-                onToggle: panel.onToggle,
-                text: 'Comments',
-                icon: <MessageSquareIcon aria-hidden size={14} />,
-                count: panel.count || undefined,
-              }
-            : {
-                open: panel.open,
-                onToggle: panel.onToggle,
-                text: 'Agnes',
-                icon: <SparklesIcon aria-hidden size={14} />,
-              }
-          : undefined
-      }
+      panel={panels.map((panel) =>
+        panel.kind === 'comments'
+          ? {
+              open: panel.open,
+              onToggle: panel.onToggle,
+              text: 'Comments',
+              icon: <MessageSquareIcon aria-hidden size={16} />,
+              count: panel.count || undefined,
+              iconOnly: true,
+            }
+          : {
+              open: panel.open,
+              onToggle: panel.onToggle,
+              text: 'Agnes',
+              icon: <AgnesSparkle />,
+              iconOnly: true,
+              ai: true,
+            },
+      )}
     />
+  )
+}
+
+export function ModeSwitch({
+  mode,
+  onMode,
+}: {
+  mode: EditorMode
+  onMode: (mode: EditorMode) => void
+}) {
+  return (
+    <ToggleGroup
+      type="single"
+      size="small"
+      aria-label="Document type"
+      value={mode}
+      onValueChange={(next) => {
+        if (next === 'document' || next === 'slides') onMode(next)
+      }}
+    >
+      <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
+      <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
+    </ToggleGroup>
   )
 }

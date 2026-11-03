@@ -1,22 +1,51 @@
 import { Button } from '@keboola/design'
-import { SparklesIcon } from '@keboola/design/icons'
+import { AgnesSparkle } from './AgnesSparkle'
 import { AppLink } from './AppLink'
+import { IconButton } from './IconButton'
 import { askAgnes } from './askHandoff'
 
-export type AskAgnesButtonProps =
+export type AskAgnesButtonProps = (
   | { prompt: string; href?: never; label?: string }
   | { href: string; prompt?: never; label: string }
+) & { compact?: boolean }
 
 export function AskAgnesButton({
   prompt,
   href,
   label = 'Ask Agnes to make one',
+  compact = false,
 }: AskAgnesButtonProps) {
+  if (compact && href)
+    return (
+      <IconButton
+        label={label}
+        variant="invisible"
+        size="icon-sm"
+        className="agnes-ai-button"
+        asChild
+      >
+        <AppLink href={href}>
+          <AgnesSparkle />
+        </AppLink>
+      </IconButton>
+    )
+  if (compact)
+    return (
+      <IconButton
+        label={label}
+        variant="invisible"
+        size="icon-sm"
+        className="agnes-ai-button"
+        onClick={() => prompt !== undefined && askAgnes(prompt)}
+      >
+        <AgnesSparkle />
+      </IconButton>
+    )
   if (href)
     return (
       <Button variant="invisible" size="small" asChild>
         <AppLink href={href}>
-          <SparklesIcon aria-hidden size={14} />
+          <AgnesSparkle size={14} />
           {label}
         </AppLink>
       </Button>
@@ -28,7 +57,7 @@ export function AskAgnesButton({
       size="small"
       onClick={() => prompt !== undefined && askAgnes(prompt)}
     >
-      <SparklesIcon aria-hidden size={14} />
+      <AgnesSparkle size={14} />
       {label}
     </Button>
   )

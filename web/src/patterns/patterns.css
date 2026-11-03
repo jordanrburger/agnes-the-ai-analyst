@@ -1952,6 +1952,7 @@ tr.is-expired,
 .side-panel__body--fill,
 .side-panel--docked__body.side-panel__body--fill {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;

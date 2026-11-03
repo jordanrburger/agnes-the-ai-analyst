@@ -1,7 +1,11 @@
 import { Button } from '@keboola/design'
-import { Presentation as PresentationIcon } from '@keboola/design/icons'
+import {
+  MessageSquare as MessageSquareIcon,
+  Presentation as PresentationIcon,
+} from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
+import { AgnesSparkle } from './AgnesSparkle'
 import { AskAgnesButton } from './AskAgnesButton'
 import { IconButton } from './IconButton'
 import { KindTile } from './KindTile'
@@ -36,7 +40,7 @@ function Full() {
       lead={<KindTile kind="page" size={20} />}
       title="Q3 revenue review (board)"
       marks={<StatusMark tone="draft" />}
-      secondaryAction={<AskAgnesButton href="/chat" label="Ask Agnes" />}
+      assistant={<AskAgnesButton compact href="/chat" label="Ask Agnes" />}
       tools={
         <IconButton label="Present" variant="invisible" size="icon-sm">
           <PresentationIcon aria-hidden size={16} />
@@ -50,5 +54,39 @@ function Full() {
 }
 
 export const Viewer: Story = { render: () => <Full /> }
+
+function CommentsAndAgnesBar() {
+  const [view, setView] = useState<'comments' | 'agnes' | null>('agnes')
+  const toggle = (next: 'comments' | 'agnes') =>
+    setView((current) => (current === next ? null : next))
+  return (
+    <RecordBar
+      back={{ href: '/artifacts', label: 'Back to the artifact' }}
+      lead={<KindTile kind="page" size={20} />}
+      title="Travel rules"
+      primaryAction={<Button size="small">Publish</Button>}
+      panel={[
+        {
+          open: view === 'comments',
+          onToggle: () => toggle('comments'),
+          text: 'Comments',
+          icon: <MessageSquareIcon aria-hidden size={16} />,
+          count: 2,
+          iconOnly: true,
+        },
+        {
+          open: view === 'agnes',
+          onToggle: () => toggle('agnes'),
+          text: 'Agnes',
+          icon: <AgnesSparkle />,
+          iconOnly: true,
+          ai: true,
+        },
+      ]}
+    />
+  )
+}
+
+export const CommentsAndAgnes: Story = { render: () => <CommentsAndAgnesBar /> }
 
 export const Minimal: Story = {}

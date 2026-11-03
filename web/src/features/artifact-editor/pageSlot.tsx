@@ -3,7 +3,6 @@ import { Popover } from '@keboola/design'
 import { SlidersHorizontal } from '@keboola/design/icons'
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
 import { IconButton, Segmented } from '../../patterns'
-import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
 import { DesignSystemRow, useDesignFonts } from './DesignSystemPicker'
@@ -42,7 +41,6 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
 
 export function PageButton({ context }: { context: EditorSlotContext }): ReactNode {
   const focus = usePointerOpen()
-  const narrow = useNarrow()
   const settings = readPageSettings(context.frontMatter)
   const { heading, body } = settings
   const design = readDesignSystem(context.frontMatter)
@@ -71,11 +69,10 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
         <IconButton
           label="Page settings"
           variant="invisible"
-          size={narrow ? 'icon-sm' : 'small'}
+          size="icon-sm"
           {...focus.triggerProps}
         >
           <SlidersHorizontal aria-hidden size={16} />
-          {narrow ? null : 'Page settings'}
         </IconButton>
       </Popover.Trigger>
       <Popover.Content

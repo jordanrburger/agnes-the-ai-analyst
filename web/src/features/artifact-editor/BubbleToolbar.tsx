@@ -53,8 +53,9 @@ export function BubbleToolbar({
     <BubbleMenu
       editor={editor}
       options={{ placement: 'top' }}
-      shouldShow={({ editor: current, state }) =>
+      shouldShow={({ editor: current, element, view, state }) =>
         current.isEditable &&
+        (view.hasFocus() || element.contains(document.activeElement)) &&
         !state.selection.empty &&
         !current.isActive('codeBlock') &&
         !current.isActive('opaqueBlock')

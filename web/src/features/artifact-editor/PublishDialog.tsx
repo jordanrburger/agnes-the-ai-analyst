@@ -207,7 +207,7 @@ export function PublishDialog({
         />
       </FormGroup>
       <FormGroup>
-        <Label htmlFor="editor-publish-keywords">Keywords (optional, separated by commas)</Label>
+        <Label htmlFor="editor-publish-keywords">Tags (optional, separated by commas)</Label>
         <FormGroup.TextInput
           id="editor-publish-keywords"
           value={keywords}

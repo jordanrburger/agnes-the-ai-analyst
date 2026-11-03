@@ -1,10 +1,9 @@
 import type { AnyExtension } from '@tiptap/core'
 import { useRouteContext } from '@tanstack/react-router'
-import { SparklesIcon } from '@keboola/design/icons'
 import { useEditorState } from '@tiptap/react'
 import { Button } from '@keboola/design'
 import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconButton, Note } from '../../patterns'
+import { AgnesSparkle, IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { EditPreview } from './assistant/editPreview'
 import { AssistantTarget } from './assistant/proposal'
@@ -54,7 +53,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
   return {
     value: ASSISTANT_TAB,
     label: 'Agnes',
-    title: 'Ask Agnes',
+    title: 'Agnes',
     fill: true,
     body: <AssistantPanel context={context} configured={configured} />,
   }
@@ -79,7 +78,7 @@ export function AssistantBubbleAction({ context }: { context: EditorSlotContext 
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => context.openPanel(ASSISTANT_TAB)}
     >
-      <SparklesIcon aria-hidden size={16} />
+      <AgnesSparkle />
     </IconButton>
   )
 }
@@ -137,7 +136,7 @@ export function AskAgnesAboutComment({
         aria-describedby={needsSelection || note ? hintId : undefined}
         onClick={ask}
       >
-        <SparklesIcon aria-hidden size={14} />
+        <AgnesSparkle size={14} />
         Ask Agnes to fix this
       </Button>
       {needsSelection && (

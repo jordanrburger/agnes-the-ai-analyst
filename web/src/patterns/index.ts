@@ -223,6 +223,7 @@ export {
 export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
 export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
 export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
+export { AgnesSparkle, type AgnesSparkleProps } from './AgnesSparkle'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {

@@ -12,7 +12,7 @@ function bar(extra: Partial<ComponentProps<typeof TopBar>> = {}) {
     mode: 'document',
     onMode: vi.fn(),
     busy: false,
-    panel: null,
+    panels: [],
     backLabel: 'Back to the artifact',
     editingVersion: 3,
     publishedAs: null,
@@ -33,7 +33,7 @@ describe('editor TopBar', () => {
     const user = userEvent.setup()
     const props = bar()
     expect(screen.getByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
-    expect(screen.getByText('Editing v3')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Editing v3')
     expect(screen.getByRole('status')).toHaveTextContent('Saved privately')
     await user.click(screen.getByRole('button', { name: 'Back to the artifact' }))
     expect(props.onBack).toHaveBeenCalled()
@@ -47,12 +47,24 @@ describe('editor TopBar', () => {
     expect(screen.queryByText(/^Editing v/)).not.toBeInTheDocument()
   })
 
-  it('opens comments from one labelled toggle with the open count', async () => {
+  it('gives Comments and Agnes a toggle each, pressed only for the view that shows', async () => {
     const user = userEvent.setup()
-    const onToggle = vi.fn()
-    bar({ panel: { kind: 'comments', open: false, count: 5, onToggle } })
-    await user.click(screen.getByRole('button', { name: 'Comments, 5 open' }))
-    expect(onToggle).toHaveBeenCalled()
+    const comments = vi.fn()
+    const agnes = vi.fn()
+    bar({
+      panels: [
+        { kind: 'comments', open: false, count: 5, onToggle: comments },
+        { kind: 'assistant', open: true, onToggle: agnes },
+      ],
+    })
+    const commentsButton = screen.getByRole('button', { name: 'Comments, 5 open' })
+    const agnesButton = screen.getByRole('button', { name: 'Agnes' })
+    expect(commentsButton).toHaveAttribute('aria-pressed', 'false')
+    expect(agnesButton).toHaveAttribute('aria-pressed', 'true')
+    await user.click(commentsButton)
+    expect(comments).toHaveBeenCalled()
+    await user.click(agnesButton)
+    expect(agnes).toHaveBeenCalled()
   })
 
   it('shows Discard next to Publish', async () => {

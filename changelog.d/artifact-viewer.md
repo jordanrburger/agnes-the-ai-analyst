@@ -94,3 +94,12 @@
   Readers no longer see Draft or the instance-wide audience in the viewer's bar; Final, Live data and any
   narrower audience still show. The settings index names a section's state only when it isn't the default
   (Final, On, Recording opens, In 2 spaces, 3 versions); other sections show their name alone.
+  The web editor's header is lighter: the version and save state share one line, and Document/Slides and
+  Page settings sit at the end of the formatting row. Comments and Agnes each have an icon button in the
+  header and share one side panel, titled by what's open; the pressed button is the open view, and clicking
+  it again closes the panel. The panel is framed like the viewer's. Agnes opens on a short explanation
+  instead of a paragraph, and her info tip is three lines. Every way into Agnes (editor header, selection
+  bubble, Ask Agnes to fix this, Ask Agnes buttons) now uses one sparkle in the AI colours, and the viewer's
+  bar puts Comments and Ask Agnes as icons in the same place as the editor's. The formatting bubble no longer
+  stays on screen after the editor loses focus, the Publish dialog says Tags instead of Keywords, and the
+  Agnes panel on a phone fills the sheet again.

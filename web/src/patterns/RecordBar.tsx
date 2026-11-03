@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { IconButton } from './IconButton'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import './AgnesSparkle.css'
 import './RecordBar.css'
 
 export interface RecordBarPanelToggle {
@@ -19,6 +20,8 @@ export interface RecordBarPanelToggle {
   text?: string
   icon?: ReactNode
   count?: number
+  iconOnly?: boolean
+  ai?: boolean
 }
 
 export interface RecordBarProps {
@@ -34,7 +37,8 @@ export interface RecordBarProps {
   primaryAction?: ReactNode
   menu?: OverflowMenuItem[]
   menuLabel?: string
-  panel?: RecordBarPanelToggle
+  panel?: RecordBarPanelToggle | RecordBarPanelToggle[]
+  assistant?: ReactNode
 }
 
 export function RecordBar({
@@ -51,8 +55,11 @@ export function RecordBar({
   menu,
   menuLabel = 'More actions',
   panel,
+  assistant,
 }: RecordBarProps) {
-  const panelLabel = panel?.label ?? 'Side panel'
+  const toggles = Array.isArray(panel) ? panel : panel ? [panel] : []
+  const iconPanel = !Array.isArray(panel) && panel && !panel.text ? panel : null
+  const panelLabel = iconPanel?.label ?? 'Side panel'
   return (
     <header className="record-bar" aria-label={title}>
       {back && 'onClick' in back && (
@@ -108,39 +115,61 @@ export function RecordBar({
       <div className="record-bar__actions">
         {secondaryAction && <span className="record-bar__wide">{secondaryAction}</span>}
         {tools && <span className="record-bar__tools record-bar__wide">{tools}</span>}
-        {panel?.text && (
-          <Button
-            type="button"
-            variant="invisible"
-            size="small"
-            aria-pressed={panel.open}
-            aria-label={panel.count ? `${panel.text}, ${panel.count} open` : panel.text}
-            className="record-bar__panel record-bar__panel--text"
-            onClick={panel.onToggle}
-          >
-            {panel.icon}
-            <span className="record-bar__label">{panel.text}</span>
-            {panel.count ? (
-              <span className="record-bar__count" aria-hidden>
-                {panel.count}
-              </span>
-            ) : null}
-            {panel.flag && !panel.open && <span className="record-bar__flag" aria-hidden />}
-          </Button>
+        {toggles.map((toggle) =>
+          toggle.text && toggle.iconOnly ? (
+            <IconButton
+              key={toggle.text}
+              label={toggle.count ? `${toggle.text}, ${toggle.count} open` : toggle.text}
+              variant="invisible"
+              size={toggle.count ? 'small' : 'icon-sm'}
+              aria-pressed={toggle.open}
+              className={toggle.ai ? 'record-bar__panel agnes-ai-button' : 'record-bar__panel'}
+              onClick={toggle.onToggle}
+            >
+              {toggle.icon}
+              {toggle.count ? (
+                <span className="record-bar__count" aria-hidden>
+                  {toggle.count}
+                </span>
+              ) : null}
+              {toggle.flag && !toggle.open && <span className="record-bar__flag" aria-hidden />}
+            </IconButton>
+          ) : toggle.text ? (
+            <Button
+              key={toggle.text}
+              type="button"
+              variant="invisible"
+              size="small"
+              aria-pressed={toggle.open}
+              aria-label={toggle.count ? `${toggle.text}, ${toggle.count} open` : toggle.text}
+              className="record-bar__panel record-bar__panel--text"
+              onClick={toggle.onToggle}
+            >
+              {toggle.icon}
+              <span className="record-bar__label">{toggle.text}</span>
+              {toggle.count ? (
+                <span className="record-bar__count" aria-hidden>
+                  {toggle.count}
+                </span>
+              ) : null}
+              {toggle.flag && !toggle.open && <span className="record-bar__flag" aria-hidden />}
+            </Button>
+          ) : null,
         )}
-        {panel && !panel.text && (
+        {iconPanel && (
           <IconButton
-            label={panel.flag && !panel.open ? `${panelLabel}, new activity` : panelLabel}
+            label={iconPanel.flag && !iconPanel.open ? `${panelLabel}, new activity` : panelLabel}
             variant="invisible"
             size="icon-sm"
-            aria-pressed={panel.open}
+            aria-pressed={iconPanel.open}
             className="record-bar__panel"
-            onClick={panel.onToggle}
+            onClick={iconPanel.onToggle}
           >
             <PanelRightIcon aria-hidden size={16} />
-            {panel.flag && !panel.open && <span className="record-bar__flag" aria-hidden />}
+            {iconPanel.flag && !iconPanel.open && <span className="record-bar__flag" aria-hidden />}
           </IconButton>
         )}
+        {assistant}
         {primaryAction}
         {menu && menu.length > 0 && (
           <OverflowMenu label={menuLabel} items={menu} variant="invisible" />

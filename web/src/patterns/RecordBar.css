@@ -150,6 +150,7 @@
   .record-bar__name,
   .record-bar__field {
     flex: 1 1 0;
+    min-width: 0;
   }
 
   .record-bar__marks {
