@@ -270,10 +270,13 @@ every one of them:
   people who can read every SharePoint document those conversations used. A
   proposal still applies automatically under `approval_policy: auto`, but only
   once {{ brand }} knows which documents its conversations used; until then it
-  waits for a curator. Items made before this release are delivered as before;
+  waits for a curator. Items that already existed when {{ brand }} began
+  recording which documents a conversation used are delivered without this
+  check;
 - an **agent memory note** written in a conversation that used SharePoint
   documents is loaded, listed and counted only for people who can read those
-  documents. Notes from before this release load as before;
+  documents. Notes that already existed when {{ brand }} began recording
+  which documents a conversation used load without this check;
 - knowledge learned from a session on an analyst's laptop, and a note written
   outside a {{ brand }} conversation (for example by Claude Code with `agnes
   memory notes add`), are delivered as before, like tables. {{ brand }} cannot see which

@@ -31,7 +31,8 @@ follows [Admin guide: connecting SharePoint](/documentation/admin-sharepoint).
   SharePoint folder is read again on the crawl schedule the admin sets.
 - **Do not treat masking as access control.** Anonymizing a SharePoint folder
   hides e-mail addresses, links and names for everyone equally. It does not
-  decide who can read the folder.
+  decide who can read the folder. Uploaded files are never anonymized; only a SharePoint
+  scope can be.
 
 ## Where a file belongs
 
