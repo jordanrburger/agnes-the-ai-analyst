@@ -451,3 +451,21 @@ class TestLocate:
         selector = Selector(exact="apple", prefix="green ")
         assert locate(selector, text(MAX_LOCATE_OCCURRENCES)) == "found"
         assert locate(selector, text(MAX_LOCATE_OCCURRENCES + 1)) == "ambiguous"
+
+    def test_visible_text_follows_the_rendered_body(self):
+        from src.artifacts.selectors import Selector, locate, visible_text_of_html
+
+        page = (
+            "<html><head><title>bravo</title><style>.bravo{}</style></head><body>"
+            "<noscript>bravo</noscript><template><p>bravo</p></template>"
+            "<script>var a = 'bravo';</script><p>bravo</p></body></html>"
+        )
+        assert locate(Selector(exact="bravo"), visible_text_of_html(page)) == "found"
+        assert visible_text_of_html(page) == "bravo"
+
+    def test_a_quoted_angle_bracket_in_an_attribute_is_not_text(self):
+        from src.artifacts.selectors import Selector, locate, visible_text_of_html
+
+        page = '<p data-note="x > bravo">bravo</p>'
+        assert visible_text_of_html(page) == "bravo"
+        assert locate(Selector(exact="bravo"), visible_text_of_html(page)) == "found"

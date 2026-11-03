@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+from html.parser import HTMLParser
 import re
 from dataclasses import dataclass
 
@@ -432,8 +433,35 @@ def anchorable_text_of_html(html: str) -> str:
     return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
+_VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "head", "title"})
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.depth = {name: 0 for name in _VISIBLE_SKIPPED}
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if tag in self.depth:
+            self.depth[tag] += 1
+        elif tag == "body":
+            self.depth["head"] = 0
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.depth and self.depth[tag]:
+            self.depth[tag] -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not any(self.depth.values()):
+            self.parts.append(data)
+
+
 def visible_text_of_html(html: str) -> str:
-    return _normalize(text_of_html(html))
+    parser = _VisibleText()
+    parser.feed(html)
+    parser.close()
+    return _normalize("".join(parser.parts))
 
 
 def _squash(value: str) -> str:
