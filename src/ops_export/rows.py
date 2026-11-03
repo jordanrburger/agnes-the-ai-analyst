@@ -20,6 +20,7 @@ DAILY = "daily"
 LIST = "list"
 
 STATUS_TABLE = "export_status"
+ROUTING_TABLE = "llm_routes"
 
 INSTANCE_TABLES = (
     "instance_version",
