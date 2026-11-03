@@ -6,15 +6,15 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 
-class CollectionNotEmpty(Exception):
+class SpaceNotEmpty(Exception):
     pass
 
 
-class CollectionNotFound(Exception):
+class SpaceNotFound(Exception):
     pass
 
 
-class ArtifactCollectionsPgRepository:
+class ArtifactSpacesPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
@@ -31,7 +31,7 @@ class ArtifactCollectionsPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_collections WHERE artifact_id = :id"
+                    "SELECT * FROM artifact_spaces WHERE artifact_id = :id"
                     + (" FOR UPDATE" if for_update else " FOR SHARE" if for_share else "")
                 ),
                 {"id": artifact_id},
@@ -41,14 +41,14 @@ class ArtifactCollectionsPgRepository:
         )
         return dict(row) if row is not None else None
 
-    def has_member(self, collection_artifact_id: str, member_artifact_id: str) -> bool:
+    def has_member(self, space_artifact_id: str, member_artifact_id: str) -> bool:
         with self._engine.connect() as conn:
             return (
                 conn.execute(
                     sa.text(
-                        "SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+                        "SELECT 1 FROM artifact_space_members WHERE space_artifact_id = :space AND member_artifact_id = :member"
                     ),
-                    {"collection": collection_artifact_id, "member": member_artifact_id},
+                    {"space": space_artifact_id, "member": member_artifact_id},
                 ).first()
                 is not None
             )
@@ -59,13 +59,13 @@ class ArtifactCollectionsPgRepository:
                 return self.enable(artifact_id, created_by, conn=opened)
         conn.execute(
             sa.text(
-                "INSERT INTO artifact_collections (artifact_id, created_by, created_at) VALUES (:id, :by, clock_timestamp()) "
+                "INSERT INTO artifact_spaces (artifact_id, created_by, created_at) VALUES (:id, :by, clock_timestamp()) "
                 "ON CONFLICT (artifact_id) DO NOTHING"
             ),
             {"id": artifact_id, "by": created_by},
         )
         row = (
-            conn.execute(sa.text("SELECT * FROM artifact_collections WHERE artifact_id = :id"), {"id": artifact_id})
+            conn.execute(sa.text("SELECT * FROM artifact_spaces WHERE artifact_id = :id"), {"id": artifact_id})
             .mappings()
             .one()
         )
@@ -76,20 +76,20 @@ class ArtifactCollectionsPgRepository:
             with self._engine.begin() as opened:
                 return self.disable(artifact_id, conn=opened)
         row = conn.execute(
-            sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :id FOR UPDATE"),
+            sa.text("SELECT artifact_id FROM artifact_spaces WHERE artifact_id = :id FOR UPDATE"),
             {"id": artifact_id},
         ).first()
         if row is None:
             return
         if (
             conn.execute(
-                sa.text("SELECT 1 FROM artifact_collection_members WHERE collection_artifact_id = :id LIMIT 1"),
+                sa.text("SELECT 1 FROM artifact_space_members WHERE space_artifact_id = :id LIMIT 1"),
                 {"id": artifact_id},
             ).first()
             is not None
         ):
-            raise CollectionNotEmpty()
-        conn.execute(sa.text("DELETE FROM artifact_collections WHERE artifact_id = :id"), {"id": artifact_id})
+            raise SpaceNotEmpty()
+        conn.execute(sa.text("DELETE FROM artifact_spaces WHERE artifact_id = :id"), {"id": artifact_id})
 
     def list_members(self, artifact_id: str, *, conn: Connection | None = None) -> list[dict[str, Any]]:
         if conn is None:
@@ -98,7 +98,7 @@ class ArtifactCollectionsPgRepository:
         rows = (
             conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id "
+                    "SELECT * FROM artifact_space_members WHERE space_artifact_id = :id "
                     "ORDER BY position, created_at, member_artifact_id"
                 ),
                 {"id": artifact_id},
@@ -116,7 +116,7 @@ class ArtifactCollectionsPgRepository:
             dict(row)
             for row in conn.execute(
                 sa.text(
-                    "SELECT * FROM artifact_collection_members WHERE collection_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"
+                    "SELECT * FROM artifact_space_members WHERE space_artifact_id = :id ORDER BY position, created_at, member_artifact_id LIMIT 1001"
                 ),
                 {"id": artifact_id},
             ).mappings()
@@ -124,16 +124,16 @@ class ArtifactCollectionsPgRepository:
 
     def index_state(self, artifact_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
         with self._engine.begin() as conn:
-            collection = self.get(artifact_id, conn=conn, for_share=True)
-            return collection, self.list_index_members(artifact_id, conn=conn) if collection is not None else []
+            space = self.get(artifact_id, conn=conn, for_share=True)
+            return space, self.list_index_members(artifact_id, conn=conn) if space is not None else []
 
-    def list_collections(self, member_artifact_id: str) -> list[dict[str, Any]]:
+    def list_spaces(self, member_artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM artifact_collection_members WHERE member_artifact_id = :id "
-                        "ORDER BY created_at, collection_artifact_id"
+                        "SELECT * FROM artifact_space_members WHERE member_artifact_id = :id "
+                        "ORDER BY created_at, space_artifact_id"
                     ),
                     {"id": member_artifact_id},
                 )
@@ -146,15 +146,15 @@ class ArtifactCollectionsPgRepository:
         self, artifact_id: str, *, limit: int = 50, offset: int = 0
     ) -> tuple[list[dict[str, Any]], bool]:
         if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
-            raise ValueError("Invalid collection navigation page")
+            raise ValueError("Invalid space navigation page")
         with self._engine.connect() as conn:
             rows = [
                 dict(row)
                 for row in conn.execute(
                     sa.text(
-                        "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.member_artifact_id "
+                        "SELECT m.* FROM artifact_space_members m JOIN artifacts a ON a.id = m.member_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
-                        "WHERE m.collection_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
+                        "WHERE m.space_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
                         "ORDER BY m.position, m.created_at, m.member_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": artifact_id, "limit": limit + 1, "offset": offset},
@@ -162,20 +162,20 @@ class ArtifactCollectionsPgRepository:
             ]
         return rows[:limit], len(rows) > limit
 
-    def navigation_collections(
+    def navigation_spaces(
         self, member_artifact_id: str, *, limit: int = 50, offset: int = 0
     ) -> tuple[list[dict[str, Any]], bool]:
         if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
-            raise ValueError("Invalid collection navigation page")
+            raise ValueError("Invalid space navigation page")
         with self._engine.connect() as conn:
             rows = [
                 dict(row)
                 for row in conn.execute(
                     sa.text(
-                        "SELECT m.* FROM artifact_collection_members m JOIN artifacts a ON a.id = m.collection_artifact_id "
+                        "SELECT m.* FROM artifact_space_members m JOIN artifacts a ON a.id = m.space_artifact_id "
                         "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version "
                         "WHERE m.member_artifact_id = :id AND a.status <> 'trashed' AND v.state = 'live' "
-                        "ORDER BY m.created_at, m.collection_artifact_id LIMIT :limit OFFSET :offset"
+                        "ORDER BY m.created_at, m.space_artifact_id LIMIT :limit OFFSET :offset"
                     ),
                     {"id": member_artifact_id, "limit": limit + 1, "offset": offset},
                 ).mappings()
@@ -184,31 +184,31 @@ class ArtifactCollectionsPgRepository:
 
     def put_member(
         self,
-        collection_artifact_id: str,
+        space_artifact_id: str,
         member_artifact_id: str,
         *,
         position: int | None,
         created_by: str | None,
         conn: Connection | None = None,
     ) -> dict[str, Any]:
-        params = {"collection": collection_artifact_id, "member": member_artifact_id, "by": created_by}
+        params = {"space": space_artifact_id, "member": member_artifact_id, "by": created_by}
         if conn is None:
             with self._engine.begin() as opened:
                 return self.put_member(
-                    collection_artifact_id, member_artifact_id, position=position, created_by=created_by, conn=opened
+                    space_artifact_id, member_artifact_id, position=position, created_by=created_by, conn=opened
                 )
         if (
             conn.execute(
-                sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :collection FOR UPDATE"),
+                sa.text("SELECT artifact_id FROM artifact_spaces WHERE artifact_id = :space FOR UPDATE"),
                 params,
             ).first()
             is None
         ):
-            raise CollectionNotFound()
+            raise SpaceNotFound()
         current = conn.execute(
             sa.text(
-                "SELECT position FROM artifact_collection_members "
-                "WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+                "SELECT position FROM artifact_space_members "
+                "WHERE space_artifact_id = :space AND member_artifact_id = :member"
             ),
             params,
         ).scalar_one_or_none()
@@ -218,8 +218,8 @@ class ArtifactCollectionsPgRepository:
                 if current is not None
                 else conn.execute(
                     sa.text(
-                        "SELECT COALESCE(MAX(position), -1) + 1 FROM artifact_collection_members "
-                        "WHERE collection_artifact_id = :collection"
+                        "SELECT COALESCE(MAX(position), -1) + 1 FROM artifact_space_members "
+                        "WHERE space_artifact_id = :space"
                     ),
                     params,
                 ).scalar_one()
@@ -227,10 +227,10 @@ class ArtifactCollectionsPgRepository:
         row = (
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_collection_members "
-                    "(collection_artifact_id, member_artifact_id, position, created_by) "
-                    "VALUES (:collection, :member, :position, :by) "
-                    "ON CONFLICT (collection_artifact_id, member_artifact_id) "
+                    "INSERT INTO artifact_space_members "
+                    "(space_artifact_id, member_artifact_id, position, created_by) "
+                    "VALUES (:space, :member, :position, :by) "
+                    "ON CONFLICT (space_artifact_id, member_artifact_id) "
                     "DO UPDATE SET position = EXCLUDED.position RETURNING *"
                 ),
                 {**params, "position": position},
@@ -239,35 +239,35 @@ class ArtifactCollectionsPgRepository:
             .one()
         )
         if current is None or current != position:
-            self.bump_revision(collection_artifact_id, conn=conn)
+            self.bump_revision(space_artifact_id, conn=conn)
         return dict(row)
 
     def remove_member(
-        self, collection_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None
+        self, space_artifact_id: str, member_artifact_id: str, *, conn: Connection | None = None
     ) -> bool:
         if conn is None:
             with self._engine.begin() as opened:
-                return self.remove_member(collection_artifact_id, member_artifact_id, conn=opened)
-        if self.get(collection_artifact_id, conn=conn) is None:
+                return self.remove_member(space_artifact_id, member_artifact_id, conn=opened)
+        if self.get(space_artifact_id, conn=conn) is None:
             return False
         conn.execute(
-            sa.text("SELECT artifact_id FROM artifact_collections WHERE artifact_id = :id FOR UPDATE"),
-            {"id": collection_artifact_id},
+            sa.text("SELECT artifact_id FROM artifact_spaces WHERE artifact_id = :id FOR UPDATE"),
+            {"id": space_artifact_id},
         )
         result = conn.execute(
             sa.text(
-                "DELETE FROM artifact_collection_members "
-                "WHERE collection_artifact_id = :collection AND member_artifact_id = :member"
+                "DELETE FROM artifact_space_members "
+                "WHERE space_artifact_id = :space AND member_artifact_id = :member"
             ),
-            {"collection": collection_artifact_id, "member": member_artifact_id},
+            {"space": space_artifact_id, "member": member_artifact_id},
         )
         if result.rowcount:
-            self.bump_revision(collection_artifact_id, conn=conn)
+            self.bump_revision(space_artifact_id, conn=conn)
         return bool(result.rowcount)
 
     def bump_revision(self, artifact_id: str, *, conn: Connection) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_collections SET revision = revision + 1 WHERE artifact_id = :id"),
+            sa.text("UPDATE artifact_spaces SET revision = revision + 1 WHERE artifact_id = :id"),
             {"id": artifact_id},
         )
 
@@ -285,7 +285,7 @@ class ArtifactCollectionsPgRepository:
     ) -> bool:
         current = self.get(artifact_id, conn=conn, for_update=True)
         if current is None:
-            raise CollectionNotFound()
+            raise SpaceNotFound()
         existing = self.list_members(artifact_id, conn=conn)
         before = [(row["member_artifact_id"], row["position"], row["group_label"]) for row in existing]
         after = [(row["id"], position, row.get("group_label")) for position, row in enumerate(members)]
@@ -304,15 +304,15 @@ class ArtifactCollectionsPgRepository:
             if row["member_artifact_id"] not in wanted:
                 conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_collection_members WHERE collection_artifact_id = :id AND member_artifact_id = :member"
+                        "DELETE FROM artifact_space_members WHERE space_artifact_id = :id AND member_artifact_id = :member"
                     ),
                     {"id": artifact_id, "member": row["member_artifact_id"]},
                 )
         for position, row in enumerate(members):
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_collection_members (collection_artifact_id, member_artifact_id, position, group_label, created_by) "
-                    "VALUES (:id, :member, :position, :label, :by) ON CONFLICT (collection_artifact_id, member_artifact_id) "
+                    "INSERT INTO artifact_space_members (space_artifact_id, member_artifact_id, position, group_label, created_by) "
+                    "VALUES (:id, :member, :position, :label, :by) ON CONFLICT (space_artifact_id, member_artifact_id) "
                     "DO UPDATE SET position = EXCLUDED.position, group_label = EXCLUDED.group_label"
                 ),
                 {
@@ -325,7 +325,7 @@ class ArtifactCollectionsPgRepository:
             )
         conn.execute(
             sa.text(
-                "UPDATE artifact_collections SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, map_initially_open = :map_open, revision = revision + 1 WHERE artifact_id = :id"
+                "UPDATE artifact_spaces SET home_mode = :mode, index_layout = :layout, navigation_enabled = :navigation, map_initially_open = :map_open, revision = revision + 1 WHERE artifact_id = :id"
             ),
             {
                 "id": artifact_id,

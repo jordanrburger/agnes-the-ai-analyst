@@ -7,13 +7,13 @@
   var authored = script.getAttribute("data-authored-home") === "1";
   var home = authored || script.getAttribute("data-index-home") === "1";
   var pageReader = script.getAttribute("data-page-reader") === "1";
-  var collectionScope = script.getAttribute("data-collection-scope") === "1";
+  var spaceScope = script.getAttribute("data-space-scope") === "1";
   var origin = new URL(script.src).origin;
-  var ancestors = String(script.getAttribute("data-collection-path") || "").split(",").filter(Boolean);
-  var context = new URLSearchParams(script.getAttribute("data-collection-query") || "");
+  var ancestors = String(script.getAttribute("data-space-path") || "").split(",").filter(Boolean);
+  var context = new URLSearchParams(script.getAttribute("data-space-query") || "");
   var style = document.createElement("style");
   style.textContent = `
-.pubcollection-return {
+.pubspace-return {
   position: relative;
   box-sizing: border-box;
   min-height: 44px;
@@ -22,36 +22,36 @@
   justify-content: space-between;
   gap: .75rem;
   padding: 0 1rem;
-  background: var(--pubcollection-panel, #ffffff);
-  color: var(--pubcollection-ink, #1a2a3d);
-  border-bottom: 1px solid var(--pubcollection-line, #d8e0ea);
+  background: var(--pubspace-panel, #ffffff);
+  color: var(--pubspace-ink, #1a2a3d);
+  border-bottom: 1px solid var(--pubspace-line, #d8e0ea);
   font: 500 .8125rem/1.4 system-ui, sans-serif;
 }
-.pubcollection-return nav { min-width: 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
-.pubcollection-return nav > * { overflow-wrap: anywhere; }
-.pubcollection-return a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: inherit; text-decoration: underline; text-underline-offset: .15em; }
-.pubcollection-return a:focus-visible { outline: 3px solid var(--pubcollection-focus, #315bcc); outline-offset: 3px; }
-.pubcollection-return [data-reader-menu-slot] { flex: 0 0 auto; }
-html.agnes-presenting .pubcollection-return { display: none; }
+.pubspace-return nav { min-width: 0; display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.pubspace-return nav > * { overflow-wrap: anywhere; }
+.pubspace-return a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: inherit; text-decoration: underline; text-underline-offset: .15em; }
+.pubspace-return a:focus-visible { outline: 3px solid var(--pubspace-focus, #315bcc); outline-offset: 3px; }
+.pubspace-return [data-reader-menu-slot] { flex: 0 0 auto; }
+html.agnes-presenting .pubspace-return { display: none; }
 @media (prefers-color-scheme: dark) {
-  .pubcollection-return {
-    background: var(--pubcollection-panel-dark, #121a24);
-    color: var(--pubcollection-ink-dark, #e5ecf5);
-    border-color: var(--pubcollection-line-dark, #4a5a6e);
+  .pubspace-return {
+    background: var(--pubspace-panel-dark, #121a24);
+    color: var(--pubspace-ink-dark, #e5ecf5);
+    border-color: var(--pubspace-line-dark, #4a5a6e);
   }
 }
 `;
   document.head.appendChild(style);
 
   function placeNavigation() {
-    var navigation = document.querySelector(".pubcollection-return[data-agnes-chrome]");
+    var navigation = document.querySelector(".pubspace-return[data-agnes-chrome]");
     if (navigation && document.body && navigation !== document.body.firstElementChild) {
       document.body.insertBefore(navigation, document.body.firstChild);
     }
   }
 
   function enhance() {
-    if ((!home && !pageReader && !collectionScope && !ancestors.length) || !share) return;
+    if ((!home && !pageReader && !spaceScope && !ancestors.length) || !share) return;
     document.querySelectorAll("a[href]").forEach(function (anchor) {
       if (anchor.hasAttribute("download") || anchor.closest("[data-agnes-chrome]")) return;
       var url;
@@ -64,7 +64,7 @@ html.agnes-presenting .pubcollection-return { display: none; }
       var match = /^\/p\/([A-Za-z0-9_-]{1,128})(?:\/pages\/[A-Za-z0-9_-]{1,128})?(?:\/v\/[1-9][0-9]{0,8})?$/.exec(url.pathname);
       if (!match || url.searchParams.has("raw") || url.searchParams.has("download")) return;
       if (match[1] === share) {
-        ["collection", "collection_path", "collection_position", "collection_offset", "collection_limit", "collection_q"].forEach(function (key) {
+        ["space", "space_path", "space_position", "space_offset", "space_limit", "space_q"].forEach(function (key) {
           url.searchParams.delete(key);
         });
         context.forEach(function (value, key) { url.searchParams.set(key, value); });
@@ -72,36 +72,36 @@ html.agnes-presenting .pubcollection-return { display: none; }
         return;
       }
       var known = ancestors.indexOf(match[1]);
-      if (known < 0 && !collectionScope && !ancestors.length) return;
+      if (known < 0 && !spaceScope && !ancestors.length) return;
       var viewHints = {};
-      if (collectionScope && home && url.searchParams.get("collection") === share) {
+      if (spaceScope && home && url.searchParams.get("space") === share) {
         ["offset", "limit", "q"].forEach(function (key) {
-          var value = url.searchParams.get("collection_" + key);
-          if (value !== null) viewHints["collection_" + key] = value;
+          var value = url.searchParams.get("space_" + key);
+          if (value !== null) viewHints["space_" + key] = value;
         });
       }
-      ["collection", "collection_path", "collection_position", "collection_offset", "collection_limit", "collection_q"].forEach(function (key) {
+      ["space", "space_path", "space_position", "space_offset", "space_limit", "space_q"].forEach(function (key) {
         url.searchParams.delete(key);
       });
       var path = known >= 0 ? ancestors.slice(0, known) :
-        (collectionScope ? ancestors.concat([share]) : ancestors.slice());
+        (spaceScope ? ancestors.concat([share]) : ancestors.slice());
       if (path.length > 8) path = [share];
       if (!path.length) {
         anchor.setAttribute("href", url.href);
         return;
       }
-      if (known < 0 && !collectionScope) {
+      if (known < 0 && !spaceScope) {
         context.forEach(function (value, key) { url.searchParams.set(key, value); });
       }
-      url.searchParams.set("collection", path[path.length - 1]);
-      url.searchParams.set("collection_path", path.join(","));
+      url.searchParams.set("space", path[path.length - 1]);
+      url.searchParams.set("space_path", path.join(","));
       if (known >= 0) {
         anchor.setAttribute("href", url.href);
         return;
       }
-      if (collectionScope && home) {
+      if (spaceScope && home) {
         Object.keys(viewHints).forEach(function (key) { url.searchParams.set(key, viewHints[key]); });
-        url.searchParams.set("collection_position", String(Math.min(10000000, Math.max(0, Math.round(window.scrollY)))));
+        url.searchParams.set("space_position", String(Math.min(10000000, Math.max(0, Math.round(window.scrollY)))));
       }
       anchor.setAttribute("href", url.href);
     });
@@ -110,8 +110,8 @@ html.agnes-presenting .pubcollection-return { display: none; }
   function restore() {
     if (!home || window.location.hash) return;
     var current = new URL(document.URL);
-    if (current.searchParams.has("collection")) return;
-    var positions = current.searchParams.getAll("collection_position");
+    if (current.searchParams.has("space")) return;
+    var positions = current.searchParams.getAll("space_position");
     if (positions.length !== 1 || !/^[0-9]{1,8}$/.test(positions[0])) return;
     var position = Number(positions[0]);
     if (position > 10000000) return;

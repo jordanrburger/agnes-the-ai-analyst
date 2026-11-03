@@ -176,7 +176,7 @@ MALICIOUS = {
     "zip_bomb": (_bomb, "file_too_large"),
     "encrypted": (_encrypted, "encrypted"),
     "bzip2": (lambda p: _craft(p, extra=[(_info("b.bin", compress=zipfile.ZIP_BZIP2), b"x")]), "compression"),
-    "other_schema": (_with(schema=3), "unsupported_schema"),
+    "other_schema": (_with(schema=4), "unsupported_schema"),
     "other_format": (_with(format="something-else"), "wrong_format"),
     "unknown_manifest_key": (_unknown_key, "manifest_schema"),
     "nul_in_comment": (_nul_comment, "nul_character"),
@@ -431,7 +431,7 @@ RAW_CASES = {
     "not_a_number": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": NaN}]'), "manifest_json"),
     "infinity": (lambda: _base_text().replace('"comments": []', '"comments": [{"x": Infinity}]'), "manifest_json"),
     "lone_surrogate": (lambda: _base_text().replace('"title": "T"', '"title": "a\\ud800b"', 1), "invalid_unicode"),
-    "boolean_schema": (lambda: _base_text().replace('"schema": 2', '"schema": true'), "unsupported_schema"),
+    "boolean_schema": (lambda: _base_text().replace('"schema": 3', '"schema": true'), "unsupported_schema"),
 }
 
 

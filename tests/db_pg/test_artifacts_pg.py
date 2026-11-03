@@ -917,7 +917,7 @@ def test_html_page_keeps_companion_and_independent_versions(page_service, repo, 
 def test_html_page_rollout_refusal_keeps_markdown_publication(page_service, repo, monkeypatch):
     from src.artifacts.errors import ArtifactError
 
-    monkeypatch.setattr("app.switches.switch_value", lambda name, **kwargs: name != "artifact_collection_reader")
+    monkeypatch.setattr("app.switches.switch_value", lambda name, **kwargs: name != "artifact_space_reader")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
     parent = _mk(repo)
     actor = {"id": "u1"}
@@ -925,7 +925,7 @@ def test_html_page_rollout_refusal_keeps_markdown_publication(page_service, repo
         page_service.create(
             actor=actor, artifact_id=parent["id"], title="Hidden", html="<h1>Hidden</h1>", markdown_source="Hidden"
         )
-    assert refused.value.code == "artifact_collection_reader_disabled"
+    assert refused.value.code == "artifact_space_reader_disabled"
     page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Existing Markdown")
     assert (
         page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Existing Markdown"

@@ -205,23 +205,23 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -
         data_settings=_data_settings(svc, pub, level),
         people=people,
     )
-    from src.artifacts.collections import reader_enabled
+    from src.artifacts.spaces import reader_enabled
 
     knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
-    is_collection = False
+    is_space = False
     has_pages = False
     if knowledge_spaces_enabled:
-        from src.repositories import artifact_collections_repo, artifact_pages_repo
+        from src.repositories import artifact_spaces_repo, artifact_pages_repo
 
-        is_collection = artifact_collections_repo().get(pub["id"]) is not None
+        is_space = artifact_spaces_repo().get(pub["id"]) is not None
         has_pages = bool(artifact_pages_repo().list(pub["id"]))
     actor = _actor(user, level=level)
     comments = svc.list_comments(actor=actor, artifact_id=pub["id"])
     entry = edit_entry(request.app, user, pub, level)
     return {
         "knowledge_spaces_enabled": knowledge_spaces_enabled,
-        "collection_reader_enabled": reader_enabled(),
-        "is_collection": is_collection,
+        "space_reader_enabled": reader_enabled(),
+        "is_space": is_space,
         "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),

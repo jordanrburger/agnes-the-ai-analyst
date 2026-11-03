@@ -3578,15 +3578,15 @@ CATALOG: dict[str, AuditEvent] = {
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
-    "artifact.collection.curate": AuditEvent(
-        "artifact.collection.curate", "mutation", "Artifact Collection curation changed atomically."
+    "artifact.space.curate": AuditEvent(
+        "artifact.space.curate", "mutation", "Space curation changed atomically."
     ),
-    "artifact.collection.set": AuditEvent("artifact.collection.set", "mutation", "Artifact Collection status changed."),
-    "artifact.collection.member.add": AuditEvent(
-        "artifact.collection.member.add", "mutation", "An artifact was added to a collection."
+    "artifact.space.set": AuditEvent("artifact.space.set", "mutation", "Space status changed."),
+    "artifact.space.member.add": AuditEvent(
+        "artifact.space.member.add", "mutation", "An artifact was added to a Space."
     ),
-    "artifact.collection.member.remove": AuditEvent(
-        "artifact.collection.member.remove", "mutation", "An artifact was removed from a collection."
+    "artifact.space.member.remove": AuditEvent(
+        "artifact.space.member.remove", "mutation", "An artifact was removed from a Space."
     ),
     "artifact.page.create": AuditEvent("artifact.page.create", "mutation", "An artifact page was created."),
     "artifact.page.version.create": AuditEvent(

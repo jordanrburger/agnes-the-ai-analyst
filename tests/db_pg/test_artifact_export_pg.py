@@ -167,7 +167,7 @@ def test_export_carries_the_whole_history_and_every_byte_matches(
     assert [v["number"] for v in _home(manifest)] == [1, 3]
     home_page = next(p for p in manifest["pages"] if p["id"] == "home")
     assert (home_page["displayed_revision"], home_page["latest_revision"], home_page["head_mode"]) == (3, 3, "latest")
-    assert manifest["schema"] == 2 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
+    assert manifest["schema"] == 3 and manifest["scope"] == "history" and manifest["link_rewrite"] == "none"
     assert manifest["required_capabilities"] == [] and manifest["assets"] == []
     assert manifest["complete"] is False and "unavailable_reference:base_version:home:v3:2" in manifest["omissions"]
     with pg_engine.connect() as conn:
@@ -752,21 +752,21 @@ def test_discussion_keeps_its_original_revision_when_the_archive_does_not_hold_i
     assert not any("comment_version" in o for o in history["omissions"])
 
 
-def test_collection_relationships_are_exported_as_external_references(state_backend, seeded_app_both, monkeypatch):
+def test_space_relationships_are_exported_as_external_references(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_spaces_repo
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    collection = c.post("/api/artifacts", json={"markdown": "# Collection", "title": "Hub"}, headers=tok).json()["id"]
+    space = c.post("/api/artifacts", json={"markdown": "# Space", "title": "Hub"}, headers=tok).json()["id"]
     member = c.post("/api/artifacts", json={"markdown": "# Member", "title": "Leaf"}, headers=tok).json()["id"]
-    repo = artifact_collections_repo()
-    repo.enable(collection, "analyst1")
-    repo.put_member(collection, member, position=None, created_by="analyst1")
-    _, hub = _archive(c.get(f"/api/artifacts/{collection}/archive", headers=tok))
+    repo = artifact_spaces_repo()
+    repo.enable(space, "analyst1")
+    repo.put_member(space, member, position=None, created_by="analyst1")
+    _, hub = _archive(c.get(f"/api/artifacts/{space}/archive", headers=tok))
     assert [(link["kind"], link["target_id"], link["title"]) for link in hub["links"]] == [
-        ("collection_member", member, "Leaf")
+        ("space_member", member, "Leaf")
     ]
     _, leaf = _archive(c.get(f"/api/artifacts/{member}/archive", headers=tok))
-    assert [(link["kind"], link["target_id"]) for link in leaf["links"]] == [("collection_member_of", collection)]
-    assert "collection_membership" not in leaf["excluded"]
+    assert [(link["kind"], link["target_id"]) for link in leaf["links"]] == [("space_member_of", space)]
+    assert "space_membership" not in leaf["excluded"]

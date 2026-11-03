@@ -6,16 +6,16 @@ import { AppLink, ConfirmAction, EditableRows, Note, StateView, TitleCell } from
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { toast } from '../../patterns/toast'
 import { KEYS, type ArtifactDetailApi } from './api'
-import { collectionManageHref, collectionReaderHref } from './model'
+import { spaceManageHref, spaceReaderHref } from './model'
 
-type Curation = Awaited<ReturnType<ArtifactDetailApi['collectionCuration']>>
-type Members = Awaited<ReturnType<ArtifactDetailApi['collectionMembers']>>
+type Curation = Awaited<ReturnType<ArtifactDetailApi['spaceCuration']>>
+type Members = Awaited<ReturnType<ArtifactDetailApi['spaceMembers']>>
 
-export function CollectionCuration({
+export function SpaceCuration({
   client,
   artifactId,
   readerUrl,
-  collectionShareId,
+  spaceShareId,
   memberPath,
   ancestorPath,
   members,
@@ -27,7 +27,7 @@ export function CollectionCuration({
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
-  collectionShareId?: string | null
+  spaceShareId?: string | null
   memberPath: string[]
   ancestorPath: string[]
   members: Members | undefined
@@ -37,10 +37,10 @@ export function CollectionCuration({
   errorFallback: ReactNode
 }) {
   const curation = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'collection-curation'],
-    queryFn: () => client.collectionCuration(artifactId),
+    queryKey: ['artifact-detail', artifactId, 'space-curation'],
+    queryFn: () => client.spaceCuration(artifactId),
   })
-  if (curation.isPending) return <StateView state="loading" message="Loading collection settings" />
+  if (curation.isPending) return <StateView state="loading" message="Loading space settings" />
   if (curation.error && !curation.data)
     return (
       <>
@@ -50,8 +50,8 @@ export function CollectionCuration({
           details={{ summary: 'Technical details', body: curation.error.message }}
           actions={[{ label: 'Retry', onClick: () => void curation.refetch() }]}
         >
-          Could not load collection settings. You can still open, manage or remove accessible
-          members below, then retry.
+          Could not load space settings. You can still open, manage or remove accessible members
+          below, then retry.
         </Note>
         {errorFallback}
       </>
@@ -63,7 +63,7 @@ export function CollectionCuration({
       client={client}
       artifactId={artifactId}
       readerUrl={readerUrl}
-      collectionShareId={collectionShareId}
+      spaceShareId={spaceShareId}
       memberPath={memberPath}
       ancestorPath={ancestorPath}
       members={members}
@@ -84,7 +84,7 @@ function CurationDraft({
   client,
   artifactId,
   readerUrl,
-  collectionShareId,
+  spaceShareId,
   memberPath,
   ancestorPath,
   members,
@@ -97,7 +97,7 @@ function CurationDraft({
   client: ArtifactDetailApi
   artifactId: string
   readerUrl: string | null | undefined
-  collectionShareId?: string | null
+  spaceShareId?: string | null
   memberPath: string[]
   ancestorPath: string[]
   members: Members | undefined
@@ -150,7 +150,7 @@ function CurationDraft({
   const save = useMutation({
     meta: { errorShownInline: true },
     mutationFn: () =>
-      client.saveCollectionCuration(artifactId, {
+      client.saveSpaceCuration(artifactId, {
         base_revision: baseline.revision,
         base_incarnation: baseline.incarnation,
         home_mode: draft.home_mode,
@@ -160,7 +160,7 @@ function CurationDraft({
         ...(latest.map_enabled ? { map_initially_open: draft.map_initially_open } : {}),
       }),
     onSuccess: async () => {
-      toast.success('Collection saved')
+      toast.success('Space saved')
       setRowDirty(false)
       setBaseline(draft)
       await cache.invalidateQueries({ queryKey: KEYS.detail(artifactId) })
@@ -180,8 +180,7 @@ function CurationDraft({
       {readerUrl && (
         <AppLink
           href={
-            collectionReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ??
-            readerUrl
+            spaceReaderHref(readerUrl, readerUrl, ancestorPath.at(-1), ancestorPath) ?? readerUrl
           }
           target="_blank"
           rel="noopener noreferrer"
@@ -199,7 +198,7 @@ function CurationDraft({
             },
           ]}
         >
-          The collection changed or some members are unavailable. Your draft is retained. Reload the
+          The space changed or some members are unavailable. Your draft is retained. Reload the
           latest settings before saving.
         </Note>
       )}
@@ -244,13 +243,13 @@ function CurationDraft({
         onCheckedChange={(navigation_enabled) =>
           setDraft((current) => ({ ...current, navigation_enabled }))
         }
-        aria-label="Show collection navigation"
+        aria-label="Show space navigation"
       >
-        Show collection navigation
+        Show space navigation
       </Switch>
       <p className="tw:m-0 tw:text-muted-foreground">
-        The root collection’s setting controls navigation for the whole active path. When opened
-        directly, this collection uses its own setting. The artifact’s reader menu is controlled
+        The root space’s setting controls navigation for the whole active path. When opened
+        directly, this space uses its own setting. The artifact’s reader menu is controlled
         separately.
       </p>
       {latest.map_enabled && (
@@ -261,17 +260,17 @@ function CurationDraft({
             onCheckedChange={(map_initially_open) =>
               setDraft((current) => ({ ...current, map_initially_open }))
             }
-            aria-label="Open collection map on arrival"
+            aria-label="Open space map on arrival"
           >
-            Open collection map on arrival
+            Open space map on arrival
           </Switch>
           <p className="tw:m-0 tw:text-muted-foreground">
             Readers can always open or close the map, including on a custom Home Page. Anyone who
-            can open this collection can see its direct member titles in the map, including locked
-            members. This includes visitors to a public collection. Content access is unchanged;
-            children of locked members stay hidden. Scripts in authored HTML can also read the
-            navigation names, roles and structure, even if their author cannot open the collection.
-            Document contents and live data retain their own access rules.
+            can open this space can see its direct member titles in the map, including locked
+            members. This includes visitors to a public space. Content access is unchanged; children
+            of locked members stay hidden. Scripts in authored HTML can also read the navigation
+            names, roles and structure, even if their author cannot open the space. Document
+            contents and live data retain their own access rules.
           </p>
         </>
       )}
@@ -288,7 +287,7 @@ function CurationDraft({
       )}
       <EditableRows
         key={generation}
-        label="Collection members"
+        label="Space members"
         rows={baseline.members}
         rowKey={(row) => row.id}
         rowLabel={(row) =>
@@ -302,8 +301,8 @@ function CurationDraft({
               <TitleCell
                 title={member.title}
                 href={
-                  collectionReaderHref(member.url, readerUrl, collectionShareId, memberPath) ??
-                  collectionManageHref(row.id, collectionShareId, memberPath)
+                  spaceReaderHref(member.url, readerUrl, spaceShareId, memberPath) ??
+                  spaceManageHref(row.id, spaceShareId, memberPath)
                 }
               />
             ) : (
@@ -320,7 +319,7 @@ function CurationDraft({
               ? [
                   {
                     label: 'Manage',
-                    href: collectionManageHref(member.id, collectionShareId, memberPath),
+                    href: spaceManageHref(member.id, spaceShareId, memberPath),
                   },
                   {
                     label: 'Remove',
@@ -398,7 +397,7 @@ function CurationDraft({
           icon="danger"
           details={{ summary: 'Technical details', body: (save.error ?? refresh.error)?.message }}
         >
-          Could not update collection settings. Review the settings and try again.
+          Could not update space settings. Review the settings and try again.
         </Note>
       )}
       <div className="tw:flex tw:flex-wrap tw:gap-2">
@@ -411,14 +410,14 @@ function CurationDraft({
               : invalid > 0
                 ? 'Fix the highlighted fields first.'
                 : stale
-                  ? 'The collection changed since you opened it. Reload to see the latest.'
+                  ? 'The space changed since you opened it. Reload to see the latest.'
                   : partial
-                    ? 'Waiting for every document in the collection to load.'
+                    ? 'Waiting for every document in the space to load.'
                     : undefined
           }
           onClick={() => save.mutate()}
         >
-          {save.isPending ? 'Saving…' : 'Save collection'}
+          {save.isPending ? 'Saving…' : 'Save space'}
         </Button>
         <Button
           variant="invisible"
