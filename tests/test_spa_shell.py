@@ -880,9 +880,9 @@ def test_artifacts_page_data_reads_the_instance_settings(
 ) -> None:
     from app import instance_config
     from app.auth.dependencies import get_current_user
-    from src.artifacts import collections
+    from src.artifacts import spaces
 
-    monkeypatch.setattr(collections, "reader_enabled", lambda: reader_on)
+    monkeypatch.setattr(spaces, "reader_enabled", lambda: reader_on)
     monkeypatch.setitem(shared_app.dependency_overrides, get_current_user, lambda: PLAIN_USER)
 
     monkeypatch.setattr(
@@ -893,7 +893,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     from app.api import page_data
 
     assert page_data.artifacts_page_data(PLAIN_USER) == {
-        "collection_reader_enabled": reader_on,
+        "space_reader_enabled": reader_on,
         "web_editor": False,
         "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
@@ -907,7 +907,7 @@ def test_artifacts_page_data_reads_the_instance_settings(
     }
     response = TestClient(shared_app).get("/api/page-data/artifacts")
     assert response.status_code == 200
-    assert response.json()["collection_reader_enabled"] is reader_on
+    assert response.json()["space_reader_enabled"] is reader_on
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
@@ -936,7 +936,7 @@ def test_chat_page_data_offers_pin_to_home_only_to_the_owner(
     from app.api import page_data
     from app.web import page_flags
 
-    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda: switch_on)
+    monkeypatch.setattr(page_flags, "chat_pin_to_home_enabled", lambda request=None: switch_on)
     monkeypatch.setattr(page_flags, "voice_enabled", lambda: False)
     monkeypatch.setattr(spa, "_is_view_as", lambda _user: view_as)
     monkeypatch.setattr(spa, "_chat_user_memory", lambda _user: {"on": False})

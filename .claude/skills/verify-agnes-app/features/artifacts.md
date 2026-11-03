@@ -11,16 +11,16 @@ and its content can be read back.
 - `artifact-content` reads the stored version back.
 - `artifact-reader` opens the share link on the reader host.
 - `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
-- `artifact-collections` organizes independent artifacts without changing source access.
+- `artifact-spaces` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
 
 ## How to get to it (user POV)
 
 - `agnes artifact create --markdown <file> --title <title>` in a terminal.
 - The `New` button on `/artifacts`.
-- The `Pages` and `Artifact Collections` sections on `/artifacts/<id>` when
+- The `Pages` and `Spaces` sections on `/artifacts/<id>` when
   the knowledge spaces feature is enabled.
-- `cli artifact page --help`, `cli artifact collection --help` and
+- `cli artifact page --help`, `cli artifact space --help` and
   `cli artifact agent-access --help` for the matching command groups.
 - The share link `http://artifacts.localhost:9100/p/<id>` the CLI prints
   (`https://<artifacts host>/p/<id>` on a deployed instance).
@@ -71,7 +71,7 @@ Knowledge spaces preconditions:
 
 - **Switch refusal, REST.** With the switch off, `GET
   /api/artifacts/<id>/pages` and `GET
-  /api/artifacts/<id>/collection-members` answer `404` with
+  /api/artifacts/<id>/space-members` answer `404` with
   `artifact_knowledge_spaces_disabled`; the matching MCP tools are hidden.
   Enable the switch and repeat the page read; it includes the homepage.
 - **Independent page revisions, REST.** `POST
@@ -99,21 +99,21 @@ Knowledge spaces preconditions:
   and reopen. Repeat reading as the Reader; editing controls are unavailable
   and direct writes are refused. Capture desktop, narrow-screen and dark-theme
   views as separate evidence.
-- **Collection membership, REST.** Create another ordinary artifact as the
-  homepage. `PUT /api/artifacts/<collection-id>/collection` with
+- **Space membership, REST.** Create another ordinary artifact as the
+  homepage. `PUT /api/artifacts/<space-id>/space` with
   `{"enabled":true}` answers `204`. `PUT
-  /api/artifacts/<collection-id>/collection-members/<source-id>` with `{}`
-  answers `204`. Read the `/collection-members` list and the source's
-  `/collections` list; each shows the other artifact. `DELETE` membership,
+  /api/artifacts/<space-id>/space-members/<source-id>` with `{}`
+  answers `204`. Read the `/space-members` list and the source's
+  `/spaces` list; each shows the other artifact. `DELETE` membership,
   then `GET /api/artifacts/<source-id>`: the source still exists with its
   original content and grants.
-- **Collection access, REST and browser.** Share only the homepage with the
-  second person. Its `/collection-members` read must not reveal the source's
+- **Space access, REST and browser.** Share only the homepage with the
+  second person. Its `/space-members` read must not reveal the source's
   title, ID or content; `partial` signals unavailable membership. As the
   source owner, explicitly share the source with that person through the
   existing Share controls. Repeat their list/read to see the source; revoke
   that source grant and repeat to see it disappear. Browser checks: enable a
-  homepage with `Use as a collection homepage`, find and add an artifact,
+  homepage with `Use as a space homepage`, find and add an artifact,
   open its link, then remove membership and verify the source still opens.
 - **Explicit agent content access, CLI and REST.** As the human owner,
   `cli artifact agent-access grant <id> <agent-id>`, then `GET
@@ -127,7 +127,7 @@ Knowledge spaces preconditions:
 
 ## Gotchas
 
-- Page revisions, stale refusal, readback/history, trash/restore and collection
+- Page revisions, stale refusal, readback/history, trash/restore and space
   add/remove without source deletion have been exercised through the real
   REST API. The browser and explicit-agent-grant steps above are acceptance
   instructions; running the REST sequence alone does not verify them.

@@ -16,6 +16,8 @@ table reads identically to a single-file table.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
 import tempfile
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
@@ -26,6 +28,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from connectors.keboola.parquet_io import (
+    mark_timestamp_checked,
+    timestamp_reload_columns,
     apply_schema_to_table,
     convert_date_columns_to_date32,
     _convert_column,
@@ -251,7 +255,17 @@ def compute_chunk_windows(
 # ───────────────────────────── orchestrator ───────────────────────────────────
 
 
-def extract_partitioned(
+TIMESTAMP_MARKER_FILE = ".timestamp_checked"
+RELOAD_PENDING_FILE = ".reload_pending"
+
+
+def extract_partitioned(*args, **kwargs):
+    result = _extract_partitioned(*args, **kwargs)
+    mark_timestamp_checked(Path(kwargs["output_dir"]) / TIMESTAMP_MARKER_FILE)
+    return result
+
+
+def _extract_partitioned(
     *,
     table_config: Dict[str, Any],
     output_dir: Path,
@@ -333,6 +347,32 @@ def extract_partitioned(
     except Exception:
         date_columns = []
 
+    pending = output_dir / RELOAD_PENDING_FILE
+    if last_sync is not None and pyarrow_schema is not None:
+        stale = timestamp_reload_columns(
+            output_dir / TIMESTAMP_MARKER_FILE, sorted(output_dir.glob("*.parquet")), pyarrow_schema
+        )
+        if stale or pending.exists():
+            logger.info(
+                "partitioned: %s has timestamp column(s) %s without values; reloading the whole history",
+                table_id,
+                stale,
+            )
+            return _reload_history_into_staging(
+                client=client,
+                table_id=table_id,
+                output_dir=output_dir,
+                partition_by=partition_by,
+                granularity=granularity,
+                primary_key=primary_key,
+                dtypes=dtypes,
+                date_columns=date_columns,
+                pyarrow_schema=pyarrow_schema,
+                chunk_days=table_config.get("initial_load_chunk_days") or DEFAULT_INITIAL_LOAD_CHUNK_DAYS,
+                max_history_days=table_config.get("max_history_days"),
+                now=now,
+            )
+
     if last_sync is None:
         return _first_sync_chunked(
             client=client,
@@ -365,6 +405,24 @@ def extract_partitioned(
     )
 
 
+def _reload_history_into_staging(*, output_dir: Path, **kwargs) -> Dict[str, Any]:
+    staging = output_dir.parent.parent / f".reload-{output_dir.name}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        result = _first_sync_chunked(output_dir=staging, stop_on_empty=False, **kwargs)
+        pending = output_dir / RELOAD_PENDING_FILE
+        pending.write_text("1", encoding="utf-8")
+        for path in sorted(staging.glob("*.parquet")):
+            os.replace(path, output_dir / path.name)
+        pending.unlink()
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    result["rows"] = _count_total_rows(output_dir)
+    result["partitions_written"] = len(list(output_dir.glob("*.parquet")))
+    return result
+
+
 def _first_sync_chunked(
     *,
     client,
@@ -379,6 +437,7 @@ def _first_sync_chunked(
     chunk_days: int,
     max_history_days: Optional[int],
     now: datetime,
+    stop_on_empty: bool = True,
 ) -> Dict[str, Any]:
     windows = compute_chunk_windows(
         now=now,
@@ -404,7 +463,11 @@ def _first_sync_chunked(
             rows_in_chunk = export_info.get("exported_rows", 0)
             if rows_in_chunk == 0:
                 consecutive_empty += 1
-                if max_history_days is None and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP:
+                if (
+                    stop_on_empty
+                    and max_history_days is None
+                    and consecutive_empty >= INITIAL_LOAD_EMPTY_CHUNKS_TO_STOP
+                ):
                     logger.info(
                         "Initial load: %d consecutive empty chunks, stopping (table_id=%s)",
                         consecutive_empty,

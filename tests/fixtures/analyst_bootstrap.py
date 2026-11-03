@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -245,10 +246,12 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
     means we capture the cookie without chasing the redirect chain.
     """
     client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=10.0)
+    csrf = secrets.token_urlsafe(32)
+    client.cookies.set("web_csrf", csrf)
     try:
         resp = client.post(
             "/auth/password/login/web",
-            data={"email": email, "password": password},
+            data={"email": email, "password": password, "csrf_token": csrf},
         )
     except httpx.TimeoutException:
         pytest.fail(

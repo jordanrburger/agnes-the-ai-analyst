@@ -21,6 +21,7 @@ from app.auth.provider_registry import require_provider, sign_in_door_for_email
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import ADMIN_RESET_TOKEN_PREFIX, hash_token
+from src.password_policy import MIN_PASSWORD_LEN
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -45,7 +46,6 @@ router = APIRouter(
 
 RESET_TOKEN_TTL = timedelta(hours=24)
 SETUP_TOKEN_TTL = timedelta(days=7)
-MIN_PASSWORD_LEN = 8
 
 
 def _audit(user_id: str, action: str, result: str | None = None) -> None:
@@ -270,8 +270,16 @@ def _password_login_error(next_path: str, code: str) -> RedirectResponse:
     return RedirectResponse(url=f"/login/password?error={code}{suffix}", status_code=302)
 
 
-def _form_error(error: str, reason: str = "") -> JSONResponse:
-    return JSONResponse({"detail": error, "reason": reason}, status_code=400)
+def _form_error(error: str, reason: str = "", status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"detail": error, "reason": reason}, status_code=status_code)
+
+
+def _link_page_csrf_refusal(request: Request) -> JSONResponse | None:
+    from app.web.csrf import web_csrf_ok
+
+    if web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+        return None
+    return _form_error("This page has expired. Reload it and try again.", "csrf_check_failed", status_code=403)
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
@@ -399,9 +407,16 @@ async def password_login_web(
     email: str = Form(...),
     password: str = Form(""),
     next: str = Form(""),
+    csrf_token: str = Form(""),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Web form login — sets cookie and redirects to `next` (or /dashboard)."""
+    from app.web.csrf import web_csrf_ok
+
+    if not web_csrf_ok(request, csrf_token):
+        if "text/html" in request.headers.get("accept", ""):
+            return _password_login_error(next, "session_expired")
+        raise HTTPException(status_code=403, detail="csrf_check_failed")
     email = (email or "").strip()
     if sso_forced_for_email(email):
         # Browser leg: the person already typed their address, so send them
@@ -637,6 +652,8 @@ async def reset_confirm(
     referer leaks have surfaced partial tokens before, and there's no
     reason to allow unbounded attempts.
     """
+    if (refusal := _link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     if sso_forced_for_email(email):
         # The redemption leg too, not just the request leg: a link minted
@@ -864,6 +881,8 @@ async def setup_confirm(
     high-entropy ``setup_token`` should still not be brute-forceable at
     unbounded RPS in case a partial token leaks via logs / referer.
     """
+    if (refusal := _link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     door = sign_in_door_for_email(email)
     if door:

@@ -463,6 +463,19 @@ the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
 
+**Backup schedules.** On a VM deployed with the Terraform module, the nightly
+backup restores everything except the rows of the tables in
+**Tables skipped by the quick check** into a scratch database, and reads those
+rows from the dump without loading them. Also list any table that references a
+skipped table through a foreign key, or the check fails on a healthy dump.
+**Full restore test schedule** sets when
+the backup is restored completely, by default every Sunday at 19:00 UTC. It needs
+free disk about the size of the database while it runs. If it fails or is
+interrupted, the nightly backup job reports a failure until a later restore
+passes. Schedules are systemd calendar expressions and apply within 5 minutes. An
+expression the VM rejects saves here, but the default runs and the VM's
+`agnes-db-backup-schedule.service` fails.
+
 **Browser tab icon** and **Square logo mark** take an uploaded file, like
 **Logo**: a PNG, ICO or SVG file up to 50 KB for the tab icon, a PNG or SVG file
 up to 100 KB for the mark. The instance keeps the file in its settings, so
@@ -497,6 +510,23 @@ keeps its last numbers. Higher limits load reports faster but use more
 memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
+
+On a Postgres-backed instance a query over a built-in table such as
+`agnes_audit` runs on its own copy of the rows it may read, so a few parallel
+reads of a large table could otherwise run the server out of memory. On the
+DuckDB backend this covers non-admin queries; an admin's query reads the shared
+connection and these limits do not apply to it. Four settings under **Query limits** in
+[Instance settings](/admin/server-config) bound them, all applied without a
+restart. **Built-in table queries at once** (`query.internal_max_concurrent`,
+default 2) limits how many copies exist. **Built-in table query memory**
+(`query.internal_memory_limit_mb`, default 768) is what DuckDB may use for one
+copy before it spills to disk; a request can hold somewhat more than that. A
+further query waits up to **Built-in table query wait**
+(`query.internal_queue_timeout_s`, default 60 seconds, never longer than the
+query timeout), and beyond **Built-in table queries waiting**
+(`query.internal_max_queued`, default 8) it is refused at once. A refused query
+answers `429` with `Retry-After`, and its audit record says `internal_busy`.
+Raise the number of copies only together with the server's memory limit.
 
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be

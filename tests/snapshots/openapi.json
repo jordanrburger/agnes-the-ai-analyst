@@ -13211,181 +13211,6 @@
         "title": "ArtifactKnowledgeAsOf",
         "type": "object"
       },
-      "ArtifactKnowledgeCollection": {
-        "properties": {
-          "home_mode": {
-            "anyOf": [
-              {
-                "enum": [
-                  "authored",
-                  "index"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Home Mode"
-          },
-          "index_cli": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Index Cli"
-          },
-          "index_error": {
-            "anyOf": [
-              {
-                "const": "collection_index_too_large",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
-            "title": "Index Error"
-          },
-          "index_layout": {
-            "anyOf": [
-              {
-                "enum": [
-                  "cards",
-                  "compact",
-                  "list"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Index Layout"
-          },
-          "index_mcp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Index Mcp"
-          },
-          "is_collection": {
-            "title": "Is Collection",
-            "type": "boolean"
-          },
-          "members": {
-            "items": {
-              "$ref": "#/components/schemas/ArtifactKnowledgeCollectionMember"
-            },
-            "title": "Members",
-            "type": "array"
-          },
-          "navigation_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Navigation Enabled"
-          },
-          "next_offset": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Offset"
-          },
-          "partial": {
-            "title": "Partial",
-            "type": "boolean"
-          },
-          "revision": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Revision"
-          }
-        },
-        "required": [
-          "is_collection",
-          "partial",
-          "members"
-        ],
-        "title": "ArtifactKnowledgeCollection",
-        "type": "object"
-      },
-      "ArtifactKnowledgeCollectionMember": {
-        "properties": {
-          "cli": {
-            "title": "Cli",
-            "type": "string"
-          },
-          "group_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Label"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "mcp": {
-            "title": "Mcp",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "mcp",
-          "cli"
-        ],
-        "title": "ArtifactKnowledgeCollectionMember",
-        "type": "object"
-      },
       "ArtifactKnowledgeComment": {
         "properties": {
           "addressed_in_version": {
@@ -14003,9 +13828,6 @@
           "as_of": {
             "$ref": "#/components/schemas/ArtifactKnowledgeAsOf"
           },
-          "collection": {
-            "$ref": "#/components/schemas/ArtifactKnowledgeCollection"
-          },
           "comments": {
             "$ref": "#/components/schemas/ArtifactKnowledgeComments"
           },
@@ -14042,13 +13864,16 @@
           "pages": {
             "$ref": "#/components/schemas/ArtifactKnowledgePages"
           },
+          "space": {
+            "$ref": "#/components/schemas/ArtifactKnowledgeSpace"
+          },
           "versions": {
             "$ref": "#/components/schemas/ArtifactKnowledgeVersions"
           }
         },
         "required": [
           "pages",
-          "collection",
+          "space",
           "artifact",
           "outline",
           "decisions",
@@ -14060,6 +13885,181 @@
           "max_chars"
         ],
         "title": "ArtifactKnowledgeResponse",
+        "type": "object"
+      },
+      "ArtifactKnowledgeSpace": {
+        "properties": {
+          "home_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "authored",
+                  "index"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Mode"
+          },
+          "index_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Cli"
+          },
+          "index_error": {
+            "anyOf": [
+              {
+                "const": "space_index_too_large",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
+            "title": "Index Error"
+          },
+          "index_layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cards",
+                  "compact",
+                  "list"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Layout"
+          },
+          "index_mcp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Mcp"
+          },
+          "is_space": {
+            "title": "Is Space",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactKnowledgeSpaceMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "is_space",
+          "partial",
+          "members"
+        ],
+        "title": "ArtifactKnowledgeSpace",
+        "type": "object"
+      },
+      "ArtifactKnowledgeSpaceMember": {
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mcp": {
+            "title": "Mcp",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "mcp",
+          "cli"
+        ],
+        "title": "ArtifactKnowledgeSpaceMember",
         "type": "object"
       },
       "ArtifactKnowledgeVersion": {
@@ -15922,11 +15922,6 @@
             "title": "Chat Switch",
             "type": "boolean"
           },
-          "collection_reader_enabled": {
-            "default": false,
-            "title": "Collection Reader Enabled",
-            "type": "boolean"
-          },
           "data_panel": {
             "anyOf": [
               {
@@ -15986,17 +15981,17 @@
             ],
             "description": "The design system the head version was written with; null when it has none."
           },
-          "is_collection": {
-            "default": false,
-            "title": "Is Collection",
-            "type": "boolean"
-          },
           "is_owner": {
             "title": "Is Owner",
             "type": "boolean"
           },
           "is_page_admin": {
             "title": "Is Page Admin",
+            "type": "boolean"
+          },
+          "is_space": {
+            "default": false,
+            "title": "Is Space",
             "type": "boolean"
           },
           "knowledge_spaces_enabled": {
@@ -16080,6 +16075,11 @@
             "description": "How many people the artifact is shared with directly.",
             "title": "Shared People Count",
             "type": "integer"
+          },
+          "space_reader_enabled": {
+            "default": false,
+            "title": "Space Reader Enabled",
+            "type": "boolean"
           },
           "summary_ai_available": {
             "title": "Summary Ai Available",
@@ -18928,11 +18928,6 @@
             "title": "Apps",
             "type": "boolean"
           },
-          "collection_reader_enabled": {
-            "default": false,
-            "title": "Collection Reader Enabled",
-            "type": "boolean"
-          },
           "default_visibility": {
             "enum": [
               "instance",
@@ -18976,6 +18971,11 @@
           },
           "public_links": {
             "title": "Public Links",
+            "type": "boolean"
+          },
+          "space_reader_enabled": {
+            "default": false,
+            "title": "Space Reader Enabled",
             "type": "boolean"
           },
           "static_previews": {
@@ -20687,6 +20687,11 @@
       },
       "Body_password_login_web_auth_password_login_web_post": {
         "properties": {
+          "csrf_token": {
+            "default": "",
+            "title": "Csrf Token",
+            "type": "string"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -29020,169 +29025,6 @@
         "title": "ColleagueOut",
         "type": "object"
       },
-      "CollectionCuration": {
-        "properties": {
-          "home_mode": {
-            "enum": [
-              "authored",
-              "index"
-            ],
-            "title": "Home Mode",
-            "type": "string"
-          },
-          "incarnation": {
-            "title": "Incarnation",
-            "type": "string"
-          },
-          "index_layout": {
-            "enum": [
-              "cards",
-              "compact",
-              "list"
-            ],
-            "title": "Index Layout",
-            "type": "string"
-          },
-          "map_enabled": {
-            "default": false,
-            "title": "Map Enabled",
-            "type": "boolean"
-          },
-          "map_initially_open": {
-            "default": false,
-            "title": "Map Initially Open",
-            "type": "boolean"
-          },
-          "members": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionCurationMember"
-            },
-            "title": "Members",
-            "type": "array"
-          },
-          "navigation_enabled": {
-            "default": true,
-            "title": "Navigation Enabled",
-            "type": "boolean"
-          },
-          "partial": {
-            "title": "Partial",
-            "type": "boolean"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "home_mode",
-          "index_layout",
-          "revision",
-          "incarnation",
-          "members",
-          "partial"
-        ],
-        "title": "CollectionCuration",
-        "type": "object"
-      },
-      "CollectionCurationInput": {
-        "properties": {
-          "base_incarnation": {
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Base Incarnation",
-            "type": "string"
-          },
-          "base_revision": {
-            "minimum": 0.0,
-            "title": "Base Revision",
-            "type": "integer"
-          },
-          "home_mode": {
-            "enum": [
-              "authored",
-              "index"
-            ],
-            "title": "Home Mode",
-            "type": "string"
-          },
-          "index_layout": {
-            "enum": [
-              "cards",
-              "compact",
-              "list"
-            ],
-            "title": "Index Layout",
-            "type": "string"
-          },
-          "map_initially_open": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Map Initially Open"
-          },
-          "members": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionCurationMember"
-            },
-            "maxItems": 1000,
-            "title": "Members",
-            "type": "array"
-          },
-          "navigation_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Navigation Enabled"
-          }
-        },
-        "required": [
-          "base_revision",
-          "base_incarnation",
-          "home_mode",
-          "index_layout",
-          "members"
-        ],
-        "title": "CollectionCurationInput",
-        "type": "object"
-      },
-      "CollectionCurationMember": {
-        "properties": {
-          "group_label": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Label"
-          },
-          "id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "CollectionCurationMember",
-        "type": "object"
-      },
       "CollectionFact": {
         "properties": {
           "claim_count": {
@@ -29685,273 +29527,6 @@
         "title": "CollectionFolderReindex",
         "type": "object"
       },
-      "CollectionIndex": {
-        "properties": {
-          "artifact_id": {
-            "title": "Artifact Id",
-            "type": "string"
-          },
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionIndexGroup"
-            },
-            "title": "Groups",
-            "type": "array"
-          },
-          "home_mode": {
-            "enum": [
-              "authored",
-              "index"
-            ],
-            "title": "Home Mode",
-            "type": "string"
-          },
-          "index_layout": {
-            "enum": [
-              "cards",
-              "compact",
-              "list"
-            ],
-            "title": "Index Layout",
-            "type": "string"
-          },
-          "markdown": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Markdown"
-          },
-          "navigation_enabled": {
-            "default": true,
-            "title": "Navigation Enabled",
-            "type": "boolean"
-          },
-          "next_offset": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Offset"
-          },
-          "partial": {
-            "title": "Partial",
-            "type": "boolean"
-          },
-          "revision": {
-            "title": "Revision",
-            "type": "integer"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "artifact_id",
-          "title",
-          "home_mode",
-          "index_layout",
-          "revision",
-          "groups",
-          "partial",
-          "next_offset"
-        ],
-        "title": "CollectionIndex",
-        "type": "object"
-      },
-      "CollectionIndexGroup": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionIndexItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          }
-        },
-        "required": [
-          "label",
-          "items"
-        ],
-        "title": "CollectionIndexGroup",
-        "type": "object"
-      },
-      "CollectionIndexItem": {
-        "properties": {
-          "cover_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cover Url"
-          },
-          "group_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Label"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "id",
-          "title"
-        ],
-        "title": "CollectionIndexItem",
-        "type": "object"
-      },
-      "CollectionItem": {
-        "properties": {
-          "group_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Label"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "position": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          },
-          "share_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Share Id"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "id",
-          "title"
-        ],
-        "title": "CollectionItem",
-        "type": "object"
-      },
-      "CollectionItems": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionItem"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "partial": {
-            "default": false,
-            "title": "Partial",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "CollectionItems",
-        "type": "object"
-      },
       "CollectionListOut": {
         "properties": {
           "items": {
@@ -29966,403 +29541,6 @@
           "items"
         ],
         "title": "CollectionListOut",
-        "type": "object"
-      },
-      "CollectionMapEdge": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "membership",
-              "page",
-              "reference",
-              "related"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "target": {
-            "title": "Target",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "source",
-          "target",
-          "kind"
-        ],
-        "title": "CollectionMapEdge",
-        "type": "object"
-      },
-      "CollectionMapNode": {
-        "properties": {
-          "access_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Reason"
-          },
-          "access_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Url"
-          },
-          "action_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Action Label"
-          },
-          "ancestor": {
-            "title": "Ancestor",
-            "type": "boolean"
-          },
-          "artifact_id": {
-            "title": "Artifact Id",
-            "type": "string"
-          },
-          "current": {
-            "title": "Current",
-            "type": "boolean"
-          },
-          "cycle": {
-            "title": "Cycle",
-            "type": "boolean"
-          },
-          "explore_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Explore Url"
-          },
-          "group_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Label"
-          },
-          "has_more": {
-            "title": "Has More",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "collection",
-              "artifact",
-              "page"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "locked": {
-            "title": "Locked",
-            "type": "boolean"
-          },
-          "page_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Page Id"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
-          },
-          "path": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Path",
-            "type": "array"
-          },
-          "position": {
-            "title": "Position",
-            "type": "integer"
-          },
-          "request_access_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Access Url"
-          },
-          "role": {
-            "anyOf": [
-              {
-                "enum": [
-                  "Reader",
-                  "Commenter",
-                  "Editor",
-                  "Owner"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Role"
-          },
-          "settings_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Settings Url"
-          },
-          "share_id": {
-            "title": "Share Id",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "artifact_id",
-          "share_id",
-          "title",
-          "url",
-          "kind",
-          "locked",
-          "current",
-          "ancestor",
-          "cycle",
-          "position",
-          "has_more",
-          "path"
-        ],
-        "title": "CollectionMapNode",
-        "type": "object"
-      },
-      "CollectionMapResponse": {
-        "properties": {
-          "current_id": {
-            "title": "Current Id",
-            "type": "string"
-          },
-          "current_url": {
-            "title": "Current Url",
-            "type": "string"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionMapEdge"
-            },
-            "title": "Edges",
-            "type": "array"
-          },
-          "focus_path": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Focus Path",
-            "type": "array"
-          },
-          "has_more": {
-            "title": "Has More",
-            "type": "boolean"
-          },
-          "initially_open": {
-            "title": "Initially Open",
-            "type": "boolean"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "map_url": {
-            "title": "Map Url",
-            "type": "string"
-          },
-          "next_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Url"
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/CollectionMapNode"
-            },
-            "title": "Nodes",
-            "type": "array"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "partial": {
-            "title": "Partial",
-            "type": "boolean"
-          },
-          "previous_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Previous Url"
-          },
-          "root": {
-            "$ref": "#/components/schemas/CollectionMapRoot"
-          },
-          "source": {
-            "const": "server",
-            "default": "server",
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "root",
-          "current_id",
-          "current_url",
-          "initially_open",
-          "nodes",
-          "edges",
-          "focus_path",
-          "offset",
-          "limit",
-          "has_more",
-          "map_url",
-          "partial"
-        ],
-        "title": "CollectionMapResponse",
-        "type": "object"
-      },
-      "CollectionMapRoot": {
-        "properties": {
-          "artifact_id": {
-            "title": "Artifact Id",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "settings_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Settings Url"
-          },
-          "share_id": {
-            "title": "Share Id",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "artifact_id",
-          "share_id",
-          "title",
-          "url"
-        ],
-        "title": "CollectionMapRoot",
-        "type": "object"
-      },
-      "CollectionMemberInput": {
-        "properties": {
-          "position": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Position"
-          }
-        },
-        "title": "CollectionMemberInput",
         "type": "object"
       },
       "CollectionOut": {
@@ -30758,19 +29936,6 @@
           "facts_available"
         ],
         "title": "CollectionPageResponse",
-        "type": "object"
-      },
-      "CollectionSettings": {
-        "properties": {
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled"
-        ],
-        "title": "CollectionSettings",
         "type": "object"
       },
       "CollectionStatusCount": {
@@ -103004,6 +102169,846 @@
         "title": "SourceToolDTO",
         "type": "object"
       },
+      "SpaceCuration": {
+        "properties": {
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "incarnation": {
+            "title": "Incarnation",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "map_enabled": {
+            "default": false,
+            "title": "Map Enabled",
+            "type": "boolean"
+          },
+          "map_initially_open": {
+            "default": false,
+            "title": "Map Initially Open",
+            "type": "boolean"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceCurationMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "home_mode",
+          "index_layout",
+          "revision",
+          "incarnation",
+          "members",
+          "partial"
+        ],
+        "title": "SpaceCuration",
+        "type": "object"
+      },
+      "SpaceCurationInput": {
+        "properties": {
+          "base_incarnation": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Base Incarnation",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "map_initially_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Map Initially Open"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceCurationMember"
+            },
+            "maxItems": 1000,
+            "title": "Members",
+            "type": "array"
+          },
+          "navigation_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Navigation Enabled"
+          }
+        },
+        "required": [
+          "base_revision",
+          "base_incarnation",
+          "home_mode",
+          "index_layout",
+          "members"
+        ],
+        "title": "SpaceCurationInput",
+        "type": "object"
+      },
+      "SpaceCurationMember": {
+        "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SpaceCurationMember",
+        "type": "object"
+      },
+      "SpaceIndex": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceIndexGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "home_mode": {
+            "enum": [
+              "authored",
+              "index"
+            ],
+            "title": "Home Mode",
+            "type": "string"
+          },
+          "index_layout": {
+            "enum": [
+              "cards",
+              "compact",
+              "list"
+            ],
+            "title": "Index Layout",
+            "type": "string"
+          },
+          "markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown"
+          },
+          "navigation_enabled": {
+            "default": true,
+            "title": "Navigation Enabled",
+            "type": "boolean"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "home_mode",
+          "index_layout",
+          "revision",
+          "groups",
+          "partial",
+          "next_offset"
+        ],
+        "title": "SpaceIndex",
+        "type": "object"
+      },
+      "SpaceIndexGroup": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceIndexItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "label",
+          "items"
+        ],
+        "title": "SpaceIndexGroup",
+        "type": "object"
+      },
+      "SpaceIndexItem": {
+        "properties": {
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "SpaceIndexItem",
+        "type": "object"
+      },
+      "SpaceItem": {
+        "properties": {
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "SpaceItem",
+        "type": "object"
+      },
+      "SpaceItems": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceItem"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "partial": {
+            "default": false,
+            "title": "Partial",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "SpaceItems",
+        "type": "object"
+      },
+      "SpaceMapEdge": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "membership",
+              "page",
+              "reference",
+              "related"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target",
+          "kind"
+        ],
+        "title": "SpaceMapEdge",
+        "type": "object"
+      },
+      "SpaceMapNode": {
+        "properties": {
+          "access_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Reason"
+          },
+          "access_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Url"
+          },
+          "action_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Label"
+          },
+          "ancestor": {
+            "title": "Ancestor",
+            "type": "boolean"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "cycle": {
+            "title": "Cycle",
+            "type": "boolean"
+          },
+          "explore_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explore Url"
+          },
+          "group_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Label"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "space",
+              "artifact",
+              "page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "page_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Id"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "request_access_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Access Url"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "Reader",
+                  "Commenter",
+                  "Editor",
+                  "Owner"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "settings_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Url"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "share_id",
+          "title",
+          "url",
+          "kind",
+          "locked",
+          "current",
+          "ancestor",
+          "cycle",
+          "position",
+          "has_more",
+          "path"
+        ],
+        "title": "SpaceMapNode",
+        "type": "object"
+      },
+      "SpaceMapResponse": {
+        "properties": {
+          "current_id": {
+            "title": "Current Id",
+            "type": "string"
+          },
+          "current_url": {
+            "title": "Current Url",
+            "type": "string"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceMapEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "focus_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Focus Path",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "initially_open": {
+            "title": "Initially Open",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "map_url": {
+            "title": "Map Url",
+            "type": "string"
+          },
+          "next_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Url"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/SpaceMapNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "previous_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Url"
+          },
+          "root": {
+            "$ref": "#/components/schemas/SpaceMapRoot"
+          },
+          "source": {
+            "const": "server",
+            "default": "server",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "current_id",
+          "current_url",
+          "initially_open",
+          "nodes",
+          "edges",
+          "focus_path",
+          "offset",
+          "limit",
+          "has_more",
+          "map_url",
+          "partial"
+        ],
+        "title": "SpaceMapResponse",
+        "type": "object"
+      },
+      "SpaceMapRoot": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "settings_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settings Url"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "share_id",
+          "title",
+          "url"
+        ],
+        "title": "SpaceMapRoot",
+        "type": "object"
+      },
+      "SpaceMemberInput": {
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          }
+        },
+        "title": "SpaceMemberInput",
+        "type": "object"
+      },
+      "SpaceSettings": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "SpaceSettings",
+        "type": "object"
+      },
       "SpendDay": {
         "properties": {
           "day": {
@@ -166999,7 +167004,7 @@
     },
     "/api/artifacts/{artifact_id}/archive": {
       "get": {
-        "description": "Export the whole artifact as one ZIP: every retained version, every page (trashed ones too),\nall comments, replies and form responses, decisions, related links, the cover and the settings.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
+        "description": "Export the whole artifact as one ZIP (schema 3): a vault to read in Obsidian (a `README.md`, `Home.md`\nand one Markdown file per page) plus the byte-exact history under `.agnes/` for a restore.\nScope `history` (default) carries every retained revision, every page (trashed ones too), all comments,\nreplies and form responses, decisions, related links, the cover and the settings; scope `current` only the\nrevision each page displays, with all comments and decisions.\n\nEditor (``manage``) access or admin, because the archive carries every comment and form response.\nPeople appear by display name only; sharing, links, passwords, webhooks, live-data identity, agent\nbindings and every user, group or agent id or email are never included. One unit of the hourly\nexport counter per ZIP. The archive is built from one database snapshot, checked end to end and\nonly then sent: a blob missing from the store answers ``409 export_incomplete``, never a partial\nfile. Answers ``404 artifact_knowledge_spaces_disabled`` while the ``artifact_knowledge_spaces``\nswitch is off.",
         "operationId": "export_artifact_api_artifacts__artifact_id__archive_get",
         "parameters": [
           {
@@ -167008,6 +167013,22 @@
             "required": true,
             "schema": {
               "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`history` carries every retained revision and the trashed pages; `current` only each page's displayed revision.",
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "history",
+              "description": "`history` carries every retained revision and the trashed pages; `current` only each page's displayed revision.",
+              "enum": [
+                "history",
+                "current"
+              ],
+              "title": "Scope",
               "type": "string"
             }
           },
@@ -167300,744 +167321,6 @@
           }
         },
         "summary": "Rerun Code Review",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection": {
-      "put": {
-        "operationId": "set_collection_api_artifacts__artifact_id__collection_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CollectionSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Collection",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection-curation": {
-      "get": {
-        "operationId": "get_collection_curation_api_artifacts__artifact_id__collection_curation_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionCuration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Collection Curation",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "put": {
-        "operationId": "curate_collection_api_artifacts__artifact_id__collection_curation_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CollectionCurationInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionCuration"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Curate Collection",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection-index": {
-      "get": {
-        "operationId": "collection_index_api_artifacts__artifact_id__collection_index_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "representation",
-            "required": false,
-            "schema": {
-              "default": "json",
-              "enum": [
-                "json",
-                "markdown"
-              ],
-              "title": "Representation",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "maximum": 100000,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "default": "",
-              "maxLength": 200,
-              "title": "Q",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionIndex"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Collection Index",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection-map": {
-      "get": {
-        "operationId": "collection_map_api_artifacts__artifact_id__collection_map_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "focus_path",
-            "required": false,
-            "schema": {
-              "default": "",
-              "maxLength": 1031,
-              "title": "Focus Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "current_path",
-            "required": false,
-            "schema": {
-              "default": "",
-              "maxLength": 1031,
-              "title": "Current Path",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "current_page_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 128,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Current Page Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "current_version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "minimum": 1,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Current Version"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "maximum": 100000,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "include_links",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Include Links",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionMapResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Collection Map",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection-members": {
-      "get": {
-        "operationId": "list_collection_members_api_artifacts__artifact_id__collection_members_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionItems"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Collection Members",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
-      "delete": {
-        "operationId": "remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "member_id",
-            "required": true,
-            "schema": {
-              "title": "Member Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Collection Member",
-        "tags": [
-          "artifacts"
-        ]
-      },
-      "put": {
-        "operationId": "put_collection_member_api_artifacts__artifact_id__collection_members__member_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "member_id",
-            "required": true,
-            "schema": {
-              "title": "Member Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CollectionMemberInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Put Collection Member",
-        "tags": [
-          "artifacts"
-        ]
-      }
-    },
-    "/api/artifacts/{artifact_id}/collections": {
-      "get": {
-        "operationId": "list_artifact_collections_api_artifacts__artifact_id__collections_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "artifact_id",
-            "required": true,
-            "schema": {
-              "title": "Artifact Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectionItems"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Artifact Collections",
         "tags": [
           "artifacts"
         ]
@@ -171501,6 +170784,744 @@
           }
         },
         "summary": "Rotate Link",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space": {
+      "put": {
+        "operationId": "set_space_api_artifacts__artifact_id__space_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Space",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space-curation": {
+      "get": {
+        "operationId": "get_space_curation_api_artifacts__artifact_id__space_curation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Space Curation",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "curate_space_api_artifacts__artifact_id__space_curation_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceCurationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceCuration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Curate Space",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space-index": {
+      "get": {
+        "operationId": "space_index_api_artifacts__artifact_id__space_index_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "json",
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "title": "Representation",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceIndex"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Space Index",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space-map": {
+      "get": {
+        "operationId": "space_map_api_artifacts__artifact_id__space_map_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "focus_path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 1031,
+              "title": "Focus Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 1031,
+              "title": "Current Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_page_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Page Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "current_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Current Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_links",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Links",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceMapResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Space Map",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space-members": {
+      "get": {
+        "operationId": "list_space_members_api_artifacts__artifact_id__space_members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Space Members",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/space-members/{member_id}": {
+      "delete": {
+        "operationId": "remove_space_member_api_artifacts__artifact_id__space_members__member_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "title": "Member Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Space Member",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "operationId": "put_space_member_api_artifacts__artifact_id__space_members__member_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member_id",
+            "required": true,
+            "schema": {
+              "title": "Member Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceMemberInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Space Member",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/spaces": {
+      "get": {
+        "operationId": "list_artifact_spaces_api_artifacts__artifact_id__spaces_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceItems"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Artifact Spaces",
         "tags": [
           "artifacts"
         ]
@@ -179213,7 +179234,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/move": {
       "post": {
-        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty it is soft-deleted: a single-file\nartifact IS its file in the Library, so dragging that file into a folder\nmust not strand an empty husk in the listing.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
+        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty and the caller may delete it (its\nowner or an admin), it is soft-deleted and its grants are removed: a\nsingle-file artifact IS its file in the Library, so dragging that file into\na folder must not strand an empty husk in the listing. For anyone else, and\nfor a collection a source connection feeds, the empty collection stays.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
         "operationId": "move_file_api_collections__collection_id__files__file_id__move_post",
         "parameters": [
           {

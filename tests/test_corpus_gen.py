@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -353,6 +354,7 @@ def test_outfitters_fixture_regenerates_from_its_seed(tmp_path):
     from scripts.eval.lock import load_lock
 
     committed = load_lock(OUTFITTERS_DIR / "protocol.lock")
+    shutil.copytree(OUTFITTERS_DIR / "saved_build", tmp_path / "saved_build")
     build_fixture(committed.raw["seed"], tmp_path)
     assert load_lock(tmp_path / "protocol.lock").raw["files"] == committed.raw["files"]
 

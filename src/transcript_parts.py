@@ -28,6 +28,7 @@ INTERRUPTION_NOTICES = {
         'Send "continue" to pick up where it left off.'
     ),
     "subprocess_crashed": "The sandbox stopped at this point. Everything above is what ran before it stopped.",
+    "server_restarting": "The server restarted at this point. Everything above is what ran before it restarted.",
 }
 
 

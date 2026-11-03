@@ -288,6 +288,40 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
     },
+    "query.internal_max_concurrent": {
+        "label": "Built-in table queries at once",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to its memory limit, so raise it only together with the app's memory limit.",
+    },
+    "query.internal_memory_limit_mb": {
+        "label": "Built-in table query memory",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MB",
+        "control": "number",
+        "help": "Memory DuckDB may use for one query over built-in tables before it spills to disk.",
+    },
+    "query.internal_max_queued": {
+        "label": "Built-in table queries waiting",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may wait for a free slot. One more is refused at once with 429.",
+    },
+    "query.internal_queue_timeout_s": {
+        "label": "Built-in table query wait",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "control": "number",
+        "help": "How long a query over built-in tables waits for a free slot before it is refused with 429, never longer than the query timeout.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -713,6 +747,29 @@ FIELDS: dict[str, _Field] = {
         "unit": "backups",
         "help": "How many nightly backups of Agnes's own settings and records are kept.",
         "control": "number",
+    },
+    "backup.daily_schedule": {
+        "label": "Daily backup time",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When the nightly backup and its quick restore check run, as a systemd calendar "
+        "expression. The time is UTC unless the expression names another time zone.",
+    },
+    "backup.full_restore_schedule": {
+        "label": "Full restore test schedule",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "When and how often the newest backup is restored in full, as a systemd calendar "
+        "expression. The default runs every Sunday at 19:00 UTC.",
+    },
+    "backup.quick_check_skip_table_data": {
+        "label": "Tables skipped by the quick check",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "help": "Comma-separated tables whose rows the daily check does not load. The full restore test loads them. Also list any table that references one of them through a foreign key, or the check fails on a healthy dump.",
     },
     "artifacts.code_review.model": {
         "label": "Security check model",
@@ -2117,7 +2174,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. "
+        "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
     "features.new_look": {
@@ -2125,7 +2183,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Navigation & home",
         "tier": "advanced",
-        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it. "
+        "It includes the Home page unless Home page is set on its own.",
         "control": "seg",
         "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },
@@ -4004,22 +4063,22 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
-    "features.artifact_collection_reader": {
-        "label": "Published Artifact Collections",
+    "features.artifact_space_reader": {
+        "label": "Published Spaces",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Collections have a published homepage with grouped cards or a list, full-page document reading "
-        "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "help": "Spaces have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the Space. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
         "control": "toggle",
     },
-    "features.artifact_collection_map": {
-        "label": "Artifact Collection maps",
+    "features.artifact_space_map": {
+        "label": "Space maps",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
-        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
+        "help": "Readers can explore Space structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Spaces.",
         "control": "toggle",
     },
     "features.artifact_knowledge_spaces": {

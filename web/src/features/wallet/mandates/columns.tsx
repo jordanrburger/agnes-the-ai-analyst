@@ -1,6 +1,7 @@
 import type { Column } from '../../../patterns'
 import type { FinanceMandate, MandateStatus } from '../api/mandates'
-import { AgentName, PersonName, RowMenu, copyText, money, utcText } from '../ui'
+import { copyText } from '../../../patterns/useCopy'
+import { AgentName, PersonName, RowMenu, money, utcText } from '../ui'
 import { mandateHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
 import { WalletStatus } from '../shell/StatusBadge'
@@ -161,11 +162,7 @@ export function mandateColumns({
             {
               key: 'copy',
               label: 'Copy mandate ID',
-              onSelect: () =>
-                void copyText(m.id).then(
-                  () => onCopied(true),
-                  () => onCopied(false),
-                ),
+              onSelect: () => void copyText(m.id, { copied: null, failed: null }).then(onCopied),
             },
             ...(canControl && m.status === 'active'
               ? [{ key: 'revoke', label: 'Revoke', danger: true, onSelect: () => onRevoke(m) }]

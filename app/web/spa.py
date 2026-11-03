@@ -546,7 +546,7 @@ def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> s
     from app.instance_config import get_home_dashboard_enabled
     from app.resource_types import ResourceType
 
-    if get_home_dashboard_enabled() or not isinstance(user, dict):
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
         return None
     chat_cfg = getattr(request.app.state, "chat_config", None)
     can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
@@ -1707,7 +1707,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
-        "src/islands/collection-map/main.tsx",
+        "src/islands/space-map/main.tsx",
     }
 )
 
@@ -2115,11 +2115,11 @@ def _editor_assistant_settings() -> dict[str, bool]:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
-    from src.artifacts.collections import reader_enabled
+    from src.artifacts.spaces import reader_enabled
 
     cfg = artifacts_config() or {}
     return {
-        "collection_reader_enabled": reader_enabled(),
+        "space_reader_enabled": reader_enabled(),
         "web_editor": bool(switch_value("artifact_web_editor")),
         "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
