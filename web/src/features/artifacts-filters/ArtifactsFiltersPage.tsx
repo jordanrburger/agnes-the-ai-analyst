@@ -920,6 +920,10 @@ export function ArtifactsFiltersPage({
   }, [scopeKey])
   const [reveal, setReveal] = useState({ key: scopeKey, count: RENDER_STEP })
   const [expanded, setExpanded] = useState<string | null>(null)
+  useEffect(() => {
+    setExpanded(null)
+    setReveal({ key: scopeKey, count: RENDER_STEP })
+  }, [scopeKey])
   const searchMode =
     list.isPlaceholderData || isLibrary ? null : (list.data?.pages[0]?.search_mode ?? null)
   const searchCollapsed = searchMode !== null && expanded !== scopeKey

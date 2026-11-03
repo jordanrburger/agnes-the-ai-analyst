@@ -61,6 +61,7 @@ def test_plain_markdown_hostile_input_finishes_with_a_bounded_result():
         "](" * 20000,
         "<!--" * 20000,
         "<a " * 20000,
+        "__a" + " " * 20000 + "!",
     ]
     for text in hostile:
         assert len(plain_markdown(text)) <= MAX_INPUT_CHARS
@@ -85,3 +86,9 @@ def test_plain_markdown_keeps_real_text():
     assert plain_markdown("call __init__ now") == "call __init__ now"
     assert plain_markdown("a __bold words__ b <br/> c") == "a bold words b c"
     assert plain_markdown("2 * 3 and a*b") == "2 * 3 and a*b"
+
+
+def test_plain_markdown_keeps_inline_code_contents():
+    assert plain_markdown("Use `*args` and `**kw`") == "Use *args and **kw"
+    assert plain_markdown("Use `a_b` and `__init__`") == "Use a_b and __init__"
+    assert plain_markdown("*em* and `*x*`") == "em and *x*"

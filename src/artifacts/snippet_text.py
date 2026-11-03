@@ -21,7 +21,6 @@ _TAG_NAMES = (
 _ATTRIBUTE = r"[ \t]+[A-Za-z_:][\w:.-]*=(?:\"[^\"<>]*\"|'[^'<>]*'|[^\s\"'<>=`]+)"
 _HTML_TAG = re.compile(rf"</?(?:{_TAG_NAMES})(?:{_ATTRIBUTE})*[ \t]*/?>", re.IGNORECASE)
 _STAR = re.compile(r"(?<![\w*])\*+(?=[^\s*])|(?<=[^\s*])\*+(?![\w*])")
-_UNDERSCORE = re.compile(r"(?<![\w_])__(?=[^\s_])([^_\n]*[ \t][^_\n]*)__(?![\w_])")
 
 
 def _without_comments(text: str) -> str:
@@ -39,6 +38,39 @@ def _without_comments(text: str) -> str:
         at = end + 3
     out.append(text[at:])
     return "".join(out)
+
+
+def _word(char: str) -> bool:
+    return char.isalnum() or char == "_"
+
+
+def _underscore_emphasis(text: str) -> str:
+    out: list[str] = []
+    at = 0
+    scan = 0
+    while True:
+        start = text.find("__", scan)
+        if start < 0:
+            break
+        end = text.find("__", start + 2)
+        if end < 0:
+            break
+        inner = text[start + 2 : end]
+        opens = start == 0 or not _word(text[start - 1])
+        closes = end + 2 >= len(text) or not _word(text[end + 2])
+        if opens and closes and inner[:1].strip() and "_" not in inner and (" " in inner or "\t" in inner):
+            out.append(text[at:start])
+            out.append(inner)
+            at = scan = end + 2
+        else:
+            scan = start + 2
+    out.append(text[at:])
+    return "".join(out)
+
+
+def _emphasis(text: str) -> str:
+    text = text.replace("**", "").replace("~~", "")
+    return _STAR.sub("", _underscore_emphasis(text))
 
 
 def _is_rule(line: str) -> bool:
@@ -94,7 +126,10 @@ def plain_markdown(text: str | None) -> str:
     out = _REFERENCE.sub(r"\1", out)
     out = _AUTOLINK.sub(r"\1", out)
     out = _HTML_TAG.sub(" ", out)
-    out = out.replace("`", "").replace("**", "").replace("~~", "")
-    out = _UNDERSCORE.sub(r"\1", out)
-    out = _STAR.sub("", out)
+    parts = out.split("`")
+    unclosed = len(parts) % 2 == 0
+    out = "".join(
+        _emphasis(part) if index % 2 == 0 or (unclosed and index == len(parts) - 1) else part
+        for index, part in enumerate(parts)
+    )
     return " ".join(_balanced(out).split())
