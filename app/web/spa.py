@@ -547,7 +547,7 @@ def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> s
     from app.instance_config import get_home_dashboard_enabled
     from app.resource_types import ResourceType
 
-    if get_home_dashboard_enabled() or not isinstance(user, dict):
+    if get_home_dashboard_enabled(request) or not isinstance(user, dict):
         return None
     chat_cfg = getattr(request.app.state, "chat_config", None)
     can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))

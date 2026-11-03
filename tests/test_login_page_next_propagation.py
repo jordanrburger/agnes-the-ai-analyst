@@ -24,6 +24,8 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
+_LOGIN_CSRF = "test-login-csrf-0123456789abcdef"
+
 BASE = "apps.example.com"
 APP_ORIGIN = f"https://s.{BASE}/"
 
@@ -117,7 +119,8 @@ def test_password_form_post_returns_the_visitor_to_the_app_origin(web_client, ap
     _seed_password_user("pwnext@test.com", "pw_next_1", pw)
     resp = web_client.post(
         "/auth/password/login/web",
-        data={"email": "pwnext@test.com", "password": pw, "next": APP_ORIGIN},
+        data={"email": "pwnext@test.com", "password": pw, "next": APP_ORIGIN, "csrf_token": _LOGIN_CSRF},
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert resp.status_code == 302
@@ -135,7 +138,9 @@ def test_password_form_post_still_refuses_a_hostile_next(web_client, apps_on, ho
             "email": f"pwh{abs(hash(hostile)) % 10000}@test.com",
             "password": pw,
             "next": hostile,
+            "csrf_token": _LOGIN_CSRF,
         },
+        cookies={"web_csrf": _LOGIN_CSRF},
         follow_redirects=False,
     )
     assert resp.status_code == 302
