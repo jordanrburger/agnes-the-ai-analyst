@@ -1202,6 +1202,37 @@ def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+def _validate_search_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("search")
+    if not isinstance(section, dict):
+        return
+    from src.orchestrator_security import is_llm_base_url_host_allowed
+
+    for part in ("embeddings", "reranker"):
+        node = section.get(part)
+        if not isinstance(node, dict):
+            continue
+        url = node.get("url")
+        if isinstance(url, str) and url.strip() and not is_llm_base_url_host_allowed(url):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "llm_base_url_host_not_allowed",
+                    "field": f"search.{part}.url",
+                    "env_var": "AGNES_LLM_BASE_URL_HOST_ALLOWLIST",
+                    "message": (
+                        f"search.{part}.url names a host that is not allowlisted. The search API key is sent "
+                        "there as a bearer token, so the host must be listed in "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST (comma-separated host[:port]) on the deployment."
+                    ),
+                },
+            )
+    reranker = section.get("reranker")
+    template = reranker.get("prompt_template") if isinstance(reranker, dict) else None
+    if template is not None and str(template).strip().lower() not in ("", "none", "qwen3"):
+        raise HTTPException(status_code=422, detail="search.reranker.prompt_template must be none or qwen3")
+
+
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
     section = sections.get("certified_queries")
     if not isinstance(section, dict) or section.get("check_time") is None:
@@ -3561,6 +3592,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_exchanges",
     "agent_handoffs",
     "standing_instructions",
+    "search",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -3840,6 +3872,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_exchanges": "live",
     "agent_handoffs": "live",
     "standing_instructions": "live",
+    "search": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -5065,6 +5098,104 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
+        },
+    },
+    "search": {
+        "embeddings": {
+            "kind": "object",
+            "hint": "The embedding model that lets artifact search rank by meaning. Used only while better_search is on.",
+            "fields": {
+                "url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Address of an OpenAI-compatible embeddings endpoint, for example "
+                        "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty turns semantic artifact search off. Read on every call."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Model name the endpoint serves, for example BAAI/bge-m3. Changing it re-indexes every artifact. Read on every call.",
+                },
+                "model_revision": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Optional label of the model's weights, for example a release tag. Changing it re-indexes "
+                        "every artifact, for a new model served under the same name. Read on every call."
+                    ),
+                },
+                "dimensions": {
+                    "kind": "int",
+                    "default": 1024,
+                    "hint": "Length of the vectors the model returns (1024 for BAAI/bge-m3). Read on every call.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": "How long a search waits for the query's embedding, in milliseconds. Read on every call.",
+                },
+                "batch": {
+                    "kind": "int",
+                    "default": 32,
+                    "hint": "Sections sent to the model in one request while indexing. Read on every call.",
+                },
+            },
+        },
+        "reranker": {
+            "kind": "object",
+            "hint": "An optional re-ranking model that reorders the best artifact search results. Used only while better_search is on.",
+            "fields": {
+                "url": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "Address of a rerank endpoint taking {model, query, documents} (the vLLM and Jina shape), "
+                        "for example http://models.internal:8000/v1/rerank. Its host must be in the deployment's "
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty skips re-ranking. Read on every call."
+                    ),
+                },
+                "model": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Model name the endpoint serves, for example BAAI/bge-reranker-v2-m3 or Qwen/Qwen3-Reranker-4B. Read on every call.",
+                },
+                "prompt_template": {
+                    "kind": "select",
+                    "options": ["none", "qwen3"],
+                    "default": "none",
+                    "hint": "qwen3 wraps the query and passages in the prompt Qwen3 rerankers expect; none sends them as they are. Read on every call.",
+                },
+                "timeout_ms": {
+                    "kind": "int",
+                    "default": 800,
+                    "hint": "How long a search waits for the re-ranking, in milliseconds. Read on every call.",
+                },
+                "top_n": {
+                    "kind": "int",
+                    "default": 20,
+                    "hint": "How many of the best results are re-ranked. Read on every call.",
+                },
+                "passage_chars": {
+                    "kind": "int",
+                    "default": 1200,
+                    "hint": (
+                        "Longest passage of an artifact sent to the re-ranking model, in characters. Each "
+                        "result sends its title and best section, plus its second-best section when both fit "
+                        "together in this length. Smaller is faster. Read on every call."
+                    ),
+                },
+            },
+        },
+        "deadline_ms": {
+            "kind": "int",
+            "default": 1500,
+            "hint": (
+                "Total time a semantic artifact search may take, in milliseconds. Past it the search answers "
+                "with word matching only. Read on every call."
+            ),
         },
     },
     "agent_handoffs": {
@@ -8247,7 +8378,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Better artifact search: a query matches an artifact containing any of its words instead of "
                 "requiring all of them, ranked by weighted relevance (title over summary over text). Snippets come "
-                "from the current version. OFF by default. Takes effect on the next request."
+                "from the current version. With an embedding model set under search.embeddings, a search also "
+                "ranks by meaning and names the section that matched best. OFF by default. Takes effect on the "
+                "next request."
             ),
         },
         "artifact_web_editor": {
@@ -10883,6 +11016,7 @@ def update_server_config(
 
     _validate_retention_section(request.sections)
     _validate_graph_section(request.sections)
+    _validate_search_section(request.sections)
     _validate_certified_queries_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.

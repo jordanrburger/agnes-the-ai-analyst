@@ -32,6 +32,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `anthropic` Anthropic API — Sends prompts through the broker and server-side components
   - → `vertex` Google Vertex AI — Sends prompts, keyless
   - → `openaiCompat` OpenAI-compatible endpoint — Sends prompts to a configured base URL
+  - → `searchModels` Search model server — Embeds artifact sections and search queries; re-ranks search results
   - → `geminiApi` Google Gemini API — Sends prompts with the AI key
   - → `openaiApi` OpenAI API — Sends prompts with the AI key
   - → `llmDispatcher` LLM dispatcher — Optionally forwards model calls
@@ -1197,6 +1198,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
+  - → `apiSearchModelClient` Search model client — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - → `apiArtifactsBlobStore` Artifacts blob store — Uploads design-system bundle versions; probes the store [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Reads data manifests and snapshots; queues a shared refresh [in-process]
@@ -1348,6 +1350,19 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
   - ← `apiArtifactsService` Artifacts service — Writes and streams version blobs; presigns raw downloads [in-process]
   - ← `apiArtifactsLiveData` Artifacts live data — One JSON object per query for shared snapshots [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Deletes and lists artifact objects [in-process]
+
+##### Search model client — `apiSearchModelClient`
+
+*Component · Python, httpx*
+
+The embedding and re-ranking calls of artifact search. Each call runs in a separate isolated Python worker process (a small pool of idle workers kept warm) that receives the request and the API key over stdin; the caller kills the process at its deadline or when it is abandoned, and at most eight calls run at once, so a stalled model server can never hold a request or job past its budget. The key is read from the vault on every call, never placed in argv or the environment. Behind better_search.
+
+- Uses:
+  - → `searchModels` Search model server — Embedding and re-ranking requests from a separate worker process per call, killed at its deadline [HTTPS]
+  - → `appState` App state — Reads the search model API key from the vault on every call [SQL]
+- Used by:
+  - ← `apiArtifacts` Artifacts API — Embeds a search query and re-ranks the best artifacts the caller may read [in-process]
+  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Embeds heading sections of home documents and Pages for semantic search [in-process]
 
 ##### Content systems — `apiContentSystems`
 
@@ -2912,7 +2927,7 @@ knowledge-repository-index: after every change of a person's repository HEAD (a 
 
 *Component · Python*
 
-Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
+Artifacts background work: draining the two-phase blob-deletion outbox, expiring reserved uploads and reconciling the bucket under one instance-wide lease; LLM summaries and the code review that viewer-mode live data waits on; usage telemetry export; the search index job, which with better search on also splits each live head and the head of each live, non-trashed Page into heading sections and stores their embeddings, replacing an artifact's sections only when its generation is newer. GC never decides a key is safe to delete, and a head version without a passing review never hands reader rows to author JavaScript.
 
 - Uses:
   - → `apiArtifactsBlobStore` Artifacts blob store — Deletes and lists artifact objects [in-process]
@@ -2922,7 +2937,8 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - → `apiNotify` Notifications and operator mirrors — Notifies the author of a review verdict [in-process]
   - → `otlpCollector` OTLP collector — Artifact usage as OTLP logs [HTTPS]
   - → `coordination` Coordination backend — artifacts-reconcile lease [Redis]
-  - → `appState` App state — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
+  - → `appState` App state — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections [SQL]
+  - → `apiSearchModelClient` Search model client — Embeds heading sections of home documents and Pages for semantic search [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Queues an admin-triggered GC [job queue]
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
@@ -3192,6 +3208,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiMcpSources` MCP sources — mcp_sources, tool_registry, tool grants and source status [SQL]
   - ← `apiMcpConnector` Universal MCP connector — mcp_sources, tool_registry and per-user OAuth tokens [SQL]
   - ← `apiWorkflows` Workflows API — Workflow definitions, activations, runs, approvals and receipts [SQL]
+  - ← `apiSearchModelClient` Search model client — Reads the search model API key from the vault on every call [SQL]
   - ← `apiArtifacts` Artifacts API — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
   - ← `apiArtifactsReader` Artifacts reader host — Artifacts, comments, shares and reader sessions [SQL]
   - ← `apiArtifactsService` Artifacts service — Artifacts, versions, threads, decisions and links [SQL]
@@ -3264,7 +3281,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
-  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters and usage records [SQL]
+  - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 
 ### Extracts tree — `extracts`
@@ -3733,6 +3750,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Google Gemini API** — `geminiApi`: Gemini models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI API** — `openaiApi`: OpenAI models the in-process LLM runtime reaches with the AI key. Linked to: `agnes`.
 - **OpenAI-compatible endpoint** — `openaiCompat`: LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL. Linked to: `agnes`, `wkAnonymize`, `wkLlmClient`.
+- **Search model server** — `searchModels`: Embedding and re-ranking models, typically vLLM on the instance's own network, that artifact search reaches by the URLs in the search settings. Linked to: `agnes`, `apiSearchModelClient`.
 - **LLM dispatcher** — `llmDispatcher`: Optional proxy the broker forwards /v1/messages to instead of Anthropic. Linked to: `agnes`, `apiBroker`.
 - **Gemini Live API** — `geminiLive`: Realtime voice model for phone and browser calls. Linked to: `agnes`, `apiVoice`.
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`, `workstation`.

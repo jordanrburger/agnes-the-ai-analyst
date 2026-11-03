@@ -3174,7 +3174,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Better artifact search: match any query word instead of all, snippets from the current version. "
-            "Later phases (section index, vectors, re-ranking) ship behind the same switch."
+            "With an embedding model under search.embeddings, also ranks by meaning over heading sections "
+            "and falls back to word matching when the model is unavailable."
         ),
     ),
     Switch(

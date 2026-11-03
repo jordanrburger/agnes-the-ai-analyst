@@ -16,6 +16,7 @@ from src.artifacts.errors import (
     StorageFailed,
 )
 from src.artifacts.import_context import ImportAborted, ImportMismatch
+from src.artifacts.links import enqueue_page_index
 from src.repositories import artifact_pages_repo
 
 
@@ -355,7 +356,8 @@ class ArtifactPagesService:
             page = self.repo.trash(artifact_id, page_id, trashed=trashed, conn=conn)
             if page is None:
                 raise NotFound("Page not found")
-            return page
+        enqueue_page_index(artifact_id)
+        return page
 
     def write_version(
         self,
@@ -503,6 +505,7 @@ class ArtifactPagesService:
             if isinstance(exc, ArtifactError):
                 raise
             raise StorageFailed("Could not publish the page; no new version is visible") from exc
+        enqueue_page_index(artifact_id)
         return {**self.repo.version(page_id, number), "artifact_id": artifact_id}
 
     def _write_imported(

@@ -12716,7 +12716,16 @@ def register_foundation_tools(
                     current version's summary and tags and the text of
                     the current document. Ranked by relevance; each row then
                     carries ``search_snippet`` (an HTML-escaped excerpt with
-                    the matches in ``<mark>``).
+                    the matches in ``<mark>``). Where better search is on,
+                    the answer adds ``search_mode`` (``semantic`` = ranked by
+                    meaning, then ``reranked`` says whether the re-ranking
+                    model reordered it; ``degraded`` = word matching only),
+                    ``partial`` (true when the search deadline skipped or cut
+                    a stage, e.g. snippets or re-ranking) and a
+                    semantic row may carry ``best_section``
+                    ``{heading, snippet, page_id, page_title}``: the part of
+                    the document, or of one of its Pages (``page_id`` set),
+                    that matched best.
             tag:    Only artifacts carrying this one of your private labels
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``

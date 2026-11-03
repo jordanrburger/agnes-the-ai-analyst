@@ -6715,6 +6715,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/search/api-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Search Key Status
+         * @description Whether the API key sent to the search embedding and re-ranking models is stored. Never the value.
+         */
+        get: operations["get_search_key_status_api_admin_search_api_key_get"];
+        /**
+         * Set Search Key
+         * @description Store or rotate the search models' API key in the vault. Write-only; the next call sends it.
+         */
+        put: operations["set_search_key_api_admin_search_api_key_put"];
+        post?: never;
+        /**
+         * Clear Search Key
+         * @description Clear the search models' API key; the models are then called without one.
+         */
+        delete: operations["clear_search_key_api_admin_search_api_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-annotations": {
         parameters: {
             query?: never;
@@ -13635,7 +13663,16 @@ export interface paths {
          *     Content admin, ``403 admin_required`` for anyone else). ``q`` searches title, owner name/email, the caller's own
          *     tags, the head version's summary and keywords and the text of the head
          *     document, ranked by relevance unless ``sort`` says otherwise (each row
-         *     then carries ``search_snippet``); ``tag`` filters to one
+         *     then carries ``search_snippet``). With the ``better_search`` switch on and
+         *     a search ranked by relevance, the response adds ``search_mode``:
+         *     ``semantic`` when the configured embedding model ranked the results by
+         *     meaning (each row may then carry ``best_section``
+         *     ``{heading, snippet, page_id, page_title}``, ``page_id`` null for the home document,
+         *     paging covers at most 200 results and ``reranked`` says whether the
+         *     re-ranking model reordered them), ``degraded`` when it fell back to
+         *     word matching, and ``partial`` is true when the search deadline cut or
+         *     skipped a stage (re-ranking, snippets, or the meaning ranking itself);
+         *     ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
          *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
          *     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -39683,6 +39720,32 @@ export interface components {
             /** Unreadable Tables */
             unreadable_tables?: string[] | null;
         };
+        /**
+         * ArtifactBestSection
+         * @description The section of the current document, or of one of its Pages, that best matches a semantic search.
+         */
+        ArtifactBestSection: {
+            /**
+             * Heading
+             * @description Heading path of the section, levels joined by ' > '; empty before the first heading.
+             */
+            heading: string;
+            /**
+             * Page Id
+             * @description The Page the section belongs to, for a link to /artifacts/{id}/pages/{page_id}; null for the home document.
+             */
+            page_id?: string | null;
+            /**
+             * Page Title
+             * @description Title of that Page; null for the home document.
+             */
+            page_title?: string | null;
+            /**
+             * Snippet
+             * @description The start of the section's text, plain text.
+             */
+            snippet: string;
+        };
         /** ArtifactByShareResponse */
         ArtifactByShareResponse: {
             /** Head Version */
@@ -40898,6 +40961,8 @@ export interface components {
              * @description Every normalized topic of the head version's keywords, stoplist removed, no limit.
              */
             all_topics?: string[] | null;
+            /** @description With a search term and semantic search on: the section of the current document that matched best. */
+            best_section?: components["schemas"]["ArtifactBestSection"] | null;
             /** @description What the caller may do with this row, so a client never has to guess. */
             capabilities?: components["schemas"]["ArtifactCapabilities"] | null;
             /** Chat Agent Id */
@@ -41086,6 +41151,21 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /**
+             * Partial
+             * @description Only with search_mode set: true when the search deadline skipped or cut a stage (the meaning ranking, re-ranking or the match snippets), so the results are complete but carry less ranking or fewer snippets.
+             */
+            partial?: boolean | null;
+            /**
+             * Reranked
+             * @description Only with search_mode semantic: true when the re-ranking model reordered the best results, false when it is not configured, failed or ran out of time and the results keep the order of the meaning and word ranking combined.
+             */
+            reranked?: boolean | null;
+            /**
+             * Search Mode
+             * @description Only with better search on and a search term ranked by relevance: semantic when the results were ranked by meaning, degraded when the instance fell back to word matching.
+             */
+            search_mode?: ("semantic" | "degraded") | null;
             /** Total */
             total: number;
             /** View */
@@ -67586,6 +67666,19 @@ export interface components {
              */
             label: boolean;
         };
+        /** SearchKeyBody */
+        SearchKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * SearchKeyStatus
+         * @description Whether the search models' API key is stored. Never its value.
+         */
+        SearchKeyStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
         /** SecretValueBody */
         SecretValueBody: {
             /** Value */
@@ -93862,6 +93955,143 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_search_key_status_api_admin_search_api_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_search_key_api_admin_search_api_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_search_key_api_admin_search_api_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

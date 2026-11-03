@@ -1680,6 +1680,145 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
+**Semantic search (same switch).** When `search.embeddings.url` and `.model` are set
+and the database has the `vector` extension, the `artifacts-index` job also splits
+the head version into heading sections and stores their embeddings in
+`artifact_search_sections` (one row per section, primary key `artifact_id, page_id,
+ordinal`; `page_id` `''` is the home document). A section is the text under a `#`,
+`##` or `###` heading of the retained Markdown source (an HTML-only version is one
+section of its text), prefixed with `title > heading path`; a section over 3,200
+characters is windowed with 400 overlap (`src/ingest/chunking.py`, the Collections
+windows), and the artifact's recorded decisions are one more section, `Decisions`.
+Each job takes a `generation` (a database clock read before it reads the artifact).
+A write and a clear both hold the artifact's advisory lock
+(`artifact_search_sections:<id>`) for their transaction. A write replaces all of the
+artifact's rows only when the stored generation is older than the job's, the artifact's
+head is still the version it indexed and still live, and the configured model still has
+the fingerprint it embedded with. A non-live head clears the rows and leaves one
+tombstone row (no embedding, empty fingerprint) carrying the clearing job's generation,
+so a late write from an older job cannot bring them back, and a clear older than the
+stored rows is skipped. Every write also records what the index was built from: each
+row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
+title>`, and each Page row's `page_version` is the Page head it was read from. The sweep
+backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
+an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
+endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
+that differs from the one Postgres computes for its live Pages now (empty while
+`artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
+index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
+2) therefore re-indexes every artifact indexed before, and turning the knowledge switch on
+re-indexes every artifact with Pages. An embedding failure clears the artifact's rows the
+same fenced way (a tombstone with the job's generation), so a title, decision or Page
+change that could not be embedded is not left looking fresh and the sweep retries it.
+
+**Pages.** With `artifact_knowledge_spaces` on, the same job and the same write index the
+head Markdown (`source.md`) of each live, non-trashed Page: its sections carry `page_id`
+= the Page id and are prefixed `artifact title > page title > heading path`. One
+artifact's rows are its home document plus its Pages, replaced together under the fence
+above; a home document without sections keeps an empty `page_id = ''` row so the sweep
+sees it as indexed. The object-store reads are bounded: each Page is streamed and read
+only up to four bytes per remaining character of the budget, at most 400,000 characters
+of Page text and 200 Page sections per artifact, Pages in their navigation order. Publishing
+a Page version and trashing or restoring a Page enqueue the artifact's index job (only
+with `better_search` on). The job compares the artifact's live Pages (id, head version,
+title) before and after its write and runs again when they changed, as it does for
+decisions, because the job's idempotency key folds an enqueue into a job that is already
+running. After three attempts it stops and reports `stale`; the stored stamp is the one it
+read, so the next sweep picks the artifact up, as it does for an enqueue lost any other
+way. Pages share the artifact's access, so the candidate query's visibility predicate
+covers them; it also drops rows of a Page trashed since the last write, rows whose
+`page_version` is no longer the Page's head (an edit waiting for its job never returns
+the removed text) and, with the knowledge switch off, every Page row.
+
+**Trashed artifacts.** Semantic search is for live knowledge: the indexer clears a
+trashed artifact's section rows with the fenced clear, the write fence refuses rows for a
+trashed artifact, the candidate query drops trashed artifacts whatever
+`include_trashed` says (the word-matching list keeps listing them for their owner and
+Admins), and the sweep picks up a trashed artifact that still has rows. Trashing and
+restoring an artifact enqueue its index job (with `better_search` on).
+
+**The `vector` extension added later.** Migration 0470 creates the `embedding` column as
+`vector` when it can create the extension and as `real[]` otherwise, and search stays on
+word matching while it is `real[]`. To turn semantic search on afterwards, install
+pgvector on the Postgres server (and run `CREATE EXTENSION vector` as a database owner
+when the Agnes role may not create it). The next index sweep with the switch on and an
+embedding model configured converts the column under the
+`artifact_search_sections:schema` advisory lock: it creates the extension when it can,
+deletes the section rows (they are derived data) and changes the column to `vector`, and
+the same sweep starts filling it again. Until the extension exists the sweep logs that
+search waits for it and changes nothing.
+
+**The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
+expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
+`ix_artifact_search_sections_hnsw_<dims>` on
+`(embedding::vector(<dims>)) vector_cosine_ops` where
+`vector_dims(embedding) = <dims>` (home and Page rows alike), so rows of another length
+never break it; once it is valid the sweep drops the earlier home-only index
+`ix_artifact_search_sections_embedding_hnsw_<dims>`. It is built
+with `CREATE INDEX CONCURRENTLY` under a session advisory lock (one builder at a time,
+writes are not blocked), and an invalid leftover of a failed build is dropped and built
+again. An index for an earlier dimension stays until an operator drops it.
+
+`GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
+relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word
+matches of the query are fetched (ids, titles and summaries only, under the list's own
+visibility predicate and filters), takes the 100 artifacts whose best section is closest
+to the query among the artifacts the caller may list, under the same predicate
+(`_list_view_where`, restricted agent and shared-session scope included), and fuses both
+lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the HNSW
+index for the configured dimensions is valid, the closest artifacts come from the 400
+nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
+access predicate is applied to that small set, and every section of the surviving
+artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
+with the 1,000 nearest sections and then falls back to the exact scan under the access
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. Without the
+index the exact scan runs directly. With `search.reranker.*` set, the best `top_n` are
+re-ranked on their title and best section, plus the second-best section only when both
+together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
+each passage), all of them from artifacts the caller may read. Only the returned page is
+then fetched in full. Paging covers at most 200 results. Each row may carry `best_section {heading,
+snippet, page_id, page_title}` (only when the section belongs to the head version the row
+shows; `page_id` and `page_title` are null for the home document, and a Page hit links to
+`/artifacts/<id>/pages/<page_id>`); such a row's
+`search_snippet` is that section's text, and only rows without one run the highlighted
+word-match snippet query. The
+response says `search_mode: semantic` with `reranked: true` when the re-ranking model
+reordered the results, `false` when it is not configured, failed or ran out of time and
+the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a
+monotonic start. The deadline bounds model calls and database statements; a response may
+come back partial. Each model call gets the smaller of its own timeout and the time left,
+asks for an unencoded answer (`Accept-Encoding: identity`) so every received chunk is
+checked against the deadline and the size cap, and is closed from the caller's side when
+the time runs out (connecting, waiting for headers and a slowly trickling answer included).
+Each call runs in a separate worker process (`src/artifacts/search_model_worker.py`,
+started as `python -I` so it imports only the standard library and httpx, never the
+app, a database engine or a pool): the caller hands it the URL, body, headers (the
+vault key read for this call) and the time left over a pipe, waits on the pipe with the
+deadline, and kills the process when the time runs out or the search cancels the call,
+so no thread or slot can stay held by an endpoint that never finishes its headers or by
+a blocking name lookup. Workers start lazily per app process (a forked process starts its
+own), at most two stay idle between calls with one spare kept warm, a worker that
+answered is reused and a killed one is replaced; the process hop adds well under a
+millisecond to a call. The worker also sets an alarm of the call's timeout plus two
+seconds and exits when its pipe closes, so it never outlives its caller. At most eight
+model calls run at once per process; a search that finds every slot taken does not wait: without an
+embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
+fused order with `reranked: false`. Every database statement of the search runs under a
+`statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
+the one budget, and waiting for a free pooled connection is bounded by it too. When the
+deadline has passed before the word-matching fallback starts, the fallback still gets
+500 ms; if that runs out too, the response is an empty page with `partial: true`.
+Re-ranking leaves 150 ms for fetching the page; with under 50 ms left the match snippets
+are skipped and the rows come back without `search_snippet`. Whenever the deadline or a
+busy model slot skipped or cut a stage, the response carries `partial: true`
+(`search_mode` still says which ranking the rows have). An embedding failure, missing
+configuration, missing `vector` extension, or a candidate query or page fetch that runs
+past the deadline answers the word-matching list above with `search_mode: degraded`. A
+search that finds sections built for another model enqueues the index refresh after the
+response is sent, never on the request path. The models get the
+optional vault row `search/api_key` as a bearer token, and their hosts must be in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist of the AI base URL.
+
 The index lives in `artifact_search_index` (one row per artifact, built from
 the head version) and is filled by the `artifacts-index` worker job, never by
 a migration: it is enqueued, idempotently per artifact, after a publish, a head
