@@ -106,15 +106,19 @@ export function passwordProblem(
   if (reach !== 'public' || !requirePassword) return null
   const password = typed.trim()
   if (!password) return stored ? null : 'Enter a password, or untick Require a password.'
-  return password.length < MIN_LINK_PASSWORD_LENGTH
+  return Array.from(password).length < MIN_LINK_PASSWORD_LENGTH
     ? `The password needs at least ${MIN_LINK_PASSWORD_LENGTH} characters.`
     : null
 }
 
 export function serverMessage(error: Error): string {
-  if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
-    const { message } = error.detail as { message?: unknown }
+  if (!(error instanceof ApiError)) return error.message
+  const [firstFieldError] = error.fieldErrors
+  if (firstFieldError) return firstFieldError.message
+  if (error.detail && typeof error.detail === 'object') {
+    const { message, error: code } = error.detail as { message?: unknown; error?: unknown }
     if (typeof message === 'string' && message) return message
+    if (typeof code === 'string' && code) return code
   }
   return error.message
 }

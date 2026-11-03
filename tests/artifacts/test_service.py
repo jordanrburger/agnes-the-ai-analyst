@@ -933,8 +933,10 @@ def test_a_short_password_is_refused_on_every_write_and_leaves_nothing_behind(sv
 
 def test_a_short_password_stored_before_the_minimum_survives_a_link_rotation(svc):
     pub = _create(svc)
-    svc.repo.update_settings(pub["id"], password_hash=hash_secret("x"))
+    stored = hash_secret("x")
+    svc.repo.update_settings(pub["id"], password_hash=stored)
     assert svc.rotate_link(actor=U1, artifact_id=pub["id"])["has_password"] is True
+    assert svc.repo.get(pub["id"])["password_hash"] == stored
 
 
 def test_a_password_is_refused_on_a_signed_in_only_artifact(svc):
