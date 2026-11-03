@@ -1,6 +1,6 @@
 import { Button, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
 import {
@@ -43,7 +43,7 @@ function GroupField({
   listId: string
   title: string
   disabled: boolean
-  onSave: (next: string) => void
+  onSave: (next: string) => Promise<void>
 }) {
   const [draft, setDraft] = useState(value)
   return (
@@ -58,7 +58,7 @@ function GroupField({
         onValueChange={setDraft}
         onBlur={() => {
           const next = draft.trim()
-          if (next !== value) onSave(next)
+          if (next !== value) onSave(next).catch(() => setDraft(value))
         }}
         onKeyDown={(event: { key: string; target: EventTarget }) => {
           if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
@@ -99,29 +99,45 @@ export function SpaceSettings({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => client.spaces(id),
   })
-  const refresh = () => cache.invalidateQueries({ queryKey: KEYS.detail(id) })
+  const curationKey = ['artifact-detail', id, 'space-curation']
+  const refresh = () =>
+    cache.invalidateQueries({
+      queryKey: KEYS.detail(id),
+      predicate: (query) => query.queryKey[2] !== 'space-curation',
+    })
+  const chain = useRef<Promise<unknown>>(Promise.resolve())
 
-  const save = async (patch: Partial<CurationInput>) => {
-    const current = curation.data
-    if (!current) return
-    try {
-      await client.saveSpaceCuration(id, {
-        base_revision: current.revision,
-        base_incarnation: current.incarnation,
-        home_mode: current.home_mode,
-        index_layout: current.index_layout,
-        navigation_enabled: current.navigation_enabled,
-        map_initially_open: current.map_initially_open,
-        members: current.members.map((m) => ({ id: m.id, group_label: m.group_label ?? null })),
-        ...patch,
-      })
-      toast.success('Saved')
-    } catch (error) {
-      toast.error(errorText(error, 'The space couldn’t be saved. It shows the latest version now.'))
-      throw error
-    } finally {
-      await refresh()
+  const body = (next: Curation): CurationInput => ({
+    base_revision: next.revision,
+    base_incarnation: next.incarnation,
+    home_mode: next.home_mode,
+    index_layout: next.index_layout,
+    navigation_enabled: next.navigation_enabled,
+    ...(next.map_enabled ? { map_initially_open: next.map_initially_open } : {}),
+    members: next.members.map((m) => ({ id: m.id, group_label: m.group_label ?? null })),
+  })
+
+  const save = (patch: (current: Curation) => Partial<Curation>, { loud = false } = {}) => {
+    const run = async () => {
+      const current = cache.getQueryData<Curation>(curationKey)
+      if (!current) return
+      const next = { ...current, ...patch(current) }
+      cache.setQueryData(curationKey, next)
+      try {
+        const saved = (await client.saveSpaceCuration(id, body(next))) as Curation
+        cache.setQueryData(curationKey, saved)
+        toast.success('Saved')
+      } catch (error) {
+        if (loud) toast.error(errorText(error, 'That change couldn’t be saved.'))
+        await cache.invalidateQueries({ queryKey: curationKey })
+        throw error
+      } finally {
+        void refresh()
+      }
     }
+    const queued = chain.current.then(run, run)
+    chain.current = queued.catch(() => undefined)
+    return queued as Promise<void>
   }
 
   const titles = new Map((members.data?.data ?? []).map((m) => [m.id, m.title]))
@@ -130,46 +146,54 @@ export function SpaceSettings({
   const locked = curation.data?.partial === true
   const path = [...spacePath]
 
-  const move = (from: number, to: number) => {
-    const next = [...order]
-    const [item] = next.splice(from, 1)
-    if (!item) return
-    next.splice(to, 0, item)
-    void save({
-      members: next.map((m) => ({ id: m.id, group_label: m.group_label ?? null })),
-    }).catch(() => undefined)
-  }
-  const setGroup = (memberId: string, label: string) => {
-    void save({
-      members: order.map((m) => ({
-        id: m.id,
-        group_label: m.id === memberId ? label || null : (m.group_label ?? null),
-      })),
-    }).catch(() => undefined)
-  }
+  const move = (from: number, to: number, memberId: string) =>
+    void save(
+      (c) => {
+        const next = [...c.members]
+        const at = next.findIndex((m) => m.id === memberId)
+        if (at < 0) return {}
+        const [item] = next.splice(at, 1)
+        const target = Math.max(0, Math.min(next.length, at + (to - from)))
+        if (item) next.splice(target, 0, item)
+        return { members: next }
+      },
+      { loud: true },
+    ).catch(() => undefined)
+  const setGroup = (memberId: string, label: string) =>
+    save(
+      (c) => ({
+        members: c.members.map((m) =>
+          m.id === memberId ? { ...m, group_label: label || null } : m,
+        ),
+      }),
+      { loud: true },
+    )
   const remove = async (memberId: string) => {
-    const before = order.map((m) => ({ id: m.id, group_label: m.group_label ?? null }))
+    const index = order.findIndex((m) => m.id === memberId)
+    const removed = order[index]
     const title = titles.get(memberId) ?? 'The document'
     try {
       await client.removeSpaceMember(id, memberId)
-      await refresh()
+      await cache.invalidateQueries({ queryKey: KEYS.detail(id) })
       toast.success(`${title} removed from this space`, {
         action: {
           label: 'Undo',
           onClick: () => {
             void (async () => {
               await client.addSpaceMember(id, memberId)
-              const fresh = (await client.spaceCuration(id)) as Curation
-              await client.saveSpaceCuration(id, {
-                base_revision: fresh.revision,
-                base_incarnation: fresh.incarnation,
-                home_mode: fresh.home_mode,
-                index_layout: fresh.index_layout,
-                navigation_enabled: fresh.navigation_enabled,
-                map_initially_open: fresh.map_initially_open,
-                members: before,
-              })
-              await refresh()
+              await cache.invalidateQueries({ queryKey: KEYS.detail(id) })
+              if (locked || !removed) {
+                toast.success(`${title} is back, at the end of the list`)
+                return
+              }
+              await save(
+                (c) => {
+                  const rest = c.members.filter((m) => m.id !== memberId)
+                  rest.splice(Math.min(index, rest.length), 0, removed)
+                  return { members: rest }
+                },
+                { loud: true },
+              )
             })().catch((error) => toast.error(errorText(error, 'It couldn’t be put back.')))
           },
         },
@@ -269,32 +293,34 @@ export function SpaceSettings({
             description="What readers see when they open this space."
             value={c.home_mode}
             items={HOME}
-            disabled={!manage}
-            save={(next) => save({ home_mode: next as CurationInput['home_mode'] })}
+            disabled={!manage || locked}
+            save={(next) => save(() => ({ home_mode: next as Curation['home_mode'] }))}
           />
           {c.home_mode === 'index' && (
             <SelectRow
               label="Overview layout"
               value={c.index_layout}
               items={LAYOUT}
-              disabled={!manage}
-              save={(next) => save({ index_layout: next as CurationInput['index_layout'] })}
+              disabled={!manage || locked}
+              save={(next) => save(() => ({ index_layout: next as Curation['index_layout'] }))}
             />
           )}
           <SwitchRow
             label="Show the path on the published page"
             description="A slim bar with the way back through the space."
             checked={c.navigation_enabled}
-            disabled={!manage}
-            save={(next) => save({ navigation_enabled: next })}
+            disabled={!manage || locked}
+            save={(next) => save(() => ({ navigation_enabled: next }))}
           />
-          <SwitchRow
-            label="Open the map when readers arrive"
-            description="Readers can always open it themselves."
-            checked={c.map_initially_open}
-            disabled={!manage}
-            save={(next) => save({ map_initially_open: next })}
-          />
+          {c.map_enabled && (
+            <SwitchRow
+              label="Open the map when readers arrive"
+              description="Readers can always open it themselves."
+              checked={c.map_initially_open}
+              disabled={!manage || locked}
+              save={(next) => save(() => ({ map_initially_open: next }))}
+            />
+          )}
           {appearsIn}
         </SettingGroup>
         <div className="tw:text-sm tw:text-muted-foreground">

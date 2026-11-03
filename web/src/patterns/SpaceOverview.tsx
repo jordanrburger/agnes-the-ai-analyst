@@ -99,7 +99,9 @@ export function SpaceOverview({
           {summary && <p className="space-overview__summary">{summary}</p>}
           {state === 'ready' && (
             <p className="space-overview__count">
-              {rows.length === 1 ? '1 document' : `${rows.length}${more ? '+' : ''} documents`}
+              {rows.length === 1 && !more
+                ? '1 document'
+                : `${rows.length}${more ? '+' : ''} documents`}
             </p>
           )}
         </header>

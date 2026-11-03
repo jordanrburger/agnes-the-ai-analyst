@@ -14,22 +14,23 @@ describe('ReorderList', () => {
     render(<ReorderList label="Docs" items={items} onMove={onMove} />)
     const handle = screen.getByRole('button', { name: /Move Beta/ })
     fireEvent.keyDown(handle, { key: 'ArrowUp', altKey: true })
-    expect(onMove).toHaveBeenCalledWith(1, 0)
+    expect(onMove).toHaveBeenCalledWith(1, 0, 'b')
     fireEvent.keyDown(handle, { key: 'ArrowDown', altKey: true })
-    expect(onMove).toHaveBeenCalledWith(1, 2)
+    expect(onMove).toHaveBeenCalledWith(1, 2, 'b')
     fireEvent.keyDown(handle, { key: 'ArrowDown' })
     expect(onMove).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('status').textContent).toBe('Moved to position 3 of 3.')
   })
 
   it('moves a dragged row onto the row it is dropped on', () => {
     const onMove = vi.fn()
     render(<ReorderList label="Docs" items={items} onMove={onMove} />)
-    const handle = screen.getByRole('button', { name: /Move Alpha/ })
-    fireEvent.dragStart(handle, { dataTransfer: { setData: () => undefined, effectAllowed: '' } })
+    const row = screen.getByText('Alpha').closest('li')!
+    fireEvent.dragStart(row, { dataTransfer: { setData: () => undefined, effectAllowed: '' } })
     const target = screen.getByText('Gamma').closest('li')!
     fireEvent.dragOver(target)
     fireEvent.drop(target)
-    expect(onMove).toHaveBeenCalledWith(0, 2)
+    expect(onMove).toHaveBeenCalledWith(0, 2, 'a')
   })
 
   it('is read-only without onMove and says so when empty', () => {

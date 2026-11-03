@@ -707,7 +707,6 @@ export function useArtifactViewer(
           api={api}
           id={id}
           shareId={a.share_id}
-          url={a.url}
           trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
           first={spaceHome.data}
           summary={a.head_summary}

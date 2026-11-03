@@ -56,7 +56,6 @@ function Row({ item, depth }: { item: ContentsItem; depth: number }) {
     <span className="contents-tree__name" aria-current={item.current ? 'page' : undefined}>
       {item.icon}
       <span className="contents-tree__text">{item.label}</span>
-      {item.current && <span className="tw:sr-only">, you are here</span>}
     </span>
   ) : (
     <AppLink

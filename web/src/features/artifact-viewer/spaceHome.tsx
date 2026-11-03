@@ -87,7 +87,6 @@ export function SpaceHome({
   api: ApiClient
   id: string
   shareId: string | null | undefined
-  url: string | null | undefined
   trail: string[] | null
   first: SpaceIndex
   summary?: string | null
