@@ -549,6 +549,16 @@ def test_the_preference_route_is_closed_while_the_switch_is_off(env, reply_email
     }
 
 
+def _queued_reply_payloads() -> list[dict]:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            sa.text("DELETE FROM jobs WHERE kind = 'artifact-reply-deliver' RETURNING payload_json, created_at")
+        ).all()
+    return [json.loads(r[0]) for r in sorted(rows, key=lambda r: r[1])]
+
+
 def test_a_mention_or_reply_job_for_a_page_trashed_meanwhile_sends_nothing(env, delivery, reply_emails, monkeypatch):
     from app import switches
     from app.worker.kinds_artifact_mentions import run_mention_delivery
@@ -563,10 +573,16 @@ def test_a_mention_or_reply_job_for_a_page_trashed_meanwhile_sends_nothing(env, 
         .json()["id"]
     )
     thread = _comment(env, _token("bob1"), page_id=page).json()["id"]
+    assert _reply(env, env["owner"], thread).status_code == 201
     assert _reply(env, env["owner"], thread, mentions=["bob1"]).status_code == 201
     mention_id = _pending_mention_id()
+    queued = _queued_reply_payloads()
     assert env["c"].delete(f"/api/artifacts/{env['id']}/pages/{page}", headers=env["owner"]).status_code == 204
 
-    assert _run_reply_jobs() == ["bob1"]
+    from app.worker.kinds_artifact_replies import run_reply_delivery
+
+    assert [p["user_id"] for p in queued] == ["bob1"]
+    for payload in queued:
+        run_reply_delivery(payload)
     run_mention_delivery({"mention_id": mention_id})
     assert delivery["sent"] == [] and delivery["hints"] == []
