@@ -5673,8 +5673,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "When the VM's daily backup and its quick restore check run, as a systemd calendar "
                 "expression in the VM's time zone (UTC unless the expression names another). Applied "
-                "within 5 minutes without a restart. Applies to instances deployed with the Terraform "
-                "customer-instance module."
+                "within 5 minutes without a restart. An expression the VM's systemd rejects is saved "
+                "here, but the default runs and agnes-db-backup-schedule.service fails. Applies to "
+                "instances deployed with the Terraform customer-instance module."
             ),
         },
         "full_restore_schedule": {
@@ -5685,8 +5686,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "database, as a systemd calendar expression. The expression also sets the interval: "
                 "'Sun 19:00:00' is weekly, '*-*-* 19:00:00' daily, '*-*-01 19:00:00' monthly. It "
                 "needs free disk space about the size of the database while it runs. Applied within "
-                "5 minutes without a restart. A failed restore fails the daily backup job until a "
-                "later restore passes."
+                "5 minutes without a restart. An expression the VM's systemd rejects is saved here, "
+                "but the default runs and agnes-db-backup-schedule.service fails. A failed restore "
+                "fails the daily backup job until a later restore passes."
             ),
         },
         "quick_check_skip_table_data": {

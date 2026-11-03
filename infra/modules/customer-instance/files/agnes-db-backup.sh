@@ -146,17 +146,19 @@ agnes_valid_calendar() {
 }
 
 agnes_write_timer_schedule() {
-    local timer="$1" key="$2" default="$3" value dir file wanted
+    local timer="$1" key="$2" default="$3" value dir file wanted rc=0
     value=$(agnes_backup_setting "$key" "$default")
     if ! agnes_valid_calendar "$value"; then
         logger -t agnes-db-backup "backup.$key is not a valid systemd calendar, using the default"
         value="$default"
+        rc=1
     fi
     dir="$SYSTEMD_DIR/$timer.d"
     file="$dir/schedule.conf"
     wanted=$(printf '[Timer]\nOnCalendar=\nOnCalendar=%s' "$value")
-    [ "$(cat "$file" 2>/dev/null)" = "$wanted" ] && return 0
-    mkdir -p "$dir" && printf '%s\n' "$wanted" > "$file"
+    [ "$(cat "$file" 2>/dev/null)" = "$wanted" ] && return "$rc"
+    mkdir -p "$dir" && printf '%s\n' "$wanted" > "$file" || rc=1
+    return "$rc"
 }
 
 agnes_apply_schedule() {
@@ -320,7 +322,7 @@ agnes_run_full_restore() {
         logger -t agnes-db-backup "full restore skipped: no Postgres side-car"
         return 0
     fi
-    if ! install -d -m 0750 "$FULL_RESTORE_DIR" || ! { exec 9> "$FULL_RESTORE_LOCK"; } 2>/dev/null; then
+    if ! mkdir -p -m 0750 "$FULL_RESTORE_DIR" || ! { exec 9> "$FULL_RESTORE_LOCK"; } 2>/dev/null; then
         agnes_send_alert "[agnes-db-backup] $LABEL | full-restore=FAILED cannot prepare $FULL_RESTORE_DIR"
         return 1
     fi
@@ -355,7 +357,7 @@ agnes_run_full_restore() {
 }
 
 agnes_drop_orphaned_full_restore_db() {
-    install -d -m 0750 "$FULL_RESTORE_DIR" || return 0
+    mkdir -p -m 0750 "$FULL_RESTORE_DIR" || return 0
     flock -n "$FULL_RESTORE_LOCK" docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
 }
 

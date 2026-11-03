@@ -576,7 +576,7 @@ grep -qF "systemctl daemon-reload" "$transcript" || fail "R: a pending change mu
 full_restore_run --apply-schedule || fail "R: a second apply must exit 0"
 grep -qF "systemctl daemon-reload" "$transcript" && fail "R: nothing pending must not reload systemd"
 printf 'backup:\n  full_restore_schedule: "not a calendar"\n' > "$instance_yaml"
-full_restore_run --apply-schedule || fail "R: an invalid schedule must not fail the apply"
+full_restore_run --apply-schedule && fail "R: an invalid schedule must fail the unit so monitoring sees it"
 grep -qxF "OnCalendar=Sun 19:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: an invalid schedule must fall back to the default"
 echo "OK: R — schedules reach the timers, and an invalid one falls back to the default"
 
