@@ -18,7 +18,7 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { ProseBlock } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
-import { collectionReaderHref } from './model'
+import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 
 const HTML_EDIT_UNAVAILABLE =
@@ -426,7 +426,7 @@ export function PagesSection({
   pageVersion,
   readerEnabled,
   readerUrl,
-  collectionPath,
+  spacePath,
   viewHints,
   onSelectPage,
 }: {
@@ -437,12 +437,12 @@ export function PagesSection({
   pageVersion?: number
   readerEnabled: boolean
   readerUrl?: string | null
-  collectionPath: string[]
+  spacePath: string[]
   viewHints: Record<string, string>
   onSelectPage: (pageId: string | undefined) => void
 }) {
   const readerHref = (url: string | null | undefined) =>
-    collectionReaderHref(url, readerUrl, collectionPath.at(-1), collectionPath, viewHints)
+    spaceReaderHref(url, readerUrl, spacePath.at(-1), spacePath, viewHints)
   const cache = useQueryClient()
   const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
   const [search, setSearch] = useState('')
@@ -496,7 +496,7 @@ export function PagesSection({
     <>
       <Note tone="neutral">
         Pages are additional documents inside this artifact and share its access. To link
-        independent documents with their own addresses and permissions, use Artifact Collections.
+        independent documents with their own addresses and permissions, use Spaces.
       </Note>
       <IndexSection
         title="Pages in this document"

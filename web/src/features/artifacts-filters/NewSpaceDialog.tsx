@@ -6,7 +6,7 @@ import { AppLink, ConfirmAction, DialogShell, Note } from '../../patterns'
 import { artifactDetailApi } from '../artifact-detail/api'
 import { newArtifactApi, type CreatedArtifact } from './newArtifactApi'
 
-export function NewCollectionDialog({
+export function NewSpaceDialog({
   client,
   onClose,
   onCreated,
@@ -34,9 +34,9 @@ export function NewCollectionDialog({
         setCreated(artifact)
       }
       const details = artifactDetailApi(client)
-      await details.setCollection(artifact.id, true)
-      const current = await details.collectionCuration(artifact.id)
-      await details.saveCollectionCuration(artifact.id, {
+      await details.setSpace(artifact.id, true)
+      const current = await details.spaceCuration(artifact.id)
+      await details.saveSpaceCuration(artifact.id, {
         base_revision: current.revision,
         base_incarnation: current.incarnation,
         home_mode: 'index',
@@ -56,15 +56,15 @@ export function NewCollectionDialog({
     <>
       <DialogShell
         open
-        title="New collection"
-        body="Create an Artifact Collection with an automatic Home Page and cards. You can change the layout or use authored content later."
+        title="New space"
+        body="Create a Space with an automatic Home Page and cards. You can change the layout or use authored content later."
         initialFocusId={titleId}
         onDismiss={close}
         error={
           create.error
             ? created
-              ? 'The Artifact was created, but collection setup did not finish. Retry setup to continue with the same Artifact.'
-              : 'Could not create the collection. Try again.'
+              ? 'The Artifact was created, but space setup did not finish. Retry setup to continue with the same Artifact.'
+              : 'Could not create the space. Try again.'
             : undefined
         }
         actions={
@@ -78,11 +78,7 @@ export function NewCollectionDialog({
               disabledReason={title.trim() ? undefined : 'Enter a title.'}
               onClick={() => create.mutate()}
             >
-              {create.isPending
-                ? 'Creating…'
-                : created
-                  ? 'Retry collection setup'
-                  : 'Create collection'}
+              {create.isPending ? 'Creating…' : created ? 'Retry space setup' : 'Create space'}
             </Button>
           </>
         }
@@ -109,11 +105,11 @@ export function NewCollectionDialog({
       </DialogShell>
       <ConfirmAction
         open={discard}
-        title={created ? 'Leave collection setup?' : 'Discard collection draft?'}
+        title={created ? 'Leave space setup?' : 'Discard space draft?'}
         body={
           created
-            ? 'The created Artifact remains available. You can finish collection setup from its Artifact Collections section.'
-            : 'The collection has not been created.'
+            ? 'The created Artifact remains available. You can finish space setup from its Spaces section.'
+            : 'The space has not been created.'
         }
         confirmLabel={created ? 'Leave setup' : 'Discard draft'}
         busy={false}

@@ -11,7 +11,7 @@ and its content can be read back.
 - `artifact-content` reads the stored version back.
 - `artifact-reader` opens the share link on the reader host.
 - `artifact-pages` publishes independent page revisions, reads history and restores a trashed page.
-- `artifact-collections` organizes independent artifacts without changing source access.
+- `artifact-spaces` organizes independent artifacts without changing source access.
 - `artifact-agent-content` explicitly delegates content editing while preserving ordinary read access and owner-only sharing.
 - `artifact-settings` configures reader tools inline, preserves unsaved changes and keeps Final artifacts editable.
 - `artifact-sharing` stages audience, people and group roles inline, preserves existing access when adding a recipient, and distinguishes saved access from proposed changes.
@@ -20,9 +20,9 @@ and its content can be read back.
 
 - `agnes artifact create --markdown <file> --title <title>` in a terminal.
 - The `New` button on `/artifacts`.
-- The `Pages` and `Artifact Collections` sections on `/artifacts/<id>` when
+- The `Pages` and `Spaces` sections on `/artifacts/<id>` when
   the knowledge spaces feature is enabled.
-- `cli artifact page --help`, `cli artifact collection --help` and
+- `cli artifact page --help`, `cli artifact space --help` and
   `cli artifact agent-access --help` for the matching command groups.
 - The share link `http://artifacts.localhost:9100/p/<id>` the CLI prints
   (`https://<artifacts host>/p/<id>` on a deployed instance).
@@ -75,7 +75,7 @@ Knowledge spaces preconditions:
 
 - **Switch refusal, REST.** With the switch off, `GET
   /api/artifacts/<id>/pages` and `GET
-  /api/artifacts/<id>/collection-members` answer `404` with
+  /api/artifacts/<id>/space-members` answer `404` with
   `artifact_knowledge_spaces_disabled`; the matching MCP tools are hidden.
   Enable the switch and repeat the page read; it includes the homepage.
 - **Independent page revisions, REST.** `POST
@@ -103,21 +103,21 @@ Knowledge spaces preconditions:
   and reopen. Repeat reading as the Reader; editing controls are unavailable
   and direct writes are refused. Capture desktop, narrow-screen and dark-theme
   views as separate evidence.
-- **Collection membership, REST.** Create another ordinary artifact as the
-  homepage. `PUT /api/artifacts/<collection-id>/collection` with
+- **Space membership, REST.** Create another ordinary artifact as the
+  homepage. `PUT /api/artifacts/<space-id>/space` with
   `{"enabled":true}` answers `204`. `PUT
-  /api/artifacts/<collection-id>/collection-members/<source-id>` with `{}`
-  answers `204`. Read the `/collection-members` list and the source's
-  `/collections` list; each shows the other artifact. `DELETE` membership,
+  /api/artifacts/<space-id>/space-members/<source-id>` with `{}`
+  answers `204`. Read the `/space-members` list and the source's
+  `/spaces` list; each shows the other artifact. `DELETE` membership,
   then `GET /api/artifacts/<source-id>`: the source still exists with its
   original content and grants.
-- **Collection access, REST and browser.** Share only the homepage with the
-  second person. Its `/collection-members` read must not reveal the source's
+- **Space access, REST and browser.** Share only the homepage with the
+  second person. Its `/space-members` read must not reveal the source's
   title, ID or content; `partial` signals unavailable membership. As the
   source owner, explicitly share the source with that person through the
   existing Share controls. Repeat their list/read to see the source; revoke
   that source grant and repeat to see it disappear. Browser checks: enable a
-  homepage with `Use as a collection homepage`, find and add an artifact,
+  homepage with `Use as a space homepage`, find and add an artifact,
   open its link, then remove membership and verify the source still opens.
 - **Explicit agent content access, CLI and REST.** As the human owner,
   `cli artifact agent-access grant <id> <agent-id>`, then `GET
@@ -129,16 +129,16 @@ Knowledge spaces preconditions:
   the grant is gone and subsequent content publishing is refused. Verify
   the MCP mirrors with the same owner and restricted credentials separately.
 
-- With `features.artifact_settings_redesign` enabled, open an artifact and inspect **Overview**, **Connections** and **Settings**. Existing version, decision, comment, Page, Collection, data, webhook, private-label and watch controls retain their original API paths and permissions.
+- With `features.artifact_settings_redesign` enabled, open an artifact and inspect **Overview**, **Connections** and **Settings**. Existing version, decision, comment, Page, Space, data, webhook, private-label and watch controls retain their original API paths and permissions.
 - In **Settings → Reader experience**, change the opening mode or one of the eight menu shortcuts. Switch to Overview and back: the unfinished edit remains. Save, reload, then read the artifact through CLI/REST to confirm the saved value. Turn the whole menu off and on and verify individual shortcuts are preserved. Cancel a later edit and verify the last saved values remain.
 - Follow **Manage sharing** from Overview, switch away while its hash remains in the URL, and follow it again. Settings and Sharing must open. Check the nested access-request and transfer anchors, plus `#pd-tags` opening the private sidebar disclosure. Collapse and Expand all affect only the active view.
 - In **Publication & review**, change Draft/Final through the phase field and Save publication settings. Check default/off/custom reminders and an admin-enforced lead time. Change validity, save, reload and read back. Final remains editable: publish an update and confirm Final stays set. A Reader cannot change the phase or open a working copy.
 - Check desktop, 768 px and dark theme. The saved right column must show audience, permitted named recipients, owner, role, data context and published content/design systems. Unfinished settings never appear as saved context.
-- A Final Collection can add members while retaining independent member access. The opt-in **Marked as final** webhook identifies the current published version. Keep custom receiver headers separate from HMAC verification; do not send a verification delivery to an unrelated receiver.
+- A Final Space can add members while retaining independent member access. The opt-in **Marked as final** webhook identifies the current published version. Keep custom receiver headers separate from HMAC verification; do not send a verification delivery to an unrelated receiver.
 
 ## Gotchas
 
-- Page revisions, stale refusal, readback/history, trash/restore and collection
+- Page revisions, stale refusal, readback/history, trash/restore and space
   add/remove without source deletion have been exercised through the real
   REST API. The browser and explicit-agent-grant steps above are acceptance
   instructions; running the REST sequence alone does not verify them.

@@ -4028,22 +4028,22 @@ FIELDS: dict[str, _Field] = {
         "and remains editable. An optional webhook notifies downstream processes when it becomes Final.",
         "control": "toggle",
     },
-    "features.artifact_collection_reader": {
-        "label": "Published Artifact Collections",
+    "features.artifact_space_reader": {
+        "label": "Published Spaces",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Collections have a published homepage with grouped cards or a list, full-page document reading "
-        "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "help": "Spaces have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the Space. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
         "control": "toggle",
     },
-    "features.artifact_collection_map": {
-        "label": "Artifact Collection maps",
+    "features.artifact_space_map": {
+        "label": "Space maps",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
-        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
+        "help": "Readers can explore Space structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Spaces.",
         "control": "toggle",
     },
     "features.artifact_knowledge_spaces": {

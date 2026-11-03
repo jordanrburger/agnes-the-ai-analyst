@@ -20,7 +20,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from src.artifacts.errors import ArtifactError, TooLarge
 
 FORMAT_NAME = "agnes-artifact-export"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MANIFEST_NAME = ".agnes/manifest.json"
 LEGACY_MANIFEST_NAME = "manifest.json"
 HISTORY_ROOT = ".agnes/history"
@@ -264,7 +264,7 @@ class RelatedLink(_Model):
     target_id: str
     title: str
     url: str
-    kind: Literal["related", "collection_member_of", "collection_member"] = "related"
+    kind: Literal["related", "space_member_of", "space_member"] = "related"
 
 
 class AssetEntry(_Model):
@@ -280,7 +280,7 @@ class ProjectionEntry(FileRef):
     page_id: str | None = None
 
 
-class CollectionSettings(_Model):
+class SpaceSettings(_Model):
     home_mode: str
     index_layout: str
     navigation_enabled: bool
@@ -302,7 +302,7 @@ class ArtifactEntry(_Model):
     design_system_ref: str | None = None
     content_system_ref: str | None = None
     writing_style_ref: str | None = None
-    collection: CollectionSettings | None = None
+    space: SpaceSettings | None = None
     created_at: AwareDatetime | None = None
     cover: FileRef | None = None
     cover_sha256: str | None = None
@@ -311,7 +311,7 @@ class ArtifactEntry(_Model):
 
 class Manifest(_Model):
     format: Literal["agnes-artifact-export"] = "agnes-artifact-export"
-    schema_version: Literal[2] = Field(default=2, alias="schema")
+    schema_version: Literal[3] = Field(default=3, alias="schema")
     scope: Literal["history", "current"] = "history"
     export_id: str
     exported_at: AwareDatetime

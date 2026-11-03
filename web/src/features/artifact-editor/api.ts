@@ -26,7 +26,7 @@ export type AssistChatTurn = components['schemas']['ChatTurn']
 export type PageItem = components['schemas']['PageItem']
 export type PageVersionRow = components['schemas']['PageVersion']
 export type PageChunk = components['schemas']['PageContent']
-export type CollectionItem = components['schemas']['CollectionItem']
+export type SpaceItem = components['schemas']['SpaceItem']
 export type DraftPage = components['schemas']['DraftPage']
 export type PagePublishOutcome = components['schemas']['PagePublishOutcome']
 
@@ -346,22 +346,22 @@ export function editorApi(api: ApiClient) {
           },
         }),
       ),
-    collectionMembers: (artifactId: string) =>
+    spaceMembers: (artifactId: string) =>
       unwrap(
-        api.GET('/api/artifacts/{artifact_id}/collection-members', {
+        api.GET('/api/artifacts/{artifact_id}/space-members', {
           params: { path: { artifact_id: artifactId } },
         }),
       ),
-    collections: (artifactId: string) =>
+    spaces: (artifactId: string) =>
       unwrap(
-        api.GET('/api/artifacts/{artifact_id}/collections', {
+        api.GET('/api/artifacts/{artifact_id}/spaces', {
           params: { path: { artifact_id: artifactId } },
         }),
       ),
     homeMode: async (artifactId: string) =>
       (
         await unwrap(
-          api.GET('/api/artifacts/{artifact_id}/collection-curation', {
+          api.GET('/api/artifacts/{artifact_id}/space-curation', {
             params: { path: { artifact_id: artifactId } },
           }),
         )

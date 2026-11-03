@@ -5,21 +5,21 @@ Artifacts are served from their own host (`https://<reader host>`, e.g.
 the management API. Use these routes to READ an artifact over HTTP —
 especially one you cannot reach through the management API (see below).
 
-## Published collections and Pages
+## Published spaces and Pages
 
 New index/return navigation requires the default-off
-`artifact_collection_reader` rollout under `artifact_knowledge_spaces`.
-A collection uses its ordinary Artifact reader URL as the homepage. In
+`artifact_space_reader` rollout under `artifact_knowledge_spaces`.
+A space uses its ordinary Artifact reader URL as the homepage. In
 `authored` mode it serves the authored HTML/Markdown document, including its
 ordinary design/content systems. In `index` mode it serves the trusted
 caller-filtered member index; `?representation=markdown` reads the effective
 Markdown counterpart. Reader `/meta` advertises
-`collection.effective_markdown_url` for index mode; responses also advertise
+`space.effective_markdown_url` for index mode; responses also advertise
 the alternate and continuation links. An explicit effective representation
-on an authored collection returns 404.
+on an authored space returns 404.
 
 Ordinary canonical same-reader-host Artifact anchors on an authored homepage
-are enhanced automatically with validated collection-return context. Version,
+are enhanced automatically with validated space-return context. Version,
 ordinary query parameters and fragment survive. Generated index links carry
 context too. Follow returned links; do not manually manage numeric scroll,
 offset or limit return parameters. A member remains an independently shared
@@ -30,7 +30,7 @@ Each member's access and password are independent.
 Named `/v/N`, raw/source/export and ordinary version reads retain authored
 history, not membership snapshots. The effective index is a current read
 carrying curation revision, not new stored author content. Main-origin
-`artifact_collection_index` uses main-app access; reader-host reads apply
+`artifact_space_index` uses main-app access; reader-host reads apply
 actual reader authentication, public-link policy and per-artifact passwords.
 Never substitute one surface's access result for the other.
 
@@ -43,10 +43,10 @@ Resolve the owning artifact first, then the Page; a Page URL grants no new
 access. HTML Page responses use the existing opaque sandbox and omit all
 parent live-data and form-response helpers.
 
-Collection links carry a normalized `collection_path` of at most eight
-unique root-to-immediate-parent share IDs, plus legacy `collection` for the
+Space links carry a normalized `space_path` of at most eight
+unique root-to-immediate-parent share IDs, plus legacy `space` for the
 immediate parent. Every edge is independently authorized; only a validated
-suffix is shown. Ancestor links truncate that path. The root collection can
+suffix is shown. Ancestor links truncate that path. The root space can
 hide the normal-flow breadcrumb header; the optional document menu remains
 independent. Page breadcrumbs append their owning artifact and current Page.
 Copy/AI links retain the displayed Page version; Manage uses `page` and

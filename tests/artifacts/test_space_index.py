@@ -1,6 +1,6 @@
 import pytest
 
-from src.artifacts.collection_index import index_markdown, project_index
+from src.artifacts.space_index import index_markdown, project_index
 from src.artifacts.errors import ArtifactError
 
 
@@ -17,7 +17,7 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
     }
     args = (
         {"home_mode": "index", "index_layout": "cards", "revision": 4},
-        {"id": "collection", "title": "Guide"},
+        {"id": "space", "title": "Guide"},
         rows,
         visible.get,
         lambda member: f"/p/{member['id']}",
@@ -52,4 +52,4 @@ def test_index_filters_before_grouping_and_pages_the_same_markdown_members():
     assert invalid_query.value.status == 400
     with pytest.raises(ArtifactError) as refusal:
         project_index(*args[:2], rows * 201, *args[3:])
-    assert (refusal.value.status, refusal.value.code) == (409, "collection_index_too_large")
+    assert (refusal.value.status, refusal.value.code) == (409, "space_index_too_large")

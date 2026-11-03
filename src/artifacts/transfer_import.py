@@ -135,7 +135,7 @@ REPORT_LISTS: dict[str, int] = {
     "detached_systems": MAX_REPORT_ITEMS,
     "dropped_references": MAX_REPORT_ITEMS,
     "unavailable_targets": MAX_REPORT_ITEMS,
-    "collection_references": MAX_REPORT_ITEMS,
+    "space_references": MAX_REPORT_ITEMS,
     "omissions": MAX_REPORT_ITEMS,
     "source_instance_links": MAX_REPORT_ITEMS,
     "missing_static_assets": MAX_REPORT_ITEMS,
@@ -408,11 +408,11 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         if revision.source_type not in SOURCE_TYPES:
             raise ArchiveInvalid("unknown source type", reason="unstorable", member=where)
         if revision.source_type == "html":
-            from src.artifacts.collections import reader_enabled
+            from src.artifacts.spaces import reader_enabled
 
             if not reader_enabled():
                 raise ArchiveInvalid(
-                    "the archive holds HTML pages, which need the Artifact Collection reader switched on",
+                    "the archive holds HTML pages, which need the Space reader switched on",
                     reason="unsupported",
                     member=where,
                 )
@@ -1133,7 +1133,7 @@ class _Replay:
             ],
             "dropped_references": dropped,
             "unavailable_targets": self.unavailable,
-            "collection_references": external,
+            "space_references": external,
             "omissions": omissions,
             "source_instance_links": links,
             "missing_static_assets": missing_static,
@@ -1163,8 +1163,8 @@ class _Replay:
             notes.append("the source artifact was in the bin; it is imported as a draft")
         if home.head_mode == "pinned" and home.displayed_revision is None:
             notes.append("the source head pin pointed at a version that is not in the archive; the newest is used")
-        if art.collection is not None and not self.collections_on():
-            notes.append("collection settings were not applied because Artifact Collections are off here")
+        if art.space is not None and not self.spaces_on():
+            notes.append("space settings were not applied because Spaces are off here")
         with_revisions = {r.page_id for r in self.manifest.page_revisions()}
         empty = sum(1 for page in self.import_pages() if page.id not in with_revisions)
         if empty:
@@ -1179,8 +1179,8 @@ class _Replay:
         return next(p for p in self.manifest.pages if p.id == HOME_PAGE_ID)
 
     @staticmethod
-    def collections_on() -> bool:
-        from src.artifacts.collections import reader_enabled
+    def spaces_on() -> bool:
+        from src.artifacts.spaces import reader_enabled
 
         return reader_enabled()
 
@@ -1244,8 +1244,8 @@ class _Replay:
                 self.repo.set_import_cover(
                     conn, self.artifact_id, self.progress["cover_key"], self.progress["cover_sha256"]
                 )
-            if art.collection is not None and self.collections_on():
-                self.apply_collection(conn, art.collection)
+            if art.space is not None and self.spaces_on():
+                self.apply_space(conn, art.space)
             counts = report["counts"]
             audit = {
                 "user_id": self.ctx.owner_user_id,
@@ -1258,15 +1258,15 @@ class _Replay:
             self.repo.recompute_head(conn, self.artifact_id)
         return final
 
-    def apply_collection(self, conn: Any, settings: transfer.CollectionSettings) -> None:
+    def apply_space(self, conn: Any, settings: transfer.SpaceSettings) -> None:
         import sqlalchemy as sa
 
-        from src.repositories import artifact_collections_repo
+        from src.repositories import artifact_spaces_repo
 
-        artifact_collections_repo().enable(self.artifact_id, self.ctx.owner_user_id, conn=conn)
+        artifact_spaces_repo().enable(self.artifact_id, self.ctx.owner_user_id, conn=conn)
         conn.execute(
             sa.text(
-                "UPDATE artifact_collections SET home_mode = :home, index_layout = :layout, "
+                "UPDATE artifact_spaces SET home_mode = :home, index_layout = :layout, "
                 "navigation_enabled = :nav, map_initially_open = :map WHERE artifact_id = :id"
             ),
             {

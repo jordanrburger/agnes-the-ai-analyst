@@ -1184,7 +1184,7 @@ def pages_switch(monkeypatch, switch):
     def fake(name):
         if name == "artifact_knowledge_spaces":
             return state["knowledge"]
-        if name == "artifact_collection_reader":
+        if name == "artifact_space_reader":
             return state["reader"]
         return real(name)
 
@@ -1627,7 +1627,7 @@ def test_publishing_a_page_refuses_summary_and_keywords(env, pages_switch):
     assert _publish(env, wc, summary=None).status_code == 200
 
 
-def test_collection_members_say_whether_the_viewer_can_edit_them(env, pages_switch):
+def test_space_members_say_whether_the_viewer_can_edit_them(env, pages_switch):
     from src.repositories import artifacts_repo
 
     c, owner = env["c"], env["owner"]
@@ -1635,12 +1635,9 @@ def test_collection_members_say_whether_the_viewer_can_edit_them(env, pages_swit
         name: c.post("/api/artifacts", json={"markdown": f"# {name}"}, headers=owner).json()
         for name in ("Hub", "Editable", "ReadOnly", "Hidden")
     }
-    assert (
-        c.put(f"/api/artifacts/{made['Hub']['id']}/collection", json={"enabled": True}, headers=owner).status_code
-        == 204
-    )
+    assert c.put(f"/api/artifacts/{made['Hub']['id']}/space", json={"enabled": True}, headers=owner).status_code == 204
     for name in ("Editable", "ReadOnly", "Hidden"):
-        r = c.put(f"/api/artifacts/{made['Hub']['id']}/collection-members/{made[name]['id']}", json={}, headers=owner)
+        r = c.put(f"/api/artifacts/{made['Hub']['id']}/space-members/{made[name]['id']}", json={}, headers=owner)
         assert r.status_code == 204, r.text
     repo = artifacts_repo()
     with repo.engine.begin() as conn:
@@ -1648,7 +1645,7 @@ def test_collection_members_say_whether_the_viewer_can_edit_them(env, pages_swit
         repo.replace_user_grants(conn, made["Editable"]["id"], {"other1": "manage"}, actor_id="analyst1")
         repo.replace_user_grants(conn, made["ReadOnly"]["id"], {"other1": "read"}, actor_id="analyst1")
 
-    url = f"/api/artifacts/{made['Hub']['id']}/collection-members"
+    url = f"/api/artifacts/{made['Hub']['id']}/space-members"
     theirs = c.get(url, headers=env["other"]).json()
     items = {item["id"]: item for item in theirs["data"]}
     assert set(items) == {made["Editable"]["id"], made["ReadOnly"]["id"]} and theirs["partial"] is True
@@ -1656,7 +1653,7 @@ def test_collection_members_say_whether_the_viewer_can_edit_them(env, pages_swit
     assert items[made["ReadOnly"]["id"]]["can_edit"] is False
     mine = c.get(url, headers=owner).json()
     assert len(mine["data"]) == 3 and all(item["can_edit"] for item in mine["data"]) and mine["partial"] is False
-    inverse = c.get(f"/api/artifacts/{made['Editable']['id']}/collections", headers=env["other"]).json()
+    inverse = c.get(f"/api/artifacts/{made['Editable']['id']}/spaces", headers=env["other"]).json()
     assert [item["id"] for item in inverse["data"]] == [made["Hub"]["id"]]
 
 

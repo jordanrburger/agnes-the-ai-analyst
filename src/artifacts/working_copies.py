@@ -779,7 +779,7 @@ class WorkingCopies:
         }
 
     def published_body(self, result: dict) -> dict:
-        from src.artifacts.collections import reader_enabled
+        from src.artifacts.spaces import reader_enabled
         from src.artifacts.service import reader_urls_for
 
         artifact, version, page = result["artifact"], result["version"], result.get("page")
