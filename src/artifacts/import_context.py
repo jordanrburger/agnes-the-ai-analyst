@@ -41,6 +41,7 @@ class ImportedPageVersion:
     html_sha256: str
     author_name: str | None
     created_at: datetime | None
+    aliases: tuple[str, ...] = ()
 
 
 class ImportContext:

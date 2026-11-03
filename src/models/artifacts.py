@@ -1317,6 +1317,24 @@ class ArtifactPage(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactPageAlias(Base):
+    __tablename__ = "artifact_page_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_page_aliases_page",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("alias ~ '^ap_[0-9a-f]{32}$'", name="ck_artifact_page_aliases_alias"),
+        Index("ix_artifact_page_aliases_page", "artifact_id", "page_id"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    alias: Mapped[str] = mapped_column(String, primary_key=True)
+    page_id: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (

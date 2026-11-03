@@ -39,6 +39,7 @@ from src.artifacts.import_context import (
 )
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.summaries import normalize_keywords, normalize_summary
+from src.repositories import artifact_pages_repo
 from src.artifacts.transfer import HOME_PAGE_ID, ArchiveInvalid, FileRef, Manifest, TransferLimits
 
 log = logging.getLogger(__name__)
@@ -811,6 +812,7 @@ class _Replay:
         self.set_phase("versions")
         self.versions()
         self.set_phase("pages")
+        self.home_aliases()
         self.pages()
         self.set_phase("cover")
         self.cover()
@@ -921,6 +923,20 @@ class _Replay:
     def import_pages(self) -> list[transfer.PageEntry]:
         return sorted((p for p in self.manifest.pages if p.id != HOME_PAGE_ID), key=lambda p: (p.position, p.id))
 
+    def home_aliases(self) -> None:
+        if self.progress.get("home_aliases"):
+            return
+        from src.artifacts.pages import home_page_id
+
+        own = home_page_id(self.artifact_id)
+        aliases = [a for a in self.home_page().aliases if a != own]
+        with self.repo.engine.begin() as conn:
+            self.ctx.fence(conn)
+            if aliases:
+                artifact_pages_repo().add_aliases(conn, self.artifact_id, own, aliases)
+            self.ctx.record(conn, ["home_aliases"], True)
+        self.progress["home_aliases"] = True
+
     def pages(self) -> None:
         by_page: dict[str, list[transfer.RevisionEntry]] = {}
         for revision in self.manifest.page_revisions():
@@ -954,6 +970,7 @@ class _Replay:
                         original_page_id=page.id,
                         original_number=pv.number,
                         original_id=_claim_id(f"{page.id}:v{pv.number}", pv.provenance),
+                        aliases=(page.id, *page.aliases),
                         html_sha256=pv.files.html.sha256,
                         author_name=_claim_name(pv.author_name, pv.provenance),
                         created_at=_claim_time(pv.finalized_at or pv.reserved_at, pv.provenance),

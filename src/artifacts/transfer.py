@@ -88,6 +88,8 @@ EXCLUDED: tuple[str, ...] = (
 _TEXT_ROLES = ("html", "source", "queries")
 _COVER_PATH = r"cover\.[a-z0-9]{1,5}"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+_ALIAS = re.compile(r"ap_[0-9a-f]{32}")
+MAX_PAGE_ALIASES = 256
 _ALLOWED_COMPRESSION = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
 _FIXED_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -210,6 +212,7 @@ class PageEntry(_Model):
     latest_revision: int | None = None
     head_mode: Literal["latest", "pinned"] | None = None
     projection: FileRef | None = None
+    aliases: list[str] = Field(default_factory=list, max_length=MAX_PAGE_ALIASES)
 
 
 class RevisionTarget(_Model):
@@ -865,9 +868,25 @@ def _dangling(kind: str, owner: str, revision: int | None, present: set[int], de
         raise _inconsistent(f"{owner} points at a revision the archive does not hold")
 
 
+def _check_aliases(pages: list[PageEntry]) -> None:
+    page_ids = {p.id for p in pages}
+    seen: set[str] = set()
+    for page in pages:
+        for alias in page.aliases:
+            where = f"pages[{page.id}].aliases"
+            if not _ALIAS.fullmatch(alias):
+                raise ArchiveInvalid("a page alias is not a page id", reason="inconsistent_manifest", member=where)
+            if alias in page_ids or alias in seen:
+                raise ArchiveInvalid(
+                    "a page alias collides with a page id or another alias", reason="inconsistent_manifest", member=where
+                )
+            seen.add(alias)
+
+
 def check_consistency(manifest: Manifest) -> None:
     pages = {p.id: p for p in manifest.pages}
     _unique("page id", [p.id for p in manifest.pages])
+    _check_aliases(manifest.pages)
     for page in manifest.pages:
         if not _SAFE_ID.fullmatch(page.id):
             raise _inconsistent("a page id is not a plain identifier")

@@ -129,6 +129,27 @@ class ArtifactPagesPgRepository:
         )
         return dict(row)
 
+    def alias_target(self, artifact_id: str, alias: str, *, conn: Connection | None = None) -> str | None:
+        if conn is None:
+            with self.engine.connect() as opened:
+                return self.alias_target(artifact_id, alias, conn=opened)
+        return conn.execute(
+            sa.text("SELECT page_id FROM artifact_page_aliases WHERE artifact_id = :artifact AND alias = :alias"),
+            {"artifact": artifact_id, "alias": alias},
+        ).scalar()
+
+    def add_aliases(self, conn: Connection, artifact_id: str, page_id: str, aliases: builtins.list[str]) -> None:
+        for alias in aliases:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_aliases (artifact_id, alias, page_id) "
+                    "VALUES (:artifact, :alias, :page) ON CONFLICT DO NOTHING"
+                ),
+                {"artifact": artifact_id, "alias": alias, "page": page_id},
+            )
+            if self.alias_target(artifact_id, alias, conn=conn) != page_id:
+                raise ValueError(f"page alias {alias} already points at another page")
+
     def versions(self, page_id: str) -> builtins.list[dict[str, Any]]:
         with self.engine.connect() as conn:
             return [

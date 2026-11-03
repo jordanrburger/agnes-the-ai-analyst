@@ -52,6 +52,9 @@ class _Pages:
     def version(self, page_id, number):
         return {"number": number, "state": "live"}
 
+    def alias_target(self, artifact_id, alias):
+        return None
+
 
 @pytest.fixture
 def linked(reader_state, monkeypatch):
@@ -267,3 +270,14 @@ def test_buffering_stops_once_the_head_meta_is_seen():
     stream = page_links.rewrite_stream(source(), lambda t: None)
     next(stream)
     assert len(pulled) == 1
+
+
+def test_extraction_follows_the_builder_parser_not_the_text():
+    md = (
+        f"[a](agnes-page:{PAGE}) [h](agnes-page:home) [again](agnes-page:{PAGE})\n\n"
+        f"[ref][r] and [bad](agnes-page:homex) and [q](agnes-page:home?x=1) and `[c](agnes-page:{TRASHED})`\n\n"
+        f"```\n[f](agnes-page:{FOREIGN})\n```\n\n"
+        f"agnes-page:{DRAFT} plain\n\n[r]: agnes-page:{TRASHED}\n\n[unused]: agnes-page:{DRAFT}\n"
+    )
+    assert page_links.extract_targets(md) == [PAGE, "home", TRASHED]
+    assert page_links.extract_targets("") == []
