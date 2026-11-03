@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci import flakiness_score, recall_slack, shadow_recall
-from scripts.ci.test_data import TABLE_COLUMNS, slice_requests
+from scripts.ci.test_data import TABLE_COLUMNS, DirectorySource, slice_requests, window_start
 from scripts.ci.test_results_upload import Storage, UploadError
 
 
@@ -85,6 +85,10 @@ def test_flakiness_scores_reruns_and_unrelated_failures_but_not_failures_a_chang
     assert flagged == ["tests/test_a.py::test_rerun", "tests/test_b.py::test_unrelated"]
     assert report["top"][0]["score"] > report["top"][1]["score"]
     assert [entry["test"] for entry in report["suggested_quarantine"]] == flagged
+    source, since = DirectorySource(tmp_path), window_start(1)
+    by_test, index = flakiness_score.load_results(source, since), flakiness_score.load_runs(source, since)
+    changed = flakiness_score.load_changed(source, since)
+    assert shadow_recall.rerun_flaky(by_test, changed, index, 2) == {"tests/test_a.py::test_rerun"}
 
 
 def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest() -> None:
@@ -102,6 +106,26 @@ def test_recall_ignores_failures_that_were_already_present_and_counts_the_rest()
     ahead = shadow_recall.Run("4", "merge_group", "b" * 40, "c" * 40, "04", {"t/test_q.py::d"})
     behind = shadow_recall.Run("5", "merge_group", "e" * 40, "b" * 40, "05", {"t/test_q.py::d", "t/test_r.py::e"})
     assert shadow_recall.new_failures([ahead, behind]) == {"4": {"t/test_q.py::d"}, "5": {"t/test_r.py::e"}}
+
+    queued = [
+        shadow_recall.Run(run_id, "merge_group", run_id * 40, "f" * 40, f"1{run_id}", failing, pr)
+        for run_id, pr, failing in [
+            ("6", "10", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("7", "11", {"t/test_s.py::s", "t/test_u.py::u"}),
+            ("8", "11", {"t/test_s.py::s"}),
+            ("9", "12", {"t/test_s.py::s"}),
+            ("a", "13", {"t/test_s.py::s"}),
+        ]
+    ]
+    changed = {"6": {"src/a.py"}, "7": {"src/b.py"}, "8": {"src/b.py"}, "9": {"src/c.py"}, "a": {"t/test_s.py"}}
+    shared = shadow_recall.shared_breakage(queued, shadow_recall.new_failures(queued), changed, 3)
+    assert shared == {
+        "6": {"t/test_s.py::s"},
+        "7": {"t/test_s.py::s"},
+        "8": {"t/test_s.py::s"},
+        "9": {"t/test_s.py::s"},
+        "a": set(),
+    }
 
     replayed = [
         {"failing": {"t/test_x.py::a"}, "selected_set": {"t/test_x.py"}, "share": 0.1, "scope": "impacted"},
