@@ -19,15 +19,17 @@ import { ConsentTick, GuardRailsField, ScopePicker } from './LendFields'
 const InvitationForm = ({
   client,
   invitation,
+  sharingRules,
   onJoined,
   onLeave,
 }: {
   client: CollabClient
   invitation: MyInvitation
+  sharingRules?: string | null
   onJoined: () => void
   onLeave: () => void
 }) => {
-  const [rails, setRails] = useState(invitation.drafted_guard_rails ?? '')
+  const [rails, setRails] = useState(sharingRules ?? invitation.drafted_guard_rails ?? '')
   const [scope, setScope] = useState<HarnessScope>(EMPTY_SCOPE)
   const [consent, setConsent] = useState(false)
   const accept = useMutation({
@@ -120,6 +122,7 @@ export const InvitationView = ({
     <InvitationForm
       client={client}
       invitation={invitation}
+      sharingRules={list.data?.my_sharing_rules}
       onLeave={onLeave}
       onJoined={() => {
         void queryClient.invalidateQueries({ queryKey: collabKeys.list })

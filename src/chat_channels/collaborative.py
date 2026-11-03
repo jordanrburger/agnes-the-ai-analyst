@@ -97,10 +97,6 @@ def sharing_rules_of(user_id: str) -> str | None:
     return str(policy.get("rules") or "").strip() or None
 
 
-def invitation_draft(invitation: dict, user_id: str) -> str | None:
-    return sharing_rules_of(user_id) or invitation.get("drafted_guard_rails")
-
-
 def _clean_line(text: str | None, limit: int) -> str | None:
     if not text:
         return None
@@ -402,6 +398,19 @@ def grant_artifact_access_to_members(channel: dict) -> list[str]:
     return granted
 
 
+def _revoke_on_trashed_artifact(
+    artifact_id: str, grants: list[dict], user_id: str, previous_level: str | None, owner: dict
+) -> Any:
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    end_state = {g["user_id"]: g["level"] for g in grants if g["user_id"] != user_id}
+    if previous_level:
+        end_state[user_id] = previous_level
+    with repo.engine.begin() as conn:
+        return repo.replace_user_grants(conn, artifact_id, end_state, actor_id=owner["id"])
+
+
 def revoke_artifact_access(channel: dict, user_id: str) -> bool:
     from app.api.sharing import SetSharesRequest, ShareUser, _locked_validate_and_write_shares
     from src.repositories import artifacts_repo, users_repo
@@ -418,19 +427,15 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
         if held is None or held["level"] != ARTIFACT_EDITOR_LEVEL:
             return False
         owner = users_repo().get_by_id(str(artifact["owner_user_id"]))
-        if owner is None:
-            logger.warning(
-                "collaborative session %s: artifact %s has no owner account", channel.get("id"), artifact["id"]
+        if artifact.get("status") == "trashed":
+            diff = _revoke_on_trashed_artifact(artifact["id"], grants, user_id, record.get("previous_level"), owner)
+        else:
+            keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
+            if record.get("previous_level"):
+                keep.append(ShareUser(email=held["email"], level=record["previous_level"]))
+            _result, diff = _locked_validate_and_write_shares(
+                "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
             )
-            raise CollaborativeError(503, "artifact_access_not_revoked", user_id=user_id)
-        keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
-        if record.get("previous_level"):
-            keep.append(ShareUser(email=held["email"], level=record["previous_level"]))
-        _result, diff = _locked_validate_and_write_shares(
-            "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
-        )
-    except CollaborativeError:
-        raise
     except Exception:
         logger.warning(
             "collaborative session %s: removing editor access to its artifact failed for %s",
@@ -660,7 +665,7 @@ def accept(
         raise CollaborativeError(422, "contribution_consent_required")
     if channel.get("archived_at") is not None:
         raise CollaborativeError(409, "channel_archived")
-    draft = invitation_draft(invitation, user["id"]) or default_guard_rails(cc._clean(str(channel.get("name") or "")))
+    draft = invitation.get("drafted_guard_rails") or default_guard_rails(cc._clean(str(channel.get("name") or "")))
     rails = clean_guard_rails(guard_rails if guard_rails is not None else draft)
     if not _chat_allowed(user["id"]):
         raise CollaborativeError(422, "member_lacks_chat")
@@ -958,7 +963,7 @@ def list_view(user: dict, *, conversation_id: str | None) -> dict:
             "goal": i["channel_description"],
             "invited_by": _person_view(i["invited_by_user_id"], info),
             "message": i.get("message"),
-            "drafted_guard_rails": invitation_draft(i, user["id"]),
+            "drafted_guard_rails": i.get("drafted_guard_rails"),
             "consent_text": CONSENT_TEXT,
             "created_at": i["created_at"],
         }

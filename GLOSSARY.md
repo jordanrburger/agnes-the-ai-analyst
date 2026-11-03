@@ -1370,7 +1370,7 @@ The data a Channel Thread's answers may have been built from; a member reads the
 _Avoid_: Thread scope, thread permissions
 
 **Collaborative Session**:
-One session that several people work in together, made by promoting a person's own chat and inviting people. Everyone who accepts lends their Agnes setup to it under their own Guard Rails and gets their own Member Session. Every member reads everything in it. Exists only where collaborative sessions are turned on. Its owner or a manager can archive it when the work is done: archiving is final, nobody writes in it or uses anyone's setup through it again, and it leaves the Sessions list while its members can still read it.
+One session that several people work in together, made by promoting a person's own chat and inviting people. Everyone who accepts lends their Agnes setup to it under their own Guard Rails and gets their own Member Session. Every member reads the main session and every member's Guard Rails; a Member Session is private to its member. Exists only where collaborative sessions are turned on. Its owner or a manager can archive it when the work is done: archiving is final, nobody writes in it or uses anyone's setup through it again, and it leaves the Sessions list while its members can still read it.
 _Avoid_: Shared chat, co-session (a temporary co-driven fork of one person's chat), channel, room
 
 **Main Session**:

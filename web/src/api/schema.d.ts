@@ -31554,7 +31554,7 @@ export interface paths {
         post?: never;
         /**
          * Remove Member
-         * @description Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their editor access to the session's artifact ends too (`503 artifact_access_not_revoked` and no change when that fails) and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. `409 last_owner` when the last owner would go.
+         * @description Remove a member, or leave the channel yourself. Owners and managers remove others (only owners remove owners); access ends at once, past messages stay attributed and a running turn started by the removed person is cancelled. In a Collaborative Session their harness stops first and their editor access to the session's artifact ends too, and the main session gets a `member_left:<user_id>` or `member_removed:<user_id>` note. If that editor access cannot be removed, someone removing another member gets `503 artifact_access_not_revoked`: the member stays with their harness stopped, and retrying finishes it. A person leaving themselves still leaves, and the audit row records `artifact_access_revoked: false`. `409 last_owner` when the last owner would go.
          */
         delete: operations["remove_member_api_v1_chat_channels__channel_id__members__member_user_id__delete"];
         options?: never;
@@ -31619,7 +31619,7 @@ export interface paths {
         };
         /**
          * List Collaborative Sessions
-         * @description The caller's Collaborative Sessions (the ones they are a member of, newest first, each with its unread count across the main session and every member session) and the invitations waiting for them, each with the drafted guard rails and the consent text to show before accepting. `conversation_id` narrows the sessions to the ones promoted from that conversation.
+         * @description The caller's Collaborative Sessions (the ones they are a member of, newest first, each with its unread count across the main session and the caller's own member session) and the invitations waiting for them, each with the drafted guard rails and the consent text to show before accepting. `conversation_id` narrows the sessions to the ones promoted from that conversation.
          */
         get: operations["list_collaborative_sessions_api_v1_collaborative_sessions_get"];
         put?: never;

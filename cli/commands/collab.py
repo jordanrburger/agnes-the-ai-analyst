@@ -104,7 +104,7 @@ def collab_list(
     """List your Collaborative Sessions and the invitations waiting for you.
 
     Sessions come newest first, each with your role, its members, its unread messages across the main session and
-    every member session, and its pending invitations.
+    your own member session, and its pending invitations.
 
     Collaborative Sessions live on the server only and are never pulled locally, so there is no --scope; the text
     output ends with source: server.

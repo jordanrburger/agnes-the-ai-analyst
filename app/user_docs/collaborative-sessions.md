@@ -8,7 +8,7 @@ requires: collaborative_sessions
 
 ## What a Collaborative Session is
 
-In a chat, open **⋯** and choose **Make collaborative** to start one, or **Collaborative Sessions** to see yours and the invitations waiting for you. A session opens in the chat page with the main session and every member session listed beside it. Everything also works from the command line (`agnes collab`, `agnes channel`).
+In a chat, open **⋯** and choose **Make collaborative** to start one, or **Collaborative Sessions** to see yours and the invitations waiting for you. A session opens in the chat page with the main session and your own member session listed beside it. Everything also works from the command line (`agnes collab`, `agnes channel`).
 
 A **Collaborative Session** is one session that several people work in with one agent. You start it by promoting a conversation of yours and inviting people; the conversation itself stays as it is.
 
@@ -29,7 +29,7 @@ You confirm the consent below. The session's main session starts with the messag
 
 ## When you are invited
 
-The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". If you have set Sharing Rules, the draft starts from those instead. Nobody else sees the draft, but **once you accept, every member can read your guard rails**, so take out anything in your rules you would not show them. Change them as you like, then accept with the consent below. You can also decline.
+The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". In the chat, the form starts from your Sharing Rules instead if you have set any; `agnes collab accept` without `--guard-rails` keeps the drafted text and never uses them. Nobody else sees the draft, but **once you accept, every member can read your guard rails**, so take out anything you would not show them. Change them as you like, then accept with the consent below. You can also decline.
 
 ## Guard rails
 
@@ -52,7 +52,7 @@ The agent says whose harness it relies on, so you can see which person's access 
 
 Your member session is where you work in the Collaborative Session. You talk with the session's agent there, and it keeps you up to date and carries your work to the others.
 
-- **What changed since you last looked.** When you open your member session and ask the agent, it starts from what is new since you last read the main session and the other members' sessions, and what is asked of you. Ask it "what changed since yesterday?" or "what is required of me?".
+- **What changed since you last looked.** When you open your member session and ask the agent, it starts from what is new since you last read the main session, and what is asked of you. Ask it "what changed since yesterday?" or "what is required of me?".
 - **Requests for you.** The main session's agent can address a request to you, such as "confirm the GCP numbers for September". It arrives in your member session as a message from the main session, you get a notice in your inbox, and the request stays open until the main session's agent receives your answer and closes it.
 - **Carry your view into the main session.** Work out your view with the agent. When you agree with a text, the agent shows it to you and, on your yes, posts it into the main session as a message from your member session. The main session's agent then works with it.
 - **Messages between sessions.** The agent in your member session can send a message into another member's session, for example to ask Petr's session about the finance numbers. That member gets a notice, and the agent in their session answers; when it is not sure what they would say, it asks them first and answers once they agree. An answer to such a message does not start another answer in return, so two sessions never keep answering each other.
@@ -61,6 +61,8 @@ Your member session is where you work in the Collaborative Session. You talk wit
 ## Leaving
 
 You can leave at any time with `agnes channel member remove <session id> <your user id>`. **Your harness stops at once**: the agent can no longer use anything of yours, and an answer it is writing for you ends. What was already said in the session stays, including for people who join later, but you can no longer read the session. The main session notes that you left. Your harness is what you can use right now: sign out of a connection or lose access to a table, and it drops out of your harness until you have it again.
+
+If the session has an artifact, the editor access joining gave you ends too. In the rare case that fails you still leave, you may keep that access, and the audit log records it.
 
 The last owner of a session cannot leave it.
 
@@ -76,7 +78,7 @@ When the work is done, the owner or a manager can archive the session with `agne
 
 When you promote a conversation or accept an invitation, you confirm this:
 
-> Accepting lends what you pick to this session: the connections, data and Store skills you tick. Every use runs as you, with your own access, and is checked against your guard rails first. Everyone who is or later becomes a member reads the main session and every member session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
+> Accepting lends what you pick to this session: the connections you tick (only their tools that read), the data you can read if you tick it, and your Store skills if you tick them. Every use runs as you, with your own access, and is checked against your guard rails first; if that check cannot run, only reads inside what you picked go ahead. Everyone who is or later becomes a member reads the main session, so what the session's agent gets through your harness can appear there, and every member can read your guard rails. You can change your guard rails at any time and leave at any time: your harness stops at once, what was already said stays.
 
 ## From the command line
 

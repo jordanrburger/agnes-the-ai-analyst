@@ -141,7 +141,7 @@ def test_many_invitees_raise_the_output_budget(monkeypatch):
     assert extractor.calls[0]["max_tokens"] == 10 * gd.TOKENS_PER_INVITEE
 
 
-def test_sharing_rules_start_the_invitees_draft_and_stay_off_the_invitation(monkeypatch):
+def test_sharing_rules_stay_off_the_stored_draft_and_only_the_invitee_sees_it(monkeypatch):
     extractor = _use(monkeypatch, _Extractor(answer=_answer(("u-renat", RENAT_DRAFT))))
     rules = {"u-petr": "Nothing about salaries."}
     monkeypatch.setattr(collab, "sharing_rules_of", lambda user_id: rules.get(user_id))
@@ -171,5 +171,3 @@ def test_sharing_rules_start_the_invitees_draft_and_stay_off_the_invitation(monk
     }
     assert seen["u-petr"]["drafted_guard_rails"] == RENAT_DRAFT
     assert seen["u-owner"]["drafted_guard_rails"] is None
-    assert collab.invitation_draft(invitation, "u-petr") == "Nothing about salaries."
-    assert collab.invitation_draft(invitation, "u-renat") == RENAT_DRAFT

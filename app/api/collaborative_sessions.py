@@ -355,7 +355,7 @@ def create_collaborative_session(body: CreateBody, user: dict = Depends(_person)
 
 @router.get("/collaborative-sessions", response_model=SessionListOut)
 def list_collaborative_sessions(conversation_id: str | None = None, user: dict = Depends(_person)) -> dict:
-    """The caller's Collaborative Sessions (the ones they are a member of, newest first, each with its unread count across the main session and every member session) and the invitations waiting for them, each with the drafted guard rails and the consent text to show before accepting. `conversation_id` narrows the sessions to the ones promoted from that conversation."""
+    """The caller's Collaborative Sessions (the ones they are a member of, newest first, each with its unread count across the main session and the caller's own member session) and the invitations waiting for them, each with the drafted guard rails and the consent text to show before accepting. `conversation_id` narrows the sessions to the ones promoted from that conversation."""
     return cs.list_view(user, conversation_id=conversation_id)
 
 
