@@ -14,11 +14,15 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import io
+import threading
 from datetime import UTC
 
+import httpx
 import pytest
 
+import app.api.collections as collections_api
 from src.db import get_system_db
 
 
@@ -1523,6 +1527,171 @@ def test_delete_collection_purges_all_derived_table_registry_rows(seeded_app):
 
     rows_after = [r for r in table_registry_repo().list_by_source("collection") if r.get("bucket") == corpus_id]
     assert rows_after == [], "All derived table_registry rows must be purged on collection delete"
+
+
+def _signal_when_move_reaches_its_lock(monkeypatch, entered):
+    reached = threading.Event()
+    real_check = collections_api._require_sp_readable_file
+
+    def _signalling_check(file_id, user):
+        real_check(file_id, user)
+        if entered.is_set():
+            reached.set()
+
+    monkeypatch.setattr(collections_api, "_require_sp_readable_file", _signalling_check)
+    return reached
+
+
+async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
+    transport = httpx.ASGITransport(app=c.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        held = asyncio.create_task(held_request(client))
+        overlapping = None
+        try:
+            assert await asyncio.to_thread(entered.wait, 30)
+            overlapping = asyncio.create_task(overlapping_request(client))
+            assert await settled(overlapping)
+            health = await asyncio.wait_for(client.get("/api/health"), timeout=10)
+        finally:
+            released.set()
+        return await asyncio.wait_for(held, 60), await asyncio.wait_for(overlapping, 60), health
+
+
+def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(seeded_app, monkeypatch):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": "Delete Race Src"}, headers=admin).json()["id"]
+    target_id = c.post("/api/collections", json={"name": "Delete Race Target"}, headers=admin).json()["id"]
+    up = c.post(
+        f"/api/collections/{src_id}/files",
+        files={"files": ("a.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+        headers=admin,
+    )
+    assert up.status_code == 201, up.text
+    fid = up.json()[0]["file_id"]
+
+    entered, released = threading.Event(), threading.Event()
+
+    real_rebuild = SyncOrchestrator.rebuild_source
+
+    def _held_rebuild(self, source_name):
+        entered.set()
+        assert released.wait(60)
+        return real_rebuild(self, source_name)
+
+    monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+
+    deleted, moved, health = asyncio.run(
+        _during_held_step(
+            c,
+            entered,
+            released,
+            lambda client: client.delete(f"/api/collections/{src_id}/files/{fid}", headers=admin),
+            lambda client: client.post(
+                f"/api/collections/{src_id}/files/{fid}/move",
+                json={"target_collection_id": target_id},
+                headers=admin,
+            ),
+            lambda _move: asyncio.to_thread(reached.wait, 30),
+        )
+    )
+
+    assert deleted.status_code == 204, deleted.text
+    assert corpus_files_repo().get(fid) is None
+    assert moved.status_code == 404, moved.text
+    assert health.status_code == 200
+
+
+def _single_file_move_and_upload(seeded_app, name):
+    from src.repositories import corpus_files_repo
+
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    src_id = c.post("/api/collections", json={"name": f"{name} Src"}, headers=admin).json()["id"]
+    target_id = c.post("/api/collections", json={"name": f"{name} Target"}, headers=admin).json()["id"]
+    fid = corpus_files_repo().add(
+        corpus_id=src_id,
+        filename="only.txt",
+        sha256="s",
+        file_type="txt",
+        size_bytes=1,
+        storage_path=None,
+    )
+
+    def move(client):
+        return client.post(
+            f"/api/collections/{src_id}/files/{fid}/move",
+            json={"target_collection_id": target_id},
+            headers=admin,
+        )
+
+    def upload(client):
+        return client.post(
+            f"/api/collections/{src_id}/files",
+            files={"files": ("late.csv", io.BytesIO(b"a,b\n1,2"), "text/csv")},
+            headers=admin,
+        )
+
+    return c, src_id, move, upload
+
+
+def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
+    entered, released = threading.Event(), threading.Event()
+    real_upsert = collections_api._upsert_corpus_file
+
+    def _held_upsert(*args, **kwargs):
+        entered.set()
+        assert released.wait(60)
+        return real_upsert(*args, **kwargs)
+
+    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
+    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
+    )
+
+    assert uploaded.status_code == 201, uploaded.text
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is False
+    assert health.status_code == 200
+    assert file_corpora_repo().get(src_id) is not None
+    assert [row["filename"] for row in corpus_files_repo().list_for_corpus(src_id)] == ["late.csv"]
+
+
+def test_upload_past_its_check_is_refused_once_the_source_is_retired(seeded_app, monkeypatch):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Retired")
+    entered, released = threading.Event(), threading.Event()
+    real_store = collections_api.store_corpus_file
+
+    async def _held_store(*args, **kwargs):
+        entered.set()
+        assert await asyncio.to_thread(released.wait, 60)
+        return await real_store(*args, **kwargs)
+
+    monkeypatch.setattr(collections_api, "store_corpus_file", _held_store)
+
+    uploaded, moved, health = asyncio.run(
+        _during_held_step(
+            c, entered, released, upload, move, lambda move_task: asyncio.wait_for(asyncio.shield(move_task), 30)
+        )
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["source_emptied"] is True
+    assert uploaded.status_code == 404, uploaded.text
+    assert health.status_code == 200
+    assert file_corpora_repo().get(src_id) is None
+    assert corpus_files_repo().list_for_corpus(src_id) == []
 
 
 def test_delete_collection_cleans_extract_attached_by_a_reader(seeded_app):
