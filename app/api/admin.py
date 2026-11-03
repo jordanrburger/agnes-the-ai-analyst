@@ -9943,10 +9943,12 @@ def _effective_config_for_overlay(overlay: dict) -> dict:
     try:
         from config.loader import load_instance_config as _load_static
 
-        base = _load_static() or {}
+        base = runtime_config.normalize_renamed_feature_keys(_load_static() or {})
     except Exception:  # noqa: BLE001
         base = {}
-    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(overlay))
+    effective = runtime_config._deep_merge(
+        base, runtime_config.normalize_renamed_feature_keys(resolve_overlay_env_refs(overlay))
+    )
     return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
@@ -10810,6 +10812,9 @@ def update_server_config(
     """
     if not request.sections:
         raise HTTPException(status_code=422, detail="sections cannot be empty")
+    from app.instance_config import normalize_renamed_feature_keys
+
+    request.sections = normalize_renamed_feature_keys(request.sections)
 
     # Reject unknown sections loudly. Without this, a typo like "thmee"
     # would silently land in the YAML root and the operator wouldn't see
