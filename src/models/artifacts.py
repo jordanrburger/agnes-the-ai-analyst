@@ -1344,9 +1344,9 @@ class ArtifactPageAlias(Base):
         CheckConstraint("alias ~ '^ap_[0-9a-f]{32}$'", name="ck_artifact_page_aliases_alias"),
         Index("ix_artifact_page_aliases_page", "artifact_id", "page_id"),
     )
-    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
-    alias: Mapped[str] = mapped_column(String, primary_key=True)
-    page_id: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    alias: Mapped[str] = mapped_column(Text, primary_key=True)
+    page_id: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
