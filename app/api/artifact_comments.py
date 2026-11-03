@@ -138,6 +138,7 @@ def list_comments(
     kind: Literal["passage", "document"] | None = None,
     origin: Literal["comment", "form"] | None = None,
     page_id: str | None = Query(default=None, description="The page; the home page when omitted."),
+    all_pages: bool = Query(default=False, description="Every page the caller may open instead of one."),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -155,6 +156,7 @@ def list_comments(
             kind=kind,
             origin=origin,
             page_id=page_id,
+            all_pages=all_pages,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

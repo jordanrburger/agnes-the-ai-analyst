@@ -1522,6 +1522,7 @@ def comments(
     origin: str | None = typer.Option(None, "--origin", help="comment | form"),
     version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
     page: str | None = typer.Option(None, "--page", help="The page: home or a page id (default: home)"),
+    all_pages: bool = typer.Option(False, "--all-pages", help="Every page you may open, not one"),
     thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -1561,6 +1562,8 @@ def comments(
         )
         if v is not None
     }
+    if all_pages:
+        params["all_pages"] = "true"
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)

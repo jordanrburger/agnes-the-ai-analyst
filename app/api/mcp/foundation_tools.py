@@ -13079,6 +13079,7 @@ def register_foundation_tools(
         origin: Literal["comment", "form"] | None = None,
         version: int | None = None,
         page_id: str | None = None,
+        all_pages: bool = False,
     ) -> dict:
         """List an artifact's comments — both kinds — read them before writing one.
 
@@ -13100,6 +13101,8 @@ def register_foundation_tools(
             version:        Only threads about this version number.
             page_id:        ``"home"`` or a page id; omit for the home page.
                              Page comments need the knowledge-spaces switch.
+            all_pages:      ``true`` lists every page the caller may open
+                             (each thread carries its ``page_id``) instead of one.
 
         Returns ``{"data": [{"id", "kind", "version_number", "selector",
         "title", "body", "status", "addressed_in_version", "status_note",
@@ -13123,6 +13126,8 @@ def register_foundation_tools(
             params["version"] = version
         if page_id is not None:
             params["page_id"] = page_id
+        if all_pages:
+            params["all_pages"] = "true"
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",

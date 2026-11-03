@@ -968,7 +968,7 @@ def test_knowledge_bundle_lists_what_the_budget_cut(state_backend, seeded_app_bo
     cut = {o["section"]: o for o in bundle["omitted"]}
     assert cut["comments.open"]["reason"] == "budget"
     assert cut["comments.open"]["count"] == 4 - len(bundle["comments"]["open"])
-    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open")'
+    assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open", all_pages=True)'
     assert len(c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()["comments"]["open"]) == 4
 
 

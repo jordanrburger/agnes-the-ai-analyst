@@ -106,12 +106,7 @@ class ArtifactCommentsPgRepository:
         before_insert: Callable[[Connection], None] | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
-        """``selector=None`` makes a document comment.
-
-        ``before_insert`` runs first in the insert transaction, after the
-        caller has had the chance to lock the artifact row, so the target it
-        re-checks cannot disappear before the row is written.
-        """
+        """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
             if before_insert is not None:
@@ -319,9 +314,6 @@ class ArtifactCommentsPgRepository:
         before_update: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         """Move a thread to ``status``.
-
-        ``before_update`` runs first in the update transaction, so the caller
-        can lock the artifact and re-check the revision the new status needs.
 
         ``None`` when ``expected_status`` was given and no longer holds — the
         compare-and-set behind an author's withdrawal. Reopening clears the

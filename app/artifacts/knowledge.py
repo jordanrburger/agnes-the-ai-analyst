@@ -240,10 +240,13 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
         ),
         "decisions": (f"artifact_decisions(artifact_id={ref})", f"agnes artifact decision list {aid}"),
         "comments.open": (
-            f'artifact_comments(artifact_id={ref}, status="open")',
-            f"agnes artifact comments {aid} --status open",
+            f'artifact_comments(artifact_id={ref}, status="open", all_pages=True)',
+            f"agnes artifact comments {aid} --status open --all-pages",
         ),
-        "comments.recent": (f"artifact_comments(artifact_id={ref})", f"agnes artifact comments {aid}"),
+        "comments.recent": (
+            f"artifact_comments(artifact_id={ref}, all_pages=True)",
+            f"agnes artifact comments {aid} --all-pages",
+        ),
         "comment.body": (
             f"artifact_comment_get(artifact_id={ref}, thread_id=<id>)",
             f"agnes artifact comments {aid} --thread ID",

@@ -2886,10 +2886,6 @@ class ArtifactsService:
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
-        ``page_id`` names the page the comment is about (``home`` or a page
-        id); omitted means the home page. An explicit empty value is refused,
-        and any page but home needs the knowledge-spaces switch.
-
         With ``selector`` it is a **passage** comment, anchored to a quote in
         one version (``version_number`` required). The quote is verified
         SERVER-side against that version's text: the selector arrives from a
@@ -2981,9 +2977,6 @@ class ArtifactsService:
         all_pages: bool = False,
     ) -> dict:
         """``{"data", "scope", "counts", "may_comment", "may_moderate"}``.
-
-        Threads and ``counts`` cover one page: the home page unless
-        ``page_id`` names another, or every page with ``all_pages``.
 
         ``scope`` is ``all`` for someone who may see every thread (Editors,
         and everyone while ``comments_visible`` is on) and ``own`` otherwise
@@ -3288,9 +3281,6 @@ class ArtifactsService:
         return artifact_pages_repo().hidden_page_ids(artifact_id)
 
     def comment_page_filter(self, artifact: dict, level: str | None, threads: list[dict]) -> list[dict]:
-        """The threads whose page a reader may still open: home always, other
-        pages only while the knowledge switch is on and the page is neither
-        trashed nor unpublished; an Editor keeps the threads of hidden pages."""
         from app.artifacts.access import at_least
 
         own_home = home_page_id(str(artifact["id"]))

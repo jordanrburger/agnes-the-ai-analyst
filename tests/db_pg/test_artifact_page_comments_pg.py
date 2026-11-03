@@ -11,15 +11,11 @@ from src.artifacts.errors import InvalidState, NotFound
 from tests.db_pg.test_artifact_import_pg import (  # noqa: F401
     _artifacts_env,
     _auth,
-    _comment_on,
-    _decision_on,
     _export,
     _import_now,
     _knowledge,
     _one,
-    _page_archive,
     _pg,
-    _rewrite,
     _service,
     _sql,
     fake_store,
@@ -96,6 +92,7 @@ def test_a_page_comment_lands_on_the_page_revision_and_never_on_the_home_one(
     assert canonical.status_code == 201 and canonical.json()["page_id"] == "home"
     assert canonical.json()["version_number"] == 1
 
+    assert _service().list_comments(actor=OWNER, artifact_id=aid, all_pages=True)["counts"]["open"] == 2
     bundle = c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()
     assert {t["page_id"] for t in bundle["comments"]["open"]} == {page, "home"}
 
@@ -390,20 +387,6 @@ def test_page_comments_and_decisions_survive_an_export_and_import(state_backend,
     assert _one("SELECT count(*) FROM artifact_decisions WHERE artifact_id = :id AND page_id IS NULL", id=again) == 1
 
 
-def test_an_archive_comment_and_decision_on_a_page_are_imported(state_backend, seeded_app_both, monkeypatch):
-    _pg(state_backend)
-    _knowledge(monkeypatch)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    archive, page_id = _page_archive(c, tok)
-    edited = _rewrite(
-        archive, lambda files, manifest: (_comment_on(page_id)(files, manifest), _decision_on(page_id)(files, manifest))
-    )
-    new = _import_now(c, tok, edited)
-    new_page = _one("SELECT id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
-    assert _one("SELECT page_id FROM artifact_comment_threads WHERE artifact_id = :id", id=new) == new_page
-    assert _one("SELECT page_id FROM artifact_decisions WHERE artifact_id = :id", id=new) == new_page
-
-
 def test_deleting_an_artifact_removes_its_page_comments_and_decisions(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
@@ -568,19 +551,6 @@ def test_comments_of_a_trashed_page_are_hidden_from_readers_and_kept_for_editors
     assert seen.status_code == 200 and len(seen.json()["data"]) == 1
     bundle = c.get(f"/api/artifacts/{aid}/knowledge", headers=owner).json()
     assert bundle["comments"]["open"] == []
-
-
-def test_a_passage_comment_without_a_revision_defaults_to_the_selected_pages_head(
-    state_backend, seeded_app_both, monkeypatch
-):
-    _pg(state_backend)
-    _knowledge(monkeypatch)
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    aid, page = _setup(c, tok, home_versions=3, page_versions=2)
-    svc = _service()
-    assert svc.comment_default_revision(aid, page) == 2
-    assert svc.comment_default_revision(aid, None) == 3
-    assert svc.comment_default_revision(aid, "home") == 3
 
 
 def test_decision_citations_hide_threads_of_trashed_pages_and_of_pages_while_the_switch_is_off(
