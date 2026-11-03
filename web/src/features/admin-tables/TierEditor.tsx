@@ -12,7 +12,7 @@ export interface TierEditorProps {
   groups: readonly string[]
   groupsLoading: boolean
   groupsFailed: boolean
-  disabled: boolean
+  lockedReason: string | undefined
   onChange: (tiers: Tier[]) => void
 }
 
@@ -24,9 +24,10 @@ export function TierEditor({
   groups,
   groupsLoading,
   groupsFailed,
-  disabled,
+  lockedReason,
   onChange,
 }: TierEditorProps) {
+  const disabled = lockedReason !== undefined
   const reveals = tierRevealOptions(info, remote)
   const problem = tierProblem(tiers)
   const update = (index: number, patch: Partial<Tier>) =>
@@ -81,8 +82,9 @@ export function TierEditor({
                 variant="invisible"
                 size="small"
                 aria-label={`Move ${name} up`}
-                disabled={disabled}
-                disabledReason={index === 0 ? 'Already the first tier.' : undefined}
+                disabledReason={
+                  lockedReason ?? (index === 0 ? 'Already the first tier.' : undefined)
+                }
                 onClick={() => onChange(moveTier(tiers, index, -1))}
               >
                 <ArrowUp />
@@ -92,8 +94,10 @@ export function TierEditor({
                 variant="invisible"
                 size="small"
                 aria-label={`Move ${name} down`}
-                disabled={disabled}
-                disabledReason={index === tiers.length - 1 ? 'Already the last tier.' : undefined}
+                disabledReason={
+                  lockedReason ??
+                  (index === tiers.length - 1 ? 'Already the last tier.' : undefined)
+                }
                 onClick={() => onChange(moveTier(tiers, index, 1))}
               >
                 <ArrowDown />
@@ -103,7 +107,7 @@ export function TierEditor({
                 variant="danger"
                 size="small"
                 aria-label={`Remove ${name}`}
-                disabled={disabled}
+                disabledReason={lockedReason}
                 onClick={() => onChange(tiers.filter((_, n) => n !== index))}
               >
                 Remove
@@ -117,7 +121,7 @@ export function TierEditor({
           type="button"
           variant="secondary"
           size="small"
-          disabled={disabled}
+          disabledReason={lockedReason}
           onClick={() => onChange([...tiers, newTier()])}
         >
           Add tier

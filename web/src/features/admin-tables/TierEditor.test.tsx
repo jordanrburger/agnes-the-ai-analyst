@@ -19,7 +19,7 @@ function mount(overrides: Partial<TierEditorProps> = {}) {
       groups={['Finance', 'Support', 'HR']}
       groupsLoading={false}
       groupsFailed={false}
-      disabled={false}
+      lockedReason={undefined}
       onChange={onChange}
       {...overrides}
     />,

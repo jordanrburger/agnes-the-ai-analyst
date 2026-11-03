@@ -366,7 +366,7 @@ export function PolicyRules({
           groups={groups.data ?? []}
           groupsLoading={groups.isPending}
           groupsFailed={groups.isError}
-          disabled={locked}
+          lockedReason={locked ? 'Row policies are not available for this table.' : undefined}
           onChange={(next) => setTiers((prev) => ({ ...prev, [row.key]: next }))}
         />
       ))}
