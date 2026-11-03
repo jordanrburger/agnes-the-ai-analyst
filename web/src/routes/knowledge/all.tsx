@@ -1,0 +1,242 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import {
+  AppLink,
+  IndexPage,
+  ResourceName,
+  foldText,
+  type Column,
+  type Facet,
+  type FacetSelection,
+} from '../../patterns'
+import {
+  HIDE_BELOW,
+  StackedStatus,
+  WIDTH,
+  statusColumn,
+  textColumn,
+} from '../../features/knowledge/columns'
+import { KIND_SINGULAR } from '../../features/knowledge/definitionGroups'
+import { kindInfo } from '../../features/knowledge/definitions'
+import { useMemoryActions } from '../../features/knowledge/memoryActions'
+import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
+import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
+import { TopicItemPanel, topicItemKey } from '../../features/knowledge/TopicItemPanel'
+import { topicHref, type Topic } from '../../features/knowledge/topics'
+import { useTopics } from '../../features/knowledge/useTopics'
+
+interface AllSearch {
+  q?: string
+  sel?: string
+}
+
+export const Route = createFileRoute('/knowledge/all')({
+  validateSearch: (raw: Record<string, unknown>): AllSearch => ({
+    ...(typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}),
+    ...(typeof raw.sel === 'string' && raw.sel !== '' ? { sel: raw.sel } : {}),
+  }),
+  component: AllRoute,
+})
+
+interface AllRow {
+  sel: string
+  kind: 'Definition' | 'Decision' | 'Memory'
+  kindLabel: string
+  glyph: { kind: string; tone: string }
+  title: string
+  summary: string
+  area: string | null
+  mark: { tone: never; label: string } | null
+  topic: Topic | undefined
+}
+
+const KIND_ORDER = ['Definition', 'Decision', 'Memory'] as const
+
+function useRows() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const data = useTopics(api, bootstrap, true)
+  const rows = useMemo<AllRow[]>(() => {
+    const topicOf = new Map<string, Topic>()
+    for (const t of data.topics) {
+      for (const d of [...t.definitions, ...t.answers]) topicOf.set(topicItemKey.definition(d.key), t)
+      for (const d of t.decisions) topicOf.set(topicItemKey.decision(d.decision!.id), t)
+      for (const m of t.memory) topicOf.set(topicItemKey.memory(m.item.id), t)
+    }
+    const out: AllRow[] = []
+    for (const d of data.definitionRows) {
+      const sel = topicItemKey.definition(d.key)
+      const info = kindInfo(d.kind)
+      out.push({
+        sel,
+        kind: 'Definition',
+        kindLabel: KIND_SINGULAR[d.kind],
+        glyph: { kind: info.glyph, tone: info.tone },
+        title: d.name,
+        summary: d.glossary?.text || d.summary,
+        area: topicOf.get(sel)?.area ?? null,
+        mark: d.status as AllRow['mark'],
+        topic: topicOf.get(sel),
+      })
+    }
+    for (const d of data.decisionRows) {
+      const sel = topicItemKey.decision(d.decision!.id)
+      out.push({
+        sel,
+        kind: 'Decision',
+        kindLabel: 'Decision',
+        glyph: { kind: 'flag', tone: 'collection' },
+        title: d.title,
+        summary: d.summary,
+        area: d.area ?? 'Organization-wide',
+        mark: d.mark as AllRow['mark'],
+        topic: topicOf.get(sel),
+      })
+    }
+    for (const m of data.memoryRows) {
+      if (m.item.state === 'retired' || m.item.dismissed) continue
+      const sel = topicItemKey.memory(m.item.id)
+      out.push({
+        sel,
+        kind: 'Memory',
+        kindLabel: 'Memory',
+        glyph: { kind: 'memory', tone: 'memory' },
+        title: m.title,
+        summary: m.statement,
+        area: m.area,
+        mark: m.mark as AllRow['mark'],
+        topic: topicOf.get(sel),
+      })
+    }
+    return out.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }))
+  }, [data.topics, data.definitionRows, data.decisionRows, data.memoryRows])
+  return { rows, data, api, bootstrap }
+}
+
+const columnsFor = (selHref: (sel: string) => string): Column<AllRow>[] => [
+  {
+    id: 'name',
+    header: 'Name',
+    className: 'tw:w-full',
+    cell: (row) => (
+      <ResourceName
+        kind={row.glyph.kind as never}
+        tone={row.glyph.tone as never}
+        title={row.title}
+        href={selHref(row.sel)}
+        meta={row.summary ? <span title={row.summary}>{row.summary}</span> : undefined}
+        detail={<StackedStatus mark={row.mark} kind={row.kindLabel} />}
+      />
+    ),
+  },
+  textColumn('kind', 'Kind', (row: AllRow) => row.kindLabel, WIDTH.kind, HIDE_BELOW.kind),
+  {
+    id: 'topic',
+    header: 'Topic',
+    hideBelow: HIDE_BELOW.person,
+    col: { width: WIDTH.person },
+    cell: (row) =>
+      row.topic ? (
+        <AppLink href={topicHref(row.topic.id)} className="tw:block tw:truncate tw:text-sm">
+          {row.topic.name}
+        </AppLink>
+      ) : (
+        <span className="tw:text-sm tw:text-muted-foreground">—</span>
+      ),
+  },
+  statusColumn((row: AllRow) => row.mark, null),
+]
+
+const FACETS: Facet<AllRow>[] = [
+  { key: 'kind', label: 'Kind', values: (row) => [row.kind], order: [...KIND_ORDER] },
+  { key: 'area', label: 'Area', values: (row) => [row.area ?? 'No area yet'] },
+]
+
+function AllRoute() {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const views = useKnowledgeViews('all')
+  const { rows, data, api, bootstrap } = useRows()
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const report = useReportOrAsk(api)
+  const memoryActions = useMemoryActions(api)
+  const panelSet = useMemo(
+    () => ({
+      definitions: data.definitionRows.filter((d) => d.kind !== 'query'),
+      answers: data.definitionRows.filter((d) => d.kind === 'query'),
+      decisions: data.decisionRows,
+      memory: data.memoryRows,
+    }),
+    [data.definitionRows, data.decisionRows, data.memoryRows],
+  )
+  const selHref = (sel: string) =>
+    `/knowledge/all?${new URLSearchParams({ ...(search.q ? { q: search.q } : {}), sel }).toString()}`
+  const select = (sel: string | undefined) =>
+    void navigate({
+      search: (previous) => ({ ...previous, sel }),
+      replace: sel === undefined,
+      resetScroll: false,
+    })
+  return (
+    <IndexPage
+      header={KNOWLEDGE_HEADER}
+      viewsModel={views}
+      chrome="full"
+      search={{
+        label: 'Search everything',
+        placeholder: 'Search everything',
+        value: search.q ?? '',
+        onChange: (q) =>
+          void navigate({
+            search: (previous) => ({ ...previous, q: q.trim() === '' ? undefined : q }),
+            replace: true,
+            resetScroll: false,
+          }),
+        searchText: (row: AllRow) =>
+          [row.title, row.summary, row.kindLabel, row.area ?? '', row.topic?.name ?? ''].map(foldText),
+      }}
+      facets={{
+        label: 'Filter everything',
+        list: FACETS,
+        selection,
+        noun: 'item',
+        onChange: setSelection,
+      }}
+      aside={{ open: false, label: 'Item', onClose: () => undefined, title: '', content: null }}
+      query={{
+        data: data.pending ? undefined : rows,
+        isPending: data.pending,
+        isError: data.failed,
+        error: null,
+      }}
+      body={{
+        columns: columnsFor(selHref),
+        rowKey: (row: AllRow) => row.sel,
+        onRowActivate: (row: AllRow) => select(row.sel),
+        selectedKey: search.sel ?? null,
+        sharedCells: true,
+        messages: {
+          loading: 'Loading everything',
+          empty: {
+            title: 'Nothing here yet',
+            message: 'Definitions, decisions and memory show up here as your company adds them.',
+          },
+          failed: 'Knowledge could not load. Reload the page to try again.',
+        },
+      }}
+    >
+      <TopicItemPanel
+        topic={panelSet}
+        sel={search.sel}
+        onSelect={select}
+        api={api}
+        bootstrap={bootstrap}
+        memoryActions={memoryActions}
+        role={data.role}
+        usedFor={data.usedFor}
+        report={report.open}
+      />
+      {report.dialog}
+      {memoryActions.dialog}
+    </IndexPage>
+  )
+}

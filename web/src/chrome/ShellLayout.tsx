@@ -16,7 +16,11 @@ export function ShellLayout({
   const admin = entry?.chrome === 'admin'
   useLayoutEffect(() => {
     if (!entry) return
-    document.title = `${entry.title || entry.path} — ${bootstrap.instance.name}`
+    const title =
+      bootstrap.switches?.knowledge === true && entry.path === '/library'
+        ? 'Data and documents'
+        : entry.title || entry.path
+    document.title = `${title} — ${bootstrap.instance.name}`
     document.body.classList.toggle('page-sheet', entry.sheet === true)
     const container = document.getElementById('agnes-spa')?.closest('.container')
     container?.classList.toggle('container--full', admin || entry.full_width === true)

@@ -28,6 +28,8 @@ import {
   memoryReportTarget,
 } from '../../features/knowledge/MemoryBody'
 import { NothingFoundIn } from '../../features/knowledge/NothingFoundIn'
+import { useTopicOf, withTopic } from '../../features/knowledge/topicParts'
+import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import {
   OpenImprovementLink,
@@ -109,7 +111,7 @@ const columnsFor = (onOpen: (row: KnowledgeMemoryRow) => void): Column<Knowledge
 
 function KnowledgeMemoryRoute() {
   const knowledgeViews = useKnowledgeViews('memory')
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => knowledgeMemoryApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -119,6 +121,7 @@ function KnowledgeMemoryRoute() {
   const [folded, setFolded] = useFolded('memory', MEMORY_FOLDED_BY_DEFAULT)
   const actions = useMemoryActions(api)
   const report = useReportOrAsk(api)
+  const topicOf = useTopicOf(api, bootstrap)
 
   const list = useQuery({ queryKey: MEMORY_QUERY_KEY, queryFn: () => client.list() })
   const role = list.data?.role ?? 'member'
@@ -204,13 +207,16 @@ function KnowledgeMemoryRoute() {
         onChange: setSelection,
       }}
       display={display}
-      aside={memoryAside({
-        row: selected,
-        ctx: { api, rows: rows ?? [], isAdmin, reviewer, hrefFor: panelHref },
-        actions,
-        onClose: () => select(undefined),
-        report: report.open,
-      })}
+      aside={withTopic(
+        memoryAside({
+          row: selected,
+          ctx: { api, rows: rows ?? [], isAdmin, reviewer, hrefFor: panelHref },
+          actions,
+          onClose: () => select(undefined),
+          report: report.open,
+        }),
+        selected ? topicOf(topicItemKey.memory(selected.item.id)) : undefined,
+      )}
       query={{
         data: rows,
         isPending: list.isPending,

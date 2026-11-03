@@ -1,6 +1,9 @@
 import { Button, SearchInput } from '@keboola/design'
 import { useNavigate } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
+import { KEYS, libraryApi } from '../library/api'
+import { entriesOf, type Entry } from '../library/types'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import {
@@ -24,6 +27,8 @@ import { useTopics } from './useTopics'
 import './KnowledgeHome.css'
 
 const FEATURED = 8
+
+const SOURCE_SECTIONS = new Set(['data_package', 'recipe', 'files'])
 
 const searchText = (t: Topic) =>
   [
@@ -103,6 +108,23 @@ export function KnowledgeHome({
   const { topics, pending, failed, usedFor } = useTopics(api, bootstrap, true)
   const [q, setQ] = useState('')
   const narrow = useNarrow()
+  const terms0 = q.trim()
+  const library = useQuery({
+    queryKey: KEYS.page(),
+    queryFn: () => libraryApi(api).page(),
+    enabled: terms0 !== '',
+    staleTime: 5 * 60_000,
+  })
+  const sources = useMemo<Entry[]>(() => {
+    if (!terms0 || !library.data) return []
+    return library.data.sections
+      .filter((section) => SOURCE_SECTIONS.has(section.key))
+      .flatMap(entriesOf)
+      .filter((entry) =>
+        matchesAllTerms([entry.name, entry.description].map(foldText).join(' '), terms0),
+      )
+      .slice(0, 6)
+  }, [library.data, terms0])
   const map = useMapData(topics, usedFor)
   const showMap = !narrow && map.links.length > 0
   const unsettled = useMemo(
@@ -252,12 +274,35 @@ export function KnowledgeHome({
             })}
           </ul>
         )}
+        {terms && sources.length > 0 ? (
+          <div className="knowledge-home__found">
+            <div className="knowledge-home__head">
+              <h2>In data and documents</h2>
+              <span>{sources.length === 1 ? '1 match' : `${sources.length} matches`}</span>
+            </div>
+            <ul className="topic-rows">
+              {sources.map((entry) => (
+                <li key={entry.key} className="topic-row">
+                  <AppLink
+                    href={`/library?sel=${encodeURIComponent(entry.key)}`}
+                    className="topic-row__main"
+                  >
+                    <span className="topic-row__title">{entry.name}</span>
+                    <span className="topic-row__detail">
+                      {[entry.section.label, entry.description].filter(Boolean).join(' · ')}
+                    </span>
+                  </AppLink>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {terms ? (
           <p className="knowledge-home__elsewhere">
             Also look in{' '}
             <AppLink href={`/library?q=${encodeURIComponent(terms)}`}>data and documents</AppLink>{' '}
             or{' '}
-            <AppLink href={`${knowledgePath('definitions')}?q=${encodeURIComponent(terms)}`}>
+            <AppLink href={`/knowledge/all?q=${encodeURIComponent(terms)}`}>
               every definition, decision and memory item
             </AppLink>
             .
@@ -291,7 +336,7 @@ export function KnowledgeHome({
               </AppLink>
             </li>
             <li>
-              <AppLink href={knowledgePath('definitions')} className="knowledge-home__source">
+              <AppLink href="/knowledge/all" className="knowledge-home__source">
                 <span className="knowledge-home__source-name">Everything</span>
                 <span>Every definition, decision and memory item</span>
               </AppLink>

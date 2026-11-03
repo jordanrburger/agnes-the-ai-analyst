@@ -31,7 +31,7 @@ export function TopicItemPanel({
   usedFor,
   report,
 }: {
-  topic: Topic | undefined
+  topic: Pick<Topic, 'definitions' | 'answers' | 'decisions' | 'memory'> | undefined
   sel: string | undefined
   onSelect: (sel: string | undefined) => void
   api: ApiClient

@@ -55,6 +55,8 @@ import {
   withPanel,
 } from '../../features/knowledge/columns'
 import { NothingFoundIn } from '../../features/knowledge/NothingFoundIn'
+import { useTopicOf, withTopic } from '../../features/knowledge/topicParts'
+import { topicItemKey } from '../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../features/knowledge/ReportOrAsk'
 import { KNOWLEDGE_HEADER, useKnowledgeViews } from '../../features/knowledge/tabs'
 import { useFolded } from '../../features/knowledge/useFolded'
@@ -250,6 +252,7 @@ function KnowledgeDecisionsRoute() {
   })
   const voting = useVoteRequest(requestsClient)
   const report = useReportOrAsk(api)
+  const topicOf = useTopicOf(api, bootstrap)
 
   const filtering = term.trim() !== '' || Object.values(selection).some((v) => v.length > 0)
   const display: IndexDisplay<KnowledgeDecisionRow> = {
@@ -301,13 +304,16 @@ function KnowledgeDecisionsRoute() {
         onChange: setSelection,
       }}
       display={display}
-      aside={decisionAside({
-        row: selected,
-        ctx: { api, rows: rows ?? [], viewerId: userId, hrefFor: panelHref },
-        actions: selected?.request ? requestActions : decisionActions,
-        onClose: () => select(undefined),
-        report: report.open,
-      })}
+      aside={withTopic(
+        decisionAside({
+          row: selected,
+          ctx: { api, rows: rows ?? [], viewerId: userId, hrefFor: panelHref },
+          actions: selected?.request ? requestActions : decisionActions,
+          onClose: () => select(undefined),
+          report: report.open,
+        }),
+        selected?.decision ? topicOf(topicItemKey.decision(selected.decision.id)) : undefined,
+      )}
       query={{
         data: pending ? undefined : rows,
         isPending: pending,

@@ -41,16 +41,22 @@ export function useTopics(
     staleTime: STALE_MS,
   })
   const viewerId = bootstrap.user.id
+  const decisionRows = useMemo(
+    () =>
+      (decisions.data ?? [])
+        .filter((d) => d.status === 'active' || d.status === 'pending')
+        .map((d) => fromDecision(d, viewerId)),
+    [decisions.data, viewerId],
+  )
+  const memoryRows = useMemo(() => (memory.data?.items ?? []).map(fromMemoryItem), [memory.data])
   const topics = useMemo<Topic[]>(
     () =>
       assembleTopics(shapes.data ?? [], {
         definitions: defs.rows,
-        decisions: (decisions.data ?? [])
-          .filter((d) => d.status === 'active' || d.status === 'pending')
-          .map((d) => fromDecision(d, viewerId)),
-        memory: (memory.data?.items ?? []).map(fromMemoryItem),
+        decisions: decisionRows,
+        memory: memoryRows,
       }),
-    [shapes.data, defs.rows, decisions.data, memory.data, viewerId],
+    [shapes.data, defs.rows, decisionRows, memoryRows],
   )
   const pending =
     shapes.isPending ||
@@ -64,6 +70,8 @@ export function useTopics(
     failed,
     usedFor: defs.usedFor,
     definitionRows: defs.rows,
+    decisionRows,
+    memoryRows,
     memoryCount: memory.data?.items.length ?? 0,
     decisionCount: decisions.data?.length ?? 0,
     role: memory.data?.role ?? null,

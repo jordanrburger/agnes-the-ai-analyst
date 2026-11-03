@@ -25,6 +25,8 @@ import {
   withPanel,
 } from '../../../features/knowledge/columns'
 import { stripTitlePrefix } from '../../../features/knowledge/panelParts'
+import { useTopicOf, withTopic } from '../../../features/knowledge/topicParts'
+import { topicItemKey } from '../../../features/knowledge/TopicItemPanel'
 import { useReportOrAsk } from '../../../features/knowledge/ReportOrAsk'
 import { NothingFoundIn } from '../../../features/knowledge/NothingFoundIn'
 import { useKnowledgeDefinitions } from '../../../features/knowledge/useDefinitions'
@@ -118,6 +120,7 @@ function KnowledgeDefinitionsRoute() {
   )
 
   const report = useReportOrAsk(api)
+  const topicOf = useTopicOf(api, bootstrap)
   const select = (key: string | undefined) =>
     void navigate({
       search: (previous) => ({ ...previous, sel: key }),
@@ -181,20 +184,23 @@ function KnowledgeDefinitionsRoute() {
         onChange: setSelection,
       }}
       display={display}
-      aside={definitionAside({
-        row: selected,
-        ctx: {
-          api,
-          rows: defs,
-          usedIn: selected ? usedFor(selected) : [],
-          usagePending,
-          hrefFor: (key) => panelHref(key),
-          onOpen: select,
-          viewerId: bootstrap.user.id,
-        },
-        onClose: () => select(undefined),
-        report: report.open,
-      })}
+      aside={withTopic(
+        definitionAside({
+          row: selected,
+          ctx: {
+            api,
+            rows: defs,
+            usedIn: selected ? usedFor(selected) : [],
+            usagePending,
+            hrefFor: (key) => panelHref(key),
+            onOpen: select,
+            viewerId: bootstrap.user.id,
+          },
+          onClose: () => select(undefined),
+          report: report.open,
+        }),
+        selected ? topicOf(topicItemKey.definition(selected.key)) : undefined,
+      )}
       query={{
         data: pending ? undefined : rows,
         isPending: pending,
