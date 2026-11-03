@@ -1575,9 +1575,12 @@ def test_move_during_a_file_delete_does_not_report_success_for_a_deleted_file(se
 
     entered, released = threading.Event(), threading.Event()
 
+    real_rebuild = SyncOrchestrator.rebuild_source
+
     def _held_rebuild(self, source_name):
         entered.set()
         assert released.wait(60)
+        return real_rebuild(self, source_name)
 
     monkeypatch.setattr(SyncOrchestrator, "rebuild_source", _held_rebuild)
     reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
