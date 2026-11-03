@@ -39,6 +39,10 @@ Your arrangement is kept with your account, so it follows you to another browser
 
 A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. **Add a number** on Home lists every such query you can read; pick one and it becomes a tile. You can pin up to eight.
 
+**Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again.
+
+When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)).
+
 - A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
 - **Open** goes to the artifact, and **Ask why** starts a chat about the number.
 - If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.

@@ -19,6 +19,7 @@ import {
   MetricTileGrid,
   MetricTileNotice,
   MetricTileSuggested,
+  type MetricTileState,
 } from '../../patterns/MetricTile'
 import { SectionEmpty, SectionFailed } from '../../patterns/SectionEmpty'
 import { DebouncedSearchInput } from '../../patterns/DebouncedSearchInput'
@@ -257,6 +258,35 @@ function useSeen<T extends Element>() {
 const candidateKey = (c: { artifact_id: string; query_name: string }) =>
   `${c.artifact_id}:${c.query_name}`
 
+const candidateTileQuery = (client: Client, candidate: TileCandidate, enabled = true) => ({
+  queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
+  queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+  enabled,
+  staleTime: 60_000,
+  retry: false,
+})
+
+function candidateState(data: TileQuery): { state: MetricTileState; broken: boolean } {
+  const value = data.data
+  if (!value && !data.isError) return { state: { kind: 'loading' }, broken: false }
+  if (!value) {
+    const code = apiErrorCode(data.error)
+    const blocked = tileBlocked(code)
+    return {
+      state: {
+        kind: 'unavailable',
+        title: blocked.title === tileBlocked(undefined).title ? FAILED_TITLE : blocked.title,
+        message: blocked.message,
+      },
+      broken: !waitsForApproval(code),
+    }
+  }
+  const view = tileView(value)
+  return view.state.kind === 'unavailable'
+    ? { state: { ...view.state, title: shortTitle(view.state.title) }, broken: true }
+    : { state: view.state, broken: false }
+}
+
 function CandidateCard({
   client,
   candidate,
@@ -273,33 +303,11 @@ function CandidateCard({
   onToggle: () => void
 }) {
   const { ref, seen } = useSeen<HTMLDivElement>()
-  const data = useQuery({
-    queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
-    queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
-    enabled: seen,
-    staleTime: 60_000,
-    retry: false,
-  })
+  const data = useQuery(candidateTileQuery(client, candidate, seen))
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
   const value = data.data
-  const code = value ? undefined : apiErrorCode(data.error)
-  const state = (() => {
-    if (!value && !data.isError) return { kind: 'loading' as const }
-    if (!value) {
-      const blocked = tileBlocked(code)
-      return {
-        kind: 'unavailable' as const,
-        title: blocked.title === tileBlocked(undefined).title ? FAILED_TITLE : blocked.title,
-        message: blocked.message,
-      }
-    }
-    const view = tileView(value)
-    return view.state.kind === 'unavailable'
-      ? { ...view.state, title: shortTitle(view.state.title) }
-      : view.state
-  })()
-  const broken = state.kind === 'unavailable' && !waitsForApproval(code)
+  const { state, broken } = candidateState(data)
   const shown = broken && !pressed ? { ...state, title: UNPINNABLE_TITLE } : state
   const select = { pressed, onToggle, busy, disabled: (disabled || broken) && !pressed }
   return (
@@ -375,8 +383,7 @@ function openingRank(rows: TileCandidate[]): Map<string, number> {
   return new Map(order.map((c, index) => [candidateKey(c), index]))
 }
 
-const trackPrompt = (subject: string) =>
-  `Build a live number for my Home that tracks ${subject}`
+const trackPrompt = (subject: string) => `Build a live number for my Home that tracks ${subject}`
 
 const noNumbersMessage = (brand: string, canAsk: boolean) =>
   `Numbers come from artifacts with live data, and none you can open has it yet. ${
@@ -570,6 +577,8 @@ export function AddTileDialog({
 
 const ROW = 4
 
+const STARTERS_CHECKED = 8
+
 function keepValues(next: HomePinList, old: HomePinList | undefined): HomePinList {
   const known = new Map((old?.pins ?? []).map((pin) => [pin.id, pin.last_value]))
   return {
@@ -644,6 +653,15 @@ export function Tiles({
     enabled: pins.isSuccess && filled === 0,
     select: (rows: TileCandidate[]) => rows.filter((c) => !c.pinned),
   })
+  const starterChecks = useQueries({
+    queries: (starters.data ?? [])
+      .slice(0, STARTERS_CHECKED)
+      .map((c) => candidateTileQuery(client, c)),
+  })
+  const pinnable = (starters.data ?? [])
+    .slice(0, STARTERS_CHECKED)
+    .filter((_c, i) => !candidateState(starterChecks[i]!).broken)
+    .slice(0, ROW)
   const pinStarter = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
     onSuccess: () => {
@@ -779,9 +797,9 @@ export function Tiles({
           >
             Pin the numbers you check every day and they stay live here.
           </SectionEmpty>
-          {(starters.data ?? []).length > 0 && (
+          {pinnable.length > 0 && (
             <MetricTileGrid label="Numbers you could pin">
-              {(starters.data ?? []).slice(0, 4).map((c) => (
+              {pinnable.map((c) => (
                 <MetricTileNotice
                   key={`${c.artifact_id}:${c.query_name}`}
                   title={tileLabel(c.query_name, c.description)}
