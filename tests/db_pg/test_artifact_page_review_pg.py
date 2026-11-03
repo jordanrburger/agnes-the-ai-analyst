@@ -269,7 +269,7 @@ def test_page_comment_calls_follow_the_switches_and_the_threads_page(client, wor
     ok = client.post(
         base + "/status",
         headers=world["commenter"],
-        json={"status": "addressed", "addressed_in_version": 1, "page_id": page, "revision": 1},
+        json={"status": "dismissed", "page_id": page, "revision": 1},
     )
     assert ok.status_code == 200, ok.text
     other = "ap_" + "0" * 32
