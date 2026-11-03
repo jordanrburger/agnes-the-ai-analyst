@@ -2596,6 +2596,10 @@ install -m 0644 "$WD_STAGE/agnes-watchdog.service" /etc/systemd/system/agnes-wat
 install -m 0644 "$WD_STAGE/agnes-watchdog.timer" /etc/systemd/system/agnes-watchdog.timer
 install -m 0644 "$WD_STAGE/agnes-db-backup.service" /etc/systemd/system/agnes-db-backup.service
 install -m 0644 "$WD_STAGE/agnes-db-backup.timer" /etc/systemd/system/agnes-db-backup.timer
+install -m 0644 "$WD_STAGE/agnes-db-restore-full.service" /etc/systemd/system/agnes-db-restore-full.service
+install -m 0644 "$WD_STAGE/agnes-db-restore-full.timer" /etc/systemd/system/agnes-db-restore-full.timer
+install -m 0644 "$WD_STAGE/agnes-db-backup-schedule.service" /etc/systemd/system/agnes-db-backup-schedule.service
+install -m 0644 "$WD_STAGE/agnes-db-backup-schedule.timer" /etc/systemd/system/agnes-db-backup-schedule.timer
 mkdir -p "$DATA_MNT/backups"
 install -m 0644 "$WD_STAGE/agnes-db-verify.py" "$DATA_MNT/backups/agnes-db-verify.py"
 chown 999:999 "$DATA_MNT/backups" "$DATA_MNT/backups/agnes-db-verify.py"
@@ -2617,7 +2621,7 @@ WDEOF
 chmod 600 /etc/agnes-watchdog.env
 
 systemctl daemon-reload
-systemctl enable --now agnes-watchdog.timer agnes-db-backup.timer
+systemctl enable --now agnes-watchdog.timer agnes-db-backup.timer agnes-db-restore-full.timer agnes-db-backup-schedule.timer
 %{ endif ~}
 
 echo "=== [Agnes $CUSTOMER_NAME $ROLE] Startup complete at $(date) ==="

@@ -1,0 +1,6 @@
+[Unit]
+Description=Agnes full restore test of the newest verified Postgres dump
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/agnes-db-backup.sh --full-restore

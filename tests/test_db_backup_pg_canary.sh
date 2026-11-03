@@ -76,7 +76,19 @@ case "$cmd" in
                 ;;
             pg_restore)
                 cat >/dev/null   # drain stdin so the redirect never blocks
+                case " $* " in
+                    *" --list "*)
+                        printf '%s\n' \
+                            '3465; 0 16385 TABLE DATA public users agnes' \
+                            '3467; 0 16399 TABLE DATA public corpus_chunks agnes' \
+                            '3468; 0 16407 INDEX public idx_corpus_chunks_text_fts agnes'
+                        ;;
+                esac
                 exit "${FAKE_PG_RESTORE_RC:-0}"
+                ;;
+            sh)
+                cat >> "$TRANSCRIPT.list"
+                exit 0
                 ;;
             dropdb)
                 exit 0
@@ -127,6 +139,18 @@ exit 0
 FAKE
     chmod +x "$dir/chown"
 
+    cat > "$dir/systemctl" <<'FAKE'
+#!/usr/bin/env bash
+echo "systemctl $*" >> "$TRANSCRIPT"
+FAKE
+    chmod +x "$dir/systemctl"
+
+    cat > "$dir/systemd-analyze" <<'FAKE'
+#!/usr/bin/env bash
+[ "$2" != "not a calendar" ]
+FAKE
+    chmod +x "$dir/systemd-analyze"
+
     cat > "$dir/rm" <<'FAKE'
 #!/usr/bin/env bash
 if [ "${FAKE_RM_FAIL:-0}" = "1" ]; then
@@ -166,6 +190,7 @@ make_sandboxed_script() {
         -e "s|/opt/agnes/config/instance.yaml|$tmp/static-instance.yaml|g" \
         -e "s|/opt/agnes/.env|$tmp/nonexistent-opt-agnes.env|g" \
         -e "s|/var/log/agnes-watchdog.log|$tmp/agnes-watchdog.log|g" \
+        -e "s|/etc/systemd/system|$tmp/systemd|g" \
         "$script" > "$sandboxed"
     chmod +x "$sandboxed"
     echo "$sandboxed"
@@ -229,13 +254,18 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
 
 grep -qF "docker exec agnes-postgres-1 pg_dump -U agnes -F c agnes" "$transcript" \
     || fail "B: expected pg_dump invocation with -U agnes -F c agnes against agnes-postgres-1"
-grep -qF "docker exec agnes-postgres-1 createdb -U agnes agnes_backup_canary" "$transcript" \
+grep -qF "docker exec agnes-postgres-1 createdb -U agnes agnes_backup_canary_quick" "$transcript" \
     || fail "B: expected createdb of the scratch canary DB"
-grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary --no-owner" "$transcript" \
-    || fail "B: expected pg_restore into the scratch canary DB via stdin"
-grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary -tAc SELECT count(*) FROM users;" "$transcript" \
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -U agnes -d agnes_backup_canary_quick --no-owner -L /tmp/agnes-quick-check.list" "$transcript" \
+    || fail "B: expected a partial pg_restore into the scratch quick-check DB"
+grep -qF "docker exec -i agnes-postgres-1 pg_restore -f /dev/null" "$transcript" \
+    || fail "B: expected the whole dump to be read"
+grep -qF 'TABLE DATA public users' "$transcript.list" || fail "B: users rows must stay in the restore list"
+grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" && fail "B: corpus_chunks rows must be skipped by default"
+grep -qF 'INDEX public idx_corpus_chunks_text_fts' "$transcript.list" || fail "B: indexes must stay in the restore list"
+grep -qF "docker exec agnes-postgres-1 psql -U agnes -d agnes_backup_canary_quick -tAc SELECT count(*) FROM users;" "$transcript" \
     || fail "B: expected the trivial sanity query against the canary DB"
-grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --if-exists agnes_backup_canary" "$transcript" \
+grep -qF "docker exec agnes-postgres-1 dropdb -U agnes --if-exists agnes_backup_canary_quick" "$transcript" \
     || fail "B: expected the scratch canary DB to be dropped"
 
 dated_dest="$tmp/data/backups/system-duckdb/$(date -u +%Y%m%d)"
@@ -454,5 +484,54 @@ grep -q "sweep=FAILED" "$tmp/agnes-watchdog.log" || fail "O: log line must inclu
 [ -d "$tmp/data/backups/system-duckdb/20000101" ] || fail "O: nothing may be deleted when the listing fails"
 echo "OK: O — an unreadable backup root fails the sweep and alerts"
 rm -rf "$tmp"
+
+full_restore_run() {
+    TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+        AGNES_DB_BACKUP_INSTANCE_YAML="$instance_yaml" \
+        AGNES_DB_BACKUP_POSTGRES_CONTAINER="agnes-postgres-1" \
+        FAKE_PG_CONTAINER_UP=1 \
+        WEBHOOK_URL="https://example.invalid/webhook" \
+        PATH="$fake_bin:$PATH" \
+        bash "$sandboxed" "$@"
+}
+
+run_scenario P
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+root=$tmp/data/backups/system-duckdb
+mkdir -p "$root/20000101" "$root/20000102"
+echo dump > "$root/20000101/agnes-postgres.dump"; echo "OK 2000-01-01T00:00:00Z" > "$root/20000101/PG_STATUS"
+echo dump > "$root/20000102/agnes-postgres.dump"; echo "FAILED 2000-01-02T00:00:00Z" > "$root/20000102/PG_STATUS"
+full_restore_run --full-restore || fail "P: a healthy full restore must exit 0"
+grep -qF "pg_restore -U agnes -d agnes_backup_canary --no-owner" "$transcript" || fail "P: expected a complete restore"
+grep -qF -- "-L " "$transcript" && fail "P: a full restore must not use a filtered list"
+grep -q '^OK .*20000101$' "$root/PG_FULL_RESTORE_STATUS" || fail "P: expected the newest verified dump to be restored"
+echo "OK: P — a full restore uses the newest verified dump completely"
+
+run_scenario Q
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+root=$tmp/data/backups/system-duckdb
+mkdir -p "$root/20000101"
+echo dump > "$root/20000101/agnes-postgres.dump"; echo "OK 2000-01-01T00:00:00Z" > "$root/20000101/PG_STATUS"
+if FAKE_PG_RESTORE_RC=1 full_restore_run --full-restore; then fail "Q: a failed full restore must exit non-zero"; fi
+grep -q "curl-called" "$curl_called_file" || fail "Q: a failed full restore must alert"
+: > "$curl_called_file"
+if full_restore_run; then fail "Q: the daily job must fail while the last full restore is failed"; fi
+grep -q "curl-called" "$curl_called_file" || fail "Q: the daily job must keep alerting"
+[ -f "$root/$(date -u +%Y%m%d)/STATUS" ] || fail "Q: the daily backup must still complete"
+echo "OK: Q — a failed full restore alerts and fails the daily job until a later one passes"
+
+run_scenario R
+printf 'backup:\n  full_restore_schedule: "Sat 22:00:00"\n' > "$instance_yaml"
+full_restore_run --apply-schedule || fail "R: applying the schedule must exit 0"
+grep -qxF "OnCalendar=Sat 22:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: expected the configured schedule"
+grep -qxF "OnCalendar=*-*-* 03:17:00" "$tmp/systemd/agnes-db-backup.timer.d/schedule.conf" || fail "R: expected the default daily schedule"
+grep -qF "systemctl daemon-reload" "$transcript" || fail "R: a changed schedule must reload systemd"
+: > "$transcript"
+full_restore_run --apply-schedule || fail "R: a second apply must exit 0"
+grep -qF "systemctl daemon-reload" "$transcript" && fail "R: an unchanged schedule must not reload systemd"
+printf 'backup:\n  full_restore_schedule: "not a calendar"\n' > "$instance_yaml"
+full_restore_run --apply-schedule || fail "R: an invalid schedule must not fail the apply"
+grep -qxF "OnCalendar=Sun 19:00:00" "$tmp/systemd/agnes-db-restore-full.timer.d/schedule.conf" || fail "R: an invalid schedule must fall back to the default"
+echo "OK: R — schedules reach the timers, and an invalid one falls back to the default"
 
 echo "OK"

@@ -14,9 +14,17 @@ instances:
       - agnes-watchdog.timer
       - agnes-db-backup.timer
       - agnes-db-backup.service
+      - agnes-db-restore-full.timer
+      - agnes-db-restore-full.service
+      - agnes-db-backup-schedule.timer
       - agnes-datadog-pg-role.timer
     substate_status_mapping:
       agnes-db-backup.service:
+        failed: critical
+        dead: ok
+        exited: ok
+        running: ok
+      agnes-db-restore-full.service:
         failed: critical
         dead: ok
         exited: ok

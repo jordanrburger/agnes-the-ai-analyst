@@ -1192,6 +1192,36 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+_BACKUP_SCHEDULE_MAX_LENGTH = 64
+_BACKUP_SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*,:/~. _-]+$")
+_BACKUP_TABLE_LIST_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[, ]+[A-Za-z_][A-Za-z0-9_]*)*$")
+
+
+def _validate_backup_section(sections: dict[str, dict[str, Any]]) -> None:
+    backup = sections.get("backup")
+    if not isinstance(backup, dict):
+        return
+    for key in ("daily_schedule", "full_restore_schedule"):
+        value = backup.get(key)
+        if value is None:
+            continue
+        if (
+            not isinstance(value, str)
+            or len(value) > _BACKUP_SCHEDULE_MAX_LENGTH
+            or not _BACKUP_SCHEDULE_RE.match(value)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"backup.{key} must be a systemd calendar expression such as 'Sun 19:00:00'",
+            )
+    tables = backup.get("quick_check_skip_table_data")
+    if tables is not None and not (isinstance(tables, str) and _BACKUP_TABLE_LIST_RE.match(tables)):
+        raise HTTPException(
+            status_code=422,
+            detail="backup.quick_check_skip_table_data must be a comma-separated list of table names",
+        )
+
+
 def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
     graph = sections.get("graph")
     if not isinstance(graph, dict) or graph.get("library_read_timeout_s") is None:
@@ -3530,6 +3560,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "backup",
     "telemetry",
     "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
@@ -3848,6 +3879,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge": "live",
     "certified_queries": "live",
     "telemetry": "live",
+    "backup": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "company_decisions": "live",
@@ -5597,6 +5629,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "backup": {
+        "daily_schedule": {
+            "kind": "string",
+            "default": "*-*-* 03:17:00",
+            "hint": (
+                "When the VM's daily backup and its quick restore check run, as a systemd calendar "
+                "expression in the VM's time zone (UTC unless the expression names another). Applied "
+                "within 5 minutes without a restart. Applies to instances deployed with the Terraform "
+                "customer-instance module."
+            ),
+        },
+        "full_restore_schedule": {
+            "kind": "string",
+            "default": "Sun 19:00:00",
+            "hint": (
+                "When the VM restores the newest verified Postgres dump in full into a scratch "
+                "database, as a systemd calendar expression. The expression also sets the interval: "
+                "'Sun 19:00:00' is weekly, '*-*-* 19:00:00' daily, '*-*-01 19:00:00' monthly. It "
+                "needs free disk space about the size of the database while it runs. Applied within "
+                "5 minutes without a restart. A failed restore fails the daily backup job until a "
+                "later restore passes."
+            ),
+        },
+        "quick_check_skip_table_data": {
+            "kind": "string",
+            "default": "corpus_chunks",
+            "hint": (
+                "Tables, comma-separated, whose rows the daily quick restore check does not load into "
+                "the scratch database. Their rows are still read and decompressed from the dump, and "
+                "their schema and indexes are still created. The weekly full restore loads everything. "
+                "Read on every run. To load every table daily, name a table that does not exist, such "
+                "as 'none'."
+            ),
+        },
+    },
     "retention": {
         "web_journeys_days": {
             "kind": "int",
@@ -5630,7 +5697,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the newest. The default of 8 matches the retention before this setting existed. "
                 "Backups beyond the limit are removed BEFORE the new dump (always keeping the "
                 "newest earlier one), and the limit is applied to the new one only once its "
-                "restore canary passes, so lowering it frees space without ever leaving the "
+                "daily restore check passes, so lowering it frees space without ever leaving the "
                 "instance with no verified backup. At least 1. Read by the job on "
                 "every nightly run, so a save applies at the next run without a restart. Applies "
                 "to instances deployed with the Terraform customer-instance module; other "
@@ -10842,6 +10909,7 @@ def update_server_config(
     _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
+    _validate_backup_section(request.sections)
     _validate_graph_section(request.sections)
     _validate_certified_queries_section(request.sections)
 

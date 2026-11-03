@@ -11,29 +11,24 @@
 # Complements (does not replace) disk-level PD snapshots: a snapshot
 # preserves a corrupted file faithfully; this catches the corruption.
 #
-# Postgres coverage: when the deployment has migrated to the on-VM Postgres
-# side-car (instance.yaml::database.backend == side_car — same persisted
-# field startup-script.sh.tpl reads to pick the compose overlay, plus a
-# container-presence check so a stale/mid-migration instance.yaml can't
-# trigger a dump against a container that isn't actually up), ALSO pg_dump
-# the "agnes" control-plane database into the same dated backup dir and
-# restore-canary it: restore the dump into a disposable scratch database
-# inside the SAME container, run a trivial `SELECT count(*) FROM users`,
-# then drop the scratch database. No password is needed for any of this —
-# docker exec talks to the container over its local unix socket, and the
-# postgres:16-alpine entrypoint always writes a "local ... trust" pg_hba.conf
-# line regardless of POSTGRES_HOST_AUTH_METHOD (the same reason
-# agnes-state-applier.sh's `pg_isready -U agnes` needs no password).
-#
 # Forward reference: once the DuckLake catalog lands (a later wave), its
 # metadata lives in this same Postgres instance, so this pg_dump already
 # covers it — no separate backup path will be needed then.
 set -u
+MODE="${1:---daily}"
 [ -f /etc/agnes-watchdog.env ] && . /etc/agnes-watchdog.env
 WEBHOOK_URL="${WEBHOOK_URL:-}"
 # Overridable only for the bash test harness (tests/test_db_backup_pg_canary.sh)
 # — production always uses the defaults below.
 INSTANCE_YAML="${AGNES_DB_BACKUP_INSTANCE_YAML:-/data/state/instance.yaml}"
+STATIC_INSTANCE_YAML=/opt/agnes/config/instance.yaml
+SYSTEMD_DIR=/etc/systemd/system
+DEFAULT_DAILY_SCHEDULE="*-*-* 03:17:00"
+DEFAULT_FULL_RESTORE_SCHEDULE="Sun 19:00:00"
+DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA="corpus_chunks"
+SCHEDULE_MAX_LENGTH=64
+FULL_RESTORE_DB=agnes_backup_canary
+QUICK_CHECK_DB=agnes_backup_canary_quick
 POSTGRES_CONTAINER="${AGNES_DB_BACKUP_POSTGRES_CONTAINER:-agnes-postgres-1}"
 HOST=$(hostname)
 STAGE="${ENV_STAGE:-}"
@@ -92,6 +87,84 @@ agnes_daily_backup_retention_days() {
     fi
 }
 
+agnes_backup_setting_raw() {
+    [ -f "$1" ] || return 0
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except (OSError, yaml.YAMLError):
+    data = {}
+section = data.get("backup") if isinstance(data, dict) else None
+value = section.get(sys.argv[2]) if isinstance(section, dict) else None
+print(value if isinstance(value, str) else "")' "$1" "$2" 2>/dev/null \
+        || awk -v key="$2" -v quote="'" '/^[^ \t#]/ { in_section = ($0 ~ /^backup:[ \t]*(#.*)?$/); child = -1; next } !in_section || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (index(line, key ":") != 1) next; sub(/^[^:]*:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
+agnes_backup_setting() {
+    local key="$1" default="$2" value source
+    for source in "$INSTANCE_YAML" "$STATIC_INSTANCE_YAML"; do
+        value=$(agnes_backup_setting_raw "$source" "$key")
+        if [ -n "$value" ]; then
+            echo "$value"
+            return 0
+        fi
+    done
+    echo "$default"
+}
+
+agnes_valid_calendar() {
+    [ "${#1}" -le "$SCHEDULE_MAX_LENGTH" ] \
+        && [[ "$1" =~ ^[A-Za-z0-9*,:/~.\ _-]+$ ]] \
+        && systemd-analyze calendar "$1" >/dev/null 2>&1
+}
+
+agnes_write_timer_schedule() {
+    local timer="$1" key="$2" default="$3" value dir file wanted
+    value=$(agnes_backup_setting "$key" "$default")
+    if ! agnes_valid_calendar "$value"; then
+        logger -t agnes-db-backup "backup.$key is not a valid systemd calendar, using the default"
+        value="$default"
+    fi
+    dir="$SYSTEMD_DIR/$timer.d"
+    file="$dir/schedule.conf"
+    wanted=$(printf '[Timer]\nOnCalendar=\nOnCalendar=%s' "$value")
+    [ "$(cat "$file" 2>/dev/null)" = "$wanted" ] && return 1
+    mkdir -p "$dir"
+    printf '%s\n' "$wanted" > "$file"
+}
+
+agnes_apply_schedule() {
+    local changed=0
+    agnes_write_timer_schedule agnes-db-backup.timer daily_schedule "$DEFAULT_DAILY_SCHEDULE" && changed=1
+    agnes_write_timer_schedule agnes-db-restore-full.timer full_restore_schedule "$DEFAULT_FULL_RESTORE_SCHEDULE" && changed=1
+    [ "$changed" = 1 ] && systemctl daemon-reload
+    return 0
+}
+
+agnes_quick_check_skip_tables() {
+    local tables table
+    tables=$(agnes_backup_setting quick_check_skip_table_data "$DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA")
+    IFS=', ' read -r -a table <<< "$tables"
+    local name
+    for name in "${table[@]}"; do
+        if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            logger -t agnes-db-backup "backup.quick_check_skip_table_data is invalid, using the default"
+            echo "$DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA"
+            return 0
+        fi
+    done
+    printf '%s\n' "${table[*]}"
+}
+
+agnes_send_alert() {
+    [ -n "$WEBHOOK_URL" ] || return 0
+    local esc
+    esc=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
+    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
+        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
+        || logger -t agnes-db-backup "webhook send failed"
+}
+
 agnes_sweep_old_backups() {
     local root="$1" skip_name="$2" keep="$3" listing sorted name rc=0 kept=0
     local -a names
@@ -127,25 +200,18 @@ pg_dump_backup() {
         > "$dest/agnes-postgres.dump" 2> "$dest/pg-backup.log"
 }
 
-# Restore-canary: prove the dump just taken is actually restorable — the
-# same philosophy as agnes-db-verify.py for the DuckDB file. Restores into a
-# disposable database inside the SAME container (the live "agnes" DB is
-# never touched), runs one trivial sanity query, then drops the scratch DB
-# regardless of outcome.
 pg_restore_canary() {
-    local dump_file="$1"
-    local canary_db="agnes_backup_canary"
+    local dump_file="$1" canary_db="$2"
+    shift 2
     local rc=0
 
-    # Belt-and-braces: drop any scratch DB left behind by a crashed
-    # previous run before (re-)creating it.
     docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
 
     if ! docker exec "$POSTGRES_CONTAINER" createdb -U agnes "$canary_db"; then
         return 1
     fi
 
-    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner < "$dump_file"; then
+    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore -U agnes -d "$canary_db" --no-owner "$@" < "$dump_file"; then
         docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$canary_db" >/dev/null 2>&1 || true
         return 1
     fi
@@ -160,9 +226,73 @@ pg_restore_canary() {
     return "$rc"
 }
 
-TS=$(date -u +%Y%m%d)
-RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" /opt/agnes/config/instance.yaml)
+pg_quick_check() {
+    local dump_file="$1" list_host list_container="/tmp/agnes-quick-check.list" rc=0
+
+    docker exec -i "$POSTGRES_CONTAINER" pg_restore -f /dev/null < "$dump_file" || return 1
+
+    list_host=$(mktemp) || return 1
+    if ! docker exec -i "$POSTGRES_CONTAINER" pg_restore --list < "$dump_file" > "$list_host"; then
+        rm -f "$list_host"
+        return 1
+    fi
+    if ! awk -v skip="$(agnes_quick_check_skip_tables)" 'BEGIN { n = split(skip, names, " "); for (i = 1; i <= n; i++) skipped[names[i]] = 1 } !($4 == "TABLE" && $5 == "DATA" && $6 == "public" && ($7 in skipped))' "$list_host" \
+        | docker exec -i "$POSTGRES_CONTAINER" sh -c "cat > $list_container"; then
+        rm -f "$list_host"
+        return 1
+    fi
+    rm -f "$list_host"
+
+    pg_restore_canary "$dump_file" "$QUICK_CHECK_DB" -L "$list_container" || rc=1
+    docker exec "$POSTGRES_CONTAINER" rm -f "$list_container" >/dev/null 2>&1 || true
+    return "$rc"
+}
+
+agnes_newest_verified_dump_dir() {
+    local name
+    while read -r name; do
+        if grep -q '^OK ' "$ROOT/$name/PG_STATUS" 2>/dev/null && [ -s "$ROOT/$name/agnes-postgres.dump" ]; then
+            echo "$ROOT/$name"
+            return 0
+        fi
+    done < <(find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name '20[0-9][0-9][0-9][0-9][0-9][0-9]' -printf '%f\n' | sort -r)
+    return 1
+}
+
+agnes_run_full_restore() {
+    local dir status
+    if ! pg_backend_active; then
+        logger -t agnes-db-backup "full restore skipped: no Postgres side-car"
+        return 0
+    fi
+    if dir=$(agnes_newest_verified_dump_dir) \
+        && pg_restore_canary "$dir/agnes-postgres.dump" "$FULL_RESTORE_DB" > "$dir/pg-full-restore.log" 2>&1; then
+        status=OK
+    else
+        status=FAILED
+    fi
+    echo "$status $(date -u +%FT%TZ) ${dir:-no-verified-dump}" > "$FULL_RESTORE_STATE"
+    chown 999:999 "$FULL_RESTORE_STATE"
+    local msg="[agnes-db-backup] $LABEL | full-restore=$status dump=$(basename "${dir:-none}")"
+    logger -t agnes-db-backup "$msg"
+    echo "$msg" >> /var/log/agnes-watchdog.log
+    [ "$status" = OK ] && return 0
+    agnes_send_alert "$msg — see ${dir:-$ROOT}/pg-full-restore.log"
+    return 1
+}
+
 ROOT=/data/backups/system-duckdb
+FULL_RESTORE_STATE=$ROOT/PG_FULL_RESTORE_STATUS
+
+case "$MODE" in
+  --apply-schedule) agnes_apply_schedule; exit $? ;;
+  --full-restore) agnes_run_full_restore; exit $? ;;
+  --daily) ;;
+  *) echo "usage: agnes-db-backup.sh [--daily|--full-restore|--apply-schedule]" >&2; exit 2 ;;
+esac
+
+TS=$(date -u +%Y%m%d)
+RETENTION_DAYS=$(agnes_daily_backup_retention_days "$INSTANCE_YAML" "$STATIC_INSTANCE_YAML")
 DEST=$ROOT/$TS
 mkdir -p "$DEST"
 if agnes_sweep_old_backups "$ROOT" "$TS" "$RETENTION_DAYS"; then
@@ -184,7 +314,7 @@ fi
 # system.duckdb so the retention sweep below covers it for free.
 PG_STATUS=""
 if pg_backend_active; then
-    if pg_dump_backup "$DEST" && pg_restore_canary "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
+    if pg_dump_backup "$DEST" && pg_quick_check "$DEST/agnes-postgres.dump" > "$DEST/pg-verify.log" 2>&1; then
         PG_STATUS=OK
     else
         PG_STATUS=FAILED
@@ -237,21 +367,19 @@ fi
 if [ "$SWEEP_STATUS" = "FAILED" ]; then
     MSG="$MSG sweep=FAILED"
 fi
+FULL_RESTORE_STATUS=$(cut -d' ' -f1 "$FULL_RESTORE_STATE" 2>/dev/null)
+if [ "$FULL_RESTORE_STATUS" = "FAILED" ]; then
+    MSG="$MSG full-restore=FAILED"
+fi
 logger -t agnes-db-backup "$MSG"
 echo "$MSG" >> /var/log/agnes-watchdog.log
-if { [ "$STATUS" = "FAILED" ] || [ "$PG_STATUS" = "FAILED" ] || [ "$SWEEP_STATUS" = "FAILED" ]; } && [ -n "$WEBHOOK_URL" ]; then
-    # Same JSON escaping as agnes-watchdog.sh — $MSG embeds the
-    # operator-configurable ENV_LABEL, and this is the one alert that must
-    # not silently break on a quote or backslash.
-    esc=$(printf '%s' "$MSG — see $DEST/verify.log" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}')
-    curl -sf -m 10 -X POST -H 'Content-Type: application/json' \
-        -d "{\"text\": \"$esc\"}" "$WEBHOOK_URL" >/dev/null 2>&1 \
-        || logger -t agnes-db-backup "webhook send failed"
+if { [ "$STATUS" = "FAILED" ] || [ "$PG_STATUS" = "FAILED" ] || [ "$SWEEP_STATUS" = "FAILED" ] || [ "$FULL_RESTORE_STATUS" = "FAILED" ]; }; then
+    agnes_send_alert "$MSG — see $DEST/verify.log"
 fi
 # SKIPPED counts as success for the exit code: it is the designed outcome
 # for an instance with no DuckDB state, and the systemd unit's failure
 # state should mean "a backup that should exist could not be produced".
-if [ "$SWEEP_STATUS" = "FAILED" ]; then
+if [ "$SWEEP_STATUS" = "FAILED" ] || [ "$FULL_RESTORE_STATUS" = "FAILED" ]; then
     exit 1
 elif [ -n "$PG_STATUS" ]; then
     { [ "$STATUS" = "OK" ] || [ "$STATUS" = "SKIPPED" ]; } && [ "$PG_STATUS" = "OK" ]
