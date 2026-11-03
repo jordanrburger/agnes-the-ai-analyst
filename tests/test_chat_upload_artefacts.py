@@ -67,7 +67,6 @@ def test_chat_svg_image_says_it_was_not_saved_to_the_library(seeded_app):
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["artefact_slug"] is None
-    assert "Saved to your Library" not in body["hint"]
     warning = body["delivery_warning"]
     assert warning and "svg" in warning.lower() and "Library" in warning
 

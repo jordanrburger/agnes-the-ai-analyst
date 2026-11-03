@@ -696,7 +696,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
           </p>
           {unique.length > 0 && (
             <Note tone="warn">
-              {`${unique.length} of your scopes ${unique.length === 1 ? 'contains' : 'contain'} files with their own SharePoint permissions. Everyone you share a collection with can read all of its files, unless the instance uses the Document read model, where SharePoint decides per document.`}
+              {`${unique.length} of your scopes ${unique.length === 1 ? 'has its' : 'have their'} own SharePoint permissions, which are not copied. Everyone you share a collection with can read all of its files, unless the instance uses the Document read model, where SharePoint decides per document.`}
             </Note>
           )}
           {widened.length > 0 && (
