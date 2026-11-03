@@ -7,6 +7,7 @@ import {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 
 const clients = [
@@ -59,10 +60,55 @@ type Story = StoryObj<typeof meta>
 
 function Pickable(props: KnowledgeMapProps) {
   const [selected, setSelected] = useState<string | null>(null)
-  return <KnowledgeMap {...props} selectedId={selected} onSelect={setSelected} />
+  const [view, setView] = useState<KnowledgeMapView>('2d')
+  return (
+    <KnowledgeMap
+      {...props}
+      selectedId={selected}
+      onSelect={setSelected}
+      view={view}
+      onViewChange={setView}
+    />
+  )
 }
 
 export const Card: Story = { render: (args) => <Pickable {...args} /> }
+
+const MANY_GROUPS = [
+  { key: 'person', label: 'People', share: 277 },
+  { key: 'finding', label: 'Findings', share: 99 },
+  { key: 'engagement', label: 'Engagements', share: 94 },
+  { key: 'client', label: 'Clients', share: 86 },
+  { key: 'tool', label: 'Tools', share: 62 },
+  { key: 'service_offering', label: 'Service offerings', share: 12 },
+  { key: 'industry', label: 'Industries', share: 10 },
+]
+
+const manyNodes: KnowledgeMapNode[] = MANY_GROUPS.flatMap(({ key, label, share }) =>
+  Array.from({ length: share }, (_, i) => ({
+    id: `${key}-${i}`,
+    label: `${label} ${i + 1}`,
+    group: key,
+    weight: 1 + (((i + 1) * 7919) % 97 === 0 ? 40 : (i * 31) % 6),
+  })),
+)
+
+const manyLinks: KnowledgeMapLink[] = manyNodes.flatMap((node, at) =>
+  at % 5 === 4
+    ? []
+    : [{ source: node.id, target: manyNodes[((at * 2654435761) >>> 0) % manyNodes.length]!.id }],
+)
+
+export const ManyEntities: Story = {
+  args: {
+    meta: `${manyNodes.length} entities and ${manyLinks.length} relationships found in the documents you can read.`,
+    nodes: manyNodes,
+    links: manyLinks,
+    groups: MANY_GROUPS.map(({ key, label, share }) => ({ key, label, count: share })),
+    height: 420,
+  },
+  render: (args) => <Pickable {...args} />,
+}
 
 export const Selected: Story = { args: { selectedId: 'c1' } }
 
@@ -116,6 +162,7 @@ export const Collapsed: Story = { args: { collapsed: true, onCollapsedChange: ()
 function ExplorerDemo(props: KnowledgeMapProps) {
   const [selected, setSelected] = useState<string | null>('c1')
   const [open, setOpen] = useState(true)
+  const [view, setView] = useState<KnowledgeMapView>('2d')
   const picked = nodes.find((n) => n.id === selected)
   return (
     <>
@@ -131,6 +178,8 @@ function ExplorerDemo(props: KnowledgeMapProps) {
         groups={props.groups}
         selectedId={selected}
         onSelect={setSelected}
+        view={view}
+        onViewChange={setView}
         panels={
           picked
             ? [

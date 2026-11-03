@@ -5,6 +5,7 @@ import { alwaysLede } from './views'
 import { isAlwaysUsed, showsAgentsColumn } from './AgentsUseIt'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -83,6 +84,7 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { MissingMemoryNote } from '../library/MissingMemoryNote'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
 const HIGHLIGHT_MS = 6000
@@ -350,10 +352,10 @@ export function useLibraryPage({
   }, [uploadRequested, setDialog])
 
   const copyLink = (entry: Entry) => {
-    void navigator.clipboard
-      ?.writeText(new URL(entry.detailPath, window.location.origin).toString())
-      .then(() => toast.success('Link copied'))
-      .catch(() => toast.error('Could not copy the link'))
+    void copyText(new URL(entry.detailPath, window.location.origin).toString(), {
+      copied: 'Link copied',
+      failed: 'Could not copy the link. Open the item and copy it from the address bar.',
+    })
   }
 
   const defaultGroup = MULTI_KIND_VIEWS.has(view) ? GROUP_KIND : GROUP_NONE
@@ -633,6 +635,12 @@ export function useLibraryPage({
     viewsModel,
     notice: (
       <>
+        <MissingMemoryNote
+          sectionKeys={data ? sections.map((s) => s.key) : undefined}
+          requested={search.section}
+          isAdmin={user.isAdmin}
+          loadFailed={data?.load_errors.includes('memory') === true}
+        />
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>

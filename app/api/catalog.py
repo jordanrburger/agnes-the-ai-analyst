@@ -169,7 +169,7 @@ def _refuse_materialized_bigquery_profile(table_name: str, user: dict) -> None:
     refuse_materialized_bigquery(user, repo.get(table_name) or repo.get_by_name(table_name))
 
 
-@router.get("/profile/{table_name}")
+@router.get("/profile/{table_name:path}")
 def get_table_profile(
     table_name: str,
     user: dict = Depends(get_current_user),

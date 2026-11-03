@@ -54,6 +54,7 @@ export {
   builderErrorText,
   useBuilderConversation,
   type BuilderBlocked,
+  type BuilderChatDrop,
   type BuilderConversation,
   type BuilderLinkOption,
   type BuilderLinkProps,
@@ -68,6 +69,7 @@ export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
+export { copyObtained, copyText, readClipboardText, useCopy, type CopyMessages } from './useCopy'
 export {
   ResourcePicker,
   pickerKey,
@@ -146,6 +148,7 @@ export {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapProps,
+  type KnowledgeMapView,
 } from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {

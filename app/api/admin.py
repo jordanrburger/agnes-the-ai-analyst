@@ -1231,13 +1231,22 @@ def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> N
     interval = patch.get("interval")
     if interval is None or interval == "":
         return
-    if parse_duration_minutes(interval) is None:
+    minutes = parse_duration_minutes(interval)
+    if minutes is None:
         raise HTTPException(
             status_code=422,
             detail=(
                 "session_analysis.interval must be a duration like '1 day', "
                 f"'1 week', '12h' or '90m' (a bare number means minutes), got {interval!r}"
             ),
+        )
+    from app.instance_config import SESSION_ANALYSIS_BOUNDS
+
+    _default, lo, hi = SESSION_ANALYSIS_BOUNDS["interval_minutes"]
+    if not lo <= minutes <= hi:
+        raise HTTPException(
+            status_code=422,
+            detail=f"session_analysis.interval must be from {lo} to {hi} minutes, got {interval!r}",
         )
 
 
@@ -1248,14 +1257,30 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
+    from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
+        AGENT_FINDINGS_FLOAT_BOUNDS,
+        AGENT_FINDINGS_INT_BOUNDS,
         COMPANY_DECISIONS_BOUNDS,
+        MEMORY_CHECK_BUDGET_BOUNDS,
+        MEMORY_CHECK_MARGIN_BOUNDS,
+        MEMORY_CHECK_PARALLEL_BOUNDS,
+        MEMORY_CHECK_RUNS_BOUNDS,
+        MEMORY_MIN_DISTINCT_USERS_BOUNDS,
+        MEMORY_RECHECK_INTERVAL_BOUNDS,
+        MEMORY_STALE_AFTER_BOUNDS,
+        SESSION_ANALYSIS_BOUNDS,
         SESSION_ANALYSIS_CLUSTERING_BOUNDS,
         SESSION_ANALYSIS_DRIFT_THRESHOLD_BOUNDS,
+        SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS,
+        SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS,
+        SESSION_ANALYSIS_FINDINGS_INT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS,
         SESSION_ANALYSIS_TAXONOMY_INT_BOUNDS,
     )
     from src.corporate_memory.allocation import MAX_TOTAL, REPOSITORY_SETTING_KEY, SETTING_KEYS, TOTAL_KEY
+    from src.ingest.scan_ocr import MAX_CONCURRENCY as SCAN_OCR_MAX_CONCURRENCY
+    from src.ingest.scan_ocr import MAX_PAGES_CEILING as SCAN_OCR_MAX_PAGES_CEILING
     from src.mcp_tooling import MIN_PASSTHROUGH_MAX_CHARS
 
     rules: dict[tuple[str, ...], tuple[type, float, float | None]] = {}
@@ -1293,6 +1318,48 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("session_analysis", "taxonomy", key)] = (int, lo, hi)
     for key, (flo, fhi) in SESSION_ANALYSIS_TAXONOMY_FLOAT_BOUNDS.items():
         rules[("session_analysis", "taxonomy", key)] = (float, flo, fhi)
+    for key, (_default, lo, hi) in SESSION_ANALYSIS_BOUNDS.items():
+        rules[("session_analysis", key)] = (int, lo, hi)
+    for key, (_default, lo, hi) in SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS.items():
+        rules[("session_analysis", "failure_issues", key)] = (int, lo, hi)
+    for key, (lo, hi) in SESSION_ANALYSIS_FINDINGS_INT_BOUNDS.items():
+        rules[("session_analysis", "findings", key)] = (int, lo, hi)
+    for key, (flo, fhi) in SESSION_ANALYSIS_FINDINGS_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "findings", key)] = (float, flo, fhi)
+    for key, (lo, hi) in AGENT_FINDINGS_INT_BOUNDS.items():
+        rules[("session_analysis", "findings", "agent", key)] = (int, lo, hi)
+    for key, (flo, fhi) in AGENT_FINDINGS_FLOAT_BOUNDS.items():
+        rules[("session_analysis", "findings", "agent", key)] = (float, flo, fhi)
+    for key, (_default, lo, hi) in (
+        ("min_distinct_users", MEMORY_MIN_DISTINCT_USERS_BOUNDS),
+        ("check_runs_per_arm", MEMORY_CHECK_RUNS_BOUNDS),
+        ("check_parallel_attempts", MEMORY_CHECK_PARALLEL_BOUNDS),
+        ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
+        ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+    ):
+        rules[("corporate_memory_v2", key)] = (int, lo, hi)
+    for key, (_fdefault, flo, fhi) in (
+        ("check_daily_budget_usd", MEMORY_CHECK_BUDGET_BOUNDS),
+        ("check_margin", MEMORY_CHECK_MARGIN_BOUNDS),
+    ):
+        rules[("corporate_memory_v2", key)] = (float, flo, fhi)
+    for key in ("max_members", "max_open_threads", "turn_lease_seconds", "message_max_chars", "max_scope_items"):
+        rules[("chat_channels", key)] = (int, 1, None)
+    for key in ("max_count", "max_chars"):
+        rules[("standing_instructions", key)] = (int, 1, None)
+    for key in ("max_devices_per_user", "registrations_per_hour"):
+        rules[("push", key)] = (int, 1, None)
+    rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
+    rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
+    for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
+        rules[("chat", "pdf_conversion", key)] = (int, 1, None)
+    rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
+    rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
+    rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
+    rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
+    for key in ("min_pages", "max_pages_for_preview"):
+        rules[("extraction", "scan_ocr", "triage", key)] = (int, 0, None)
+    rules[("extraction", "scan_ocr", "triage", "max_size_mb")] = (float, 0, None)
     for key in (
         "max_wakes_per_day",
         "batch_window_minutes",
@@ -1320,7 +1387,10 @@ def _validate_bounded_numbers_in_patch(sections: dict[str, dict[str, Any]]) -> N
             ok = isinstance(node, int) and not isinstance(node, bool)
             noun = "a whole number"
         else:
-            ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
+            try:
+                ok = isinstance(node, int | float) and not isinstance(node, bool) and math.isfinite(node)
+            except OverflowError:
+                ok = False
             noun = "a number"
         if ok and node >= lo and (hi is None or node <= hi):
             continue
@@ -1421,9 +1491,11 @@ def _validate_personal_agent_section(sections: dict[str, dict[str, Any]]) -> Non
     from src.personal_agent.settings import valid_digest_time, valid_timezone
 
     budget = patch.get("autonomous_budget_usd")
-    if budget is not None and (
-        isinstance(budget, bool) or not isinstance(budget, int | float) or not math.isfinite(budget) or budget <= 0
-    ):
+    try:
+        finite = isinstance(budget, int | float) and not isinstance(budget, bool) and math.isfinite(budget)
+    except OverflowError:
+        finite = False
+    if budget is not None and (not finite or budget <= 0):
         raise HTTPException(
             status_code=422, detail=f"personal_agent.autonomous_budget_usd must be a number above 0, got {budget!r}"
         )
@@ -1522,6 +1594,8 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "action_call_max_bytes",
         "max_working_copies_per_user",
         "max_working_copy_bytes",
+        "max_transfer_bytes",
+        "max_transfer_manifest_bytes",
     }
 )
 
@@ -1533,6 +1607,8 @@ _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
 _ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "max_working_copies_per_user": (1, 10000),
     "max_working_copy_bytes": (1024, 104857600),
+    "max_transfer_bytes": (1048576, 4294967296),
+    "max_transfer_manifest_bytes": (1048576, 1073741824),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -3478,6 +3554,8 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
+    "agent_exchanges",
+    "agent_handoffs",
     "standing_instructions",
 )
 
@@ -3511,7 +3589,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
         "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
-        "(web editor working-copy caps) and "
+        "(web editor working-copy caps) and artifacts.limits.max_transfer_bytes and artifacts.limits.max_transfer_manifest_bytes (the size caps of an artifact ZIP export) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3575,6 +3653,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_result_bytes"),
         ("limits", "max_working_copies_per_user"),
         ("limits", "max_working_copy_bytes"),
+        ("limits", "max_transfer_bytes"),
+        ("limits", "max_transfer_manifest_bytes"),
         ("editor_assistant", "model"),
         ("editor_assistant", "daily_limit_usd"),
         ("reports", "recommended_design_system"),
@@ -3750,6 +3830,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
+    "agent_exchanges": "live",
+    "agent_handoffs": "live",
     "standing_instructions": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",
@@ -4945,7 +5027,54 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "task_wait_max_days": {
             "kind": "int",
             "default": 30,
-            "hint": "Most days ahead an agent may pause its own task with task_wait. Read on every call.",
+            "hint": (
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
+                "reply from another person's agent or for work it handed off. Read on every call."
+            ),
+        },
+    },
+    "agent_exchanges": {
+        "max_turns_per_thread": {
+            "kind": "int",
+            "default": 6,
+            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
+        },
+        "max_consults_per_run": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
+        },
+        "wait_days": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
+        },
+        "checkin_minutes": {
+            "kind": "int",
+            "default": 30,
+            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
+        },
+    },
+    "agent_handoffs": {
+        "max_open": {
+            "kind": "int",
+            "default": 3,
+            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
+        },
+        "max_per_day": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
+        },
+        "wait_hours": {
+            "kind": "int",
+            "default": 12,
+            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
         },
     },
     "chat_channels": {
@@ -5361,6 +5490,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Seconds a query sent to /api/query may execute. Default 600; a non-positive "
                 "or invalid value uses the default. Read on every request; a save applies "
                 "without a restart. Remote engine limits can be shorter."
+            ),
+        },
+        "internal_max_concurrent": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Queries over built-in tables (agnes_audit and the like) that may hold a copy of "
+                "their rows at once. Each gives DuckDB up to query.internal_memory_limit_mb plus disk "
+                "spill, so raise it only together with the app's memory limit. Default 2; a non-positive or invalid value "
+                "uses the default. Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_memory_limit_mb": {
+            "kind": "int",
+            "default": 768,
+            "hint": (
+                "Megabytes of memory DuckDB may use for one query over built-in tables before it "
+                "spills to disk. Default 768; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_max_queued": {
+            "kind": "int",
+            "default": 8,
+            "hint": (
+                "Queries over built-in tables that may wait for a free slot. One more is refused "
+                "at once with 429. Default 8; a non-positive or invalid value uses the default. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+        "internal_queue_timeout_s": {
+            "kind": "float",
+            "default": 60,
+            "hint": (
+                "Seconds a query over built-in tables waits for a free slot before it is refused "
+                "with 429, never longer than query.timeout_s. Default 60; a non-positive or invalid value uses the default. Read on "
+                "every request; a save applies without a restart."
             ),
         },
         "max_sql_bytes": {
@@ -5834,6 +6000,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
                         "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_transfer_bytes": {
+                    "kind": "int",
+                    "default": 536870912,
+                    "hint": (
+                        "Largest artifact ZIP export or import, in bytes (1048576 to 4294967296). An export that "
+                        "would exceed it is refused. Read per call."
+                    ),
+                },
+                "max_transfer_manifest_bytes": {
+                    "kind": "int",
+                    "default": 134217728,
+                    "hint": (
+                        "Largest metadata part (comments, replies, decisions, version records) of an artifact "
+                        "ZIP, in bytes (1048576 to 1073741824). An export over it is refused as export_too_large. "
+                        "Read per call."
                     ),
                 },
                 "max_working_copy_bytes": {
@@ -7456,6 +7639,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "gateway, API process and worker runs a release that carries it."
             ),
         },
+        "agent_exchanges_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_exchanges_enabled", False),
+            "hint": (
+                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
+                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
+                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
+                "request."
+            ),
+        },
+        "agent_handoffs_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_handoffs_enabled", False),
+            "hint": (
+                "An agent hands work to another agent of the same owner and gets the result back where it handed "
+                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
+                "Read on every request."
+            ),
+        },
         "agent_topics_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_topics_enabled", False),
@@ -8138,22 +8340,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
-        "artifact_collection_reader": {
+        "artifact_space_reader": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_reader", False),
+            "default": _flag_default("features", "artifact_space_reader", False),
             "hint": (
-                "Publish Artifact Collection homepages with grouped cards or lists, contextual navigation "
+                "Publish Space homepages with grouped cards or lists, contextual navigation "
                 "and independently authorized Markdown indexes. Requires artifact_knowledge_spaces. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
-        "artifact_collection_map": {
+        "artifact_space_map": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_map", False),
+            "default": _flag_default("features", "artifact_space_map", False),
             "hint": (
-                "Show collection navigation trees and visual maps. Navigation titles, roles and structure "
+                "Show Space navigation trees and visual maps. Navigation titles, roles and structure "
                 "are available to authored scripts; document content and live data keep their access checks. "
-                "Requires artifact_knowledge_spaces and artifact_collection_reader. OFF by default. "
+                "Requires artifact_knowledge_spaces and artifact_space_reader. OFF by default. "
                 "Takes effect on the next request."
             ),
         },

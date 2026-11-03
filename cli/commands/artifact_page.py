@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_delete, api_get, api_post
-from cli.commands.artifact_collection import _ARTIFACT, _check
+from cli.commands.artifact_space import _ARTIFACT, _check
 from cli.lib.user_input import read_user_text
 
 page_app = typer.Typer(help="Read and publish Markdown or HTML pages within an artifact.", no_args_is_help=True)

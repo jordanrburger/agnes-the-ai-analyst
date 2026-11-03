@@ -21,6 +21,7 @@ import { formatSize } from '../../patterns/fileSize'
 import { AuthorTrust } from '../../patterns/ResourceMarks'
 import { StateView } from '../../patterns/StateView'
 import { flashToast, toast } from '../../patterns/toast'
+import { copyText } from '../../patterns/useCopy'
 import { detailQueryKey, marketplaceDetailApi } from './api'
 import { coverWidth, installBlockedReason, kindLabel } from './model'
 import { quarantineNote, reviewPending } from './quarantine'
@@ -413,11 +414,7 @@ export function useMarketplaceDetailPage({
         : undefined,
       badges: view.trustLevel ? (
         <TooltipProvider>
-          {view.trustLevel === 'org' ? (
-            <AuthorTrust level="verified" title="Verified: published by your organization" />
-          ) : (
-            <AuthorTrust level={view.trustLevel} />
-          )}
+          <AuthorTrust level={view.trustLevel} />
         </TooltipProvider>
       ) : undefined,
       facts: telemetryFacts(view.telemetry),
@@ -443,12 +440,9 @@ export function useMarketplaceDetailPage({
             {
               label: 'Copy command',
               onClick: () =>
-                void navigator.clipboard
-                  .writeText(UPDATE_COMMAND)
-                  .then(() => toast('Copied', 'success'))
-                  .catch(() =>
-                    toast.error('Could not copy: select the command and copy it by hand.'),
-                  ),
+                void copyText(UPDATE_COMMAND, {
+                  failed: 'Could not copy: select the command and copy it by hand.',
+                }),
             },
           ]}
           onDismiss={() => {

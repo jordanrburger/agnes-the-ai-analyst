@@ -294,7 +294,7 @@ __all__ = [
     "artifacts_repo",
     "artifact_pages_repo",
     "artifact_agent_content_grants_repo",
-    "artifact_collections_repo",
+    "artifact_spaces_repo",
     "product_events_repo",
     "ops_export_repo",
     "artifact_access_requests_repo",
@@ -360,6 +360,8 @@ __all__ = [
     "agent_settings_versions_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
+    "agent_exchanges_repo",
+    "agent_handoffs_repo",
     "agent_connection_sign_ins_repo",
     "agent_action_policy_repo",
     "wallet_repo",
@@ -1165,7 +1167,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_agent_content_grants_pg", "ArtifactAgentContentGrantsPgRepository")
     },
     "artifact_pages": {PG: ("src.repositories.artifact_pages_pg", "ArtifactPagesPgRepository")},
-    "artifact_collections": {PG: ("src.repositories.artifact_collections_pg", "ArtifactCollectionsPgRepository")},
+    "artifact_spaces": {PG: ("src.repositories.artifact_spaces_pg", "ArtifactSpacesPgRepository")},
     "artifacts": {
         PG: ("src.repositories.artifacts_pg", "ArtifactsPgRepository"),
     },
@@ -1361,6 +1363,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_action_policy": {
         PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
+    },
+    "agent_exchanges": {
+        PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
+    },
+    "agent_handoffs": {
+        PG: ("src.repositories.agent_handoffs_pg", "AgentHandoffsPgRepository"),
     },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
@@ -2523,6 +2531,14 @@ def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 
 
+def agent_exchanges_repo() -> Any:
+    return _build("agent_exchanges")
+
+
+def agent_handoffs_repo() -> Any:
+    return _build("agent_handoffs")
+
+
 def wallet_repo() -> Any:
     return _build("wallet")
 
@@ -2639,8 +2655,8 @@ def artifact_pages_repo() -> Any:
     return _build("artifact_pages")
 
 
-def artifact_collections_repo() -> Any:
-    return _build("artifact_collections")
+def artifact_spaces_repo() -> Any:
+    return _build("artifact_spaces")
 
 
 def artifact_agent_content_grants_repo() -> Any:

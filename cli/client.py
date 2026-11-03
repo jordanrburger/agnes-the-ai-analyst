@@ -1,6 +1,7 @@
 """HTTP client wrapper for CLI — handles auth, retries, streaming."""
 
 import atexit
+import contextlib
 import glob
 import json as _json
 import os
@@ -605,6 +606,17 @@ def api_get(
     (`get_client` builds a fresh client per call, so closing it affects
     nothing else)."""
     return _request("GET", path, timeout=timeout, on_client=on_client, **kwargs)
+
+
+@contextlib.contextmanager
+def api_get_stream(path: str, *, timeout: float = 30.0, **kwargs) -> Iterator[httpx.Response]:
+    """`GET path` as a streamed response: the body is read by the caller, chunk by chunk."""
+    with get_client(timeout=timeout) as client:
+        try:
+            with client.stream("GET", path, **kwargs) as resp:
+                yield resp
+        except httpx.HTTPError as exc:
+            raise _translate_transport_error(exc, context=f"GET {path}", timeout_s=timeout) from exc
 
 
 def api_post(

@@ -288,6 +288,40 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
     },
+    "query.internal_max_concurrent": {
+        "label": "Built-in table queries at once",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to its memory limit, so raise it only together with the app's memory limit.",
+    },
+    "query.internal_memory_limit_mb": {
+        "label": "Built-in table query memory",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "MB",
+        "control": "number",
+        "help": "Memory DuckDB may use for one query over built-in tables before it spills to disk.",
+    },
+    "query.internal_max_queued": {
+        "label": "Built-in table queries waiting",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "control": "number",
+        "help": "Queries over built-in tables that may wait for a free slot. One more is refused at once with 429.",
+    },
+    "query.internal_queue_timeout_s": {
+        "label": "Built-in table query wait",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "advanced",
+        "unit": "seconds",
+        "control": "number",
+        "help": "How long a query over built-in tables waits for a free slot before it is refused with 429, never longer than the query timeout.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -1102,6 +1136,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
         "cap deletes one before starting another.",
+    },
+    "artifacts.limits.max_transfer_bytes": {
+        "label": "Largest artifact ZIP",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes one artifact ZIP export or import may hold, 1 MiB to 4 GiB. An export over it "
+        "is refused.",
+    },
+    "artifacts.limits.max_transfer_manifest_bytes": {
+        "label": "Largest artifact ZIP metadata",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most bytes the metadata part of one artifact ZIP (comments, replies, decisions, version "
+        "records) may hold, 1 MiB to 1 GiB. An export over it is refused.",
     },
     "artifacts.limits.max_working_copy_bytes": {
         "label": "Largest working copy",
@@ -3988,22 +4038,22 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
-    "features.artifact_collection_reader": {
-        "label": "Published Artifact Collections",
+    "features.artifact_space_reader": {
+        "label": "Published Spaces",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Collections have a published homepage with grouped cards or a list, full-page document reading "
-        "and a return to the collection. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
+        "help": "Spaces have a published homepage with grouped cards or a list, full-page document reading "
+        "and a return to the Space. Each document keeps its own sharing. Requires Artifact knowledge for agents.",
         "control": "toggle",
     },
-    "features.artifact_collection_map": {
-        "label": "Artifact Collection maps",
+    "features.artifact_space_map": {
+        "label": "Space maps",
         "area": "integrations",
         "group": "Artifacts",
         "tier": "advanced",
-        "help": "Readers can explore collection structure and their current location. Direct member titles remain "
-        "visible when their documents are locked; locked descendants stay hidden. Requires published Artifact Collections.",
+        "help": "Readers can explore Space structure and their current location. Direct member titles remain "
+        "visible when their documents are locked; locked descendants stay hidden. Requires published Spaces.",
         "control": "toggle",
     },
     "features.artifact_knowledge_spaces": {
@@ -4751,6 +4801,76 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
     },
+    "features.agent_exchanges_enabled": {
+        "label": "Let people's agents ask each other",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "One person's agent asks another person's agent, which answers within its owner's sharing rules. Off by default.",
+    },
+    "features.agent_handoffs_enabled": {
+        "label": "Let an agent hand work to its owner's other agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
+    },
+    "agent_exchanges.checkin_minutes": {
+        "label": "Minutes before an asking agent first reports back",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Minutes after a question until the asking agent first tells its owner how it stands. Later notes wait twice as long, at most 8 hours.",
+    },
+    "agent_exchanges.max_consults_per_run": {
+        "label": "Agents an answering agent may consult",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Other agents of its owner an answering agent may consult in one run.",
+    },
+    "agent_exchanges.max_per_day": {
+        "label": "Questions one agent may ask per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask other people's agents in 24 hours.",
+    },
+    "agent_exchanges.max_turns_per_thread": {
+        "label": "Questions per thread",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Questions one agent may ask in one thread of an Agent Channel.",
+    },
+    "agent_exchanges.wait_days": {
+        "label": "Days an asking agent waits for a reply",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Days the asking agent keeps watching the thread and posting status notes before it stops waiting for a reply.",
+    },
+    "agent_handoffs.max_open": {
+        "label": "Open handoffs per agent",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may have open at once.",
+    },
+    "agent_handoffs.max_per_day": {
+        "label": "Handoffs per agent per day",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Handoffs one agent may start in 24 hours.",
+    },
+    "agent_handoffs.wait_hours": {
+        "label": "Hours a task waits for handed-off work",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Hours a task that handed work off waits for the result before it continues without it.",
+    },
     "chat_channels.max_members": {
         "label": "People per channel",
         "area": "server",
@@ -4840,7 +4960,7 @@ FIELDS: dict[str, _Field] = {
         "area": "server",
         "group": "AI",
         "tier": "advanced",
-        "help": "The furthest an agent may put off its own task with task_wait; a later time is refused.",
+        "help": "The furthest an agent may put off its own task with task_wait, or wait for a reply from another person's agent or for work it handed off; a later time is refused.",
     },
     "agent_conversations.max_open_topics_per_agent": {
         "label": "Open topics per person and agent",

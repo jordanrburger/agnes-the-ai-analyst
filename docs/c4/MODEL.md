@@ -207,7 +207,7 @@ Artifacts list, filters, preview and access requests, design- and content-system
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page reading, editing and history, plus independently shared Space membership [HTTPS]
   - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
@@ -563,7 +563,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
   - ← `apiDecisions` Company decisions API — company_decisions, company_decision_usage, decision_requests, decision_request_votes, memory_open_questions, improvement_proposals, resource_grants, memory_domains, users [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics, glossary and the asking person's past chat turns [in-process]
-  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - ← `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -1066,6 +1066,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Reads the turn record; keyless upstream credentials [in-process]
   - → `gwChatChannels` Chat Channels — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
+  - → `gwAgentExchanges` Agent exchanges and handoffs — Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults [in-process]
   - → `apiAppFactory` App factory and process roles — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - → `apiDataApps` Hosted data apps — Data-app control-plane replay [in-process]
   - → `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
@@ -1116,7 +1117,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
 - Used by:
@@ -1169,31 +1170,31 @@ Agnes as an MCP client to registered upstream servers over pooled stdio subproce
 
 *Component · FastAPI, Python*
 
-Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Artifact Collection membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Artifact Collection reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
+Versioned HTML or Markdown Pages inherit their parent artifact's permissions; directed Space membership connects independently permissioned artifacts without granting access. Human owners may explicitly delegate content editing to agents that retain ordinary read access, without delegating sharing or settings. Page publication uses the artifact service's author and blob protocol; membership and lifecycle writes reauthorize under parent locks. Postgres-only, behind artifact_knowledge_spaces, with no live embeds. The nested Space reader rollout adds revision-checked curation, flat groups and layout, and one bounded index projection shared by effective agent reads and reader-host rendering under their respective access policies. A separate default-off Collection map projection shares occurrence-based hierarchy snapshots across REST, CLI, MCP and reader navigation; direct member titles are discoverable to the collection audience, while locked branches reveal no descendants or contents.
 
 - Uses:
   - → `apiArtifactsService` Artifacts service — Builds and publishes page versions through the shared author and blob protocol [in-process]
   - → `apiAccess` Access gates — Current parent permissions, independent member access and human-owner delegation checks [in-process]
-  - → `apiRepositories` App-state repositories — Pages, immutable revisions, collection membership and agent content editing grants [in-process]
+  - → `apiRepositories` App-state repositories — Pages, immutable revisions, Space membership and agent content editing grants [in-process]
   - → `apiArtifactsBlobStore` Artifacts blob store — Reads additional page content [in-process]
 - Used by:
-  - ← `apiArtifacts` Artifacts API — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - ← `apiArtifacts` Artifacts API — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - ← `apiArtifactsService` Artifacts service — Checks explicit content editing grants and publishes additional page versions [in-process]
-  - ← `apiMcp` MCP server — Page, Artifact Collection and agent content grant tools using the caller's bearer [HTTP]
+  - ← `apiMcp` MCP server — Page, Space and agent content grant tools using the caller's bearer [HTTP]
   - ← `apiArtifactsReader` Artifacts reader host — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
-  - ← `cliPublish` Publishing commands — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
-  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Artifact Collection membership [HTTPS]
+  - ← `cliPublish` Publishing commands — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
+  - ← `spaArtifacts` Artifacts pages — Page reading, editing and history, plus independently shared Space membership [HTTPS]
 
 ##### Artifacts API — `apiArtifacts`
 
 *Component · FastAPI*
 
-Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
+Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, watches, access requests, administration (usage, transfer, GC trigger, store credentials, usage telemetry), whole-artifact ZIP export built from one database snapshot and verified before it is sent, design systems and content systems, the web editor's private working copies (revision-checked autosave, retry-safe publish through the artifact service, an assistant that proposes a rewrite of selected text under a per-person daily spend reservation), and the Reader, Commenter and Editor role model. Postgres-only. Data settings change only through ArtifactsService.set_data_settings, and a version's author is the publishing account.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Editor assistant turn on the configured provider [in-process]
   - → `apiArtifactsService` Artifacts service — Publishes, versions, comments, decisions, watches and settings [in-process]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Artifact Collection memberships into the knowledge bundle [in-process]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Composes readable pages and Space memberships into the knowledge bundle [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — Queues an admin-triggered GC [job queue]
   - → `otlpCollector` OTLP collector — Usage telemetry test send [HTTPS]
   - → `appState` App state — Artifacts tables, and the editor assistant's per-day spend reservations [SQL]
@@ -2043,6 +2044,20 @@ Team conversations with one shared agent, behind the chat_channels switch: chann
   - → `apiAgentAuthority` Agent authority and runs — The channel agent's own resolved authority [in-process]
 - Used by:
   - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
+  - ← `gwAgentExchanges` Agent exchanges and handoffs — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
+
+##### Agent exchanges and handoffs — `gwAgentExchanges`
+
+*Component · FastAPI, Python*
+
+Questions between people's agents and handoffs between one person's own agents, behind the agent_exchanges and agent_handoffs switches, under /api/v1/agent-exchanges, /api/v1/agent-thread-waits, /api/v1/colleagues and /api/v1/agent-handoffs. Only a person who set Sharing Rules can be asked. A question goes into the Agent Channel of the two people, a Chat Channel created on first use, and becomes an agent task of the answering person's agent whose run has the agent_exchange origin: it only reads, every write is refused at the broker for it and for any agent it consults, and the Personal Knowledge Repository refuses it. Every reply waits for its owner's OK unless the owner chose otherwise. A waiting asker gets status notes and the reply in its conversation; closing the asking topic withdraws its open questions. A handoff becomes an agent task of another agent of the same owner and its result is posted back where it was handed off.
+
+- Uses:
+  - → `gwChatChannels` Chat Channels — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
+  - → `appState` App state — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
+- Used by:
+  - ← `apiBroker` Secret broker — Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults [in-process]
+  - ← `wkProductJobs` Agent, support, voice and wallet jobs — Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep [in-process]
 
 ##### Routing lease — `gwRouting`
 
@@ -2341,6 +2356,7 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
+  - → `gwAgentExchanges` Agent exchanges and handoffs — Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
   - → `wkLlmClient` LLM extraction client — Voice-call summary [in-process]
   - → `apiWalletAccess` Paid access adapters — Reconciles purchased access [in-process]
@@ -3221,6 +3237,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwArtifacts` Artifact harvest — agent_artifacts rows [SQL]
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
+  - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
@@ -3590,7 +3607,7 @@ agnes artifact (versions, access requests, decisions, watches), agnes workflow (
 
 - Uses:
   - → `apiArtifacts` Artifacts API — Artifacts, design systems and content systems [HTTPS]
-  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Artifact Collection membership and explicit owner-managed agent content editing grants [HTTPS]
+  - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Pages, Space membership and explicit owner-managed agent content editing grants [HTTPS]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
   - → `apiDataApps` Hosted data apps — Hosted data apps [HTTPS]
   - → `apiMarketplaceApi` Marketplace and Store API — Publishes content systems as Store entities [HTTPS]

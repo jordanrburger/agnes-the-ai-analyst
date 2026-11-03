@@ -39,11 +39,11 @@ ARTIFACTS_CHAT: ConfigPath = ("artifacts", "chat", "enabled")
 CUSTOM_SCRIPTS: ConfigPath = ("instance", "custom_scripts")
 SHAREPOINT_FLEET_RUNS = "/api/admin/sharepoint/extraction/runs"
 EXCLUDED_FROM_SWEEP = {
-    "artifact_collection_map": (
-        "requires seeded Collections and both parent gates; enabling it exposes direct member titles to existing "
-        "collection audiences while other shared-instance readers run; covered by isolated map acceptance"
+    "artifact_space_map": (
+        "requires seeded Spaces and both parent gates; enabling it exposes direct member titles to existing "
+        "Space audiences while other shared-instance readers run; covered by isolated map acceptance"
     ),
-    "artifact_collection_reader": "requires seeded Artifact Collections and Pages with the parent knowledge gate; covered by artifact reader acceptance",
+    "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "access_policies": "changes table visibility that the RBAC tests assert",
     "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
@@ -149,6 +149,14 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_curator_tools": SweptFlag(
         ("features", "memory_curator_tools"),
         (StatusProbe("admin", "/api/memory/curated-questions", (404,), (200, 403, 501)),),
+    ),
+    "agent_exchanges": SweptFlag(
+        ("features", "agent_exchanges_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
+    ),
+    "agent_handoffs": SweptFlag(
+        ("features", "agent_handoffs_enabled"),
+        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
     ),
     "store_review_gates": SweptFlag(("features", "store_review_gates")),
     "studio": SweptFlag(

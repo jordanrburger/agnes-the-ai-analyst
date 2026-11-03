@@ -1956,7 +1956,7 @@ def is_safe_link_href(value: str) -> bool:
     return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
 
 
-def is_logo_mark_markup(value: str) -> bool:
+def logo_markup_element(value: str) -> str | None:
     text = value.lower()
     pos = 0
     while True:
@@ -1976,10 +1976,14 @@ def is_logo_mark_markup(value: str) -> bool:
                 close = text.find(">", bracket_end) if bracket_end >= 0 else -1
             after = close + 1
         else:
-            return text.startswith(("<svg", "<img"), pos)
+            return next((tag for tag in ("svg", "img") if text.startswith(f"<{tag}", pos)), None)
         if close < 0:
-            return False
+            return None
         pos = after
+
+
+def is_logo_mark_markup(value: str) -> bool:
+    return logo_markup_element(value) is not None
 
 
 FAVICON_MAX_BYTES: Final = 50 * 1024
@@ -3486,6 +3490,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "diff_max_bytes": 2097152,
     "max_working_copies_per_user": 100,
     "max_working_copy_bytes": 31457280,
+    "max_transfer_bytes": 536870912,
+    "max_transfer_manifest_bytes": 134217728,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

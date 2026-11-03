@@ -385,6 +385,45 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert "export_status" not in by_table
 
 
+def test_llm_routes_is_exported_only_with_routing_on_and_lists_tiers_and_ledger_routes(env, monkeypatch):
+    from app import switches
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.ops_export import runner
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import llm_calls_repo
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "llm_model_routing" else real(name))
+    assert "llm_routes" not in runner._tables({}, {"include_recent": True})[0]
+    monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "llm_model_routing" else real(name))
+    assert "llm_routes" in runner._tables({}, {"include_recent": True})[0]
+
+    usage = {"input_tokens": 1000, "output_tokens": 100, "cache_read_tokens": 0, "cache_creation_tokens": 0}
+    llm_calls_repo().insert_batch(
+        [
+            build_record(
+                kind="completion",
+                context=LlmCallContext(workload="session_analysis", purpose="facets"),
+                provider="anthropic",
+                upstream="anthropic",
+                model_requested="claude-haiku-5-5",
+                model_response="claude-haiku-5-5",
+                usage=usage,
+                latency_ms=10,
+                status="ok",
+                created_at=datetime.now(UTC) - timedelta(days=1),
+            ).to_row()
+        ]
+    )
+    columns, exported = read_instance_table("llm_routes")
+    assert {c["name"] for c in columns} >= {"route_kind", "workload", "purpose", "model", "source", "enabled"}
+    tiers = {r["workload"]: r for r in exported if r["route_kind"] == "tier"}
+    assert set(tiers) == {"light", "standard", "heavy"} and all(t["model"] for t in tiers.values())
+    route = next(r for r in exported if r["route_kind"] == "route" and r["workload"] == "session_analysis")
+    assert route["purpose"] == "facets" and route["enabled"] is True and route["model"] and route["source"]
+
+
 def test_every_change_event_action_is_a_cataloged_audit_action():
     from src.audit_events import CATALOG, DYNAMIC_ACTION_PREFIXES
     from src.ops_export.change_events import CHANGE_KINDS

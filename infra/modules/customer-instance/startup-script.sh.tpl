@@ -2596,9 +2596,9 @@ install -m 0644 "$WD_STAGE/agnes-watchdog.service" /etc/systemd/system/agnes-wat
 install -m 0644 "$WD_STAGE/agnes-watchdog.timer" /etc/systemd/system/agnes-watchdog.timer
 install -m 0644 "$WD_STAGE/agnes-db-backup.service" /etc/systemd/system/agnes-db-backup.service
 install -m 0644 "$WD_STAGE/agnes-db-backup.timer" /etc/systemd/system/agnes-db-backup.timer
-mkdir -p "$DATA_MNT/backups"
-install -m 0644 "$WD_STAGE/agnes-db-verify.py" "$DATA_MNT/backups/agnes-db-verify.py"
-chown 999:999 "$DATA_MNT/backups" "$DATA_MNT/backups/agnes-db-verify.py"
+chown 999:999 "$DATA_MNT"
+setpriv --reuid=999 --regid=999 --clear-groups -- mkdir -p "$DATA_MNT/backups"
+setpriv --reuid=999 --regid=999 --clear-groups -- install -m 0644 "$WD_STAGE/agnes-db-verify.py" "$DATA_MNT/backups/agnes-db-verify.py"
 
 # Alert config. A non-empty Terraform alert_webhook_url wins; when it is
 # empty, preserve an operator-hand-edited webhook across reboots (same
