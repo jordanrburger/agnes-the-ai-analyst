@@ -1730,12 +1730,14 @@ monotonic start. The deadline bounds model calls and database statements; a resp
 come back partial. Each model call gets the smaller of its own timeout and the time left,
 asks for an unencoded answer (`Accept-Encoding: identity`) so every received chunk is
 checked against the deadline and the size cap, and is closed from the caller's side when
-the time runs out (a slowly trickling answer included). At most eight model calls run at
+the time runs out (connecting, waiting for headers and a slowly trickling answer included). At most eight model calls run at
 once per process; a search that finds every slot taken does not wait: without an
 embedding slot it answers `search_mode: degraded`, without a re-ranking slot it keeps the
 fused order with `reranked: false`. Every database statement of the search runs under a
 `statement_timeout` and `lock_timeout` of the time left when it starts, nested steps share
-the one budget, and waiting for a free pooled connection is bounded by it too.
+the one budget, and waiting for a free pooled connection is bounded by it too. When the
+deadline has passed before the word-matching fallback starts, the fallback still gets
+500 ms; if that runs out too, the response is an empty page with `partial: true`.
 Re-ranking leaves 150 ms for fetching the page; with under 50 ms left the match snippets
 are skipped and the rows come back without `search_snippet`. Whenever the deadline or a
 busy model slot skipped or cut a stage, the response carries `partial: true`

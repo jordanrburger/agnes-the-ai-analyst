@@ -41,24 +41,33 @@ class SearchModelSkipped(SearchModelError):
 class _Call:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._response: Any = None
+        self._client: httpx.Client | None = None
         self.closed = False
 
-    def attach(self, response: Any) -> None:
+    def attach(self, client: httpx.Client) -> None:
         with self._lock:
             if not self.closed:
-                self._response = response
+                self._client = client
                 return
-        response.close()
+        client.close()
         raise SearchModelSkipped("search deadline exhausted")
 
     def close(self) -> None:
         with self._lock:
             self.closed = True
-            response, self._response = self._response, None
-        if response is not None:
+            client, self._client = self._client, None
+        if client is not None:
             with contextlib.suppress(Exception):
-                response.close()
+                client.close()
+
+
+def _client(timeout_s: float, headers: dict[str, str]) -> httpx.Client:
+    return httpx.Client(
+        headers=headers,
+        timeout=httpx.Timeout(timeout_s),
+        limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+        follow_redirects=False,
+    )
 
 
 @dataclass(frozen=True)
@@ -169,11 +178,10 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
     if remaining <= 0 or call.closed:
         raise SearchModelSkipped("search deadline exhausted")
     received = bytearray()
+    client = _client(remaining, headers)
+    call.attach(client)
     try:
-        with httpx.stream(
-            "POST", url, json=body, headers=headers, timeout=remaining, follow_redirects=False
-        ) as response:
-            call.attach(response)
+        with client.stream("POST", url, json=body) as response:
             if response.status_code != 200:
                 raise SearchModelError(f"search model answered {response.status_code}")
             encoding = str(response.headers.get("content-encoding") or "identity").strip().lower()
@@ -185,10 +193,12 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
                     raise SearchModelError("search model answer is too large")
                 if call.closed or time.monotonic() > deadline:
                     raise SearchModelSkipped("search deadline exhausted")
-    except httpx.HTTPError as exc:
+    except Exception as exc:
         if call.closed:
             raise SearchModelSkipped("search deadline exhausted") from None
-        raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
+        if isinstance(exc, httpx.HTTPError):
+            raise SearchModelError(f"search model call failed: {type(exc).__name__}") from None
+        raise
     try:
         return json.loads(bytes(received))
     except ValueError:
