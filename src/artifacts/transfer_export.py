@@ -26,7 +26,7 @@ from src.artifacts.transfer import (
     TRASH_ROOT,
     ArchiveWriter,
     ArtifactEntry,
-    CollectionSettings,
+    SpaceSettings,
     CommentEntry,
     CommentTarget,
     DecisionEntry,
@@ -259,11 +259,11 @@ def snapshot(
                     + " FROM artifact_decisions WHERE artifact_id = :id ORDER BY decided_at, id",
                     id=artifact_id,
                 ),
-                "collection": _rows(
+                "space": _rows(
                     conn,
                     budget,
                     "SELECT home_mode, index_layout, navigation_enabled, map_initially_open "
-                    "FROM artifact_collections WHERE artifact_id = :id",
+                    "FROM artifact_spaces WHERE artifact_id = :id",
                     id=artifact_id,
                 ),
             }
@@ -298,10 +298,10 @@ def _related(
             "SELECT CASE WHEN source_artifact_id = :id THEN target_artifact_id ELSE source_artifact_id END AS other_id, "
             "'related' AS kind, created_at FROM artifact_links "
             "WHERE kind = 'related' AND (source_artifact_id = :id OR target_artifact_id = :id) "
-            "UNION ALL SELECT collection_artifact_id, 'collection_member_of', created_at "
-            "FROM artifact_collection_members WHERE member_artifact_id = :id "
-            "UNION ALL SELECT member_artifact_id, 'collection_member', created_at "
-            "FROM artifact_collection_members WHERE collection_artifact_id = :id"
+            "UNION ALL SELECT space_artifact_id, 'space_member_of', created_at "
+            "FROM artifact_space_members WHERE member_artifact_id = :id "
+            "UNION ALL SELECT member_artifact_id, 'space_member', created_at "
+            "FROM artifact_space_members WHERE space_artifact_id = :id"
             ") links ORDER BY created_at DESC, other_id, kind LIMIT :limit"
         ),
         {"id": artifact_id, "limit": MAX_RELATED + 1},
@@ -638,7 +638,7 @@ def _build_manifest(
             )
         )
 
-    collection = CollectionSettings(**snap["collection"][0]) if snap["collection"] else None
+    space = SpaceSettings(**snap["space"][0]) if snap["space"] else None
     links = [
         RelatedLink(
             target_id=str(item["id"]),
@@ -669,7 +669,7 @@ def _build_manifest(
             design_system_ref=art.get("design_system_ref"),
             content_system_ref=art.get("content_system_ref"),
             writing_style_ref=art.get("writing_style_ref"),
-            collection=collection,
+            space=space,
             imported_from=ImportedFrom.model_validate(art["imported_from"]) if art.get("imported_from") else None,
             created_at=_iso(art.get("created_at")),
             cover=cover,

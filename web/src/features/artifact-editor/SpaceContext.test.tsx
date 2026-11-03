@@ -1,31 +1,31 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { CollectionItem } from './api'
+import type { SpaceItem } from './api'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { EditorApi } from './api'
 import {
-  CollectionContext,
-  hasCollectionContext,
+  SpaceContext,
+  hasSpaceContext,
   showsIndexNote,
-  useCollectionContext,
-} from './CollectionContext'
+  useSpaceContext,
+} from './SpaceContext'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouter: () => ({ options: {}, history: { push: vi.fn() } }),
 }))
 
-function item(over: Partial<CollectionItem>): CollectionItem {
+function item(over: Partial<SpaceItem>): SpaceItem {
   return { id: 'm1', title: 'Member', can_edit: false, ...over }
 }
 
-describe('the collection context', () => {
+describe('the space context', () => {
   it('makes each row a link and offers Edit only on members the viewer may edit', async () => {
     const onEdit = vi.fn().mockResolvedValue({ ok: true, workingCopyId: 'wc2' })
     render(
-      <CollectionContext
+      <SpaceContext
         members={{
           data: [
             item({ id: 'm1', title: 'Editable', can_edit: true, url: 'https://reader.test/m1' }),
@@ -53,7 +53,7 @@ describe('the collection context', () => {
 
   it('says some members are hidden when the list is partial', () => {
     render(
-      <CollectionContext
+      <SpaceContext
         members={{ data: [item({})], partial: true }}
         memberships={null}
         busy={false}
@@ -63,9 +63,9 @@ describe('the collection context', () => {
     expect(screen.getByText(/hidden/)).toBeTruthy()
   })
 
-  it('links the collections the artifact belongs to', () => {
+  it('links the spaces the artifact belongs to', () => {
     render(
-      <CollectionContext
+      <SpaceContext
         members={null}
         memberships={{ data: [item({ id: 'c1', title: 'Handbook' })], partial: false }}
         busy={false}
@@ -78,16 +78,16 @@ describe('the collection context', () => {
   })
 
   it('has nothing to show for a plain artifact', () => {
-    expect(hasCollectionContext({ members: null, memberships: { data: [], partial: false } })).toBe(
+    expect(hasSpaceContext({ members: null, memberships: { data: [], partial: false } })).toBe(
       false,
     )
   })
 })
 
 describe('the index note', () => {
-  const base = { pageId: null, readerOn: true, isCollection: true, homeMode: 'index' }
+  const base = { pageId: null, readerOn: true, isSpace: true, homeMode: 'index' }
 
-  it('shows on the home page of an index collection when the reader is on', () => {
+  it('shows on the home page of an index space when the reader is on', () => {
     expect(showsIndexNote(base)).toBe(true)
   })
 
@@ -95,7 +95,7 @@ describe('the index note', () => {
     expect(showsIndexNote({ ...base, readerOn: false })).toBe(false)
     expect(showsIndexNote({ ...base, pageId: 'p1' })).toBe(false)
     expect(showsIndexNote({ ...base, homeMode: 'authored' })).toBe(false)
-    expect(showsIndexNote({ ...base, isCollection: false })).toBe(false)
+    expect(showsIndexNote({ ...base, isSpace: false })).toBe(false)
   })
 })
 
@@ -106,7 +106,7 @@ describe('the quick filter on long lists', () => {
 
   it('narrows a member list over six rows by title', async () => {
     render(
-      <CollectionContext
+      <SpaceContext
         members={{ data: many, partial: false }}
         memberships={null}
         busy={false}
@@ -120,7 +120,7 @@ describe('the quick filter on long lists', () => {
 
   it('offers no filter on a short list', () => {
     render(
-      <CollectionContext
+      <SpaceContext
         members={{ data: many.slice(0, 3), partial: false }}
         memberships={null}
         busy={false}
@@ -131,19 +131,19 @@ describe('the quick filter on long lists', () => {
   })
 })
 
-describe('reading the collection context with the reader off', () => {
+describe('reading the space context with the reader off', () => {
   function wrapper({ children }: { children: ReactNode }) {
     return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
   }
 
   it('skips the index-mode read and still shows the members', async () => {
     const api = {
-      collectionMembers: vi.fn().mockResolvedValue({ data: [item({})], partial: false }),
-      collections: vi.fn().mockResolvedValue({ data: [], partial: false }),
+      spaceMembers: vi.fn().mockResolvedValue({ data: [item({})], partial: false }),
+      spaces: vi.fn().mockResolvedValue({ data: [], partial: false }),
       homeMode: vi.fn().mockRejectedValue(new Error('reader disabled')),
     }
     const { result } = renderHook(
-      () => useCollectionContext(api as unknown as EditorApi, 'a1', true, false),
+      () => useSpaceContext(api as unknown as EditorApi, 'a1', true, false),
       { wrapper },
     )
     await waitFor(() => expect(result.current.members).not.toBeNull())

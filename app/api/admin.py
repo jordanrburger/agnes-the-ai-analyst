@@ -8334,22 +8334,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "content protection stays in force while off. Takes effect on the next request."
             ),
         },
-        "artifact_collection_reader": {
+        "artifact_space_reader": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_reader", False),
+            "default": _flag_default("features", "artifact_space_reader", False),
             "hint": (
-                "Publish Artifact Collection homepages with grouped cards or lists, contextual navigation "
+                "Publish Space homepages with grouped cards or lists, contextual navigation "
                 "and independently authorized Markdown indexes. Requires artifact_knowledge_spaces. "
                 "OFF by default. Takes effect on the next request."
             ),
         },
-        "artifact_collection_map": {
+        "artifact_space_map": {
             "kind": "bool",
-            "default": _flag_default("features", "artifact_collection_map", False),
+            "default": _flag_default("features", "artifact_space_map", False),
             "hint": (
-                "Show collection navigation trees and visual maps. Navigation titles, roles and structure "
+                "Show Space navigation trees and visual maps. Navigation titles, roles and structure "
                 "are available to authored scripts; document content and live data keep their access checks. "
-                "Requires artifact_knowledge_spaces and artifact_collection_reader. OFF by default. "
+                "Requires artifact_knowledge_spaces and artifact_space_reader. OFF by default. "
                 "Takes effect on the next request."
             ),
         },

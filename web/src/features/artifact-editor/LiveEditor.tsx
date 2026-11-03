@@ -24,11 +24,11 @@ import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
 import {
-  CollectionContext,
-  hasCollectionContext,
+  SpaceContext,
+  hasSpaceContext,
   showsIndexNote,
-  useCollectionContext,
-} from './CollectionContext'
+  useSpaceContext,
+} from './SpaceContext'
 import { CommentsList } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {
@@ -121,7 +121,7 @@ export function LiveEditor({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const readerOn =
-    useRouteContext({ from: '__root__' }).bootstrap.artifacts?.collection_reader_enabled === true
+    useRouteContext({ from: '__root__' }).bootstrap.artifacts?.space_reader_enabled === true
   const pageId = copy.page_id ?? null
   const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -562,7 +562,7 @@ export function LiveEditor({
   const panelOpen = panelState.open
   const activeTab = panelState.tab
   const setPanel = (open: boolean, tab: string) => writePanel(panelKey, { open, tab })
-  const collection = useCollectionContext(api, artifactId, pagesQuery.isSuccess, readerOn)
+  const space = useSpaceContext(api, artifactId, pagesQuery.isSuccess, readerOn)
   const listLock = pageLock({
     pageId,
     pages: pagesQuery.data?.rows,
@@ -1210,33 +1210,33 @@ export function LiveEditor({
           ),
         }
       : draftsOnlyTab)
-  const collectionTab: PanelTab | null =
-    artifactId && pagesQuery.isSuccess && (hasCollectionContext(collection) || collection.failed)
+  const spaceTab: PanelTab | null =
+    artifactId && pagesQuery.isSuccess && (hasSpaceContext(space) || space.failed)
       ? {
-          value: 'collection',
-          label: 'Collection',
-          title: 'Collection',
-          body: collection.failed ? (
+          value: 'space',
+          label: 'Space',
+          title: 'Space',
+          body: space.failed ? (
             <StateView
               state="failed"
-              message="The collection details did not load."
+              message="The space details did not load."
               action={
-                <Button type="button" variant="secondary" onClick={collection.retry}>
+                <Button type="button" variant="secondary" onClick={space.retry}>
                   Try again
                 </Button>
               }
             />
           ) : (
-            <CollectionContext
-              members={collection.members}
-              memberships={collection.memberships}
+            <SpaceContext
+              members={space.members}
+              memberships={space.memberships}
               busy={switchBusy}
               onEdit={(memberId) => openDraft(memberId, null)}
             />
           ),
         }
       : null
-  const tabs = [commentsTab, pagesTab, collectionTab, assistantTab].filter(
+  const tabs = [commentsTab, pagesTab, spaceTab, assistantTab].filter(
     (tab): tab is PanelTab => tab !== null,
   )
   const shownTab = tabs.find((tab) => tab.value === activeTab)?.value ?? tabs[0]?.value ?? activeTab
@@ -1401,12 +1401,12 @@ export function LiveEditor({
       {showsIndexNote({
         pageId,
         readerOn,
-        isCollection: collection.members !== null,
-        homeMode: collection.homeMode,
+        isSpace: space.members !== null,
+        homeMode: space.homeMode,
       }) && (
         <div style={{ padding: '8px 16px' }}>
           <Note tone="neutral">
-            Readers see the generated index of this collection instead of this text.
+            Readers see the generated index of this space instead of this text.
           </Note>
         </div>
       )}

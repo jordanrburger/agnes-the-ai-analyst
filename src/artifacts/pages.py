@@ -63,7 +63,7 @@ class ArtifactPagesService:
         }
 
     def _metadata(self, parent: dict, page: dict, version: int | None = None) -> dict:
-        from src.artifacts.collections import reader_enabled
+        from src.artifacts.spaces import reader_enabled
 
         base = self.artifacts.reader_urls(parent).get("url") if reader_enabled() else None
         page_id = page.get("id", page.get("page_id"))
@@ -85,7 +85,7 @@ class ArtifactPagesService:
         if (markdown is None) == (html is None):
             raise InvalidContent("Supply exactly one of markdown or html")
         if html is not None:
-            from src.artifacts.collections import require_reader_enabled
+            from src.artifacts.spaces import require_reader_enabled
 
             require_reader_enabled()
             if not isinstance(markdown_source, str) or not markdown_source.strip():
@@ -144,7 +144,7 @@ class ArtifactPagesService:
         if representation not in {"source_markdown", "source_html"}:
             raise InvalidContent("Choose source_markdown or source_html representation")
         if representation == "source_html":
-            from src.artifacts.collections import require_reader_enabled
+            from src.artifacts.spaces import require_reader_enabled
 
             require_reader_enabled()
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
@@ -393,7 +393,7 @@ class ArtifactPagesService:
         if document.source_type == "html" and not source_bytes.strip():
             raise InvalidContent("HTML pages require a meaningful Markdown companion")
         if document.source_type == "html":
-            from src.artifacts.collections import require_reader_enabled
+            from src.artifacts.spaces import require_reader_enabled
 
             require_reader_enabled()
         with self.repo.engine.begin() as conn:

@@ -21,7 +21,7 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Space, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -903,7 +903,7 @@ class ArtifactsPgRepository:
         sort: str = "updated",
         limit: int = 50,
         offset: int = 0,
-        principal_ids: Collection[str] | None = None,
+        principal_ids: Space[str] | None = None,
         principal_agent_id: str | None = None,
         owner: str | None = None,
         agent: str | None = None,
@@ -1114,7 +1114,7 @@ class ArtifactsPgRepository:
         watching: bool = False,
         agent: str | None = None,
         made_by_agents: bool = False,
-        principal_ids: Collection[str] | None = None,
+        principal_ids: Space[str] | None = None,
         principal_agent_id: str | None = None,
         report: bool = False,
     ) -> dict[str, Any]:
@@ -1240,7 +1240,7 @@ class ArtifactsPgRepository:
         include_trashed: bool = True,
         has_live_data: bool | None = None,
         watching: bool = False,
-        principal_ids: Collection[str] | None = None,
+        principal_ids: Space[str] | None = None,
         principal_agent_id: str | None = None,
         limit: int = 500,
     ) -> tuple[list[dict[str, Any]], bool]:
@@ -1318,7 +1318,7 @@ class ArtifactsPgRepository:
         include_trashed: bool,
         has_live_data: bool | None,
         watching: bool,
-        principal_ids: Collection[str] | None,
+        principal_ids: Space[str] | None,
         principal_agent_id: str | None,
         q: str | None = None,
         owner: str | None = None,
@@ -3097,7 +3097,7 @@ class ArtifactsPgRepository:
             ).first()
         return row is not None
 
-    def mark_usage_events_sent(self, ids: Collection[str]) -> None:
+    def mark_usage_events_sent(self, ids: Space[str]) -> None:
         ids = list(ids)
         if not ids:
             return
@@ -3107,7 +3107,7 @@ class ArtifactsPgRepository:
                 {"ids": ids},
             )
 
-    def defer_usage_events(self, ids: Collection[str], *, error: str, next_at: datetime) -> None:
+    def defer_usage_events(self, ids: Space[str], *, error: str, next_at: datetime) -> None:
         """Bump the retry counter and push the next attempt out, for every
         id in ``ids`` — one failed delivery batch, recorded together."""
         ids = list(ids)
@@ -3123,7 +3123,7 @@ class ArtifactsPgRepository:
                 {"err": error, "next": next_at, "ids": ids},
             )
 
-    def drop_usage_events(self, ids: Collection[str], *, error: str) -> None:
+    def drop_usage_events(self, ids: Space[str], *, error: str) -> None:
         """Give up on events whose retry window ran out: ``sent_at`` is set
         so they leave the queue (and are pruned with the rest), and
         ``last_error`` records that they were never delivered."""
@@ -3544,7 +3544,7 @@ class ArtifactsPgRepository:
 
     _STALE_INDEX_WHERE = "p.head_version IS NOT NULL AND (s.artifact_id IS NULL OR s.version_number <> p.head_version OR s.indexed_at = 'epoch'::timestamptz)"
 
-    def stale_index_ids(self, limit: int, exclude: Collection[str] = ()) -> list[str]:
+    def stale_index_ids(self, limit: int, exclude: Space[str] = ()) -> list[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -3650,7 +3650,7 @@ class ArtifactsPgRepository:
 
     def navigation_links(self, artifact_ids: list[str], *, limit: int = 800) -> list[dict[str, Any]]:
         if len(artifact_ids) > 400 or not 1 <= limit <= 1000:
-            raise ValueError("Invalid collection navigation link limit")
+            raise ValueError("Invalid space navigation link limit")
         if not artifact_ids:
             return []
         with self._engine.connect() as conn:

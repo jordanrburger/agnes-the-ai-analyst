@@ -1228,7 +1228,7 @@ class ArtifactKnowledgePages(_Out):
     data: list[ArtifactKnowledgePage]
 
 
-class ArtifactKnowledgeCollectionMember(_Out):
+class ArtifactKnowledgeSpaceMember(_Out):
     group_label: str | None = None
     url: str | None = None
     id: str
@@ -1237,9 +1237,9 @@ class ArtifactKnowledgeCollectionMember(_Out):
     cli: str
 
 
-class ArtifactKnowledgeCollection(_Out):
+class ArtifactKnowledgeSpace(_Out):
     navigation_enabled: bool | None = None
-    index_error: Literal["collection_index_too_large"] | None = Field(
+    index_error: Literal["space_index_too_large"] | None = Field(
         default=None,
         description="The effective index is unavailable; the knowledge bundle retains a bounded member preview and other content.",
     )
@@ -1249,14 +1249,14 @@ class ArtifactKnowledgeCollection(_Out):
     index_mcp: str | None = None
     index_cli: str | None = None
     next_offset: int | None = None
-    is_collection: bool
+    is_space: bool
     partial: bool
-    members: list[ArtifactKnowledgeCollectionMember]
+    members: list[ArtifactKnowledgeSpaceMember]
 
 
 class ArtifactKnowledgeResponse(_Out):
     pages: ArtifactKnowledgePages
-    collection: ArtifactKnowledgeCollection
+    space: ArtifactKnowledgeSpace
     artifact: ArtifactKnowledgeArtifact
     outline: ArtifactKnowledgeOutline
     decisions: ArtifactKnowledgeDecisions
@@ -1380,9 +1380,9 @@ class ArtifactAskContext(_Out):
 
 class ArtifactPageContext(_Out):
     settings_redesign_enabled: bool = False
-    collection_reader_enabled: bool = False
+    space_reader_enabled: bool = False
     knowledge_spaces_enabled: bool = False
-    is_collection: bool = False
+    is_space: bool = False
     has_pages: bool = False
     level: Literal["read", "contribute", "manage", "owner", "admin"]
     is_owner: bool

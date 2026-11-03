@@ -751,21 +751,21 @@ def test_discussion_keeps_its_original_revision_when_the_archive_does_not_hold_i
     assert not any("comment_version" in o for o in history["omissions"])
 
 
-def test_collection_relationships_are_exported_as_external_references(state_backend, seeded_app_both, monkeypatch):
+def test_space_relationships_are_exported_as_external_references(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
-    from src.repositories import artifact_collections_repo
+    from src.repositories import artifact_spaces_repo
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    collection = c.post("/api/artifacts", json={"markdown": "# Collection", "title": "Hub"}, headers=tok).json()["id"]
+    space = c.post("/api/artifacts", json={"markdown": "# Space", "title": "Hub"}, headers=tok).json()["id"]
     member = c.post("/api/artifacts", json={"markdown": "# Member", "title": "Leaf"}, headers=tok).json()["id"]
-    repo = artifact_collections_repo()
-    repo.enable(collection, "analyst1")
-    repo.put_member(collection, member, position=None, created_by="analyst1")
-    _, hub = _archive(c.get(f"/api/artifacts/{collection}/archive", headers=tok))
+    repo = artifact_spaces_repo()
+    repo.enable(space, "analyst1")
+    repo.put_member(space, member, position=None, created_by="analyst1")
+    _, hub = _archive(c.get(f"/api/artifacts/{space}/archive", headers=tok))
     assert [(link["kind"], link["target_id"], link["title"]) for link in hub["links"]] == [
-        ("collection_member", member, "Leaf")
+        ("space_member", member, "Leaf")
     ]
     _, leaf = _archive(c.get(f"/api/artifacts/{member}/archive", headers=tok))
-    assert [(link["kind"], link["target_id"]) for link in leaf["links"]] == [("collection_member_of", collection)]
-    assert "collection_membership" not in leaf["excluded"]
+    assert [(link["kind"], link["target_id"]) for link in leaf["links"]] == [("space_member_of", space)]
+    assert "space_membership" not in leaf["excluded"]

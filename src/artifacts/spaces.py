@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.artifacts.errors import ArtifactError, InsufficientLevel, InvalidContent, InvalidState, NotFound
-from src.repositories.artifact_collections_pg import CollectionNotEmpty, CollectionNotFound
+from src.repositories.artifact_spaces_pg import SpaceNotEmpty, SpaceNotFound
 
 
 def require_enabled() -> None:
@@ -23,29 +23,29 @@ def require_enabled() -> None:
 def reader_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_collection_reader"))
+    return bool(switch_value("artifact_knowledge_spaces") and switch_value("artifact_space_reader"))
 
 
 def require_reader_enabled() -> None:
     require_enabled()
     if not reader_enabled():
-        raise ArtifactError("artifact_collection_reader_disabled", 404, "Artifact Collection reader is disabled")
+        raise ArtifactError("artifact_space_reader_disabled", 404, "Space reader is disabled")
 
 
-def incarnation(collection: dict) -> str:
-    return collection["created_at"].astimezone(UTC).isoformat(timespec="microseconds")
+def incarnation(space: dict) -> str:
+    return space["created_at"].astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def curation_conflict() -> ArtifactError:
     return ArtifactError(
-        "collection_curation_conflict",
+        "space_curation_conflict",
         409,
-        "The collection changed or cannot be completely curated with your current access",
-        hint="Re-read the collection and review access before applying changes.",
+        "The space changed or cannot be completely curated with your current access",
+        hint="Re-read the space and review access before applying changes.",
     )
 
 
-class Collections:
+class Spaces:
     def __init__(self, repo: Any, artifacts: Any):
         self.repo = repo
         self.artifacts = artifacts
@@ -59,12 +59,12 @@ class Collections:
         if level is None or artifact is None or artifact.get("status") == "trashed":
             raise NotFound("no such artifact")
         if editor and not at_least(level, "manage"):
-            raise InsufficientLevel("an Editor is required to change an Artifact Collection")
+            raise InsufficientLevel("an Editor is required to change a Space")
         return artifact
 
-    def _require_collection(self, artifact_id: str) -> None:
+    def _require_space(self, artifact_id: str) -> None:
         if self.repo.get(artifact_id) is None:
-            raise NotFound("no such Artifact Collection")
+            raise NotFound("no such Space")
 
     @contextmanager
     def _mutation(
@@ -92,12 +92,12 @@ class Collections:
             if parent is None or parent.get("status") == "trashed" or parent_level is None:
                 raise NotFound("no such artifact")
             if not at_least(parent_level, "manage"):
-                raise InsufficientLevel("an Editor is required to change an Artifact Collection")
+                raise InsufficientLevel("an Editor is required to change a Space")
             existing_ids = set()
             if curation_base is not None:
                 current = self.repo.get(artifact_id, conn=conn, for_update=True)
                 if current is None:
-                    raise NotFound("no such Artifact Collection")
+                    raise NotFound("no such Space")
                 if (current["revision"], incarnation(current)) != curation_base:
                     raise curation_conflict()
                 existing = self.repo.list_index_members(artifact_id, conn=conn)
@@ -126,8 +126,8 @@ class Collections:
         try:
             with self._mutation(user, artifact_id) as (conn, _, _fresh):
                 self.repo.disable(artifact_id, conn=conn)
-        except CollectionNotEmpty as exc:
-            raise InvalidState("remove the collection's members before disabling it") from exc
+        except SpaceNotEmpty as exc:
+            raise InvalidState("remove the space's members before disabling it") from exc
 
     def _visible(self, user: Any, rows: list[dict], id_key: str) -> tuple[list[dict], bool]:
         from app.artifacts.access import at_least, effective_level
@@ -168,12 +168,12 @@ class Collections:
 
     def list_members(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
         self._require(user, artifact_id)
-        self._require_collection(artifact_id)
+        self._require_space(artifact_id)
         return self._visible(user, self.repo.list_members(artifact_id), "member_artifact_id")
 
-    def list_collections(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
+    def list_spaces(self, *, user: Any, artifact_id: str) -> tuple[list[dict], bool]:
         self._require(user, artifact_id)
-        return self._visible(user, self.repo.list_collections(artifact_id), "collection_artifact_id")
+        return self._visible(user, self.repo.list_spaces(artifact_id), "space_artifact_id")
 
     def put_member(
         self,
@@ -186,10 +186,10 @@ class Collections:
         from app.artifacts.access import human_id
 
         self._require(user, artifact_id, editor=True)
-        self._require_collection(artifact_id)
+        self._require_space(artifact_id)
         member = self._require(user, member_artifact_id)
         if artifact_id == member_artifact_id:
-            raise InvalidContent("an Artifact Collection cannot contain itself")
+            raise InvalidContent("a Space cannot contain itself")
         if position is not None and (isinstance(position, bool) or not isinstance(position, int) or position < 0):
             raise InvalidContent("position must be a non-negative integer")
         try:
@@ -197,8 +197,8 @@ class Collections:
                 row = self.repo.put_member(
                     artifact_id, member_artifact_id, position=position, created_by=human_id(user), conn=conn
                 )
-        except CollectionNotFound as exc:
-            raise NotFound("no such Artifact Collection") from exc
+        except SpaceNotFound as exc:
+            raise NotFound("no such Space") from exc
         return {
             "id": member["id"],
             "title": member["title"],
@@ -209,19 +209,19 @@ class Collections:
 
     def remove_member(self, *, user: Any, artifact_id: str, member_artifact_id: str) -> None:
         self._require(user, artifact_id, editor=True)
-        self._require_collection(artifact_id)
+        self._require_space(artifact_id)
         with self._mutation(user, artifact_id) as (conn, _, _fresh):
             self.repo.remove_member(artifact_id, member_artifact_id, conn=conn)
 
     def curation(self, *, user: Any, artifact_id: str) -> dict:
-        from src.artifacts.collection_map import map_enabled
+        from src.artifacts.space_map import map_enabled
 
         require_reader_enabled()
         self._require(user, artifact_id)
         with self.repo.engine.connect() as conn:
             current = self.repo.get(artifact_id, conn=conn)
             if current is None:
-                raise NotFound("no such Artifact Collection")
+                raise NotFound("no such Space")
             rows = self.repo.list_index_members(artifact_id, conn=conn)
             if len(rows) > 1000:
                 raise curation_conflict()
@@ -260,7 +260,7 @@ class Collections:
         if navigation_enabled is not None and not isinstance(navigation_enabled, bool):
             raise InvalidContent("navigation_enabled must be a boolean")
         if map_initially_open is not None:
-            from src.artifacts.collection_map import require_map_enabled
+            from src.artifacts.space_map import require_map_enabled
 
             require_map_enabled()
             if not isinstance(map_initially_open, bool):
@@ -268,7 +268,7 @@ class Collections:
         if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
             raise InvalidContent("base_revision must be a non-negative integer")
         if len(members) > 1000:
-            raise InvalidContent("Curate at most 1000 members in one collection")
+            raise InvalidContent("Curate at most 1000 members in one space")
         normalized = []
         for row in members:
             label = row.get("group_label")
@@ -277,7 +277,7 @@ class Collections:
             normalized.append({"id": row["id"], "group_label": label.strip() or None if label is not None else None})
         ids = [row["id"] for row in normalized]
         if len(ids) != len(set(ids)) or artifact_id in ids:
-            raise InvalidContent("Members must be unique artifacts other than the collection itself")
+            raise InvalidContent("Members must be unique artifacts other than the space itself")
         self._require(user, artifact_id, editor=True)
         with self._mutation(user, artifact_id, member_ids=ids, curation_base=(base_revision, base_incarnation)) as (
             conn,
@@ -308,7 +308,7 @@ class Collections:
         *,
         user: Any,
         artifact: dict,
-        collection: dict,
+        space: dict,
         memberships: list[dict],
         limit: int,
         offset: int = 0,
@@ -316,7 +316,7 @@ class Collections:
     ) -> dict:
         from app.artifacts.access import effective_levels
         from app.instance_config import artifacts_config
-        from src.artifacts.collection_index import project_index, validate_memberships
+        from src.artifacts.space_index import project_index, validate_memberships
         from src.artifacts.covers import cover_extension
         from src.artifacts.service import reader_urls_for
 
@@ -341,7 +341,7 @@ class Collections:
             }
 
         return project_index(
-            collection,
+            space,
             artifact,
             memberships,
             resolve,
@@ -354,13 +354,13 @@ class Collections:
     def index(self, *, user: Any, artifact_id: str, limit: int = 50, offset: int = 0, q: str = "") -> dict:
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
-        collection, memberships = self.repo.index_state(artifact_id)
-        if collection is None:
-            raise NotFound("no such Artifact Collection")
+        space, memberships = self.repo.index_state(artifact_id)
+        if space is None:
+            raise NotFound("no such Space")
         return self._index_projection(
             user=user,
             artifact=artifact,
-            collection=collection,
+            space=space,
             memberships=memberships,
             limit=limit,
             offset=offset,
@@ -370,29 +370,29 @@ class Collections:
     def knowledge_index(self, *, user: Any, artifact_id: str) -> dict:
         require_reader_enabled()
         artifact = self._require(user, artifact_id)
-        collection, memberships = self.repo.index_state(artifact_id)
-        if collection is None:
-            raise NotFound("no such Artifact Collection")
+        space, memberships = self.repo.index_state(artifact_id)
+        if space is None:
+            raise NotFound("no such Space")
         capped = len(memberships) > 1000
         projection = self._index_projection(
             user=user,
             artifact=artifact,
-            collection=collection,
+            space=space,
             memberships=memberships[:1000],
             limit=100,
         )
         if capped:
-            projection.update(index_error="collection_index_too_large", partial=True, next_offset=None)
+            projection.update(index_error="space_index_too_large", partial=True, next_offset=None)
         return projection
 
     def map(self, *, user: Any, artifact_id: str, **options: Any) -> dict:
-        from src.artifacts.collection_map import snapshot
+        from src.artifacts.space_map import snapshot
 
         artifact = self._require(user, artifact_id)
         return snapshot(user=user, root=artifact, **options)
 
 
-def service() -> Collections:
-    from src.repositories import artifact_collections_repo, artifacts_repo
+def service() -> Spaces:
+    from src.repositories import artifact_spaces_repo, artifacts_repo
 
-    return Collections(artifact_collections_repo(), artifacts_repo())
+    return Spaces(artifact_spaces_repo(), artifacts_repo())

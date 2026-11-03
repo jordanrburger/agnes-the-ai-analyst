@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts import _require_knowledge_spaces, _translate
 from app.artifacts.access import require_artifact_level, require_artifacts_enabled
-from src.artifacts import collections
+from src.artifacts import spaces
 from src.artifacts.errors import ArtifactError
 
 router = APIRouter(
@@ -19,15 +19,15 @@ _require_read = require_artifact_level("read")
 _require_manage = require_artifact_level("manage")
 
 
-class CollectionSettings(BaseModel):
+class SpaceSettings(BaseModel):
     enabled: bool
 
 
-class CollectionMemberInput(BaseModel):
+class SpaceMemberInput(BaseModel):
     position: int | None = Field(default=None, ge=0)
 
 
-class CollectionItem(BaseModel):
+class SpaceItem(BaseModel):
     id: str
     title: str
     share_id: str | None = None
@@ -41,15 +41,15 @@ class CollectionItem(BaseModel):
     )
 
 
-class CollectionItems(BaseModel):
-    data: list[CollectionItem]
+class SpaceItems(BaseModel):
+    data: list[SpaceItem]
     partial: bool = False
 
 
-@router.put("/{artifact_id}/collection", status_code=204)
-def set_collection(artifact_id: str, body: CollectionSettings, user: Any = Depends(_require_manage)) -> Response:
+@router.put("/{artifact_id}/space", status_code=204)
+def set_space(artifact_id: str, body: SpaceSettings, user: Any = Depends(_require_manage)) -> Response:
     try:
-        svc = collections.service()
+        svc = spaces.service()
         if body.enabled:
             svc.enable(user=user[0], artifact_id=artifact_id)
         else:
@@ -59,24 +59,24 @@ def set_collection(artifact_id: str, body: CollectionSettings, user: Any = Depen
     return Response(status_code=204)
 
 
-@router.get("/{artifact_id}/collection-members", response_model=CollectionItems)
-def list_collection_members(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
+@router.get("/{artifact_id}/space-members", response_model=SpaceItems)
+def list_space_members(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = collections.service().list_members(user=user[0], artifact_id=artifact_id)
+        rows, partial = spaces.service().list_members(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return {"data": rows, "partial": partial}
 
 
-@router.put("/{artifact_id}/collection-members/{member_id}", status_code=204)
-def put_collection_member(
+@router.put("/{artifact_id}/space-members/{member_id}", status_code=204)
+def put_space_member(
     artifact_id: str,
     member_id: str,
-    body: CollectionMemberInput,
+    body: SpaceMemberInput,
     user: Any = Depends(_require_manage),
 ) -> Response:
     try:
-        collections.service().put_member(
+        spaces.service().put_member(
             user=user[0], artifact_id=artifact_id, member_artifact_id=member_id, position=body.position
         )
     except ArtifactError as exc:
@@ -84,40 +84,40 @@ def put_collection_member(
     return Response(status_code=204)
 
 
-@router.delete("/{artifact_id}/collection-members/{member_id}", status_code=204)
-def remove_collection_member(artifact_id: str, member_id: str, user: Any = Depends(_require_manage)) -> Response:
+@router.delete("/{artifact_id}/space-members/{member_id}", status_code=204)
+def remove_space_member(artifact_id: str, member_id: str, user: Any = Depends(_require_manage)) -> Response:
     try:
-        collections.service().remove_member(user=user[0], artifact_id=artifact_id, member_artifact_id=member_id)
+        spaces.service().remove_member(user=user[0], artifact_id=artifact_id, member_artifact_id=member_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return Response(status_code=204)
 
 
-@router.get("/{artifact_id}/collections", response_model=CollectionItems)
-def list_artifact_collections(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
+@router.get("/{artifact_id}/spaces", response_model=SpaceItems)
+def list_artifact_spaces(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        rows, partial = collections.service().list_collections(user=user[0], artifact_id=artifact_id)
+        rows, partial = spaces.service().list_spaces(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     return {"data": rows, "partial": partial}
 
 
-class CollectionCurationMember(BaseModel):
+class SpaceCurationMember(BaseModel):
     id: str = Field(min_length=1, max_length=200)
     group_label: str | None = Field(default=None, max_length=200)
 
 
-class CollectionCurationInput(BaseModel):
+class SpaceCurationInput(BaseModel):
     map_initially_open: bool | None = None
     navigation_enabled: bool | None = None
     base_revision: int = Field(ge=0)
     base_incarnation: str = Field(min_length=1, max_length=50)
     home_mode: Literal["authored", "index"]
     index_layout: Literal["cards", "compact", "list"]
-    members: list[CollectionCurationMember] = Field(max_length=1000)
+    members: list[SpaceCurationMember] = Field(max_length=1000)
 
 
-class CollectionCuration(BaseModel):
+class SpaceCuration(BaseModel):
     map_enabled: bool = False
     map_initially_open: bool = False
     navigation_enabled: bool = True
@@ -125,11 +125,11 @@ class CollectionCuration(BaseModel):
     index_layout: Literal["cards", "compact", "list"]
     revision: int
     incarnation: str
-    members: list[CollectionCurationMember]
+    members: list[SpaceCurationMember]
     partial: bool
 
 
-class CollectionIndexItem(BaseModel):
+class SpaceIndexItem(BaseModel):
     id: str
     title: str
     url: str | None = None
@@ -138,25 +138,25 @@ class CollectionIndexItem(BaseModel):
     group_label: str | None = None
 
 
-class CollectionIndexGroup(BaseModel):
+class SpaceIndexGroup(BaseModel):
     label: str | None
-    items: list[CollectionIndexItem]
+    items: list[SpaceIndexItem]
 
 
-class CollectionIndex(BaseModel):
+class SpaceIndex(BaseModel):
     navigation_enabled: bool = True
     artifact_id: str
     title: str
     home_mode: Literal["authored", "index"]
     index_layout: Literal["cards", "compact", "list"]
     revision: int
-    groups: list[CollectionIndexGroup]
+    groups: list[SpaceIndexGroup]
     partial: bool
     next_offset: int | None
     markdown: str | None = None
 
 
-class CollectionMapRoot(BaseModel):
+class SpaceMapRoot(BaseModel):
     id: str
     artifact_id: str
     share_id: str
@@ -165,10 +165,10 @@ class CollectionMapRoot(BaseModel):
     settings_url: str | None = None
 
 
-class CollectionMapNode(CollectionMapRoot):
+class SpaceMapNode(SpaceMapRoot):
     parent_id: str | None = None
     page_id: str | None = None
-    kind: Literal["collection", "artifact", "page"]
+    kind: Literal["space", "artifact", "page"]
     role: Literal["Reader", "Commenter", "Editor", "Owner"] | None = None
     locked: bool
     access_reason: str | None = None
@@ -185,20 +185,20 @@ class CollectionMapNode(CollectionMapRoot):
     path: list[str]
 
 
-class CollectionMapEdge(BaseModel):
+class SpaceMapEdge(BaseModel):
     id: str
     source: str
     target: str
     kind: Literal["membership", "page", "reference", "related"]
 
 
-class CollectionMapResponse(BaseModel):
-    root: CollectionMapRoot
+class SpaceMapResponse(BaseModel):
+    root: SpaceMapRoot
     current_id: str
     current_url: str
     initially_open: bool
-    nodes: list[CollectionMapNode]
-    edges: list[CollectionMapEdge]
+    nodes: list[SpaceMapNode]
+    edges: list[SpaceMapEdge]
     focus_path: list[str]
     offset: int
     limit: int
@@ -210,8 +210,8 @@ class CollectionMapResponse(BaseModel):
     source: Literal["server"] = "server"
 
 
-@router.get("/{artifact_id}/collection-map", response_model=CollectionMapResponse)
-def collection_map(
+@router.get("/{artifact_id}/space-map", response_model=SpaceMapResponse)
+def space_map(
     artifact_id: str,
     focus_path: str = Query(default="", max_length=1031),
     current_path: str = Query(default="", max_length=1031),
@@ -222,10 +222,10 @@ def collection_map(
     include_links: bool = False,
     user: Any = Depends(_require_read),
 ) -> dict:
-    from src.artifacts.collection_map import parse_path
+    from src.artifacts.space_map import parse_path
 
     try:
-        return collections.service().map(
+        return spaces.service().map(
             user=user[0],
             artifact_id=artifact_id,
             focus_path=parse_path(focus_path),
@@ -240,28 +240,28 @@ def collection_map(
         raise _translate(exc) from exc
 
 
-@router.get("/{artifact_id}/collection-curation", response_model=CollectionCuration)
-def get_collection_curation(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
+@router.get("/{artifact_id}/space-curation", response_model=SpaceCuration)
+def get_space_curation(artifact_id: str, user: Any = Depends(_require_read)) -> dict:
     try:
-        return collections.service().curation(user=user[0], artifact_id=artifact_id)
+        return spaces.service().curation(user=user[0], artifact_id=artifact_id)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
-@router.put("/{artifact_id}/collection-curation", response_model=CollectionCuration)
-def curate_collection(
+@router.put("/{artifact_id}/space-curation", response_model=SpaceCuration)
+def curate_space(
     artifact_id: str,
-    body: CollectionCurationInput,
+    body: SpaceCurationInput,
     user: Any = Depends(_require_manage),
 ) -> dict:
     try:
-        return collections.service().curate(user=user[0], artifact_id=artifact_id, **body.model_dump())
+        return spaces.service().curate(user=user[0], artifact_id=artifact_id, **body.model_dump())
     except ArtifactError as exc:
         raise _translate(exc) from exc
 
 
-@router.get("/{artifact_id}/collection-index", response_model=CollectionIndex)
-def collection_index(
+@router.get("/{artifact_id}/space-index", response_model=SpaceIndex)
+def space_index(
     artifact_id: str,
     representation: Literal["json", "markdown"] = "json",
     limit: int = Query(default=50, ge=1, le=100),
@@ -269,10 +269,10 @@ def collection_index(
     q: str = Query(default="", max_length=200),
     user: Any = Depends(_require_read),
 ) -> dict:
-    from src.artifacts.collection_index import index_markdown
+    from src.artifacts.space_index import index_markdown
 
     try:
-        projection = collections.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q)
+        projection = spaces.service().index(user=user[0], artifact_id=artifact_id, limit=limit, offset=offset, q=q)
         if representation == "markdown":
             projection["markdown"] = index_markdown(projection)
         return projection

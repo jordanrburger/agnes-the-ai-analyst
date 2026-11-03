@@ -38,7 +38,7 @@ class EditorAssistant(BaseModel):
 
 
 class ArtifactsPageData(BaseModel):
-    collection_reader_enabled: bool = False
+    space_reader_enabled: bool = False
     web_editor: bool
     editor_assistant: EditorAssistant
     edit_prompt: str

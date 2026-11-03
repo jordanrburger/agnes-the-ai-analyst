@@ -15,7 +15,7 @@ const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
 )
 
-type MapData = components['schemas']['CollectionMapResponse']
+type MapData = components['schemas']['SpaceMapResponse']
 type MapNode = MapData['nodes'][number]
 type Chooser = {
   choices: { title: string; url: string }[]
@@ -54,8 +54,8 @@ function Outline({ data }: { data: MapData }) {
                 <span className="tw:text-muted-foreground">
                   {node.kind === 'page'
                     ? 'Page'
-                    : node.kind === 'collection'
-                      ? 'Collection'
+                    : node.kind === 'space'
+                      ? 'Space'
                       : 'Artifact'}
                   {node.role ? ` · ${node.role}` : ''}
                   {node.current ? ' · You are here' : ''}
@@ -66,7 +66,7 @@ function Outline({ data }: { data: MapData }) {
                     {' '}
                     ·{' '}
                     <a href={node.explore_url}>
-                      {node.path.length >= 8 && node.kind === 'collection'
+                      {node.path.length >= 8 && node.kind === 'space'
                         ? 'Open as a new map root'
                         : node.has_more
                           ? 'Explore more'
@@ -77,7 +77,7 @@ function Outline({ data }: { data: MapData }) {
                 {node.settings_url && (
                   <>
                     {' '}
-                    · <a href={node.settings_url}>You own this collection · Edit settings</a>
+                    · <a href={node.settings_url}>You own this space · Edit settings</a>
                   </>
                 )}
                 {children.has(node.id) && branch(node.id, next)}
@@ -89,13 +89,13 @@ function Outline({ data }: { data: MapData }) {
     </ul>
   )
   return (
-    <nav className="tw:wrap-anywhere" aria-label="Collection structure">
+    <nav className="tw:wrap-anywhere" aria-label="Space structure">
       {branch(null, new Set())}
     </nav>
   )
 }
 
-function CollectionMap({ data }: { data: MapData }) {
+function SpaceMap({ data }: { data: MapData }) {
   const nodes: FlowNodeSpec[] = data.nodes.map((node) => ({
     id: node.id,
     shape: 'card',
@@ -103,7 +103,7 @@ function CollectionMap({ data }: { data: MapData }) {
     glyph: node.locked ? 'locked' : node.kind,
     title: node.title,
     kindLabel:
-      node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact',
+      node.kind === 'page' ? 'Page' : node.kind === 'space' ? 'Space' : 'Artifact',
     detail: node.locked
       ? (node.action_label ?? 'Access required')
       : [
@@ -134,11 +134,11 @@ function CollectionMap({ data }: { data: MapData }) {
       query={{ data, isPending: false, isError: false }}
       header={() => ({
         title: data.root.title,
-        eyebrow: 'Collection map',
+        eyebrow: 'Space map',
         crumbs: data.nodes
           .filter((node) => !node.locked && node.ancestor)
           .map((node) => ({ href: node.url, label: node.title })),
-        subtitle: 'Explore the collection structure. Your current location is highlighted.',
+        subtitle: 'Explore the space structure. Your current location is highlighted.',
         back: { href: data.current_url, label: 'Back to document' },
         secondaryAction: (
           <a href={toggle.pathname + toggle.search}>
@@ -148,17 +148,17 @@ function CollectionMap({ data }: { data: MapData }) {
         ...(data.root.settings_url
           ? {
               primaryAction: (
-                <a href={data.root.settings_url}>You own this collection · Edit settings</a>
+                <a href={data.root.settings_url}>You own this space · Edit settings</a>
               ),
             }
           : {}),
       })}
       loading={null}
-      notFound={<p>Collection map not found.</p>}
+      notFound={<p>Space map not found.</p>}
       notes={() =>
         data.partial || data.has_more ? (
           <Note tone="neutral">
-            This view shows a bounded part of the collection. Use Explore branch or the page links
+            This view shows a bounded part of the space. Use Explore branch or the page links
             to continue.
           </Note>
         ) : null
@@ -170,10 +170,10 @@ function CollectionMap({ data }: { data: MapData }) {
           frame: false,
           body: (
             <Suspense
-              fallback={<StateView state="loading" message="Drawing the collection map…" />}
+              fallback={<StateView state="loading" message="Drawing the space map…" />}
             >
               <FlowDiagram
-                label="Collection hierarchy"
+                label="Space hierarchy"
                 nodes={nodes}
                 edges={edges}
                 selectedId={data.current_id}
@@ -201,25 +201,25 @@ function CollectionMap({ data }: { data: MapData }) {
   )
 }
 
-function CollectionChooser({ data }: { data: Chooser }) {
+function SpaceChooser({ data }: { data: Chooser }) {
   return (
     <DetailPage
       query={{ data, isPending: false, isError: false }}
       header={() => ({
-        title: 'Choose a collection',
-        eyebrow: 'Collection map',
+        title: 'Choose a space',
+        eyebrow: 'Space map',
         back: { href: data.current_url, label: 'Back to document' },
       })}
       loading={null}
       notFound={null}
       sections={() => [
         {
-          id: 'collections',
-          title: 'Collections containing this artifact',
+          id: 'spaces',
+          title: 'Spaces containing this artifact',
           body: (
-            <nav className="tw:wrap-anywhere" aria-label="Choose collection">
+            <nav className="tw:wrap-anywhere" aria-label="Choose space">
               {data.choices.length === 0 && (
-                <p>No accessible collections are available on this page.</p>
+                <p>No accessible spaces are available on this page.</p>
               )}
               <ul>
                 {data.choices.map((choice) => (
@@ -229,9 +229,9 @@ function CollectionChooser({ data }: { data: Chooser }) {
                 ))}
               </ul>
               {data.choices_previous_url && (
-                <a href={data.choices_previous_url}>Previous collections</a>
+                <a href={data.choices_previous_url}>Previous spaces</a>
               )}{' '}
-              {data.choices_next_url && <a href={data.choices_next_url}>More collections</a>}
+              {data.choices_next_url && <a href={data.choices_next_url}>More spaces</a>}
             </nav>
           ),
         },
@@ -245,13 +245,13 @@ document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark
   : 'light'
 
 const mount = document.getElementById('agnes-spa')
-const bootstrap = document.getElementById('collection-map-data')
+const bootstrap = document.getElementById('space-map-data')
 if (mount && bootstrap?.textContent) {
   const data = JSON.parse(bootstrap.textContent) as MapData | Chooser
   createRoot(mount).render(
     <StrictMode>
       <TooltipProvider>
-        {'choices' in data ? <CollectionChooser data={data} /> : <CollectionMap data={data} />}
+        {'choices' in data ? <SpaceChooser data={data} /> : <SpaceMap data={data} />}
       </TooltipProvider>
     </StrictMode>,
   )

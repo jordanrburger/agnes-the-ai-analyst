@@ -3,12 +3,12 @@ import type { ArtifactDetail, ArtifactVersion, PageContext } from './api'
 import {
   accessMeta,
   atLeast,
-  collectionManageHref,
-  collectionPath,
-  collectionViewHints,
-  memberCollectionPath,
+  spaceManageHref,
+  spacePath,
+  spaceViewHints,
+  memberSpacePath,
   readerVersion,
-  collectionReaderHref,
+  spaceReaderHref,
   firstVersions,
   keywordsProblem,
   listHref,
@@ -84,90 +84,90 @@ describe('artifact detail model', () => {
     expect(shareLinks(artifact())).toEqual([])
   })
 
-  it('retains the known collection share ID across member reading and management', () => {
-    const collection = 'parent-share-not-internal-id'
+  it('retains the known space share ID across member reading and management', () => {
+    const space = 'parent-share-not-internal-id'
     expect(
-      collectionReaderHref(
-        'https://reader.example/p/child-share/v/3?vs=2&collection=old#s=private-draft',
+      spaceReaderHref(
+        'https://reader.example/p/child-share/v/3?vs=2&space=old#s=private-draft',
         'https://reader.example/p/parent-share-not-internal-id',
-        collection,
+        space,
       ),
-    ).toBe('https://reader.example/p/child-share/v/3?vs=2&collection=parent-share-not-internal-id')
-    expect(collectionManageHref('child-internal-id', collection)).toBe(
-      '/artifacts/child-internal-id?collection=parent-share-not-internal-id',
+    ).toBe('https://reader.example/p/child-share/v/3?vs=2&space=parent-share-not-internal-id')
+    expect(spaceManageHref('child-internal-id', space)).toBe(
+      '/artifacts/child-internal-id?space=parent-share-not-internal-id',
     )
     expect(
-      collectionReaderHref(
+      spaceReaderHref(
         'https://other.example/p/child-share',
         'https://reader.example/p/parent-share-not-internal-id',
-        collection,
+        space,
       ),
     ).toBe('https://other.example/p/child-share')
     expect(
-      collectionReaderHref(
+      spaceReaderHref(
         'https://reader.example/p/child-share/raw?v=3',
         'https://reader.example/p/parent-share-not-internal-id',
-        collection,
+        space,
       ),
     ).toBe('https://reader.example/p/child-share/raw?v=3')
-    expect(collectionReaderHref('https://reader.example/p/child-share', undefined, undefined)).toBe(
+    expect(spaceReaderHref('https://reader.example/p/child-share', undefined, undefined)).toBe(
       'https://reader.example/p/child-share',
     )
-    expect(collectionManageHref('child-internal-id', undefined)).toBe(
+    expect(spaceManageHref('child-internal-id', undefined)).toBe(
       '/artifacts/child-internal-id',
     )
     expect(
-      collectionReaderHref(
+      spaceReaderHref(
         '/p/child-share?v=7',
         'https://reader.example/p/parent-share',
-        collection,
+        space,
       ),
-    ).toBe('https://reader.example/p/child-share?v=7&collection=parent-share-not-internal-id')
+    ).toBe('https://reader.example/p/child-share?v=7&space=parent-share-not-internal-id')
   })
 
   it('bounds navigation paths and falls back to an independent immediate parent', () => {
-    expect(collectionPath('B', 'A,B', 'C')).toEqual(['A', 'B'])
+    expect(spacePath('B', 'A,B', 'C')).toEqual(['A', 'B'])
     for (const path of ['A,A,B', 'A,C', 'C,A,B', 'A,'.repeat(520), 'a,b,c,d,e,f,g,h,B'])
-      expect(collectionPath('B', path, 'C')).toEqual(['B'])
-    expect(collectionPath(['B', 'D'], 'A,B')).toEqual([])
-    expect(collectionPath('B', ['A,B', 'D,B'])).toEqual(['B'])
-    expect(collectionPath('C', 'A,C', 'C')).toEqual([])
-    expect(memberCollectionPath(['A', 'B'], 'C')).toEqual(['A', 'B', 'C'])
-    expect(memberCollectionPath(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], 'i')).toEqual(['i'])
+      expect(spacePath('B', path, 'C')).toEqual(['B'])
+    expect(spacePath(['B', 'D'], 'A,B')).toEqual([])
+    expect(spacePath('B', ['A,B', 'D,B'])).toEqual(['B'])
+    expect(spacePath('C', 'A,C', 'C')).toEqual([])
+    expect(memberSpacePath(['A', 'B'], 'C')).toEqual(['A', 'B', 'C'])
+    expect(memberSpacePath(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], 'i')).toEqual(['i'])
   })
 
   it('round trips Page and artifact identities without form fragments or unrelated query data', () => {
     expect(
-      collectionReaderHref(
+      spaceReaderHref(
         'https://reader.example/p/document-share/pages/page-id/v/4?secret=discard#s=private',
         'https://reader.example/p/document-share',
         'B',
         ['A', 'B'],
-        collectionViewHints({
-          collection_offset: '12',
-          collection_q: 'revenue',
-          collection_limit: '101',
+        spaceViewHints({
+          space_offset: '12',
+          space_q: 'revenue',
+          space_limit: '101',
         }),
       ),
     ).toBe(
-      'https://reader.example/p/document-share/pages/page-id/v/4?collection=B&collection_path=A%2CB&collection_offset=12&collection_q=revenue',
+      'https://reader.example/p/document-share/pages/page-id/v/4?space=B&space_path=A%2CB&space_offset=12&space_q=revenue',
     )
-    expect(collectionManageHref('document-internal', 'B', ['A', 'B'])).toBe(
-      '/artifacts/document-internal?collection=B&collection_path=A%2CB',
+    expect(spaceManageHref('document-internal', 'B', ['A', 'B'])).toBe(
+      '/artifacts/document-internal?space=B&space_path=A%2CB',
     )
-    expect(collectionManageHref('B-internal', 'A', ['A'])).toBe(
-      '/artifacts/B-internal?collection=A&collection_path=A',
+    expect(spaceManageHref('B-internal', 'A', ['A'])).toBe(
+      '/artifacts/B-internal?space=A&space_path=A',
     )
     expect(
-      collectionViewHints({
-        collection_q: ['a', 'b'],
-        collection_offset: '-1',
-        collection_position: '10000001',
+      spaceViewHints({
+        space_q: ['a', 'b'],
+        space_offset: '-1',
+        space_position: '10000001',
       }),
     ).toEqual({})
-    expect(collectionViewHints({ collection_offset: 12, collection_limit: 20 })).toEqual({
-      collection_offset: '12',
-      collection_limit: '20',
+    expect(spaceViewHints({ space_offset: 12, space_limit: 20 })).toEqual({
+      space_offset: '12',
+      space_limit: '20',
     })
     expect(readerVersion('7')).toBe(7)
     expect(readerVersion(['7', '8'])).toBeUndefined()
@@ -205,8 +205,8 @@ describe('artifact detail model', () => {
 const baseContext: PageContext = {
   settings_redesign_enabled: false,
   knowledge_spaces_enabled: false,
-  collection_reader_enabled: false,
-  is_collection: false,
+  space_reader_enabled: false,
+  is_space: false,
   has_pages: false,
   shared_people_count: 0,
   level: 'read',

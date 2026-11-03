@@ -16133,7 +16133,7 @@
             "title": "Chat Switch",
             "type": "boolean"
           },
-          "collection_reader_enabled": {
+          "space_reader_enabled": {
             "default": false,
             "title": "Collection Reader Enabled",
             "type": "boolean"
@@ -19218,7 +19218,7 @@
             "title": "Apps",
             "type": "boolean"
           },
-          "collection_reader_enabled": {
+          "space_reader_enabled": {
             "default": false,
             "title": "Collection Reader Enabled",
             "type": "boolean"
@@ -29310,7 +29310,7 @@
         "title": "ColleagueOut",
         "type": "object"
       },
-      "CollectionCuration": {
+      "SpaceCuration": {
         "properties": {
           "home_mode": {
             "enum": [
@@ -29372,7 +29372,7 @@
           "members",
           "partial"
         ],
-        "title": "CollectionCuration",
+        "title": "SpaceCuration",
         "type": "object"
       },
       "CollectionCurationInput": {
@@ -168292,7 +168292,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection": {
+    "/api/artifacts/{artifact_id}/space": {
       "put": {
         "operationId": "set_collection_api_artifacts__artifact_id__collection_put",
         "parameters": [
@@ -168359,7 +168359,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection-curation": {
+    "/api/artifacts/{artifact_id}/space-curation": {
       "get": {
         "operationId": "get_collection_curation_api_artifacts__artifact_id__collection_curation_get",
         "parameters": [
@@ -168394,7 +168394,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CollectionCuration"
+                  "$ref": "#/components/schemas/SpaceCuration"
                 }
               }
             },
@@ -168466,7 +168466,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CollectionCuration"
+                  "$ref": "#/components/schemas/SpaceCuration"
                 }
               }
             },
@@ -168495,7 +168495,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection-index": {
+    "/api/artifacts/{artifact_id}/space-index": {
       "get": {
         "operationId": "collection_index_api_artifacts__artifact_id__collection_index_get",
         "parameters": [
@@ -168608,7 +168608,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection-map": {
+    "/api/artifacts/{artifact_id}/space-map": {
       "get": {
         "operationId": "collection_map_api_artifacts__artifact_id__collection_map_get",
         "parameters": [
@@ -168762,7 +168762,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection-members": {
+    "/api/artifacts/{artifact_id}/space-members": {
       "get": {
         "operationId": "list_collection_members_api_artifacts__artifact_id__collection_members_get",
         "parameters": [
@@ -168826,7 +168826,7 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collection-members/{member_id}": {
+    "/api/artifacts/{artifact_id}/space-members/{member_id}": {
       "delete": {
         "operationId": "remove_collection_member_api_artifacts__artifact_id__collection_members__member_id__delete",
         "parameters": [
@@ -168966,9 +168966,9 @@
         ]
       }
     },
-    "/api/artifacts/{artifact_id}/collections": {
+    "/api/artifacts/{artifact_id}/spaces": {
       "get": {
-        "operationId": "list_artifact_collections_api_artifacts__artifact_id__collections_get",
+        "operationId": "list_artifact_spaces_api_artifacts__artifact_id__collections_get",
         "parameters": [
           {
             "in": "path",
@@ -169024,7 +169024,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List Artifact Collections",
+        "summary": "List Spaces",
         "tags": [
           "artifacts"
         ]

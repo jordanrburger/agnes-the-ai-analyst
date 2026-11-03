@@ -41,17 +41,17 @@ import { DataSection } from './DataSection'
 import { dataMeta, isDataMode } from './data'
 import { DecisionsSection } from './DecisionsSection'
 import { PagesSection } from './PagesSection'
-import { CollectionSection } from './CollectionSection'
-import { CollectionContext } from './CollectionContext'
+import { SpaceSection } from './SpaceSection'
+import { SpaceContext } from './SpaceContext'
 import { KnowledgeSection } from './KnowledgeSection'
 import { LabelsSection } from './LabelsSection'
 import {
   accessMeta,
   atLeast,
-  collectionPath,
-  collectionManageHref,
-  collectionReaderHref,
-  collectionViewHints,
+  spacePath,
+  spaceManageHref,
+  spaceReaderHref,
+  spaceViewHints,
   listHref,
   metaLine,
   plural,
@@ -86,12 +86,12 @@ export interface ArtifactDetailSearch {
   page_version?: number
   page?: string
   view?: 'overview' | 'connections' | 'settings'
-  collection?: string
-  collection_path?: string
-  collection_position?: string
-  collection_offset?: string
-  collection_limit?: string
-  collection_q?: string
+  space?: string
+  space_path?: string
+  space_position?: string
+  space_offset?: string
+  space_limit?: string
+  space_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -131,7 +131,7 @@ const subscriptionsMeta = (hooks: readonly unknown[] = [], watching: readonly un
 
 const DECISIONS_ANCHOR = 'pd-decisions'
 const CONNECTION_SECTIONS = new Set([
-  'pd-collection',
+  'pd-space',
   'pd-pages',
   'pd-connections-section',
   'pd-organization',
@@ -227,22 +227,22 @@ export function useArtifactDetailPage(
   })
   useFocusOnHash()
   const navigationEnabled = Boolean(
-    page.data?.context.knowledge_spaces_enabled && page.data?.context.collection_reader_enabled,
+    page.data?.context.knowledge_spaces_enabled && page.data?.context.space_reader_enabled,
   )
-  const requestedPath = collectionPath(
-    search.collection,
-    search.collection_path,
+  const requestedPath = spacePath(
+    search.space,
+    search.space_path,
     page.data?.artifact.share_id,
   )
   const ancestors = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'collection-path', requestedPath.join(',')],
+    queryKey: ['artifact-detail', artifactId, 'space-path', requestedPath.join(',')],
     enabled: navigationEnabled && requestedPath.length > 0,
     queryFn: async () => {
-      const result: Awaited<ReturnType<ArtifactDetailApi['collections']>>['data'] = []
+      const result: Awaited<ReturnType<ArtifactDetailApi['spaces']>>['data'] = []
       let childId = artifactId
       for (const shareId of [...requestedPath].reverse()) {
         try {
-          const parents = await client.collections(childId)
+          const parents = await client.spaces(childId)
           const parent = parents.data.find((item) => item.share_id === shareId)
           if (!parent) break
           result.unshift(parent)
@@ -257,10 +257,10 @@ export function useArtifactDetailPage(
   const contextPending = navigationEnabled && requestedPath.length > 0 && ancestors.isPending
   const activeAncestors = navigationEnabled ? (ancestors.data ?? []) : []
   const activePath = activeAncestors.map((parent) => parent.share_id!)
-  const viewHints = collectionViewHints({ ...search })
+  const viewHints = spaceViewHints({ ...search })
   const contextualReaderUrl = (url: string | null | undefined) =>
     navigationEnabled
-      ? collectionReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
+      ? spaceReaderHref(url, page.data?.artifact.url, activePath.at(-1), activePath, viewHints)
       : url
   const pageTitle = page.data?.artifact.title
   useEffect(() => {
@@ -526,7 +526,7 @@ export function useArtifactDetailPage(
               : undefined,
         })
       const urgentNotes = items.length ? <Note items={byUrgency(items)} /> : null
-      if (!context.knowledge_spaces_enabled || !context.collection_reader_enabled)
+      if (!context.knowledge_spaces_enabled || !context.space_reader_enabled)
         return (
           <>
             {urgentNotes}
@@ -537,18 +537,18 @@ export function useArtifactDetailPage(
         return (
           <>
             {urgentNotes}
-            <StateView state="loading" message="Loading collection navigation" />
+            <StateView state="loading" message="Loading space navigation" />
             {viewTabs}
           </>
         )
       return (
         <>
-          <CollectionContext
+          <SpaceContext
             client={client}
             artifactId={artifactId}
-            collectionShareId={activePath.at(-1)}
-            collectionPath={activePath}
-            isCollection={context.is_collection}
+            spaceShareId={activePath.at(-1)}
+            spacePath={activePath}
+            isSpace={context.is_space}
             readerUrl={artifact.url}
             notes={items}
           />
@@ -645,7 +645,7 @@ export function useArtifactDetailPage(
         back: { href: listHref(search.return), label: 'Artifacts' },
         crumbs: activeAncestors.map((parent, index) => ({
           label: parent.title,
-          href: collectionManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
+          href: spaceManageHref(parent.id, activePath[index - 1], activePath.slice(0, index)),
         })),
         tags: (artifact.head_keywords ?? []).length ? (
           <>
@@ -962,22 +962,22 @@ export function useArtifactDetailPage(
         ...(context.knowledge_spaces_enabled && !can.trashed
           ? [
               {
-                id: 'pd-collection',
-                title: 'Artifact Collections',
+                id: 'pd-space',
+                title: 'Spaces',
                 collapsible:
-                  context.settings_redesign_enabled && !context.is_collection
+                  context.settings_redesign_enabled && !context.is_space
                     ? ('closed' as const)
                     : ('open' as const),
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
-                  <CollectionSection
+                  <SpaceSection
                     client={client}
                     artifactId={artifactId}
-                    enabled={context.is_collection}
-                    collectionShareId={artifact.share_id}
+                    enabled={context.is_space}
+                    spaceShareId={artifact.share_id}
                     ancestorPath={activePath}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
                     canEdit={can.manage}
                   />
@@ -989,7 +989,7 @@ export function useArtifactDetailPage(
                 collapsible:
                   context.has_pages || search.page ? ('open' as const) : ('closed' as const),
                 body: contextPending ? (
-                  <StateView state="loading" message="Loading collection navigation" />
+                  <StateView state="loading" message="Loading space navigation" />
                 ) : (
                   <PagesSection
                     client={client}
@@ -1000,9 +1000,9 @@ export function useArtifactDetailPage(
                     }
                     pageId={search.page}
                     pageVersion={search.page_version}
-                    readerEnabled={context.collection_reader_enabled}
+                    readerEnabled={context.space_reader_enabled}
                     readerUrl={artifact.url}
-                    collectionPath={activePath}
+                    spacePath={activePath}
                     viewHints={viewHints}
                     onSelectPage={(pageId) => {
                       void navigate({
@@ -1375,7 +1375,7 @@ export function useArtifactDetailPage(
           'pd-decisions',
           'pd-analytics',
         ),
-        connections: select('pd-connections-section', 'pd-pages', 'pd-collection'),
+        connections: select('pd-connections-section', 'pd-pages', 'pd-space'),
         settings: [
           ...sharingSection,
           ...select('pd-readers').map((section) => ({ ...section, title: 'Reader experience' })),
