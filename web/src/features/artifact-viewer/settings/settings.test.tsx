@@ -49,6 +49,12 @@ describe('sheet landings', () => {
     expect(sectionFor('pd-transfer')).toBe('ownership')
   })
 
+  it('opens the Space and Pages sections for their links', () => {
+    expect(SHEET_TARGETS).toEqual(expect.arrayContaining(['pd-space', 'pd-pages']))
+    expect(sectionFor('pd-space')).toBe('space')
+    expect(sectionFor('pd-pages')).toBe('pages')
+  })
+
   it('focuses Valid until for #lifecycle and its alias, and Status for #pd-status', () => {
     wrap(<LifecycleSection api={api} id="p1" a={artifact()} ctx={ctx} owner />)
     expect(focusSheetTarget('lifecycle')).toBe(screen.getByLabelText('Valid until'))

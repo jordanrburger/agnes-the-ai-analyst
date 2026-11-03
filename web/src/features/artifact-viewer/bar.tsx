@@ -275,6 +275,7 @@ export interface MenuHandlers {
   copy: (text: string, what: string) => void
   watch: () => void
   settings: () => void
+  space?: { isSpace: boolean; open: () => void }
   rename: () => void
   rotate: () => void
   setPassword: () => void
@@ -347,6 +348,11 @@ export function viewerMenu(
     label: manage ? 'Settings…' : 'Details…',
     onSelect: on.settings,
   })
+  if (manage && !trashed && on.space)
+    manageItems.push({
+      label: on.space.isSpace ? 'Space settings…' : 'Use as space homepage…',
+      onSelect: on.space.open,
+    })
   if (owner && live) {
     const link: OverflowMenuItem[] = [{ label: 'Rotate link…', onSelect: on.rotate }]
     if (artifact.has_password) {

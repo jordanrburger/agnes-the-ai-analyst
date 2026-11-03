@@ -62,3 +62,8 @@
   in the viewer and the web editor alike, and the panel button's count is quiet text. Compare opens on the page
   with one toolbar and two full-height columns, Present moves into ⋯, the owner's Share button shows who can open
   it, and Discard sits next to Publish in the editor and on the viewer's unpublished-changes note.
+  Where Spaces are on (`artifact_knowledge_spaces`), the settings sheet has a Space section (use as a space
+  homepage, home page and layout, space navigation, members with groups and order, Appears in) and a Pages
+  section (new page, edit, history, trash and restore), the same as the classic page, and ⋯ offers "Use as
+  space homepage…" or "Space settings…" to Editors. Readers see these sections only when the artifact is a
+  space or has Pages.

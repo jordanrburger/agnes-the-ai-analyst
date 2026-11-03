@@ -37,6 +37,7 @@ import {
 } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
+import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 
 function storage(): Storage | null {
@@ -121,6 +122,12 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const spaceContext = useQuery({
+    queryKey: DETAIL_KEYS.context(id),
+    queryFn: () => artifactDetailApi(api).context(id),
+    enabled: at(artifact.data?.viewer?.level, 'manage') && artifact.data?.status !== 'trashed',
+    staleTime: 60_000,
+  })
   const versions = useQuery({
     queryKey: VIEWER_KEYS.versions(id),
     queryFn: client.versions,
@@ -571,6 +578,9 @@ export function useArtifactViewer(
               }
           : undefined,
         settings: () => setSettings(at(a.viewer?.level, 'manage') ? 'pd-sheet' : 'pd-details'),
+        space: spaceContext.data?.knowledge_spaces_enabled
+          ? { isSpace: spaceContext.data.is_space, open: () => setSettings('pd-space') }
+          : undefined,
         copy,
         watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),

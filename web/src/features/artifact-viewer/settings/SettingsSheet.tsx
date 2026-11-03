@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { SideNav, SidePanel, StateView } from '../../../patterns'
 import { KEYS, artifactDetailApi } from '../../artifact-detail/api'
+import { PagesSection } from '../../artifact-detail/PagesSection'
+import { SpaceSection } from '../../artifact-detail/SpaceSection'
 import { AnalyticsSection, NotificationsSection, TransferSection } from './OtherSections'
 import { DataSection } from './DataSection'
 import { About, Related, Summary, Tags, type DetailsContext } from '../DetailsPanel'
@@ -36,10 +38,14 @@ export const SHEET_TARGETS = [
   'pd-related',
   'pd-connections-section',
   'pd-versions',
+  'pd-space',
+  'pd-pages',
 ] as const
 
 type SectionId =
   | 'general'
+  | 'space'
+  | 'pages'
   | 'details'
   | 'versions'
   | 'comments'
@@ -69,6 +75,8 @@ const TARGET_SECTION: Record<string, SectionId> = {
   'pd-related': 'details',
   'pd-connections-section': 'details',
   'pd-versions': 'versions',
+  'pd-space': 'space',
+  'pd-pages': 'pages',
 }
 
 export function sectionFor(target: string | null): SectionId {
@@ -119,8 +127,10 @@ export function SettingsSheet({
   details,
   versions,
   canManage,
+  spacePath = [],
 }: {
   canManage?: boolean
+  spacePath?: string[]
   details?: DetailsContext
   versions?: { ctx: VersionsContext; count: number; head: number | null }
   api: ApiClient
@@ -165,8 +175,29 @@ export function SettingsSheet({
   const pageContext = useQuery({
     queryKey: KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
-    enabled: !!artifact.data && !owner,
+    enabled: !!artifact.data,
   })
+  const appearsIn = useQuery({
+    queryKey: ['artifact-detail', id, 'spaces'],
+    queryFn: () => artifactDetailApi(api).spaces(id),
+    enabled: !!pageContext.data?.knowledge_spaces_enabled && !manage && !trashed,
+  })
+  const [pageSel, setPageSel] = useState(() => {
+    const q = new URLSearchParams(window.location.search)
+    const version = Number(q.get('page_version'))
+    return {
+      id: q.get('page') ?? undefined,
+      version: Number.isInteger(version) && version > 0 ? version : undefined,
+    }
+  })
+  const selectPage = (next: string | undefined) => {
+    setPageSel({ id: next, version: undefined })
+    const url = new URL(window.location.href)
+    url.searchParams.delete('page_version')
+    if (next) url.searchParams.set('page', next)
+    else url.searchParams.delete('page')
+    window.history.replaceState(window.history.state, '', url)
+  }
   const ctx = artifact.data?.settings ?? null
   const ready = !!artifact.data && (!editable || !!ctx)
   const [section, setSection] = useState<SectionId>(() => sectionFor(target))
@@ -210,6 +241,57 @@ export function SettingsSheet({
         </>
       ),
     })
+    const spaces = pageContext.data
+    if (spaces?.knowledge_spaces_enabled && !trashed) {
+      const detailApi = artifactDetailApi(api)
+      const appears = appearsIn.data?.data.length ?? 0
+      if (manage || spaces.is_space || appears > 0)
+        items.push({
+          id: 'space',
+          label: 'Space',
+          hint: spaces.is_space
+            ? 'Space homepage'
+            : manage
+              ? 'Not a space yet'
+              : `In ${appears} ${appears === 1 ? 'space' : 'spaces'}`,
+          body: (
+            <div id="sheet-pd-space">
+              <SpaceSection
+                client={detailApi}
+                artifactId={id}
+                enabled={spaces.is_space}
+                spaceShareId={a.share_id}
+                ancestorPath={spacePath}
+                readerEnabled={spaces.space_reader_enabled}
+                readerUrl={a.url}
+                canEdit={manage}
+              />
+            </div>
+          ),
+        })
+      if ((manage && a.status !== 'final') || spaces.has_pages)
+        items.push({
+          id: 'pages',
+          label: 'Pages',
+          hint: spaces.has_pages ? 'Pages in this document' : 'No pages yet',
+          body: (
+            <div id="sheet-pd-pages">
+              <PagesSection
+                client={detailApi}
+                artifactId={id}
+                canEdit={manage && a.status !== 'final'}
+                pageId={pageSel.id}
+                pageVersion={pageSel.version}
+                readerEnabled={spaces.space_reader_enabled}
+                readerUrl={a.url}
+                spacePath={spacePath}
+                viewHints={{}}
+                onSelectPage={selectPage}
+              />
+            </div>
+          ),
+        })
+    }
     if (details)
       items.push({
         id: 'details',
