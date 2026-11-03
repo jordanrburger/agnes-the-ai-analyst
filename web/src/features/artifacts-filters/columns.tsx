@@ -452,7 +452,9 @@ function chipGroups(row: ArtifactRowData, ctx: RowContext): ChipGroup[] {
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const groups = chipGroups(row, ctx)
-  const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
+  const summary =
+    seen(ctx, 'summary') &&
+    Boolean(row.search_snippet || row.head_summary || (ctx.searchMode && row.best_section))
   const text = (
     <>
       <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />

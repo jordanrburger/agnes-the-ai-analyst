@@ -82,7 +82,9 @@ describe('search rows', () => {
     expect(screen.getByText('The summary')).toBeTruthy()
     expect(container.querySelector('[data-matched-section]')).toBeNull()
     expect(
-      readerUrl(row({ best_section: { heading: '', snippet: '', page_id: 'p', page_title: null } })),
+      readerUrl(
+        row({ best_section: { heading: '', snippet: '', page_id: 'p', page_title: null } }),
+      ),
     ).toBe('https://reader.test/p/abc')
   })
 

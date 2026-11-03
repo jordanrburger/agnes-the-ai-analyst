@@ -1259,7 +1259,8 @@ export function ArtifactsFiltersPage({
     searchCollapsed && rows.length > drawn.length ? (
       <div className="tw:mt-3 tw:flex tw:justify-center">
         <Button variant="secondary" onClick={() => setExpanded(scopeKey)}>
-          Show {rows.length - drawn.length} more {rows.length - drawn.length === 1 ? 'result' : 'results'}
+          Show {rows.length - drawn.length} more{' '}
+          {rows.length - drawn.length === 1 ? 'result' : 'results'}
         </Button>
       </div>
     ) : rows.length > drawn.length ? (
