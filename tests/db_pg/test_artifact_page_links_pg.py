@@ -525,7 +525,7 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     pending = _sql("SELECT attempts, retry_at > now() AS waiting FROM artifact_revision_link_scans WHERE NOT done")
     assert [(r["attempts"], r["waiting"]) for r in pending] == [(1, True)]
     assert revision_links.run_backfill(_service())["scanned"] == 0
-    assert _links(c, tok, aid, one).json()["complete"] is False
+    assert _links(c, tok, aid, one).json()["complete"] is True
 
     _sql("UPDATE artifact_revision_link_scans SET attempts = 4, retry_at = now() - interval '1 second' WHERE NOT done")
     assert revision_links.run_backfill(_service())["failed"] == 1
@@ -553,11 +553,11 @@ def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state
     from src.artifacts import revision_links
 
     monkeypatch.setattr(revision_links, "max_links", lambda: 500)
-    source = " ".join(f"[x](agnes-page:ap_{i:032x})" for i in range(64000))
+    source = "\n\n".join(f"[x](agnes-page:ap_{i:032x})" for i in range(64000))
     started = time.monotonic()
     found = revision_links.prepare(source.encode())
     assert time.monotonic() - started < 3
-    assert len(found.targets) == 500 and found.truncated is True
+    assert len(found.targets) == 500 and found.truncation == "links"
     assert found.targets[0] == f"ap_{0:032x}"
 
 
@@ -744,7 +744,9 @@ def test_the_links_route_has_a_stable_shape(state_backend, seeded_app_both, monk
         "kind",
         "revision",
         "complete",
+        "indexing",
         "truncated",
+        "truncation",
         "outgoing",
         "backlinks",
     }
