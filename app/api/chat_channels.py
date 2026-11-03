@@ -859,12 +859,13 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
     if body.name is None and body.description is None and body.archived is None:
         raise _error(422, "nothing_to_update")
     repo = chat_channel_repo()
+    if body.archived:
+        _end_session_artifact_access(channel)
     try:
         if body.name is not None or body.description is not None:
             channel = repo.update_channel(channel_id, name=body.name, description=body.description)
             _audit(user, "chat_channel.update", f"chat_channel:{channel_id}", {})
         if body.archived:
-            _end_session_artifact_access(channel)
             channel, cancelled = repo.archive_channel(channel_id)
             _audit(user, "chat_channel.archive", f"chat_channel:{channel_id}", {"cancelled_turns": len(cancelled)})
             channel_turns.schedule_revocation(cancelled)
@@ -875,7 +876,7 @@ def update_channel(channel_id: str, body: ChatChannelUpdateBody, user: dict = De
 
 @router.delete("/chat-channels/{channel_id}", status_code=204)
 def delete_channel(channel_id: str, user: dict = Depends(_person)) -> Response:
-    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` and no change when that fails)."""
+    """Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` when that fails: the channel is kept, and retrying finishes the job)."""
     _channel, member, _items = _channel_ctx(channel_id, user, require_readable=False)
     _require_role(member, pg.ROLE_OWNER)
     _erase_channel(channel_id)

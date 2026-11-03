@@ -33,7 +33,8 @@ CONSENT_TEXT = (
     "data you can read if you tick it, and your Store skills if you tick them. "
     "Every use runs as you, with your own access, and is checked against your guard rails first; if that check "
     "cannot run, only reads inside what you picked go ahead. Everyone who is or later becomes a member reads the "
-    "main session, so what the session's agent gets through your harness can appear there. You can change your guard rails at any time and leave at any "
+    "main session, so what the session's agent gets through your harness can appear there, and every member can read "
+    "your guard rails. You can change your guard rails at any time and leave at any "
     "time: your harness stops at once, what was already said stays."
 )
 
@@ -94,6 +95,10 @@ def sharing_rules_of(user_id: str) -> str | None:
         logger.warning("sharing rules unreadable for a guard rail draft", exc_info=True)
         return None
     return str(policy.get("rules") or "").strip() or None
+
+
+def invitation_draft(invitation: dict, user_id: str) -> str | None:
+    return sharing_rules_of(user_id) or invitation.get("drafted_guard_rails")
 
 
 def _clean_line(text: str | None, limit: int) -> str | None:
@@ -417,13 +422,15 @@ def revoke_artifact_access(channel: dict, user_id: str) -> bool:
             logger.warning(
                 "collaborative session %s: artifact %s has no owner account", channel.get("id"), artifact["id"]
             )
-            return False
+            raise CollaborativeError(503, "artifact_access_not_revoked", user_id=user_id)
         keep = [ShareUser(email=g["email"], level=g["level"]) for g in grants if g["user_id"] != user_id]
         if record.get("previous_level"):
             keep.append(ShareUser(email=held["email"], level=record["previous_level"]))
         _result, diff = _locked_validate_and_write_shares(
             "artifact", artifact["id"], SetSharesRequest(users=keep), None, owner, False
         )
+    except CollaborativeError:
+        raise
     except Exception:
         logger.warning(
             "collaborative session %s: removing editor access to its artifact failed for %s",
@@ -653,7 +660,7 @@ def accept(
         raise CollaborativeError(422, "contribution_consent_required")
     if channel.get("archived_at") is not None:
         raise CollaborativeError(409, "channel_archived")
-    draft = invitation.get("drafted_guard_rails") or default_guard_rails(cc._clean(str(channel.get("name") or "")))
+    draft = invitation_draft(invitation, user["id"]) or default_guard_rails(cc._clean(str(channel.get("name") or "")))
     rails = clean_guard_rails(guard_rails if guard_rails is not None else draft)
     if not _chat_allowed(user["id"]):
         raise CollaborativeError(422, "member_lacks_chat")
@@ -951,7 +958,7 @@ def list_view(user: dict, *, conversation_id: str | None) -> dict:
             "goal": i["channel_description"],
             "invited_by": _person_view(i["invited_by_user_id"], info),
             "message": i.get("message"),
-            "drafted_guard_rails": i.get("drafted_guard_rails"),
+            "drafted_guard_rails": invitation_draft(i, user["id"]),
             "consent_text": CONSENT_TEXT,
             "created_at": i["created_at"],
         }

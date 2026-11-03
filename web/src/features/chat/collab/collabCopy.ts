@@ -35,7 +35,7 @@ export const collabErrorText = (error: unknown, fallback: string): string => {
 }
 
 export const CONSENT_LABEL =
-  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first (if the check cannot run, only reads inside what I picked go ahead), and everyone in the main session can read what it finds.'
+  'I lend what I picked to this session. Every use runs as me and is checked against my guard rails first (if the check cannot run, only reads inside what I picked go ahead), and everyone in the main session can read what it finds and my guard rails.'
 
 export const SCOPE_HELP =
   'Pick what the session may use. Connections lend only what can read. Nothing you leave unticked is lent.'

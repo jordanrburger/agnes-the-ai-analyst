@@ -336,7 +336,14 @@ class ChatChannelContributionsPgRepository:
             )
 
     @invalidates_context
-    def set_contribution_guard_rails(self, contribution_id: str, rails: list[dict]) -> None:
+    def set_contribution_guard_rails(
+        self,
+        contribution_id: str,
+        rails: list[dict],
+        *,
+        pending_reason: str | None = None,
+        by_user_id: str | None = None,
+    ) -> None:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text("SELECT status FROM chat_channel_contributions WHERE id = :id FOR UPDATE"),
@@ -351,6 +358,14 @@ class ChatChannelContributionsPgRepository:
                 sa.text("UPDATE chat_channel_contributions SET updated_at = now() WHERE id = :id"),
                 {"id": contribution_id},
             )
+            if pending_reason and row[0] == STATUS_ACTIVE:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_channel_contributions SET status = :s, status_reason = :reason, "
+                        "status_changed_by_user_id = :by, status_changed_at = now() WHERE id = :id"
+                    ),
+                    {"id": contribution_id, "s": STATUS_PENDING, "reason": pending_reason, "by": by_user_id},
+                )
 
     def guard_rails_for(self, contribution_ids: Iterable[str]) -> dict[str, list[dict]]:
         ids = sorted(set(contribution_ids))

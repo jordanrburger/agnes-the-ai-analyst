@@ -113,7 +113,7 @@ export const GuardRailsField = ({
     <Label htmlFor={id}>Your guard rails</Label>
     <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
       In your own words, what the session may use your things for, and what never. Every use is
-      checked against them first.
+      checked against them first, and every member of the session can read them.
     </p>
     <Textarea
       id={id}

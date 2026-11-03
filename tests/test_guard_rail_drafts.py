@@ -141,7 +141,7 @@ def test_many_invitees_raise_the_output_budget(monkeypatch):
     assert extractor.calls[0]["max_tokens"] == 10 * gd.TOKENS_PER_INVITEE
 
 
-def test_sharing_rules_start_the_draft_and_only_the_invitee_sees_them(monkeypatch):
+def test_sharing_rules_start_the_invitees_draft_and_stay_off_the_invitation(monkeypatch):
     extractor = _use(monkeypatch, _Extractor(answer=_answer(("u-renat", RENAT_DRAFT))))
     rules = {"u-petr": "Nothing about salaries."}
     monkeypatch.setattr(collab, "sharing_rules_of", lambda user_id: rules.get(user_id))
@@ -154,14 +154,13 @@ def test_sharing_rules_start_the_draft_and_only_the_invitee_sees_them(monkeypatc
         message=None,
         channel_id="ch-1",
     )
-    assert drafts == {"u-petr": "Nothing about salaries.", "u-renat": RENAT_DRAFT}
-    assert "Nothing about salaries." not in str(extractor.calls)
+    assert "Nothing about salaries." not in str(drafts) and "Nothing about salaries." not in str(extractor.calls)
 
     invitation = {
         "id": "inv-1",
         "user_id": "u-petr",
         "invited_by_user_id": "u-owner",
-        "drafted_guard_rails": drafts["u-petr"],
+        "drafted_guard_rails": drafts["u-renat"],
         "status": "pending",
         "created_at": "2026-11-02",
     }
@@ -170,5 +169,7 @@ def test_sharing_rules_start_the_draft_and_only_the_invitee_sees_them(monkeypatc
         viewer: collab.invitation_views({"id": "ch-1"}, [invitation], viewer_id=viewer, info=info)[0]
         for viewer in ("u-petr", "u-owner")
     }
-    assert seen["u-petr"]["drafted_guard_rails"] == "Nothing about salaries."
+    assert seen["u-petr"]["drafted_guard_rails"] == RENAT_DRAFT
     assert seen["u-owner"]["drafted_guard_rails"] is None
+    assert collab.invitation_draft(invitation, "u-petr") == "Nothing about salaries."
+    assert collab.invitation_draft(invitation, "u-renat") == RENAT_DRAFT

@@ -31258,7 +31258,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Channel
-         * @description Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` and no change when that fails).
+         * @description Erase a channel for good: threads, messages, the agent's seats, turns and scope (owners only). A Collaborative Session's members lose the editor access it gave them to its artifact first (`503 artifact_access_not_revoked` when that fails: the channel is kept, and retrying finishes the job).
          */
         delete: operations["delete_channel_api_v1_chat_channels__channel_id__delete"];
         options?: never;

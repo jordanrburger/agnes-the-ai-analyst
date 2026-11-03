@@ -29,7 +29,7 @@ You confirm the consent below. The session's main session starts with the messag
 
 ## When you are invited
 
-The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". If you have set Sharing Rules, the draft starts from those instead, and only you see it. Change them as you like, then accept with the consent below. You can also decline.
+The invitation arrives in your inbox, and by Slack or Telegram where you linked one. It shows who invited you, their note, the session's goal, and **guard rails drafted for you**, such as "only for work on this session's goal". If you have set Sharing Rules, the draft starts from those instead. Nobody else sees the draft, but **once you accept, every member can read your guard rails**, so take out anything in your rules you would not show them. Change them as you like, then accept with the consent below. You can also decline.
 
 ## Guard rails
 
