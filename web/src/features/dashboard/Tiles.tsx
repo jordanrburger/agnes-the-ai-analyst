@@ -37,10 +37,12 @@ import {
 } from './api'
 import { UsageCard } from './UsageCard'
 import { USAGE_GROUP, USAGE_UNAVAILABLE, pinSource } from './usageTiles'
+import { useCandidateFix, type CandidateFailure } from './candidateFix'
 import { askInChat } from './HomeAsk'
 import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
+  failureFix,
   reviewHref,
   tileBlocked,
   humanFailure,
@@ -283,26 +285,35 @@ function candidateState(data: TileQuery): {
   state: MetricTileState
   broken: boolean
   settled: boolean
+  failure?: CandidateFailure
 } {
   const value = data.data
   if (!value && !data.isError) return { state: { kind: 'loading' }, broken: false, settled: false }
   if (!value) {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
+    const known = blocked.title !== tileBlocked(undefined).title
+    const reason = failure(data.error)
+    const status = data.error instanceof ApiError ? data.error.status : undefined
     return {
       state: {
         kind: 'unavailable',
-        title: blocked.title === tileBlocked(undefined).title ? FAILED_TITLE : blocked.title,
-        message: blocked.message,
+        title: known ? blocked.title : FAILED_TITLE,
+        message: known ? blocked.message : reason.message,
       },
       broken: !waitsForApproval(code),
       settled: true,
+      failure: { fix: failureFix({ code, status, text: reason.detail }), detail: reason.detail },
     }
   }
   const view = tileView(value)
-  return view.state.kind === 'unavailable'
-    ? { state: { ...view.state, title: shortTitle(view.state.title) }, broken: true, settled: true }
-    : { state: view.state, broken: false, settled: true }
+  if (view.state.kind !== 'unavailable') return { state: view.state, broken: false, settled: true }
+  return {
+    state: { ...view.state, title: shortTitle(view.state.title) },
+    broken: true,
+    settled: true,
+    failure: { fix: failureFix({ text: view.state.detail }), detail: view.state.detail },
+  }
 }
 
 function CandidateCard({
@@ -311,22 +322,36 @@ function CandidateCard({
   pressed,
   busy,
   disabled,
+  brand,
   onToggle,
+  onFix,
 }: {
   client: Client
   candidate: TileCandidate
   pressed: boolean
   busy: boolean
   disabled: boolean
+  brand: string
   onToggle: () => void
+  onFix?: (prompt: string) => void
 }) {
   const { ref, seen } = useSeen<HTMLDivElement>()
   const data = useQuery(candidateTileQuery(client, candidate, seen))
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
   const value = data.data
-  const { state, broken, settled } = candidateState(data)
-  const shown = broken && !pressed ? { ...state, title: UNPINNABLE_TITLE } : state
+  const { state, broken, settled, failure: why } = candidateState(data)
+  const unpinnable = broken && !pressed && state.kind === 'unavailable'
+  const fix = useCandidateFix({
+    client,
+    candidate,
+    failure: unpinnable ? why : undefined,
+    brand,
+    retrying: data.isFetching,
+    onRetry: () => void data.refetch(),
+    onFix,
+  })
+  const shown = unpinnable ? { ...state, title: UNPINNABLE_TITLE, ...fix } : state
   const select = { pressed, onToggle, busy, disabled: (disabled || broken || !settled) && !pressed }
   return (
     <div ref={ref} className="metric-gallery__cell">
@@ -529,6 +554,12 @@ export function AddTileDialog({
         }}
       />
     ) : null
+  const fix = onTrack
+    ? (prompt: string) => {
+        setHanding(prompt)
+        onClose()
+      }
+    : undefined
   const count = pinnedCount ?? 0
   const none =
     catalog.isSuccess &&
@@ -644,7 +675,9 @@ export function AddTileDialog({
                       pressed={pressedOf(c)}
                       busy={Boolean(pending(c))}
                       disabled={atLimit}
+                      brand={brand}
                       onToggle={() => toggle(c)}
+                      onFix={fix}
                     />
                   ))}
                 </div>

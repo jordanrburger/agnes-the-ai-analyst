@@ -229,6 +229,10 @@ const BLOCKED: Record<string, TileBlocked> = {
     message:
       'The account that fetches this artifact’s data is not allowed to show it to you. Its owner or an admin can fix that.',
   },
+  refresh_quota_exhausted: {
+    title: 'Out of refreshes for today',
+    message: 'This artifact used up today’s refreshes; it works again tomorrow.',
+  },
 }
 
 const COULD_NOT_LOAD: TileBlocked = {
@@ -268,20 +272,60 @@ const NO_ANSWER =
   /time(d)? ?out|timeout|did ?n[o’']t answer|unavailable|connection (refused|reset|error)|could not connect|bad gateway|gateway/i
 const NO_ACCESS = /permission|access denied|forbidden|not allowed|no_access|not authori[sz]ed/i
 
-export function humanFailure({
-  code,
-  status,
-  text,
-}: {
+export type FailureCause = 'not_a_number' | 'no_access' | 'no_answer' | 'unknown'
+
+interface FailureInput {
   code?: string
   status?: number
   text?: string
-}): string {
+}
+
+export function failureCause({ code, status, text }: FailureInput): FailureCause {
   const said = `${code ?? ''} ${text ?? ''}`
-  if (NOT_A_NUMBER.test(said)) return 'The query returned text where a number was expected'
-  if (status === 403 || status === 404 || NO_ACCESS.test(said))
-    return 'You no longer have access to this artifact'
+  if (NOT_A_NUMBER.test(said)) return 'not_a_number'
+  if (status === 403 || status === 404 || NO_ACCESS.test(said)) return 'no_access'
   if ((status !== undefined && status >= 502 && status <= 504) || NO_ANSWER.test(said))
-    return 'The data source didn’t answer'
-  return 'Something went wrong running this number'
+    return 'no_answer'
+  return 'unknown'
+}
+
+const FAILURE_TEXT: Record<FailureCause, string> = {
+  not_a_number: 'The query returned text where a number was expected',
+  no_access: 'You no longer have access to this artifact',
+  no_answer: 'The data source didn’t answer',
+  unknown: 'Something went wrong running this number',
+}
+
+export function humanFailure(input: FailureInput): string {
+  return FAILURE_TEXT[failureCause(input)]
+}
+
+export type FailureFix = 'retry' | 'fix_query' | 'open' | 'none'
+
+const OPENS_ARTIFACT = new Set(['audience_exceeded'])
+
+export function failureFix(input: FailureInput): FailureFix {
+  if (input.code && OPENS_ARTIFACT.has(input.code)) return 'open'
+  if (input.code && BLOCKED[input.code]) return 'none'
+  const cause = failureCause(input)
+  if (cause === 'no_answer') return 'retry'
+  return cause === 'no_access' ? 'none' : 'fix_query'
+}
+
+const ERROR_MAX = 400
+
+export function fixPrompt({
+  query,
+  title,
+  error,
+}: {
+  query: string
+  title: string
+  error?: string
+}): string {
+  const said = (error ?? '').replace(/\s+/g, ' ').trim()
+  const reason = said
+    ? `fails with: ${said.length > ERROR_MAX ? `${said.slice(0, ERROR_MAX)}…` : said}`
+    : 'returns no number'
+  return `The live number “${query}” in artifact “${title}” ${reason}. Fix the query so it returns a number.`
 }

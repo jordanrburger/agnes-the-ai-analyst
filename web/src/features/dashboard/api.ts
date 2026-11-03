@@ -27,6 +27,11 @@ export type BriefRequest = components['schemas']['BriefRequest']
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
 export type ArtifactRow = components['schemas']['ArtifactListItem']
 
+export interface ArtifactAccess {
+  canEdit: boolean
+  ownerName: string | null
+}
+
 export const PINS_KEY = ['home-dashboard', 'pins'] as const
 const RECENT_ARTIFACTS = 4
 export const UPDATES_FETCH = 50
@@ -182,6 +187,16 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
           params: { path: { artifact_id: artifactId, name } },
         }),
       ),
+    artifactAccess: async (artifactId: string): Promise<ArtifactAccess> => {
+      const { data } = await unwrap(
+        api.GET('/api/artifacts', { params: { query: { id: artifactId, limit: 1 } } }),
+      )
+      const row = data[0]
+      return {
+        canEdit: row?.capabilities?.edit ?? false,
+        ownerName: row?.owner_name ?? null,
+      }
+    },
     layout: (): Promise<SavedLayout> => unwrap(api.GET('/api/me/home/layout')),
     saveLayout: (
       layout: Record<string, unknown>,
