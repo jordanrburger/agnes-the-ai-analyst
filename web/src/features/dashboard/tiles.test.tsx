@@ -122,16 +122,19 @@ describe('a number that fails in Add a number', () => {
   const failing = (tileData: Client['tileData'], canEdit = true) =>
     ({
       ...client(),
-      candidates: vi.fn().mockResolvedValue([
-        {
-          artifact_id: 'a2',
-          artifact_title: 'Churn report',
-          query_name: 'churn_rate',
-          description: 'Churn rate',
-          data_mode: 'viewer',
-          pinned: false,
-        },
-      ]),
+      candidates: vi.fn().mockResolvedValue({
+        candidates: [
+          {
+            artifact_id: 'a2',
+            artifact_title: 'Churn report',
+            query_name: 'churn_rate',
+            description: 'Churn rate',
+            data_mode: 'viewer',
+            pinned: false,
+          },
+        ],
+        usage: [],
+      }),
       tileData,
       artifactAccess: vi.fn().mockResolvedValue({ canEdit, ownerName: 'Dana Novak' }),
     }) as unknown as Client
