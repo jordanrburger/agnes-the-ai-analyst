@@ -1762,6 +1762,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact update <id> --html report.html --base-version 2 --no-require-head   # publish from an older version on purpose
+agnes artifact head <id> latest     # readers follow the newest version again after a pin
 agnes artifact list --status draft
 agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
@@ -1787,6 +1788,12 @@ agnes artifact link add <id> <other-id>
 agnes artifact export <id> -o q3-review.zip   # the whole artifact with its history, where turned on
 agnes artifact import q3-review.zip           # a new artifact from such a file, where turned on
 ```
+
+When the artifact's current version is pinned to an older one, publishing a new version
+succeeds but readers keep seeing the pinned one. `agnes artifact update` and
+`agnes artifact page update` on the home page then print which version readers still see and how to
+show the new one (`agnes artifact head <id> latest`); the API and the `artifact_update`
+and `artifact_page_publish` tools return `head_version` and `head_pinned` for the same purpose.
 
 Wherever a command takes `<id>`, the reader link works too. In Claude Code,
 the bundled artifact publishing skills let your assistant create, update and
