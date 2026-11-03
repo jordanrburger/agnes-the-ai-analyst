@@ -282,3 +282,23 @@ def test_sanitize_tolerates_whitespace_and_empty_items():
     kept, dropped = bv.sanitize_beta_header("  web-search-2025-03-05 , , ")
     assert kept == "web-search-2025-03-05"
     assert dropped == ()
+
+
+@pytest.mark.parametrize(
+    ("thinking", "expected"),
+    [
+        ({"type": "adaptive", "display": "full", "block_binding": "x"}, {"type": "adaptive"}),
+        ({"type": "adaptive", "display": "full"}, {"type": "adaptive"}),
+        ({"type": "adaptive"}, {"type": "adaptive"}),
+        (
+            {"type": "enabled", "budget_tokens": 2048, "display": "full"},
+            {"type": "enabled", "budget_tokens": 2048, "display": "full"},
+        ),
+    ],
+)
+def test_vertex_bodies_drop_thinking_fields_vertex_rejects(thinking, expected):
+    raw = json.dumps({"model": "claude-opus-5-5", "thinking": thinking, "messages": []}).encode()
+    assert json.loads(bv.strip_unsupported_thinking_fields(raw))["thinking"] == expected
+    _path, body, _model = bv.messages_to_vertex(raw, "p", "global")
+    assert json.loads(body)["thinking"] == expected
+    assert bv.strip_unsupported_thinking_fields(b"not json adaptive") == b"not json adaptive"
