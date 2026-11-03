@@ -1904,6 +1904,18 @@ Postgres-only, migration `0157_artifact_summaries`).
   `--summary-file FILE` and `--keywords a,b` on `agnes artifact
   create|update`; MCP `summary`/`keywords` on
   `artifact_create`/`artifact_update`.
+- Page versions carry the same three columns on `artifact_page_versions`
+  (migration `0472_artifact_page_metadata`), set at publish only: `summary` /
+  `keywords` on `POST /api/artifacts/{id}/pages` and `.../pages/{page}/versions`,
+  `--summary`/`--keywords` on `agnes artifact page create|update`, MCP
+  `artifact_page_create`/`artifact_page_publish`, and the editor's Publish
+  dialog. Omitted `keywords` inherit the page head's (the editor also inherits
+  the summary), `[]` clears; a retried publish with the same token returns the
+  first revision unchanged. Page summaries and keywords join the artifact's
+  search text, lead the page's search sections, list in the knowledge view and
+  travel in the export (`revisions[].summary|keywords|summary_source` for page
+  revisions) and import. No page cover. Downgrading the migration refuses
+  while any page revision holds one.
 - Edit afterwards — the version's own author or an Editor (owner, Editor
   role, admin); `403 insufficient_level` for anyone else, the usual `404`
   when the artifact is not visible: `PATCH

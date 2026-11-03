@@ -426,6 +426,13 @@ to the bin and restore them. Pages have no separate sharing controls. They are a
 one artifact, not the independent documents linked by a Space.
 An empty Pages section is secondary to the space organization.
 
+Every page version can carry a short summary and keywords, as the homepage
+does. Add them in the Publish dialog of the editor, with `--summary` and
+`--keywords` on `agnes artifact page create` and `page update`, or through the
+`summary` and `keywords` fields of the page tools and routes. They show in the
+page list, are searched with the artifact and travel in an export. Leaving
+keywords out keeps the previous version's; an empty list clears them.
+
 Publishing checks that your edit starts from the current page version, so it
 cannot overwrite someone else's newer edit. Moving a page to the bin keeps
 its history. With the published space reader enabled, open a page at its
