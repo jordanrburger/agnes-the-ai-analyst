@@ -348,7 +348,7 @@ artifacts:
   file beside it records the checksum. Keys never leave `root`: `..`,
   absolute paths, hidden segments and symlinks that point outside are
   refused.
-- Garbage space ages objects by file modification time.
+- Garbage collection ages objects by file modification time.
 - Empty directories are not pruned after deletes. They are harmless.
 
 `backend` and `root` are read on every call but are not editable in
