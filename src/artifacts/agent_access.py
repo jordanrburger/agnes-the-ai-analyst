@@ -179,7 +179,9 @@ def agent_text(svc: Any, artifact_id: str, number: int) -> tuple[str, str]:
     return text_of_html(svc.read_html_text(artifact_id, number)), "converted_text"
 
 
-def page_link_fields(svc: Any, artifact: dict, text: str, representation: str, level: str) -> dict[str, Any]:
+def page_link_fields(
+    svc: Any, artifact: dict, text: str, representation: str, level: str, repo: Any = None
+) -> dict[str, Any]:
     from app.artifacts.knowledge import enabled
 
     if not enabled() or representation == "source_html":
@@ -191,7 +193,7 @@ def page_link_fields(svc: Any, artifact: dict, text: str, representation: str, l
 
     from app.artifacts.access import at_least
 
-    links = describe_links(artifact, svc, text, detailed=at_least(level, "manage"))
+    links = describe_links(artifact, svc, text, detailed=at_least(level, "manage"), repo=repo)
     return {"links": links} if links else {}
 
 

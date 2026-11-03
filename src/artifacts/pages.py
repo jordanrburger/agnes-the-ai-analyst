@@ -267,7 +267,7 @@ class ArtifactPagesService:
 
         parent = self._parent(actor, artifact_id)
         link_fields = page_link_fields(
-            self.artifacts, parent, content, representation, self.artifacts._level(actor, parent)
+            self.artifacts, parent, content, representation, self.artifacts._level(actor, parent), self.repo
         )
         return {
             **link_fields,

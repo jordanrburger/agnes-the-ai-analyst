@@ -340,15 +340,18 @@ def rewrite_for_reader(markdown: str, artifact: dict | None, service: Any) -> st
     return rewrite_markdown(markdown, resolver, strip_unresolved=True).text
 
 
-def describe_links(artifact: dict, service: Any, markdown: str, *, detailed: bool = False) -> list[dict[str, Any]]:
+def describe_links(artifact: dict, service: Any, markdown: str, *, detailed: bool = False, repo: Any = None) -> list[dict[str, Any]]:
     from src.artifacts.errors import NotFound
     from src.artifacts.pages import resolve_page
     from src.repositories import artifact_pages_repo
 
+    targets = extract_targets(markdown)
+    if not targets:
+        return []
     resolver = resolver_for(artifact, service)
-    repo = artifact_pages_repo()
+    repo = repo if repo is not None else artifact_pages_repo()
     described: list[dict[str, Any]] = []
-    for target in extract_targets(markdown):
+    for target in targets:
         entry: dict[str, Any] = {"target": target, "resolved_page_id": None, "url": None, "status": "unknown"}
         try:
             ref = resolve_page(artifact["id"], target, repo=repo)
