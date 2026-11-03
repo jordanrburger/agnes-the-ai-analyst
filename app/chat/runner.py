@@ -4869,9 +4869,6 @@ async def _start_relay() -> int:
         os.environ["CLAUDE_CODE_SKIP_VERTEX_AUTH"] = "1"
         os.environ["ANTHROPIC_VERTEX_PROJECT_ID"] = os.environ.get("AGNES_VERTEX_PROJECT_ID", "")
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
-        background_model = os.environ.get("AGNES_VERTEX_BACKGROUND_MODEL", "").strip()
-        if background_model:
-            os.environ["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = background_model
     if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
         _configure_git_broker_env(port)
     if os.environ.get("AGNES_KNOWLEDGE_REPOSITORY", "").strip() == "1":

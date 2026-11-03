@@ -339,11 +339,9 @@ def test_start_relay_vertex_mode_sets_cli_gateway_env(monkeypatch):
             "AGNES_LLM_PROVIDER": "vertex",
             "AGNES_VERTEX_PROJECT_ID": "proj-1",
             "AGNES_VERTEX_REGION": "europe-west1",
-            "AGNES_VERTEX_BACKGROUND_MODEL": "claude-haiku-4-5@20251001",
         },
     )
     assert env["CLAUDE_CODE_USE_VERTEX"] == "1"
-    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "claude-haiku-4-5@20251001"
     assert env["ANTHROPIC_VERTEX_BASE_URL"] == "http://127.0.0.1:45678/anthropic"
     assert env["CLAUDE_CODE_SKIP_VERTEX_AUTH"] == "1"
     assert env["ANTHROPIC_VERTEX_PROJECT_ID"] == "proj-1"

@@ -674,11 +674,12 @@ def runner_model(agent_id: str | None) -> str:
     return model.strip() if isinstance(model, str) else ""
 
 
-def vertex_background_model() -> str:
+def vertex_background_env(llm_provider: str) -> dict[str, str]:
     from app.instance_config import get_value
 
-    value = get_value("chat", "vertex_background_model", default="")
-    return value.strip() if isinstance(value, str) else ""
+    value = get_value("chat", "vertex_background_model", default="") if llm_provider == "vertex" else ""
+    model = value.strip() if isinstance(value, str) else ""
+    return {"ANTHROPIC_DEFAULT_HAIKU_MODEL": model} if model else {}
 
 
 def agnes_server_url(provider: str = "") -> str:
@@ -4387,9 +4388,7 @@ class ChatManager:
             except CompanionRefused as refused:
                 self._audit_companion_denied(session, refused.reason, stage=stage)
                 raise
-            session_dir = self._workdir_mgr.prepare_session_dir(
-                session.user_email, live.chat_id, profile=designer_prof
-            )
+            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=designer_prof)
             live.session_dir = session_dir
             return session_dir
         if not is_artifact_bound(session):
@@ -6385,7 +6384,7 @@ class ChatManager:
             "AGNES_LLM_PROVIDER": getattr(self._config, "llm_provider", "anthropic"),
             "AGNES_VERTEX_PROJECT_ID": getattr(self._config, "vertex_project_id", ""),
             "AGNES_VERTEX_REGION": getattr(self._config, "vertex_region", ""),
-            "AGNES_VERTEX_BACKGROUND_MODEL": vertex_background_model(),
+            **vertex_background_env(getattr(self._config, "llm_provider", "anthropic")),
             # Docker-provider egress policy (chat.docker_egress_mode), forwarded
             # so the runner's boot-time skill-dependency warm-up (#1977) can
             # tell there is no route to PyPI under `none` without importing
