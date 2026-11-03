@@ -182,7 +182,7 @@ def agent_text(svc: Any, artifact_id: str, number: int) -> tuple[str, str]:
 def page_link_fields(svc: Any, artifact: dict, text: str, representation: str, level: str) -> dict[str, Any]:
     from app.artifacts.knowledge import enabled
 
-    if not enabled() or representation == "source_html" or "agnes-page:" not in text:
+    if not enabled() or representation == "source_html":
         return {}
     from src.artifacts.page_links import describe_links
 

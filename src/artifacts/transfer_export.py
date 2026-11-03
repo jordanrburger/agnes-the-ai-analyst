@@ -518,8 +518,6 @@ class _Projector:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             return self.builder.writer.add_bytes(item.path, data)
-        if "agnes-page:" not in text:
-            return self.builder.writer.add_bytes(item.path, data)
         from src.artifacts import page_links
 
         here = posixpath.dirname(item.path) or "."
@@ -640,7 +638,7 @@ def _build_manifest(
     for entry, row, trashed in page_slots:
         pages.append(entry)
     for entry, row, trashed in sorted(
-        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", s[0].id)
+        page_slots, key=lambda s: (s[0].position, (s[1] or {}).get("html_sha256") or "", min(s[0].aliases) if s[0].aliases else s[0].id, s[0].id)
     ):
         projector.plan(entry.id, entry.title, row, trashed=trashed, targets=[entry.id, *entry.aliases])
     written = projector.write()

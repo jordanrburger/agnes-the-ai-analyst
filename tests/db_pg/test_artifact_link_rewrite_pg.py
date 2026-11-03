@@ -202,3 +202,21 @@ def test_a_reader_cannot_tell_a_trashed_page_from_an_unknown_one(state_backend, 
     assert by_target[made["old"]] == {"target": made["old"], **hidden}
     assert by_target[UNKNOWN] == {"target": UNKNOWN, **hidden}
     assert by_target[made["one"]]["status"] == "resolved"
+
+
+def test_identical_pages_keep_their_names_across_an_import(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c = seeded_app_both["client"]
+    owner, importer = _auth(seeded_app_both["analyst_token"]), _auth(seeded_app_both["admin_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan", "title": "Plan"}, headers=owner).json()["id"]
+    ids = [
+        c.post(f"/api/artifacts/{aid}/pages", json={"title": "Same", "markdown": "# Same"}, headers=owner).json()["id"]
+        for _ in range(2)
+    ]
+    home = f"# Plan\n\n[A](agnes-page:{ids[0]}) [B](agnes-page:{ids[1]})\n"
+    assert c.post(f"/api/artifacts/{aid}/versions", json={"markdown": home, "base_version": 1}, headers=owner).status_code == 201
+    first, _ = _zip(_export(c, owner, aid))
+    copy = _import_now(c, importer, _export(c, owner, aid))
+    second, _ = _zip(_export(c, importer, copy))
+    assert first.read("Home.md") == second.read("Home.md")

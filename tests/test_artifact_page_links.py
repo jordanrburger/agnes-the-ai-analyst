@@ -329,23 +329,35 @@ def test_rewrite_markdown_leaves_math_and_unresolved_targets_alone():
     assert same.text == source and same.left == sorted([PAGE, TRASHED])
 
 
-def test_rewrite_markdown_handles_autolinks_escapes_and_entities():
-    source = "<agnes-page:home> [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](agnes-page:home)\n"
+def test_rewrite_markdown_rewrites_canonical_forms_and_lists_the_rest():
+    source = (
+        "<agnes-page:home> [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](agnes-page:home)\n\n"
+        "[w][r] [v][s]\n\n[r]: <agnes-page:home>\n[s]: agnes-page:home\n"
+    )
     out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
-    assert out.text == "[Home.md](Home.md) [x](Home.md) [y](Home.md) [z](Home.md)\n" and out.left == []
+    assert out.text == (
+        "[Home.md](Home.md) [x](agnes-page\\:home) [y](agnes-page&#58;home) [z](Home.md)\n\n"
+        "[w][r] [v][s]\n\n[r]: <Home.md>\n[s]: Home.md\n"
+    )
+    assert out.rewritten == ["home"] and out.left == ["home"]
 
 
-def test_rewrite_markdown_strips_unresolved_links_to_their_text_on_request():
-    source = f"see [gone *page*](agnes-page:{TRASHED} \"t\") and <agnes-page:home> and [ok](agnes-page:{PAGE})\n"
+def test_rewrite_markdown_strips_unresolved_canonical_links_on_request():
+    source = (
+        f"see [gone *page*](agnes-page:{TRASHED} \"t\") and <agnes-page:home> and [ok](agnes-page:{PAGE}) "
+        "and [x][r]\n\n[r]: agnes-page:home\n"
+    )
     out = page_links.rewrite_markdown(source, _dest({PAGE: "ok.md"}), math=False, strip_unresolved=True)
-    assert out.text == "see gone *page* and agnes-page:home and [ok](ok.md)\n"
+    assert out.text == (
+        "see gone *page* and agnes-page:home and [ok](ok.md) and [x][r]\n\n[r]: agnes-page:home\n"
+    )
     assert sorted(out.left) == sorted([TRASHED, "home"])
 
 
-def test_rewrite_markdown_never_reports_a_partial_rewrite():
-    source = f"[x](agnes-page:home) [e](agnes-page:ap\\_{'a' * 32})\n"
-    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md", PAGE: "p.md"}), math=False)
-    assert out.text == source and out.rewritten == []
+def test_user_text_that_looks_like_a_marker_cannot_break_the_rewrite():
+    source = "[x](agnes-page:home) [evil](agnes-page:m9) [evil0](agnes-page:rw-0-0)\n"
+    out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
+    assert out.text == "[x](Home.md) [evil](agnes-page:m9) [evil0](agnes-page:rw-0-0)\n"
 
 
 def test_rewrite_markdown_has_no_link_count_cutoff_and_stays_fast():
@@ -356,3 +368,12 @@ def test_rewrite_markdown_has_no_link_count_cutoff_and_stays_fast():
     out = page_links.rewrite_markdown(source, _dest({"home": "Home.md"}), math=False)
     assert time.monotonic() - started < 0.5
     assert out.text.count("[x](Home.md)") == 500 and out.text.endswith("`[x](agnes-page:home)`")
+
+
+def test_a_long_backslash_run_is_not_quadratic():
+    import time
+
+    source = "[" + "\\" * 10000 + "](agnes-page:home)\n"
+    started = time.monotonic()
+    page_links.rewrite_markdown(source, _dest({}), math=False, strip_unresolved=True)
+    assert time.monotonic() - started < 0.1

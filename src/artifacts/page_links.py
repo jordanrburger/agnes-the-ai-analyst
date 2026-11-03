@@ -4,6 +4,7 @@ import html
 import itertools
 import re
 import secrets
+import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -75,12 +76,13 @@ def extract_targets(markdown: str, *, math: bool | None = None) -> list[str]:
     return found
 
 
-_COLON = r"(?::|\\:|&#0*58;|&#[xX]0*3[aA];|&colon;)"
-_CANDIDATE = re.compile(r"(?<![\w:/.-])agnes-page" + _COLON + "(" + TARGET + r")(?=[\s)>\]]|$)")
-_MARKED = re.compile(r"agnes-page:m(\d+)")
-_INLINE_TAIL = re.compile(
-    r"""[>]?(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)"""
+_TITLE = (
+    r"(?:\s+(?:\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|\((?:[^()\\\n]|\\.)*\)))?"
 )
+_INLINE = re.compile(r"\[((?:[^\[\]\\]|\\.)*)\]\(agnes-page:(" + TARGET + ")(" + _TITLE + r")\)")
+_DEFINITION = re.compile(r"^ {0,3}\[[^\]\n]*\]:[ \t]*<?agnes-page:(" + TARGET + r")(?=>|[ \t]|$)", re.M)
+_AUTOLINK = re.compile(r"(?<!\()<agnes-page:(" + TARGET + ")>")
+_SCHEME = len("agnes-page:")
 
 
 def _signature(md: Any, markdown: str) -> list[list[Any]]:
@@ -141,32 +143,29 @@ def _expected(before: list[list[Any]], actions: dict[int, tuple], md: Any) -> li
     return _coalesce(out)
 
 
-def _link_start(text: str, close: int) -> int | None:
-    depth = 1
-    j = close - 1
-    while j >= 0:
-        ch = text[j]
-        slashes = 0
-        k = j - 1
-        while k >= 0 and text[k] == "\\":
-            slashes += 1
-            k -= 1
-        if slashes % 2 == 0:
-            if ch == "]":
-                depth += 1
-            elif ch == "[":
-                depth -= 1
-                if depth == 0:
-                    return j
-        j -= 1
-    return None
-
-
 class Rewrite:
     def __init__(self, text: str, rewritten: list[str], left: list[str]) -> None:
         self.text = text
         self.rewritten = rewritten
         self.left = left
+
+
+def _candidates(markdown: str) -> list[tuple[str, int, int, str, int, int, str]]:
+    found: list[tuple[str, int, int, str, int, int, str]] = []
+    for m in _DEFINITION.finditer(markdown):
+        found.append(("definition", m.start(), m.end(), m.group(1), m.start(1) - _SCHEME, m.end(1), ""))
+    for m in _INLINE.finditer(markdown):
+        found.append(("inline", m.start(), m.end(), m.group(2), m.start(2) - _SCHEME, m.end(2), m.group(1)))
+    for m in _AUTOLINK.finditer(markdown):
+        found.append(("autolink", m.start(), m.end(), m.group(1), m.start(1) - _SCHEME, m.end(1), ""))
+    found.sort(key=lambda c: (c[1], -c[2]))
+    kept: list[tuple[str, int, int, str, int, int, str]] = []
+    end = -1
+    for item in found:
+        if item[1] >= end:
+            kept.append(item)
+            end = item[2]
+    return kept
 
 
 def rewrite_markdown(
@@ -181,22 +180,24 @@ def rewrite_markdown(
 
     if math is None:
         math = bool(switch_value("artifact_web_editor"))
-    candidates = list(_CANDIDATE.finditer(markdown))
-    if not candidates:
-        return Rewrite(markdown, [], [])
     md = make_markdown(math=math)
     before = _signature(md, markdown)
     before_links = [e for e in before if e[0] == "link_open"]
     page_links = [parse_target(str(e[4])) for e in before_links]
     everything = sorted({t for t in page_links if t})
-    if not everything:
-        return Rewrite(markdown, [], [])
+    candidates = _candidates(markdown) if everything else []
+    if not candidates:
+        return Rewrite(markdown, [], everything)
+    nonce = uuid.uuid4().hex
+    while nonce in markdown:
+        nonce = uuid.uuid4().hex
+    marker = re.compile(r"agnes-page:rw-" + nonce + r"-(\d+)")
     marked = []
     cursor = 0
-    for k, m in enumerate(candidates):
-        marked.append(markdown[cursor : m.start()])
-        marked.append(f"agnes-page:m{k}")
-        cursor = m.end()
+    for k, (_kind, _s, _e, _t, ref_start, ref_end, _l) in enumerate(candidates):
+        marked.append(markdown[cursor:ref_start])
+        marked.append(f"agnes-page:rw-{nonce}-{k}")
+        cursor = ref_end
     marked.append(markdown[cursor:])
     marker_links = [e for e in _signature(md, "".join(marked)) if e[0] == "link_open"]
     if len(marker_links) != len(before_links):
@@ -209,46 +210,33 @@ def rewrite_markdown(
             cache[target] = destination(target)
         return cache[target]
 
-    located: dict[int, int] = {}
     link_candidate: dict[int, int] = {}
     for i, entry in enumerate(marker_links):
-        found = _MARKED.fullmatch(str(entry[4]))
-        if found:
-            k = int(found.group(1))
-            link_candidate[i] = k
-            located.setdefault(k, i)
-        elif page_links[i] and dest_of(page_links[i]) is not None:
-            return Rewrite(markdown, [], everything)
+        found = marker.fullmatch(str(entry[4]))
+        if found and int(found.group(1)) < len(candidates):
+            link_candidate[i] = int(found.group(1))
 
     edits: dict[int, tuple[int, int, str]] = {}
     strips: set[int] = set()
-    autos: dict[int, str] = {}
-    for k in located:
-        m = candidates[k]
-        target = m.group(1)
+    autos: set[int] = set()
+    for k in sorted(set(link_candidate.values())):
+        kind, start, end, target, ref_start, ref_end, label = candidates[k]
         dest = dest_of(target)
-        before_two = markdown[max(0, m.start() - 2) : m.start()]
-        before_three = markdown[max(0, m.start() - 3) : m.start()]
-        inline = before_two == "](" or before_three == "](<"
-        autolink = (not inline) and markdown[m.start() - 1 : m.start()] == "<" and markdown[m.end() : m.end() + 1] == ">"
         if dest is not None:
-            if autolink:
-                edits[k] = (m.start() - 1, m.end() + 1, f"[{dest}]({dest})")
-                autos[k] = dest
+            if kind == "autolink":
+                edits[k] = (start, end, f"[{dest}]({dest})")
+                autos.add(k)
             else:
-                edits[k] = (m.start(), m.end(), dest)
-        elif strip_unresolved and autolink:
-            edits[k] = (m.start() - 1, m.end() + 1, markdown[m.start() : m.end()])
+                edits[k] = (ref_start, ref_end, dest)
+        elif strip_unresolved and kind == "inline":
+            edits[k] = (start, end, label)
             strips.add(k)
-        elif strip_unresolved and inline:
-            close = m.start() - (2 if before_two == "](" else 3)
-            start = _link_start(markdown, close)
-            tail = _INLINE_TAIL.match(markdown, m.end())
-            if start is not None and tail is not None:
-                edits[k] = (start, tail.end(), markdown[start + 1 : close])
-                strips.add(k)
+        elif strip_unresolved and kind == "autolink":
+            edits[k] = (start, end, markdown[ref_start:ref_end])
+            strips.add(k)
 
-    def build(use: dict[int, tuple[int, int, str]]) -> str | None:
+    def attempt(use_strips: bool) -> Rewrite | None:
+        use = {k: v for k, v in edits.items() if use_strips or k not in strips}
         out = []
         pos = 0
         for start, end, text in sorted(use.values()):
@@ -258,18 +246,12 @@ def rewrite_markdown(
             out.append(text)
             pos = end
         out.append(markdown[pos:])
-        return "".join(out)
-
-    def attempt(use_strips: bool) -> Rewrite | None:
-        use = {k: v for k, v in edits.items() if use_strips or k not in strips}
-        text = build(use)
-        if text is None:
-            return None
+        text = "".join(out)
         actions: dict[int, tuple] = {}
         for i, k in link_candidate.items():
             if k not in use:
                 continue
-            dest = dest_of(candidates[k].group(1))
+            dest = dest_of(candidates[k][3])
             if k in strips:
                 actions[i] = ("strip",)
             elif k in autos:
@@ -278,8 +260,8 @@ def rewrite_markdown(
                 actions[i] = ("href", dest)
         if _coalesce(_signature(md, text)) != _expected(before, actions, md):
             return None
-        done = sorted({page_links[i] for i in actions if actions[i][0] != "strip"})
-        left = sorted(set(everything) - set(done))
+        done = sorted({page_links[i] for i, a in actions.items() if a[0] != "strip"})
+        left = sorted({t for i, t in enumerate(page_links) if t and actions.get(i, ("strip",))[0] == "strip"})
         return Rewrite(text, done, left)
 
     result = attempt(True)
@@ -346,7 +328,7 @@ def resolver_for(artifact: dict | None, service: Any) -> PageLinkResolver:
 def rewrite_for_reader(markdown: str, artifact: dict | None, service: Any) -> str:
     from app.artifacts.knowledge import enabled
 
-    if artifact is None or "agnes-page:" not in markdown or not enabled():
+    if artifact is None or not enabled():
         return markdown
     resolver = resolver_for(artifact, service)
     return rewrite_markdown(markdown, resolver, strip_unresolved=True).text

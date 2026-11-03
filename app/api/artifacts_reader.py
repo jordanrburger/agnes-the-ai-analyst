@@ -2758,13 +2758,12 @@ def reader_page_markdown(
 
     stream = _page_stream(ctx, row, markdown=True)
     raw = b"".join(stream)
-    if b"agnes-page:" in raw:
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            text = None
-        if text is not None:
-            raw = page_links.rewrite_for_reader(text, ctx.artifact, _service()).encode("utf-8")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    if text is not None:
+        raw = page_links.rewrite_for_reader(text, ctx.artifact, _service()).encode("utf-8")
     stream = iter([raw])
     response = _document_response(stream, request=request)
     response.headers["content-type"] = "text/markdown; charset=utf-8"

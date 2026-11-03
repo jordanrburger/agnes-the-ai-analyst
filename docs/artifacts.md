@@ -6491,9 +6491,11 @@ binary archive.
   unchanged plus `links: [{target, resolved_page_id, url, status}]`
   (`resolved`, `trashed`, `unpublished`, `unknown`); this list shape supersedes the design's
   `page_links` map, and callers without Editor access see `unknown` for every target that is
-  not a published page. The rewriter parses once, locates real link destinations (inline,
-  reference and autolinks, including escaped and entity-encoded forms), and accepts the result
-  only when a second parse differs from the first in exactly those links. The storage stays as it is (main-document versions
+  not a published page. The rewriter rewrites only canonical forms (`[text](agnes-page:ref "title")`,
+  `<agnes-page:ref>`, `[r]: agnes-page:ref` and `[r]: <agnes-page:ref>`) that a marker parse proves
+  are real links, and accepts the result only when a final parse differs in exactly those links.
+  Escaped, entity-encoded or spaced destinations are left as written and listed (README, agent
+  `links`). The storage stays as it is (main-document versions
   separate from Pages); the archive describes the target model of pages and
   revisions through an adapter, so a later home migration is not an archive
   migration.
