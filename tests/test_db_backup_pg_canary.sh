@@ -144,7 +144,7 @@ FAKE
 echo "systemctl $*" >> "$TRANSCRIPT"
 case "$*" in
     *NeedDaemonReload*) echo "${FAKE_NEED_RELOAD:-no}" ;;
-    *ActiveState*) echo "${FAKE_FULL_RESTORE_STATE:-inactive}" ;;
+    is-failed*) exit "${FAKE_UNIT_NOT_FAILED_RC:-1}" ;;
 esac
 FAKE
     chmod +x "$dir/systemctl"
@@ -545,13 +545,19 @@ mkdir -p "$tmp/host-state"
 echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 if full_restore_run; then fail "S: an interrupted full restore must fail the daily job"; fi
 : > "$transcript"
-flock "$tmp/host-state/full-restore.lock" sleep 10 &
+flock -o "$tmp/host-state/full-restore.lock" sleep 10 &
 lock_holder=$!
 sleep 1
 full_restore_run || fail "S: a running full restore must not fail the daily job"
-grep -qF "dropdb -U agnes --if-exists agnes_backup_canary " "$transcript" && fail "S: a running full restore keeps its scratch database"
+grep -qxF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary" "$transcript" && fail "S: a running full restore keeps its scratch database"
+echo "RUNNING 2000-01-01T00:00:00Z x prior=FAILED" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
+if full_restore_run; then fail "S: a retry in progress must keep an unresolved failure"; fi
+echo "RUNNING 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 kill "$lock_holder" 2>/dev/null || true
 wait "$lock_holder" 2>/dev/null || true
+: > "$transcript"
+if full_restore_run; then fail "S: an abandoned run must fail the daily job"; fi
+grep -qxF "docker exec agnes-postgres-1 dropdb -U agnes --force --if-exists agnes_backup_canary" "$transcript" || fail "S: an abandoned run's scratch database must be dropped"
 echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 printf 'database:\n  backend: duckdb\n' > "$instance_yaml"
 FAKE_PG_CONTAINER_UP=0 full_restore_run || fail "S: a failure from before a backend change must not fail the daily job"
@@ -561,6 +567,15 @@ mkdir -p "$tmp/host-state"
 echo "FAILED 2000-01-01T00:00:00Z x" > "$tmp/host-state/PG_FULL_RESTORE_STATUS"
 full_restore_run --full-restore || fail "T: no verified dump must skip without failing"
 grep -q '^FAILED ' "$tmp/host-state/PG_FULL_RESTORE_STATUS" || fail "T: a skip must not clear an earlier failure"
+run_scenario U
+printf 'database:\n  backend: side_car\n' > "$instance_yaml"
+if FAKE_UNIT_NOT_FAILED_RC=0 full_restore_run; then fail "U: a failed full-restore unit must fail the daily job"; fi
+printf 'database:\n  backend: side_car\nbackup:\n  quick_check_skip_table_data: "none,,none"\n' > "$instance_yaml"
+rm -f "$transcript.list"
+full_restore_run || fail "U: a repeated separator must not fail the run"
+grep -qF 'TABLE DATA public corpus_chunks' "$transcript.list" || fail "U: a repeated separator must not fall back to the default"
+echo "OK: U — a failed unit fails the gate, and table lists parse like the API"
+
 echo "OK: T — a skip keeps an unresolved failure"
 
 echo "OK: S — an interrupted restore fails the gate, a running one or an old backend does not"

@@ -1768,8 +1768,9 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     free disk about the size of the database while it runs. The outcome and the
     last run's log are `PG_FULL_RESTORE_STATUS` and `pg-full-restore.log` in
     `/var/lib/agnes-db-backup`, which the containers cannot write to.
-  - **A failed or interrupted full restore** alerts or fails
-    `agnes-db-backup.service` every night until a later restore passes, so the
+  - **A failed or interrupted full restore** fails
+    `agnes-db-backup.service` every night until a later restore passes, and a
+    retry in progress does not clear it, so the
     release checks and the existing monitor both see it. The final retention
     sweep still runs. Run another restore with
     `sudo systemctl start --no-block agnes-db-restore-full.service`. A scratch

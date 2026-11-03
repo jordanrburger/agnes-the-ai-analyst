@@ -30,7 +30,7 @@ stateApplier = container "DB backend state applier" "Host systemd timer, every 3
     tags "Infrastructure"
 }
 
-dbBackupJobs = container "Database backup jobs" "Host systemd timers shipped by the customer-instance module: a daily Postgres dump with a quick restore check, a scheduled full restore into a scratch database, and a 5-minute timer applying the schedules from instance.yaml" "Bash, systemd" {
+dbBackupJobs = container "Database backup jobs" "Host systemd timers shipped by the customer-instance module: a daily Postgres dump with a quick restore check, a scheduled full restore into a scratch database, and a 5-minute timer applying the schedules from instance.yaml; the full restore outcome stays in root-only /var/lib/agnes-db-backup on the boot disk" "Bash, systemd" {
     tags "Infrastructure"
 }
 

@@ -146,7 +146,7 @@ agnes_apply_schedule() {
 agnes_quick_check_skip_tables() {
     local tables table
     tables=$(agnes_backup_setting quick_check_skip_table_data "$DEFAULT_QUICK_CHECK_SKIP_TABLE_DATA")
-    IFS=', ' read -r -a table <<< "$tables"
+    read -r -a table <<< "${tables//,/ }"
     local name
     for name in "${table[@]}"; do
         if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
@@ -279,8 +279,10 @@ agnes_run_full_restore() {
         logger -t agnes-db-backup "full restore skipped: no Postgres side-car"
         return 0
     fi
-    install -d -m 0750 "$FULL_RESTORE_DIR" || return 1
-    exec 9> "$FULL_RESTORE_LOCK"
+    if ! install -d -m 0750 "$FULL_RESTORE_DIR" || ! { exec 9> "$FULL_RESTORE_LOCK"; } 2>/dev/null; then
+        agnes_send_alert "[agnes-db-backup] $LABEL | full-restore=FAILED cannot prepare $FULL_RESTORE_DIR"
+        return 1
+    fi
     if ! flock -n 9; then
         logger -t agnes-db-backup "full restore skipped: another one is running"
         return 0
@@ -289,7 +291,14 @@ agnes_run_full_restore() {
         logger -t agnes-db-backup "full restore skipped: no verified dump yet"
         return 0
     fi
-    agnes_write_full_restore_state RUNNING "$dir" || return 1
+    local prior=""
+    case "$(cut -d' ' -f1 "$FULL_RESTORE_STATE" 2>/dev/null)" in
+      FAILED|RUNNING) prior=prior=FAILED ;;
+    esac
+    if ! agnes_write_full_restore_state RUNNING "$dir $prior"; then
+        agnes_send_alert "[agnes-db-backup] $LABEL | full-restore=FAILED cannot write $FULL_RESTORE_STATE"
+        return 1
+    fi
     if pg_restore_canary "$dir/agnes-postgres.dump" "$FULL_RESTORE_DB" > "$FULL_RESTORE_LOG" 2>&1; then
         status=OK
     else
@@ -304,23 +313,31 @@ agnes_run_full_restore() {
     return 1
 }
 
-agnes_full_restore_running() {
-    [ -e "$FULL_RESTORE_LOCK" ] && ! flock -n "$FULL_RESTORE_LOCK" true
-}
-
 agnes_drop_orphaned_full_restore_db() {
     install -d -m 0750 "$FULL_RESTORE_DIR" || return 0
-    flock -n "$FULL_RESTORE_LOCK" docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
+    flock -n "$FULL_RESTORE_LOCK" docker exec "$POSTGRES_CONTAINER" dropdb -U agnes --force --if-exists "$FULL_RESTORE_DB" >/dev/null 2>&1 || true
 }
 
 agnes_full_restore_gate_status() {
     [ "$(agnes_database_backend "$INSTANCE_YAML")" = side_car ] || return 0
-    local status
-    status=$(cut -d' ' -f1 "$FULL_RESTORE_STATE" 2>/dev/null)
-    if [ "$status" = RUNNING ] && ! agnes_full_restore_running; then
-        status=FAILED
+    if systemctl is-failed --quiet agnes-db-restore-full.service; then
+        echo FAILED
+        return 0
     fi
-    [ "$status" = FAILED ] && echo FAILED
+    local state
+    state=$(cat "$FULL_RESTORE_STATE" 2>/dev/null)
+    case "$state" in
+      RUNNING*)
+        if state=$(flock -n "$FULL_RESTORE_LOCK" cat "$FULL_RESTORE_STATE" 2>/dev/null); then
+            case "$state" in
+              RUNNING*|FAILED*) echo FAILED ;;
+            esac
+        elif [[ "$(cat "$FULL_RESTORE_STATE" 2>/dev/null)" == *prior=FAILED* ]]; then
+            echo FAILED
+        fi
+        ;;
+      FAILED*) echo FAILED ;;
+    esac
     return 0
 }
 

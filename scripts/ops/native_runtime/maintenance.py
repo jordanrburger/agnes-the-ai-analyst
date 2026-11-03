@@ -32,6 +32,8 @@ UNITS = (
     "agnes-state-applier.timer",
     "agnes-watchdog.timer",
     "agnes-db-backup.timer",
+    "agnes-db-restore-full.timer",
+    "agnes-db-backup-schedule.timer",
     "agnes-datadog-pg-role.timer",
 )
 WRITERS = {
@@ -513,6 +515,7 @@ def stop(directory, state, configuration):
     run(["systemctl", "mask", *state["boot_hold_units"]])
     for unit in state["active_units"]:
         run(["systemctl", "stop", unit])
+    subprocess.run(check=False, args=["systemctl", "stop", "agnes-db-restore-full.service"])
     pending = STATE_ROOT / "db-jobs"
     if pending.exists():
         for path in pending.glob("*.json"):
