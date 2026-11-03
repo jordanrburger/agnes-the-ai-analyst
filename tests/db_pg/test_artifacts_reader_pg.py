@@ -946,6 +946,14 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     assert [link.get_text() for link in trail] == [parent["title"], member["title"]]
     home = client.get(f"/p/{member['share_id']}/pages/home/v/1", follow_redirects=False)
     assert home.headers["location"] == f"/p/{member['share_id']}/v/1"
+    from src.artifacts.pages import home_page_id
+
+    canonical_home = client.get(
+        f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/v/1", follow_redirects=False
+    )
+    assert canonical_home.status_code == home.status_code and canonical_home.headers["location"] == home.headers["location"]
+    canonical_raw = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}/raw", follow_redirects=False)
+    assert canonical_raw.headers["location"] == f"/p/{member['share_id']}/raw"
     other = service.create(
         actor={"id": OWNER},
         title="Other",
@@ -965,3 +973,26 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
     repo.trash(member["id"], page["id"], trashed=False)
     service.set_visibility(actor={"id": OWNER}, artifact_id=member["id"], visibility="instance")
     assert client.get(base, headers={"Accept": "application/json"}).status_code == 401
+    assert (
+        client.get(
+            f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}", headers={"Accept": "application/json"}
+        ).status_code
+        == 401
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": "revoked"} if request.headers.get("x-test-user") == "revoked" else previous_viewer(request, host)
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "reader_level",
+        lambda user, artifact: None if user.get("id") == "revoked" else previous_level(user, artifact),
+    )
+    revoked = {"x-test-user": "revoked", "Accept": "application/json"}
+    document = client.get(f"/p/{member['share_id']}", headers=revoked)
+    canonical = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}", headers=revoked)
+    assert document.status_code == 404
+    assert canonical.status_code == 404

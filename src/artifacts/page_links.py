@@ -76,7 +76,14 @@ class PageLinkResolver:
             return None
         if artifact.get("head_version") is None:
             return None
-        if target == HOME:
+        from src.artifacts.errors import NotFound
+        from src.artifacts.pages import resolve_page
+
+        try:
+            ref = resolve_page(artifact["id"], target, verify=False)
+        except NotFound:
+            return None
+        if ref.is_home:
             return self._base
         from src.artifacts.spaces import reader_enabled
 

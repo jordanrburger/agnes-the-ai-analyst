@@ -970,3 +970,17 @@ def test_knowledge_bundle_lists_what_the_budget_cut(state_backend, seeded_app_bo
     assert cut["comments.open"]["count"] == 4 - len(bundle["comments"]["open"])
     assert cut["comments.open"]["mcp"] == f'artifact_comments(artifact_id="{aid}", status="open")'
     assert len(c.get(f"/api/artifacts/{aid}/knowledge", headers=tok).json()["comments"]["open"]) == 4
+
+
+@pytest.mark.pg_only
+def test_knowledge_pages_carry_the_canonical_id_and_kind(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    _knowledge_on(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nBody."}, headers=tok).json()
+    page = c.post(f"/api/artifacts/{pub['id']}/pages", json={"title": "Notes", "markdown": "More"}, headers=tok).json()
+    body = c.get(f"/api/artifacts/{pub['id']}/knowledge", headers=tok)
+    assert body.status_code == 200, body.text
+    items = body.json()["pages"]["data"]
+    assert [(p["id"], p["kind"]) for p in items] == [("home", "home"), (page["id"], "page")]
+    assert items[0]["canonical_id"].startswith("ap_") and items[1]["canonical_id"] == page["id"]
