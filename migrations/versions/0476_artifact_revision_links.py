@@ -18,6 +18,7 @@ def upgrade() -> None:
             page_id text NOT NULL,
             revision integer NOT NULL,
             truncated boolean NOT NULL DEFAULT false,
+            unreadable boolean NOT NULL DEFAULT false,
             scanned_at timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY (page_id, revision),
             CONSTRAINT fk_artifact_revision_link_scans_page FOREIGN KEY (artifact_id, page_id)

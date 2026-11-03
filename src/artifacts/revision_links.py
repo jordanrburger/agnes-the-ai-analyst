@@ -29,12 +29,12 @@ def max_links() -> int:
 def prepare(source: bytes | str | None) -> RevisionLinks:
     if not source:
         return RevisionLinks((), False)
-    from src.artifacts.page_links import extract_targets
+    from src.artifacts.page_links import extract_bounded
 
     text = source if isinstance(source, str) else source.decode("utf-8", errors="replace")
-    found = extract_targets(text)
     cap = max_links()
-    return RevisionLinks(tuple(found[:cap]), len(found) > cap)
+    found, partial = extract_bounded(text, limit=cap + 1)
+    return RevisionLinks(tuple(found[:cap]), partial or len(found) > cap)
 
 
 def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: RevisionLinks) -> None:
@@ -63,41 +63,47 @@ def run_backfill(svc: Any) -> dict:
     from src.repositories import artifact_revision_links_repo
 
     repo = artifact_revision_links_repo()
-    attempted: set[tuple[str, int]] = set()
+    skip: set[tuple[str, int]] = set()
     done = errors = 0
     started = time.monotonic()
     exhausted = False
     while time.monotonic() - started < BACKFILL_BUDGET_S:
-        batch = repo.unscanned(BACKFILL_BATCH, skip=attempted)
+        batch = repo.unscanned(BACKFILL_BATCH, skip=skip)
         if not batch:
             exhausted = True
             break
         for row in batch:
+            if time.monotonic() - started >= BACKFILL_BUDGET_S:
+                break
             key = (str(row["page_id"]), int(row["revision"]))
-            attempted.add(key)
             try:
                 raw = svc.store.get_bytes(row["source_key"]) if row["source_key"] else b""
-                if raw is None:
-                    errors += 1
-                    continue
-                links = prepare(raw)
+                unreadable = raw is None
+                links = RevisionLinks((), False) if raw is None else prepare(raw)
                 with repo.engine.begin() as conn:
-                    repo.record(
+                    recorded = repo.record(
                         conn,
                         str(row["artifact_id"]),
                         key[0],
                         key[1],
                         list(links.targets),
                         truncated=links.truncated,
+                        unreadable=unreadable,
                     )
-                done += 1
+                if recorded:
+                    done += 1
+                else:
+                    skip.add(key)
             except Exception:
+                skip.add(key)
                 errors += 1
                 log.exception("artifacts: page link backfill failed for %s@%s", key[0], key[1])
-    more = not exhausted and bool(repo.unscanned(1, skip=attempted))
+    more = not exhausted and bool(repo.unscanned(1, skip=skip))
     if done and more:
         enqueue_backfill(continuation=True)
-    return {"status": "links-backfill", "scanned": done, "errors": errors, "continued": bool(done and more)}
+    if errors:
+        raise RuntimeError(f"page link backfill could not scan {errors} revisions; the job will retry")
+    return {"status": "links-backfill", "scanned": done, "continued": bool(done and more)}
 
 
 def _url(base: str | None, kind: str, page_id: str) -> str | None:
@@ -161,10 +167,9 @@ def page_links(pages: Any, *, actor: Any, artifact_id: str, page_id: str) -> dic
             "kind": row["kind"],
             "title": row["artifact_title"] if row["kind"] == "home" else row["title"],
             "revision": int(row["revision"]),
-            "trashed": row["trashed_at"] is not None,
-            "reader_url": None if row["trashed_at"] is not None else _url(base, row["kind"], row["page_id"]),
+            "reader_url": _url(base, row["kind"], row["page_id"]),
         }
-        for row in repo.backlinks(artifact_id, sorted(refs), exclude_page_id=canonical, include_trashed=manager)
+        for row in repo.backlinks(artifact_id, sorted(refs), exclude_page_id=canonical)
     ]
     unscanned, cut = repo.displayed_gaps(artifact_id)
     if unscanned:

@@ -195,8 +195,10 @@ def links(
         typer.echo(f"  {row.get('page_id') or row['target']}  {row.get('title') or ''}  [{row['state']}]")
     typer.echo("Pages that link here:")
     for row in body["backlinks"]:
-        typer.echo(f"  {row['page_id']}  {row['title']}{'  [trashed]' if row['trashed'] else ''}")
-    if not body["complete"]:
+        typer.echo(f"  {row['page_id']}  {row['title']}")
+    if body["truncated"]:
+        typer.echo("This page has more links than the cap (artifacts.limits.max_links_per_revision); the list is cut.")
+    elif not body["complete"]:
         typer.echo("Some stored links are still being indexed; run again shortly.")
     typer.echo("source: server")
 

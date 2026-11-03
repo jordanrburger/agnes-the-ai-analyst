@@ -227,7 +227,6 @@ class Backlink(BaseModel):
     kind: Literal["home", "page"]
     title: str
     revision: int
-    trashed: bool = False
     reader_url: str | None = None
 
 

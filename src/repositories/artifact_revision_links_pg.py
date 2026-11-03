@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection, Engine
 
 _DISPLAYED = (
     "((p.kind = 'home' AND a.head_version = l.revision) "
-    "OR (p.kind = 'page' AND p.head_version = l.revision AND (:trash OR p.trashed_at IS NULL)))"
+    "OR (p.kind = 'page' AND p.head_version = l.revision AND p.trashed_at IS NULL))"
 )
 
 
@@ -25,14 +25,35 @@ class ArtifactRevisionLinksPgRepository:
         targets: builtins.list[str],
         *,
         truncated: bool = False,
+        unreadable: bool = False,
     ) -> bool:
-        conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id})
+        locked = conn.execute(
+            sa.text("SELECT 1 FROM artifacts WHERE id = :artifact FOR UPDATE"), {"artifact": artifact_id}
+        ).first()
+        if locked is None:
+            return False
+        exists = conn.execute(
+            sa.text(
+                "SELECT CASE WHEN :page = 'ap_' || md5('home:' || :artifact) THEN EXISTS ("
+                "SELECT 1 FROM artifact_versions WHERE artifact_id = :artifact AND number = :revision) "
+                "ELSE EXISTS (SELECT 1 FROM artifact_page_versions WHERE page_id = :page AND number = :revision) END"
+            ),
+            {"artifact": artifact_id, "page": page_id, "revision": revision},
+        ).scalar()
+        if not exists:
+            return False
         inserted = conn.execute(
             sa.text(
-                "INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision, truncated) "
-                "VALUES (:artifact, :page, :revision, :truncated) ON CONFLICT DO NOTHING"
+                "INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision, truncated, unreadable) "
+                "VALUES (:artifact, :page, :revision, :truncated, :unreadable) ON CONFLICT DO NOTHING"
             ),
-            {"artifact": artifact_id, "page": page_id, "revision": revision, "truncated": truncated},
+            {
+                "artifact": artifact_id,
+                "page": page_id,
+                "revision": revision,
+                "truncated": truncated,
+                "unreadable": unreadable,
+            },
         ).rowcount
         if not inserted:
             return False
@@ -108,13 +129,13 @@ class ArtifactRevisionLinksPgRepository:
             ]
 
     def backlinks(
-        self, artifact_id: str, refs: builtins.list[str], *, exclude_page_id: str, include_trashed: bool
+        self, artifact_id: str, refs: builtins.list[str], *, exclude_page_id: str
     ) -> builtins.list[dict[str, Any]]:
         with self.engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
                     "SELECT DISTINCT l.page_id, l.revision, p.kind, p.title, p.position, p.created_at, "
-                    "p.trashed_at, a.title AS artifact_title "
+                    "a.title AS artifact_title "
                     "FROM artifact_revision_links l "
                     "JOIN artifact_pages p ON p.artifact_id = l.artifact_id AND p.id = l.page_id "
                     "JOIN artifacts a ON a.id = l.artifact_id "
@@ -122,7 +143,7 @@ class ArtifactRevisionLinksPgRepository:
                     f"AND {_DISPLAYED} "
                     "ORDER BY p.kind, p.position, p.created_at, l.page_id"
                 ),
-                {"artifact": artifact_id, "refs": refs, "self": exclude_page_id, "trash": include_trashed},
+                {"artifact": artifact_id, "refs": refs, "self": exclude_page_id},
             ).mappings()
             return [dict(row) for row in rows]
 
@@ -141,7 +162,7 @@ class ArtifactRevisionLinksPgRepository:
                     f"{_DISPLAYED} "
                     "GROUP BY t.target"
                 ),
-                {"artifact": artifact_id, "trash": False},
+                {"artifact": artifact_id},
             ).mappings()
             return {str(row["target"]): int(row["sources"]) for row in rows}
 
@@ -171,12 +192,14 @@ class ArtifactRevisionLinksPgRepository:
                     "  v.source_key AS source_key, (a.head_version = v.number) AS displayed "
                     "  FROM artifact_versions v JOIN artifacts a ON a.id = v.artifact_id "
                     "  WHERE v.state = 'live' AND a.import_state IS NULL AND NOT EXISTS ("
-                    "    SELECT 1 FROM artifact_revision_link_scans s WHERE s.page_id = a.home_page_id AND s.revision = v.number) "
+                    "    SELECT 1 FROM artifact_revision_link_scans s "
+                    "    WHERE s.page_id = a.home_page_id AND s.revision = v.number) "
                     "  UNION ALL "
                     "  SELECT p.artifact_id, p.id, pv.number, pv.source_key, (p.head_version = pv.number) "
                     "  FROM artifact_page_versions pv JOIN artifact_pages p ON p.id = pv.page_id "
                     "  WHERE pv.state = 'live' AND p.kind = 'page' AND NOT EXISTS ("
-                    "    SELECT 1 FROM artifact_revision_link_scans s WHERE s.page_id = pv.page_id AND s.revision = pv.number)"
+                    "    SELECT 1 FROM artifact_revision_link_scans s "
+                    "    WHERE s.page_id = pv.page_id AND s.revision = pv.number)"
                     ") u ORDER BY displayed DESC, artifact_id, page_id, revision LIMIT :limit"
                 ),
                 {"limit": limit + len(skip)},

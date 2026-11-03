@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -199,7 +200,7 @@ def test_pinning_the_home_to_an_older_revision_switches_its_edges_and_unpinning_
     assert _back(c, tok, aid, one) == [] and _back(c, tok, aid, two) == ["home"]
 
 
-def test_trashing_a_source_hides_it_from_readers_and_restoring_it_brings_it_back(
+def test_trashing_a_source_hides_it_from_everyone_and_restoring_it_brings_it_back(
     state_backend, seeded_app_both, monkeypatch
 ):
     _pg(state_backend)
@@ -215,12 +216,12 @@ def test_trashing_a_source_hides_it_from_readers_and_restoring_it_brings_it_back
 
     assert c.delete(f"/api/artifacts/{aid}/pages/{source}", headers=owner).status_code == 204
     assert _back(c, reader, aid, target) == []
-    seen = _links(c, owner, aid, target).json()["backlinks"]
-    assert [(row["page_id"], row["trashed"], row["reader_url"]) for row in seen] == [(source, True, None)]
+    assert _back(c, owner, aid, target) == []
+    assert _links(c, owner, aid, target).json()["complete"] is True
 
     assert c.post(f"/api/artifacts/{aid}/pages/{source}/restore", headers=owner).status_code == 204
     assert _back(c, reader, aid, target) == [source]
-    assert [row["trashed"] for row in _links(c, owner, aid, target).json()["backlinks"]] == [False]
+    assert _back(c, owner, aid, target) == [source]
 
 
 def test_trashing_a_target_makes_the_edge_unresolved_for_readers_and_trashed_for_editors(
@@ -268,7 +269,11 @@ def test_an_imported_artifact_carries_the_links_of_every_revision_and_old_ids_re
     }
     scans = _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=copy)
     assert scans == _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 6
-    assert [r[1:] for r in _rows(copy) if r[0] == pages["Notes"]] == [(1, 0, appendix), (2, 0, appendix), (2, 1, "home")]
+    assert [r[1:] for r in _rows(copy) if r[0] == pages["Notes"]] == [
+        (1, 0, appendix),
+        (2, 0, appendix),
+        (2, 1, "home"),
+    ]
 
     assert _back(c, tok, copy, pages["Appendix"]) == [pages["Notes"]]
     assert _back(c, tok, copy, pages["Notes"]) == ["home"]
@@ -296,7 +301,9 @@ def test_the_backfill_resumes_after_an_interruption_and_ends_with_the_same_rows(
     _sql("DELETE FROM jobs WHERE kind = 'artifacts-index'")
     status = _links(c, tok, aid, one)
     assert status.status_code == 200 and status.json()["complete"] is False
-    assert _one("SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND payload_json LIKE '%links_backfill%'") == 1
+    assert (
+        _one("SELECT count(*) FROM jobs WHERE kind = 'artifacts-index' AND payload_json LIKE '%links_backfill%'") == 1
+    )
 
     store = _service().store
     real_get = store.get_bytes
@@ -312,15 +319,15 @@ def test_the_backfill_resumes_after_an_interruption_and_ends_with_the_same_rows(
         "SELECT source_key FROM artifact_page_versions WHERE page_id = :p AND number = 2",
         p=one,
     )
-    first = revision_links.run_backfill(_service())
-    assert first["errors"] == 1 and first["scanned"] >= 1
+    with pytest.raises(RuntimeError, match="will retry"):
+        revision_links.run_backfill(_service())
     assert _links(c, tok, aid, one).json()["complete"] is False
     partial = _rows(aid)
     assert partial and partial != expected
 
     broken["key"] = None
     second = revision_links.run_backfill(_service())
-    assert second["errors"] == 0
+    assert second["scanned"] >= 1
     assert _rows(aid) == expected
     assert _links(c, tok, aid, one).json()["complete"] is True
     assert revision_links.run_backfill(_service())["scanned"] == 0
@@ -394,7 +401,9 @@ def test_the_knowledge_bundle_counts_backlinks_per_page(state_backend, seeded_ap
     assert counts[target] == 2 and counts["home"] == 0 and pages["backlinks_complete"] is True
 
 
-def test_deleting_an_artifact_with_links_and_aliases_removes_every_link_row(state_backend, seeded_app_both, monkeypatch):
+def test_deleting_an_artifact_with_links_and_aliases_removes_every_link_row(
+    state_backend, seeded_app_both, monkeypatch
+):
     _pg(state_backend)
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
@@ -446,9 +455,7 @@ def test_the_downgrade_refuses_while_link_rows_exist_and_runs_without_them(pg_en
         )
         home = _home_id("art1")
         conn.execute(
-            sa.text(
-                "INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision) VALUES ('art1', :h, 1)"
-            ),
+            sa.text("INSERT INTO artifact_revision_link_scans (artifact_id, page_id, revision) VALUES ('art1', :h, 1)"),
             {"h": home},
         )
         conn.execute(
@@ -482,3 +489,187 @@ def test_the_downgrade_refuses_while_link_rows_exist_and_runs_without_them(pg_en
     command.downgrade(cfg, "0475_artifact_page_metadata")
     assert "artifact_revision_links" not in sa.inspect(engine).get_table_names()
     command.upgrade(cfg, "head")
+
+
+def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_missing_blob_ends_as_unreadable(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import revision_links
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    one = _page(c, tok, aid, "One", "# One")
+    _publish(c, tok, aid, f"# Plan {_link(one)}", 1)
+    _publish(c, tok, aid, "# Plan again", 2)
+    _sql("DELETE FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid)
+
+    store = _service().store
+    real_get = store.get_bytes
+    v1 = _one("SELECT source_key FROM artifact_versions WHERE artifact_id = :a AND number = 1", a=aid)
+    v2 = _one("SELECT source_key FROM artifact_versions WHERE artifact_id = :a AND number = 2", a=aid)
+    state = {"mode": "fail"}
+
+    def flaky(key):
+        if key == v1 and state["mode"] == "fail":
+            raise RuntimeError("store is down")
+        if key == v2 and state["mode"] == "gone":
+            return None
+        return real_get(key)
+
+    monkeypatch.setattr(store, "get_bytes", flaky)
+    with pytest.raises(RuntimeError, match="will retry"):
+        revision_links.run_backfill(_service())
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 2
+    state["mode"] = "gone"
+    _sql("DELETE FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 2", h=_home_id(aid))
+    assert revision_links.run_backfill(_service())["scanned"] >= 1
+    assert _one(
+        "SELECT unreadable FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 2", h=_home_id(aid)
+    )
+    assert (
+        _one("SELECT count(*) FROM artifact_revision_links WHERE page_id = :h AND revision = 2", h=_home_id(aid)) == 0
+    )
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 3
+    assert _links(c, tok, aid, one).json()["complete"] is True
+
+
+def test_the_extraction_of_a_huge_source_is_bounded_and_keeps_only_the_cap(state_backend, monkeypatch):
+    _pg(state_backend)
+    from src.artifacts import revision_links
+
+    monkeypatch.setattr(revision_links, "max_links", lambda: 500)
+    source = " ".join(f"[x](agnes-page:ap_{i:032x})" for i in range(64000))
+    started = time.monotonic()
+    found = revision_links.prepare(source.encode())
+    assert time.monotonic() - started < 3
+    assert len(found.targets) == 500 and found.truncated is True
+    assert found.targets[0] == f"ap_{0:032x}"
+
+
+def test_a_backfill_cannot_recreate_the_links_of_a_home_revision_deleted_after_its_blob_was_read(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts import revision_links
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    one = _page(c, tok, aid, "One", "# One")
+    _publish(c, tok, aid, f"# Plan {_link(one)}", 1)
+    _sql("DELETE FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid)
+
+    store = _service().store
+    real_get = store.get_bytes
+    key = _one("SELECT source_key FROM artifact_versions WHERE artifact_id = :a AND number = 1", a=aid)
+
+    def deleting(requested):
+        data = real_get(requested)
+        if requested == key:
+            service = _service()
+            with service.repo.engine.begin() as conn:
+                service.repo.delete_version(conn, aid, 1)
+        return data
+
+    monkeypatch.setattr(store, "get_bytes", deleting)
+    revision_links.run_backfill(_service())
+    assert (
+        _one("SELECT count(*) FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 1", h=_home_id(aid))
+        == 0
+    )
+    assert (
+        _one("SELECT count(*) FROM artifact_revision_links WHERE page_id = :h AND revision = 1", h=_home_id(aid)) == 0
+    )
+
+
+def test_recording_links_takes_the_artifact_lock_before_any_page_lock(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.db_pg import get_engine
+    from src.repositories import artifact_revision_links_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    page = _page(c, tok, aid, "One", "# One")
+    engine = get_engine()
+    done: list[object] = []
+    errors: list[BaseException] = []
+
+    def record() -> None:
+        try:
+            with engine.begin() as conn:
+                done.append(artifact_revision_links_repo().record(conn, aid, page, 1, ["home"]))
+        except BaseException as exc:
+            errors.append(exc)
+
+    _sql("DELETE FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid)
+    with engine.begin() as holder:
+        holder.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :a FOR UPDATE"), {"a": aid})
+        worker = threading.Thread(target=record)
+        worker.start()
+        time.sleep(1)
+        assert worker.is_alive()
+        holder.execute(sa.text("UPDATE artifact_pages SET trashed_at = now() WHERE id = :p"), {"p": page})
+    worker.join(30)
+    assert not errors and done == [True]
+
+
+def test_the_links_route_has_a_stable_shape(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    target = _page(c, tok, aid, "Target", "# Target")
+    source = _page(c, tok, aid, "Source", f"to {_link(target)}")
+    body = _links(c, tok, aid, source).json()
+    assert set(body) == {
+        "artifact_id",
+        "page_id",
+        "canonical_id",
+        "kind",
+        "revision",
+        "complete",
+        "truncated",
+        "outgoing",
+        "backlinks",
+    }
+    assert set(body["outgoing"][0]) == {"target", "state", "page_id", "canonical_id", "kind", "title", "reader_url"}
+    back = _links(c, tok, aid, target).json()["backlinks"][0]
+    assert set(back) == {"page_id", "canonical_id", "kind", "title", "revision", "reader_url"}
+    assert back["page_id"] == source and back["revision"] == 1
+
+
+def test_the_mcp_tool_returns_the_links_route_as_untrusted_data(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    import asyncio
+
+    import httpx
+
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    from app.api import mcp_http
+    from app.api.mcp import foundation_tools
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    target = _page(c, tok, aid, "Target", "# Target")
+    source = _page(c, tok, aid, "Source", f"to {_link(target)}")
+    expected = _links(c, tok, aid, target).json()
+
+    class _Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, **kwargs):
+            assert url.endswith(f"/api/artifacts/{aid}/pages/{target}/links")
+            return httpx.Response(200, json=expected, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(foundation_tools, "_self_call_client", lambda: _Client())
+    result = asyncio.run(mcp_http.mcp.call_tool("artifact_page_links", {"artifact_id": aid, "page_id": target}))
+    text = str(result)
+    assert source in text and "untrusted" in text

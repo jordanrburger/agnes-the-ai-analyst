@@ -1364,6 +1364,7 @@ class ArtifactRevisionLinkScan(Base):
     page_id: Mapped[str] = mapped_column(String, primary_key=True)
     revision: Mapped[int] = mapped_column(Integer, primary_key=True)
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    unreadable: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 

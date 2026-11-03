@@ -5519,14 +5519,17 @@ page, alias, `home`, trashed or unresolved), and finds backlinks as the rows of
 displayed, untrashed source revisions whose `target_ref` is the target's canonical id,
 one of its aliases, or `home`. So an out-of-order finalize, a pin, a trash or restore
 and a target published later all show correctly without a rebuild, and a link to a
-page that does not exist yet is kept. Same artifact only. Readers see only live,
-untrashed sources; editors also see trashed ones marked `trashed`. The answer carries
+page that does not exist yet is kept. Same artifact only. Only live, untrashed sources
+are listed, for editors too. The answer carries
 `complete`; it is false while a displayed revision has no scan row (revisions that
-predate the migration) or a revision was cut at the cap, and reading it queues the
+predate the migration) or a revision was cut at the cap (or at the extraction budget of 512,000 characters of
+inline text), and reading it queues the
 resumable backfill, a payload (`links_backfill`) of the `artifacts-index` job that
 scans unscanned live revisions in batches (blob read outside any transaction, one
-short transaction per revision, idempotent) and re-enqueues itself until none are
-left. The knowledge bundle adds `backlink_count` to every page item and
+short transaction per revision that rechecks the revision still exists after taking the
+artifact lock, idempotent) and re-enqueues itself until none are left. A revision whose
+blob is gone gets an `unreadable` scan row with no links; a transient failure makes the
+job fail so the queue retries it. The knowledge bundle adds `backlink_count` to every page item and
 `pages.backlinks_complete`. All of it sits behind `artifact_knowledge_spaces`. The
 migration's downgrade refuses while link rows exist; deploy with writers stopped.
 

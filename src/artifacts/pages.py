@@ -694,6 +694,7 @@ class ArtifactPagesService:
             )
             with self.repo.engine.begin() as conn:
                 ctx.fence(conn)
+                self.artifacts.repo.get_in(conn, artifact_id, for_update=True)
                 if not self.repo.finalize(
                     conn,
                     page_id,
