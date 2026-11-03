@@ -13,6 +13,7 @@ import {
 } from '../../patterns'
 import {
   useFormSections,
+  type FieldSuggest,
   type FormField,
   type FormSection,
   type FormValues,
@@ -80,7 +81,40 @@ function idFields(row: RegistryRow): FormField[] {
   ]
 }
 
-function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormField[] {
+function datasetSuggest(client: EditClient): FieldSuggest {
+  return {
+    label: 'Discover',
+    busyLabel: 'Discovering…',
+    load: async () => (await client.bigqueryDatasets()).map((value) => ({ value })),
+    loaded: (count) =>
+      `Loaded ${count} ${count === 1 ? 'dataset' : 'datasets'} from the configured BigQuery project`,
+    empty: () => 'The configured BigQuery project has no datasets. Type the dataset name instead.',
+  }
+}
+
+function tableSuggest(client: EditClient): FieldSuggest {
+  return {
+    label: 'List tables',
+    busyLabel: 'Listing…',
+    unavailable: (v) => (val(v, 'dataset').trim() ? null : 'Fill in the dataset first.'),
+    load: async (v) =>
+      (await client.bigqueryTables(val(v, 'dataset').trim())).map((t) => ({
+        value: t.name,
+        label: t.tableType ? `${t.name} (${t.tableType})` : t.name,
+      })),
+    loaded: (count) =>
+      `Loaded ${count} ${count === 1 ? 'table' : 'tables'} from the configured BigQuery project`,
+    empty: (v) =>
+      `No tables or views in ${val(v, 'dataset').trim()} in the configured BigQuery project. Check the dataset name, or type the table name.`,
+    dependsOn: ['dataset'],
+  }
+}
+
+function bqFields(
+  row: RegistryRow,
+  client: EditClient,
+  onBase: () => Promise<string | null>,
+): FormField[] {
   const synced = (v: FormValues) => val(v, 'access') === 'synced'
   const customSql = (v: FormValues) => synced(v) && val(v, 'sync') === 'custom'
   return [
@@ -117,6 +151,7 @@ function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormF
       name: 'dataset',
       label: 'Dataset',
       placeholder: 'e.g. analytics',
+      suggest: datasetSuggest(client),
       visibleWhen: (v) => !customSql(v),
     },
     {
@@ -132,6 +167,7 @@ function bqFields(row: RegistryRow, onBase: () => Promise<string | null>): FormF
       name: 'source_table',
       label: 'Source table / view',
       placeholder: 'e.g. orders',
+      suggest: tableSuggest(client),
       help: 'Table or view name within the dataset. Live access reads a base table through the Storage Read API and a view through the BigQuery jobs API (cost-guarded). Synced access handles both: the scheduler runs SELECT * and writes a parquet.',
       visibleWhen: (v) => !customSql(v),
     },
@@ -438,7 +474,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
     title: SUBTITLE[kind],
     fields:
       kind === 'bigquery'
-        ? bqFields(row, useAsBase)
+        ? bqFields(row, client, useAsBase)
         : kind === 'keboola'
           ? kbFields(row)
           : genericFields(row),
