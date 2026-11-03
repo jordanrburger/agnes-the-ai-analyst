@@ -56604,6 +56604,26 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAssignedAwaitingReporter": {
+        "properties": {
+          "version": {
+            "description": "The `triage.version` the caller read. A stale one answers 409 changed_meanwhile.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "waiting": {
+            "default": true,
+            "description": "True marks an open report as waiting on its reporter; false takes that back and reopens it.",
+            "title": "Waiting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "IssueAssignedAwaitingReporter",
+        "type": "object"
+      },
       "IssueAssignedResolve": {
         "properties": {
           "resolution_note": {
@@ -56646,6 +56666,18 @@
           "filename"
         ],
         "title": "IssueAttachmentRef",
+        "type": "object"
+      },
+      "IssueAwaitingReporter": {
+        "properties": {
+          "waiting": {
+            "default": true,
+            "description": "True marks an open report as waiting on its reporter; false takes that back and reopens it.",
+            "title": "Waiting",
+            "type": "boolean"
+          }
+        },
+        "title": "IssueAwaitingReporter",
         "type": "object"
       },
       "IssueComment": {
@@ -56890,6 +56922,22 @@
         "additionalProperties": true,
         "description": "One report and its comment thread, as ``GET /api/issues/{id}`` returns it.\n\n``participants`` is set while participants are on; ``participant_history`` (every add and removal) only for\nthe report's responders and admins.",
         "properties": {
+          "awaiting_reporter": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mark",
+                  "undo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the caller can do now with the report waiting on its reporter: `mark` an open report, `undo` one that waits. Null when neither: not staff, the switch is off, the support tracker holds it, or it is resolved.",
+            "title": "Awaiting Reporter"
+          },
           "body": {
             "anyOf": [
               {
@@ -134760,7 +134808,10 @@
                   "support_reopen",
                   "support_follow_up",
                   "duplicate",
-                  "duplicate_received"
+                  "duplicate_received",
+                  "await_reporter",
+                  "reporter_replied",
+                  "await_undone"
                 ],
                 "type": "string"
               },
@@ -135065,6 +135116,81 @@
           }
         },
         "summary": "List Issue Queue",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/admin/issues/{issue_id}/awaiting-reporter": {
+      "post": {
+        "description": "Mark an open report as waiting on its reporter, or take that back (admin only).\n\nThe reporter and the participants are notified when it is marked, not when it is taken back. A reply from the\nreporter or a participant returns it to open. `409 externally_managed` for a report the support tracker holds\n(the tracker sets its status), `409 report_resolved`, `409 already_awaiting`, `409 not_awaiting`. Needs the\nswitch on (`404 not_found`).",
+        "operationId": "mark_awaiting_reporter_api_admin_issues__issue_id__awaiting_reporter_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueAwaitingReporter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Awaiting Reporter",
         "tags": [
           "issues"
         ]
@@ -188058,6 +188184,81 @@
           }
         },
         "summary": "Get Comment Attachment",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
+    "/api/issues/{issue_id}/awaiting-reporter": {
+      "post": {
+        "description": "Mark a report assigned to a responder group the caller is in as waiting on its reporter, or take that back.\n\nThe admin route with the responder grant and the same refusals. `version` is the `triage.version` the caller\nread: a report that moved since answers `409 changed_meanwhile`. Needs the switch and responder queues on\n(`404 not_found`); `404 issue_not_found` for a report the caller does not respond to.",
+        "operationId": "mark_assigned_awaiting_reporter_api_issues__issue_id__awaiting_reporter_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueAssignedAwaitingReporter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssueQueueRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Assigned Awaiting Reporter",
         "tags": [
           "issues"
         ]

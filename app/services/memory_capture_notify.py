@@ -80,17 +80,15 @@ def _payload(user_id: str, remembered: int, waiting: int) -> dict[str, Any] | No
 
 def _agent_payload(agent: dict[str, Any], remembered: int, waiting: int) -> dict[str, Any] | None:
     name = str(agent.get("name") or "Your agent")
-    review = f"agnes agent memory list {agent.get('slug') or agent['id']}"
     if remembered:
         title = f"{name} learned {_count(remembered, 'lesson')} from its conversations"
         body = row_body(
-            "Every caller of the agent gets them",
+            "Everyone who runs the agent gets them",
             f"{waiting} more waiting for you" if waiting else None,
-            f"Review them with {review}",
         )
     elif waiting:
         title = f"{_count(waiting, 'lesson')} for {name} {_waits(waiting)} waiting for you"
-        body = row_body("Save or dismiss them", f"Review them with {review} --status pending")
+        body = row_body("Save or dismiss them")
     else:
         return None
     agent_id = str(agent["id"])

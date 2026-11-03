@@ -3590,6 +3590,23 @@ class TestIssueReportsSmoke:
             return
         assert r.status_code == 404 and r.json()["detail"]["error"] == "not_found", r.text
 
+    def test_awaiting_reporter(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        s = seeded_app_both
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "issue_awaiting_reporter" or real(name))
+        h = _admin_headers(s)
+        assigned = s["client"].post("/api/issues/iss_x/awaiting-reporter", json={"version": 1}, headers=h)
+        if s["backend"] != "pg":
+            _assert_issue_501(assigned)
+            _assert_issue_501(s["client"].post("/api/admin/issues/iss_x/awaiting-reporter", json={}, headers=h))
+            return
+        assert assigned.status_code == 404 and assigned.json()["detail"]["error"] == "not_found", assigned.text
+        row = self._file(s).json()
+        marked = s["client"].post(f"/api/admin/issues/{row['id']}/awaiting-reporter", json={}, headers=h)
+        assert marked.status_code == 200 and marked.json()["status"] == "awaiting_customer", marked.text
+
     def test_screenshot_roundtrip(self, seeded_app_both, tmp_path, monkeypatch):
         s = seeded_app_both
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

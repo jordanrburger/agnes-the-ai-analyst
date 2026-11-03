@@ -361,6 +361,34 @@ describe('AdminIssuesPage', () => {
     await toastShown('Resolved #42.', 'success')
   })
 
+  it('offers Mark waiting on reporter only when the server allows it, and sends it', async () => {
+    let posted: unknown = null
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, awaiting_reporter: 'mark' }),
+        'POST /api/admin/issues/i1/awaiting-reporter': async (req) => {
+          posted = await req.json()
+          return json({ ...OPEN_ONE, status: 'awaiting_customer' })
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.click(
+      await within(panel).findByRole('button', { name: 'Mark waiting on reporter' }),
+    )
+    await waitFor(() => expect(posted).toEqual({ waiting: true }))
+    await toastShown('Marked #42 waiting on its reporter.', 'success')
+  })
+
+  it('offers no waiting action when the server does not', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByRole('button', { name: 'Resolve' })
+    expect(within(panel).queryByRole('button', { name: 'Mark waiting on reporter' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Back to open' })).toBeNull()
+  })
+
   it('says a tracked report is resolved in its tracker and offers no Resolve button', async () => {
     mount(
       {

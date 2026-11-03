@@ -25,6 +25,7 @@ import {
   DAY_EMPTY,
   DAY_HEADING,
   NEEDS_EMPTY,
+  NEEDS_SHOWN,
   canJoin,
   isExternal,
   needsYouMore,
@@ -419,14 +420,14 @@ export function NeedsYouCard({
   now = new Date(),
   onRetry,
 }: {
-  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean }
+  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean; inboxTotal?: number }
   total?: number
   now?: Date
   onRetry?: () => void
 }) {
   const count = group.state === 'ready' ? (total ?? group.items.length) : 0
   const shown = group.state === 'ready' ? group.items : []
-  const more = group.counts ? needsYouMore(group.counts, shown) : []
+  const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
   const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard
@@ -440,7 +441,7 @@ export function NeedsYouCard({
       )}
       {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you" actions="hover">
+          <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
             {shown.map((item) => (
               <NeedItemRow key={item.id} item={item} now={now} opensRow />
             ))}

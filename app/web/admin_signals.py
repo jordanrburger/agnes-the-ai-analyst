@@ -109,6 +109,9 @@ class Signal:
     href: str
     blurb: str
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "blurb", self.blurb[:1].upper() + self.blurb[1:])
+
 
 @dataclass(frozen=True)
 class SignalSpec:

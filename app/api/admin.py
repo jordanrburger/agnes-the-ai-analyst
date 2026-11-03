@@ -7698,6 +7698,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rows already imported stay stored. Needs a Postgres-backed instance."
             ),
         },
+        "library_upload_scan_ocr": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_upload_scan_ocr", False),
+            "hint": (
+                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
+                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
+                "rejects such a PDF as a scan."
+            ),
+        },
         "open_counts": {
             "kind": "bool",
             "default": _flag_default("features", "open_counts", False),
@@ -8299,6 +8308,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The reporter, a responder or an admin adds other users to an issue report as participants: they "
                 "see it, reply on it and get its notifications, under Shared with me on My reports. At most 20 per "
                 "report. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "issue_awaiting_reporter": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_awaiting_reporter", False),
+            "hint": (
+                "An admin, or a responder of the report, marks an open report as waiting on its reporter, who is "
+                "notified; a reply from the reporter returns it to open. Not offered for a report the support "
+                "tracker holds. OFF by default. Takes effect on the next request."
             ),
         },
         "issue_duplicates": {

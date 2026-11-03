@@ -27,7 +27,8 @@ Click a meeting or an issue to open it in a panel beside Home (the whole screen 
 - **Ask in chat** on a meeting, or **Help me** on an issue, opens a chat about it, with the brief included. **Open in Calendar** or **Open in Linear** goes to the original, and **Join** appears shortly before a meeting with a call link.
 - **From your agents**: the latest report of each of your schedules from the last seven days, as one headline sentence.
 - **Your numbers**: the numbers you pinned, each with its value, change, trend and how fresh it is.
-- **Recent chats and artifacts** to pick up where you left off.
+- **Recent chats** to pick up where you left off.
+- **Your artifacts**: the artifacts you made, last edited first. Artifacts others shared with you are on [Artifacts](/artifacts).
 
 ## Arranging Home
 
@@ -38,6 +39,15 @@ Your arrangement is kept with your account, so it follows you to another browser
 ## Pinning a number
 
 A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. **Add a number** on Home lists every such query you can read; pick one and it becomes a tile. You can pin up to eight.
+
+**Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again. The card offers the way out that fits the failure:
+
+- **The data source didn't answer**: **Try again** runs the number once more.
+- **The query is broken** and you can edit the artifact: **Fix with {{ brand }}** puts a request to fix that query, with its error, in the box on Home; **Open artifact** takes you to it. If you can't edit the artifact, the card names its owner, who can fix it.
+- **The artifact used up today's refreshes**: it works again tomorrow.
+- **Show details** shows the error exactly as the data source returned it.
+
+When there is nothing to pick, or the number you want doesn't exist yet, choose **Ask {{ brand }} to track a number…** at the top of the list: it puts a request in the box on Home for you to finish and send, and {{ brand }} builds an artifact with live data you can then pin. An artifact you can already open shows up here once its owner, or someone who can edit it, turns its live data on in the artifact's Data panel (see [Live data](/documentation/artifacts#live-data)).
 
 - A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
 - **Open** goes to the artifact, and **Ask why** starts a chat about the number.

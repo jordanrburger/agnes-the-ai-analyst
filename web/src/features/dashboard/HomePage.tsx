@@ -26,7 +26,7 @@ import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
 import { toast } from '../../patterns/toast'
-import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
+import { movedOrder, movedSentence, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { DayPanelProvider } from './DayPanel'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
@@ -305,18 +305,24 @@ function PickUp({ client }: { client: Client }) {
   const link = { label: 'All artifacts', href: '/artifacts' }
   if (artifacts.isError)
     return (
-      <LandingCard title="Recent artifacts" link={link}>
+      <LandingCard title="Your artifacts" link={link}>
         <SectionFailed
-          title="Your recent artifacts didn’t load"
+          title="Your artifacts didn’t load"
           onRetry={() => void artifacts.refetch()}
         />
       </LandingCard>
     )
   if (items.length === 0 && !artifacts.isPending)
-    return <LandingCard title="Recent artifacts" link={link} empty="No artifacts yet" />
+    return (
+      <LandingCard
+        title="Your artifacts"
+        link={link}
+        empty="You haven’t made one yet. Ones shared with you are in All artifacts"
+      />
+    )
   return (
     <LandingSection
-      title="Recent artifacts"
+      title="Your artifacts"
       aside={
         <AppLink href={link.href} className="landing-card__link">
           {link.label}
@@ -324,7 +330,7 @@ function PickUp({ client }: { client: Client }) {
       }
     >
       <LandingArtifacts
-        label="Artifacts you worked on recently"
+        label="Artifacts you made, last edited first"
         items={items}
         loading={artifacts.isPending}
       />
@@ -619,17 +625,18 @@ export function HomeBlocks({
   const flag = (key: HomeSection) => {
     const moved = flagged.get(key)
     if (!moved) return undefined
+    const why = movedSentence(sectionLabel(key), moved.reason, editing)
     return editing ? (
       <>
         <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>because {moved.reason}. Here it stays in your order.</span>
+        <span>{why}</span>
       </>
     ) : (
       <>
         <span className="landing-arrange__flag-label">Moved up today</span>
-        <span>{moved.reason}</span>
+        <span>{why}</span>
         <ButtonInline color="link" onClick={() => keep(key)}>
-          Keep my order
+          Keep my usual order
         </ButtonInline>
       </>
     )

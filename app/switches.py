@@ -472,6 +472,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="issue_awaiting_reporter",
+        purpose="rollout",
+        issue=6412,
+        introduced="2026-11-03",
+        config_keys=("features", "issue_awaiting_reporter"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Mark an issue report as waiting on its reporter: an admin, or with issue responders on a responder of "
+            "the report, moves an open report to awaiting_customer, and the reporter and participants get the "
+            'notification "Waiting for your reply". A reply from the reporter or a participant, or the same staff '
+            "taking it back, returns it to open. Refused for a report the support tracker holds, whose status the "
+            "tracker sets. Each move and return is in the responder history. Off: the action is not offered and its "
+            "routes answer 404, and a reply leaves the status as it is. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_duplicates",
         purpose="rollout",
         issue=6172,
@@ -3885,6 +3906,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the promote and draft actions answer 404; withdraw still takes back a suggestion already "
             "sent, and promotions already submitted keep settling. Needs corporate memory and session "
             "analysis. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="library_upload_scan_ocr",
+        purpose="rollout",
+        issue=6418,
+        introduced="2026-11-03",
+        config_keys=("features", "library_upload_scan_ocr"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Scan OCR for files uploaded to a collection: a PDF with no text layer (page images only) is "
+            "transcribed by the vision model, with the same settings, triage and cost gate as a SharePoint "
+            "crawl, when `extraction.scan_ocr.enabled` is on too. A transcription that fails leaves the file "
+            "in Needs review with the reason. Off, or with scan OCR off: such a PDF is rejected as a scan, as "
+            "before. Read on every upload."
         ),
     ),
 )
