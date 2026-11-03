@@ -527,8 +527,26 @@ def test_a_historical_revision_that_failed_once_is_scanned_by_the_retry_and_a_mi
     assert revision_links.run_backfill(_service())["scanned"] == 0
     assert _links(c, tok, aid, one).json()["complete"] is True
 
-    _sql("UPDATE artifact_revision_link_scans SET attempts = 4, retry_at = now() - interval '1 second' WHERE NOT done")
-    assert revision_links.run_backfill(_service())["failed"] == 1
+    scheduled: list = []
+    monkeypatch.setattr(
+        revision_links, "enqueue_backfill", lambda *, continuation=False, run_at=None: scheduled.append(run_at)
+    )
+    monkeypatch.setattr(revision_links, "BACKFILL_BACKOFF_S", 1)
+    _sql("UPDATE artifact_revision_link_scans SET retry_at = NULL WHERE NOT done")
+    _sql("DELETE FROM artifact_revision_link_scans WHERE NOT done")
+    runs = 0
+    while runs < 12:
+        runs += 1
+        scheduled.clear()
+        revision_links.run_backfill(_service())
+        if not scheduled:
+            break
+        assert len(scheduled) == 1 and scheduled[0] is not None
+        pending = _one("SELECT min(retry_at) FROM artifact_revision_link_scans WHERE NOT done")
+        assert scheduled[0] == pending
+        wait = (pending - _one("SELECT now()")).total_seconds()
+        time.sleep(max(wait, 0) + 0.05)
+    assert runs == 5
     final = _sql(
         "SELECT done, unreadable, attempts FROM artifact_revision_link_scans WHERE page_id = :h AND revision = 1",
         h=_home_id(aid),
@@ -662,6 +680,7 @@ def test_real_publishes_take_the_artifact_lock_before_the_version_and_page_rows(
             actor=OWNER,
             artifact_id=aid,
             content={"markdown": "# Plan 2"},
+            keywords=["lock"],
             title=None,
             note=None,
             base_version=1,
@@ -695,6 +714,47 @@ def test_real_publishes_take_the_artifact_lock_before_the_version_and_page_rows(
     worker.join(60)
     assert not worker.is_alive() and not isinstance(results[-1], BaseException), results
     assert _one("SELECT head_version FROM artifact_pages WHERE id = :p", p=page) == 2
+
+
+def test_an_import_finalizes_its_page_revisions_without_deadlocking_against_an_artifact_lock(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from src.artifacts.transfer_import import run_import
+    from tests.db_pg.test_artifact_import_pg import _post
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = c.post("/api/artifacts", json={"markdown": "# Plan"}, headers=tok).json()["id"]
+    page = _page(c, tok, aid, "One", "# One")
+    _publish(c, tok, aid, f"# Plan {_link(page)}", 1)
+    archive = _export(c, tok, aid)
+    accepted = _post(c, tok, archive)
+    assert accepted.status_code == 202, accepted.text
+    copy = accepted.json()["artifact_id"]
+
+    entered, release = _gated_upload(monkeypatch, "/pages/")
+    results: list = []
+
+    def target():
+        try:
+            results.append(run_import(copy))
+        except BaseException as exc:
+            results.append(exc)
+
+    worker = threading.Thread(target=target)
+    worker.start()
+    _contend(
+        entered,
+        release,
+        copy,
+        "UPDATE artifact_page_versions SET note = 'touched' "
+        "WHERE page_id IN (SELECT id FROM artifact_pages WHERE artifact_id = :a)",
+        {"a": copy},
+    )
+    worker.join(120)
+    assert not worker.is_alive() and results and results[-1]["status"] == "complete", results
+    assert _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=copy) == 3
 
 
 def test_recording_links_takes_the_artifact_lock_before_any_page_lock(state_backend, seeded_app_both, monkeypatch):

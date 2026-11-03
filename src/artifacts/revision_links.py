@@ -51,16 +51,13 @@ def record(conn: Any, artifact_id: str, page_id: str, revision: int, links: Revi
     repo.record(conn, artifact_id, page_id, revision, list(links.targets), truncation=links.truncation)
 
 
-def enqueue_backfill(*, continuation: bool = False, delay_seconds: int = 0) -> None:
+def enqueue_backfill(*, continuation: bool = False, run_at: Any = None) -> None:
     try:
-        from datetime import UTC, datetime, timedelta
-
         from src.artifacts.ids import prefixed
         from src.repositories import jobs_repo
 
         key = prefixed("artifacts-links-backfill") if continuation else "artifacts-links-backfill"
-        run_after = datetime.now(UTC) + timedelta(seconds=delay_seconds) if delay_seconds else None
-        jobs_repo().enqueue("artifacts-index", {"links_backfill": True}, idempotency_key=key, run_after=run_after)
+        jobs_repo().enqueue("artifacts-index", {"links_backfill": True}, idempotency_key=key, run_after=run_at)
     except Exception:
         log.exception("artifacts: could not enqueue the page link backfill")
 
@@ -117,11 +114,17 @@ def run_backfill(svc: Any) -> dict:
                 except Exception:
                     log.exception("artifacts: could not record the failed link scan of %s@%s", key[0], key[1])
     more = not exhausted and bool(repo.unscanned(1, skip=skip))
-    if errors:
-        enqueue_backfill(continuation=True, delay_seconds=BACKFILL_BACKOFF_S)
-    elif done and more:
+    waiting = repo.next_retry_at()
+    if done and more:
         enqueue_backfill(continuation=True)
-    return {"status": "links-backfill", "scanned": done, "failed": errors, "continued": bool(errors or (done and more))}
+    elif waiting is not None:
+        enqueue_backfill(continuation=True, run_at=waiting)
+    return {
+        "status": "links-backfill",
+        "scanned": done,
+        "failed": errors,
+        "continued": bool((done and more) or waiting is not None),
+    }
 
 
 def _url(base: str | None, kind: str, page_id: str) -> str | None:

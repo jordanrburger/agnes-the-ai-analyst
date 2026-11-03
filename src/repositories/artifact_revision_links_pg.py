@@ -109,6 +109,15 @@ class ArtifactRevisionLinksPgRepository:
         ).first()
         return None if row is None else bool(row[0])
 
+    def next_retry_at(self) -> Any:
+        with self.engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT min(retry_at) FROM artifact_revision_link_scans s WHERE NOT s.done AND EXISTS ("
+                    "SELECT 1 FROM artifacts a WHERE a.id = s.artifact_id)"
+                )
+            ).scalar()
+
     def outgoing(self, artifact_id: str, page_id: str, revision: int) -> tuple[bool, str | None, builtins.list[str]]:
         with self.engine.connect() as conn:
             scan = (
