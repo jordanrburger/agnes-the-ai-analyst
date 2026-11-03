@@ -55,30 +55,44 @@ function writeObtainedClipboard(obtained: Promise<string>): Promise<void> {
   }
 }
 
-function settle(written: Promise<void>, { copied = COPIED, failed = COPY_BLOCKED }: CopyMessages) {
+const SHOWN_ON_FAILURE = 300
+
+function settle(
+  written: Promise<void>,
+  { copied = COPIED, failed = COPY_BLOCKED }: CopyMessages,
+  text?: string,
+) {
   return written.then(
     () => {
       if (copied) toast.success(copied)
       return true
     },
     () => {
-      if (failed) toast.error(failed)
+      if (failed) {
+        const shown = text !== undefined && text.length <= SHOWN_ON_FAILURE
+        toast.error(failed, shown ? { description: text } : {})
+      }
       return false
     },
   )
 }
 
 export function copyText(text: string, messages: CopyMessages = {}): Promise<boolean> {
-  return settle(writeClipboard(text), messages)
+  return settle(writeClipboard(text), messages, text)
 }
 
-export function copyObtained(obtained: Promise<string>, messages: CopyMessages = {}): Promise<boolean> {
+export function copyObtained(
+  obtained: Promise<string>,
+  messages: CopyMessages = {},
+): Promise<boolean> {
   return settle(writeObtainedClipboard(obtained), messages)
 }
 
 export function publishedText(link: string, copied: boolean): string {
   if (!link) return 'Published to your Artifacts'
-  return copied ? `Published, link copied — ${link}` : `Published — ${link}`
+  return copied
+    ? `Published, link copied — ${link}`
+    : `Published — ${link}. The browser blocked the clipboard, so copy the link from here.`
 }
 
 export function readClipboardText(): Promise<string> {
@@ -94,11 +108,9 @@ export function useCopy(resetAfter = 2000) {
   const copy = useCallback(
     async (text: string, messages: CopyMessages = {}) => {
       const ok = await copyText(text, { copied: null, ...messages })
-      if (ok) {
-        setCopied(true)
-        window.clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => setCopied(false), resetAfter)
-      }
+      window.clearTimeout(timer.current)
+      setCopied(ok)
+      if (ok) timer.current = window.setTimeout(() => setCopied(false), resetAfter)
       return ok
     },
     [resetAfter],

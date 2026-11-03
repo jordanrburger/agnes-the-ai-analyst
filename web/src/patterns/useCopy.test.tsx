@@ -25,7 +25,7 @@ describe('copy-confirms', () => {
     stubClipboard(vi.fn().mockRejectedValue(new Error('denied')))
     document.execCommand = vi.fn().mockReturnValue(false)
     await expect(copyText('abc')).resolves.toBe(false)
-    expect(toast.error).toHaveBeenCalledWith(COPY_BLOCKED)
+    expect(toast.error).toHaveBeenCalledWith(COPY_BLOCKED, { description: 'abc' })
   })
 
   it('lets useCopy confirm in place and reset', async () => {

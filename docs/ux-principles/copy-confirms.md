@@ -12,10 +12,11 @@
 
 **Enforcement:**
 
-- spa: structure. `web/src/patterns/useCopy.ts` owns every clipboard write: `copyText` and `copyObtained` (a value that is still being created) toast the outcome and return whether it worked, `useCopy` gives a control a `copied` state that resets, and `CopyValue` is built on them. A caller that confirms in place passes `copied: null`, and one that shows the failure in place passes `failed: null` and acts on the returned `false`. Lint: `web/eslint.config.js` refuses `navigator.clipboard` and `copyToClipboard` from `@keboola/design` everywhere in `web/src` outside `web/src/patterns/`. Test: `web/src/patterns/useCopy.test.tsx`.
+- spa: structure. `web/src/patterns/useCopy.ts` owns every clipboard write: `copyText` and `copyObtained` (a value that is still being created) toast the outcome and return whether it worked (a failure toast carries the text itself when it is short, such as a link from a menu, so it can be selected there), `useCopy` gives a control a `copied` state that resets, and `CopyValue` is built on them. A caller that confirms in place passes `copied: null`, and one that shows the failure in place passes `failed: null` and acts on the returned `false`. Lint: `web/eslint.config.js` refuses `navigator.clipboard` and `copyToClipboard` from `@keboola/design` everywhere in `web/src` outside `web/src/patterns/`. Test: `web/src/patterns/useCopy.test.tsx`.
 - jinja: review only. A Jinja page that copies uses `window.appToast` for the confirmation and the failure.
 
 **Known gaps:**
 
 - Jinja pages and the scripts the Artifacts reader host injects are not checked.
 - Nothing checks that a caller passing `failed: null` really shows the failure.
+- `CopyField` from `@keboola/design` (inside `CopyValue`, and used directly in `AgentPrompt`, `WatchChannelDialog` and `EditorSetup`) confirms in place but has no failure callback; on a blocked clipboard its value stays on screen to select, but nothing says the copy failed.
