@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema'
 import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatPercent } from '../../patterns/numberFormat'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 
@@ -68,7 +69,8 @@ export function formatValue(value: number, unit: string | null): string {
       notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
       maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
     }).format(value)
-  if (unit === '%') return `${value.toFixed(Number.isInteger(value) ? 0 : 1)}%`
+  if (unit === '%')
+    return formatPercent(value / 100, { digits: Number.isInteger(value) ? 0 : 1, fixed: true })
   return new Intl.NumberFormat('en', {
     notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
     maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
@@ -77,10 +79,11 @@ export function formatValue(value: number, unit: string | null): string {
 
 function percent(value: number, base: number): string {
   const pct = Math.abs(((value - base) / Math.abs(base)) * 100)
-  return `${pct.toFixed(pct < 10 ? 1 : 0)}%`
+  return formatPercent(pct / 100, { digits: pct < 10 ? 1 : 0, fixed: true })
 }
 
-const points = (value: number, base: number) => `${Math.abs(value - base).toFixed(1)} pt`
+const points = (value: number, base: number) =>
+  `${formatNumber(Math.abs(value - base), { digits: 1, fixed: true })} pt`
 
 export function changeOf(
   value: number,

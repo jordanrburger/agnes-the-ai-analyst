@@ -14,6 +14,7 @@ import {
 } from './approvalModel'
 import { humanize, isObj, originText } from './present'
 import type { FieldOrigin } from './types'
+import { formatNumber } from '../../patterns/numberFormat'
 
 function Text({
   text,
@@ -26,7 +27,7 @@ function Text({
 }) {
   const [all, setAll] = useState(false)
   const partial = !all && text.length > PREVIEW_CHARS
-  const total = text.length.toLocaleString()
+  const total = formatNumber(text.length)
   const shown = partial ? previewOf(text) : text
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
@@ -35,7 +36,7 @@ function Text({
         <div className="tw:flex tw:items-center tw:gap-2">
           {partial && (
             <span className="tw:text-muted-foreground tw:text-xs">
-              Partial preview: {previewOf(text).length.toLocaleString()} of {total} characters.
+              Partial preview: {formatNumber(previewOf(text).length)} of {total} characters.
             </span>
           )}
           <ButtonInline color="muted" aria-expanded={all} onClick={() => setAll(!all)}>

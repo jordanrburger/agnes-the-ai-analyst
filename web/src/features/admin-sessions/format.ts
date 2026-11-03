@@ -1,5 +1,6 @@
 import type { SessionKpis, SessionRow, SessionSearch, SessionsFilters } from './api'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber, formatPercent, formatUsd } from '../../patterns/numberFormat'
 
 export const WINDOWS = [
   { value: '1440', label: 'Last 24h' },
@@ -14,29 +15,29 @@ export function windowLabel(minutes: number): string {
 }
 
 export function fmtN(n: number | null | undefined): string {
-  return n == null ? '—' : n.toLocaleString()
+  return n == null ? '—' : formatNumber(n)
 }
 
 export function fmtDuration(s: number | null | undefined): string {
   if (s == null) return '—'
   if (s < 60) return `${Math.round(s)}s`
-  if (s < 3600) return `${(s / 60).toFixed(1)}m`
-  return `${(s / 3600).toFixed(1)}h`
+  if (s < 3600) return `${formatNumber(s / 60, { digits: 1, fixed: true })}m`
+  return `${formatNumber(s / 3600, { digits: 1, fixed: true })}h`
 }
 
 export function fmtTokens(n: number | null | undefined): string {
   if (n == null) return '—'
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`
+  if (n >= 1_000_000) return `${formatNumber(n / 1_000_000, { digits: 1, fixed: true })}M`
+  if (n >= 1_000) return `${formatNumber(n / 1_000, { digits: 1, fixed: true })}k`
   return String(n)
 }
 
 export function fmtCost(usd: number | null | undefined): string {
   if (usd == null) return '—'
   if (usd === 0) return '$0'
-  if (usd < 0.01) return `$${usd.toFixed(4)}`
-  if (usd < 100) return `$${usd.toFixed(2)}`
-  return `$${Math.round(usd).toLocaleString()}`
+  if (usd < 0.01) return formatUsd(usd, 4)
+  if (usd < 100) return formatUsd(usd)
+  return formatUsd(usd, 0)
 }
 
 const FILTER_LABELS: [keyof SessionsFilters, string][] = [
@@ -84,7 +85,7 @@ export function narrative(k: SessionKpis, f: SessionsFilters, searching: boolean
       `${pluralize(k.sessions_total, 'session', 'sessions')} in ${win}`,
       pluralize(k.distinct_users, 'user', 'users'),
       `${fmtN(k.error_sessions)} with errors`,
-      `tool error rate ${(k.tool_error_rate * 100).toFixed(2)}%`,
+      `tool error rate ${formatPercent(k.tool_error_rate, { digits: 2, fixed: true })}`,
       costPhrase(k),
     ].join(' · ') + suffix
   )

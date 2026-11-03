@@ -15,6 +15,7 @@ import type { StatusTone } from '../../patterns/statusWords'
 import { toast } from '../../patterns/toast'
 import { cacheApi, warmupInProgress, type WarmupRow, type WarmupState } from './cacheApi'
 import { pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 const KEY = ['admin-tables', 'cache-warmup']
 
@@ -60,7 +61,11 @@ function LogRows({ rows }: { rows: WarmupRow[] }) {
             mark={<StatusMark tone={mark.tone} label={mark.label} compact quiet />}
             note={row.error || undefined}
             noteTone="danger"
-            meta={row.duration_ms ? `${(row.duration_ms / 1000).toFixed(1)} s` : undefined}
+            meta={
+              row.duration_ms
+                ? `${formatNumber(row.duration_ms / 1000, { digits: 1, fixed: true })} s`
+                : undefined
+            }
           />
         )
       })}

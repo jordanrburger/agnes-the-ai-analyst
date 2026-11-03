@@ -1,6 +1,7 @@
 import type { StatusTone } from '../../patterns'
 import type { CollectionFile, CollectionPage, FileStatus } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const STATUS_LABEL: Record<FileStatus, string> = {
   indexed: 'Indexed',
@@ -98,7 +99,7 @@ export const REINDEX_REFUSALS: Record<string, string> = {
 }
 
 export const reindexSizeText = (level: string, files: number): string => {
-  const n = new Intl.NumberFormat('en-US').format(files)
+  const n = formatNumber(files)
   return level === 'warning'
     ? `This folder has about ${n} files. Reindexing it may take hours. Reindex a subfolder instead if you can.`
     : `This folder has about ${n} files. Reindexing it may take several minutes. A subfolder is faster.`

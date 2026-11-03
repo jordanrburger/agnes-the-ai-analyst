@@ -176,9 +176,15 @@ export function LibraryOrbit({
         const y = 50 + (x0 * Math.sin(TILT) + y0 * Math.cos(TILT)) * ASPECT
         const depth = (Math.sin(node.angle) + 1) / 2
         const tile = tiles.get(node.key)!
-        tile.style.transform = `translate(${((x / 100) * width).toFixed(1)}px, ${((y / 100) * height).toFixed(1)}px)`
-        tile.style.setProperty('--depth-scale', (0.78 + depth * 0.3).toFixed(3))
-        tile.style.setProperty('--depth-opacity', (0.5 + depth * 0.5).toFixed(2))
+        tile.style.transform = `translate(${Math.round((x * width) / 10) / 10}px, ${Math.round((y * height) / 10) / 10}px)`
+        tile.style.setProperty(
+          '--depth-scale',
+          String(Math.round((0.78 + depth * 0.3) * 1000) / 1000),
+        )
+        tile.style.setProperty(
+          '--depth-opacity',
+          String(Math.round((0.5 + depth * 0.5) * 100) / 100),
+        )
         const z = String(depth > 0.5 ? 10 + Math.round(depth * 10) : 2)
         if (z !== node.z) {
           node.z = z

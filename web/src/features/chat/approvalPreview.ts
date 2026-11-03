@@ -1,4 +1,6 @@
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
+import { formatBytes as bytesText } from '../../patterns/numberFormat'
 type Rec = Record<string, unknown>
 
 export interface ApprovalCard {
@@ -94,15 +96,9 @@ const httpUrl = (value: unknown): string | null =>
 
 const quoted = (s: string) => `“${s}”`
 
-const formatBytes = (n: unknown): string | null => {
-  if (!isInt(n) || n < 0) return null
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`
-}
+const formatBytes = (n: unknown): string | null => (isInt(n) && n >= 0 ? bytesText(n) : null)
 
-const formatRows = (n: unknown): string | null =>
-  isInt(n) && n > 0 ? n.toLocaleString('en-US') : null
+const formatRows = (n: unknown): string | null => (isInt(n) && n > 0 ? formatNumber(n) : null)
 
 const names = (list: unknown): string => {
   if (!Array.isArray(list)) return ''
@@ -114,7 +110,7 @@ const cutNotice = (what: string, shown: number, total: number | null): string =>
   if (total === null || total <= shown) {
     return `${what} is longer than shown here; the rest is not shown and cannot be inspected on this card.`
   }
-  return `${what} is longer than shown here; the remaining ${(total - shown).toLocaleString('en-US')} characters are not shown and cannot be inspected on this card.`
+  return `${what} is longer than shown here; the remaining ${formatNumber(total - shown)} characters are not shown and cannot be inspected on this card.`
 }
 
 const changedQuery = (entry: unknown): string | null => {

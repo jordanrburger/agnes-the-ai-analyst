@@ -6,6 +6,7 @@ import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/m
 import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
 import { changeOf, tileLabel, tileView } from './tileView'
 import type { MetricChange } from '../../patterns/MetricTile'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export const DAY_ROWS_SHOWN = 4
 export const AGENT_RESULTS_SHOWN = 4
@@ -419,7 +420,7 @@ export function numberQuestion(label: string, change: string, movement: 'up' | '
   const match = FIGURE.exec(change)
   const amount = match ? Number.parseFloat(match[1]!.replace(/,/g, '')) : NaN
   const figure = Number.isFinite(amount)
-    ? `${Number.isInteger(amount) || amount >= 10 ? Math.round(amount) : amount.toFixed(1)}${match![2] === 'pt' ? ' pt' : '%'}`
+    ? `${Number.isInteger(amount) || amount >= 10 ? Math.round(amount) : formatNumber(amount, { digits: 1, fixed: true })}${match![2] === 'pt' ? ' pt' : '%'}`
     : null
   if (/target/i.test(change))
     return figure
@@ -571,7 +572,7 @@ export function figureChange(
     return {
       movement,
       tone: 'neutral',
-      text: `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} pt vs last report`,
+      text: `${points > 0 ? '+' : '−'}${formatNumber(Math.abs(points), { digits: 1, fixed: true })} pt vs last report`,
     }
   }
   const change = changeOf(now.amount, {

@@ -2,6 +2,7 @@ import { durationText } from '../../patterns/moment'
 import { FINISHED_WORD, type StatusTone } from '../../patterns/statusWords'
 import type { components } from '../../api/schema'
 import { pluralWord } from '../../patterns/pluralize'
+import { formatNumber } from '../../patterns/numberFormat'
 
 export type SpRun = components['schemas']['ExtractionRunOut']
 export type SpRunDetail = components['schemas']['ExtractionRunDetailOut']
@@ -145,13 +146,13 @@ export function triggerText(trigger: unknown): string {
   return typeof trigger === 'string' ? (TRIGGER[trigger] ?? '') : ''
 }
 
-const count = (n: number | null | undefined) => (n ?? 0).toLocaleString()
+const count = (n: number | null | undefined) => formatNumber(n ?? 0)
 
 function etaText(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return ''
   if (seconds < 90) return `${Math.round(seconds)} s`
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`
-  return `${(seconds / 3600).toFixed(1)} h`
+  return `${formatNumber(seconds / 3600, { digits: 1, fixed: true })} h`
 }
 
 export function isFactsPhase(run: SpRun): boolean {
@@ -173,7 +174,7 @@ export function liveLine(status: SpStatus): string | null {
     `Running · ${count(done)}${expected !== null ? ` of ≈ ${count(expected)}` : ''} documents`,
   ]
   if (rate !== null && rate > 0) {
-    parts.push(`${rate.toFixed(rate < 10 ? 1 : 0)} documents/min`)
+    parts.push(`${formatNumber(rate, { digits: rate < 10 ? 1 : 0, fixed: true })} documents/min`)
     if (expected !== null && expected > done) {
       const eta = etaText(((expected - done) / rate) * 60)
       if (eta) parts.push(`about ${eta} left`)
@@ -433,11 +434,11 @@ export function factsLines(status: SpStatus): { text: string; warn: boolean }[] 
     if (status.facts_passes_total !== null && status.facts_passes_total > 1)
       parts.push(`${status.facts_passes_running ?? 0}/${status.facts_passes_total} passes running`)
     if (status.facts_docs_per_hour !== null)
-      parts.push(`${Math.round(status.facts_docs_per_hour).toLocaleString()} documents/h`)
+      parts.push(`${formatNumber(Math.round(status.facts_docs_per_hour))} documents/h`)
     const eta = factsEta(status.facts_eta_seconds)
     if (eta) parts.push(`ETA ${eta}`)
     lines.push({
-      text: `${n.toLocaleString()} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
+      text: `${formatNumber(n)} ${pluralWord(n, 'document')} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
       warn: !status.facts_pass_running,
     })
   } else if (!job) {
@@ -460,7 +461,7 @@ export function runDiagnostics(run: SpRun | null): RunDiagnostics {
   if (throttled) {
     const waited = num(r.throttle_wait_s)
     warnings.push(
-      `Throttled — ${throttled.toLocaleString()}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
+      `Throttled — ${formatNumber(throttled)}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
     )
   }
   const ocr = str(obj<Record<string, unknown>>(r.scan_ocr)?.disabled_reason)
