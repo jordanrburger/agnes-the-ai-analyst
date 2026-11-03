@@ -17,7 +17,7 @@ each artifact publishes its entities and connections as part of publishing.
   built-in producer, `connectors/sharepoint/facts_extraction.py`, is keyed to a
   SharePoint connection. That instance has none.
 - **The plan depends on Test B and it has not run.** Test B asks whether the
-  graph earns its place at all. Tickets 01, 02, 04, 05, 09, 11 and 12 are about
+  graph earns its place at all. Tickets 01, 02, 04, 05, 09, 11, 12 and 13 are about
   how to build this safely and hold whatever Test B says. Tickets 03, 07, 08 and
   10 commit real scope, and they are the ones to revisit if Test B comes back
   negative. Ticket 07 proposes a free check on the internal instance that does
@@ -56,7 +56,9 @@ each artifact publishes its entities and connections as part of publishing.
 
 ## Decisions so far
 
-- [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read. Read cost is reasoned, not measured (ticket 12).
+- [01 — How do evidence and permissions work beyond documents?](issues/01-evidence-and-permissions-beyond-documents.md) — Recommended: anchored evidence. Each source object gets a hidden anchor row, so `claims` and existing claims stay as they are, and the source's own read rule decides on every read.
+- [02 — Does the verbatim gate apply to declared and record evidence?](issues/02-declared-and-record-evidence-trust.md) — Recommended: the declared route ships second and narrow: "this artifact is about that entity", no attributes, no entity-to-entity. Scope is Jordan's call. Graph tool results need untrusted marking first, whichever way that goes.
+- [12 — Does the read arm stay within budget at about 3.7M claims?](issues/12-time-the-read-arm-at-scale.md) — On synthetic data: yes in collection mode at 3,000 anchors, array form proven to 10,000, reader sets must resolve before the read. One document-mode failure, now ticket 13.
 
 ## Not yet specified
 

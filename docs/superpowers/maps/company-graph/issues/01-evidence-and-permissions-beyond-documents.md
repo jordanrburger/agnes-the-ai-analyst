@@ -19,8 +19,10 @@ identity in `corpus_file_sources`. Claims keep their required `corpus_file_id`,
 so the schema and every existing claim stay as they are. On each read, the
 source's own read rule decides which anchors the caller may use.
 
-The decision holds on the access reasoning. **Read cost is reasoned, not
-measured**; ticket 12 can overturn it.
+The decision holds on the access reasoning. [Ticket 12](12-time-the-read-arm-at-scale.md)
+then timed it on synthetic data: within budget in collection mode at 3,000 anchors, with one
+document-mode failure that blocks that mode until
+[ticket 13](13-anchor-only-edge-types-in-document-mode.md) is done.
 
 ### What was read and run
 
@@ -78,7 +80,7 @@ query time and merge them into graph answers.
 | Search, attribute and name oracles | Unchanged rules, but only against the mirror. | Every path rewritten. Null trap below. | Attribute filters already use filtered claims. Names need work (condition 3). | Each source needs its own search and ranking rules. |
 | Unshare | Waits for the grant mirror. | Immediate. | Immediate. | Immediate. |
 | Delete | Mirror must delete, or content stays searchable. | Needs a new cascade per source. | Source gone means reader omits it, so hidden at once. A sweep then removes the anchor and its claims by the existing cascade. | Nothing stored. |
-| Read cost at about 3.7M claims | Readable array grows by one per artifact, on every document read too. | New predicate on all paths. | Existing arms unchanged. One added arm, plus reader queries (condition 6). | Union across sources inside a 20 s budget. |
+| Read cost at about 3.7M claims | Readable array grows by one per artifact, on every document read too. | New predicate on all paths. | Existing arms unchanged. One added arm, plus reader queries (condition 6). Measured in ticket 12. | Union across sources inside a 20 s budget. |
 | Migration | New rows, plus a grant-sync system. | Drops two `NOT NULL`, a new unique index, trigger and rollup changes. | None required: new rows only. Possibly one partial index (ticket 12). | None. |
 | Behind a switch, existing claims untouched | Yes. | Risky: the read SQL changes shape. | Yes. Switch off means no arm, so the same SQL as today. | Yes. |
 | On-prem parity | Same code. | Same code. | Same code, no new dependency. | Same code. |
@@ -155,9 +157,9 @@ would otherwise leak or break.
    only when every kind's reader also answers "all".
 6. **Protect the connection pool.** `_execute` opens its own connection when
    `conn` is `None`. Resolve reader sets before the read transaction starts, so one
-   request never waits on a second connection while holding the first. A past pool
-   timeout incident on a graph read route makes this a requirement. Time this in
-   ticket 12.
+   request never waits on a second connection while holding the first. Ticket 12 measured
+   both: resolving first costs almost nothing, and resolving during the read exhausted the
+   pool at 30 threads.
 7. **Include reader sets in `cache_key`** (`scope.py:213`), or a cached result computed
    for one caller reaches another. Also add the third branch to `fact_claim_visible` in
    document mode, next to the audience branch, since membership rows alone will not
@@ -178,8 +180,10 @@ would otherwise leak or break.
   ticket 09 should say what an anchor is.
 - **Writer contention.** Deleting a file takes an exclusive lock on its collection
   (`ncam_file_deleting`, migration 0317), and claim inserts take it shared. With one
-  anchor collection per kind, an anchor delete briefly blocks that kind's inserts.
-  Probably fine at publish rates. Check in ticket 12.
+  anchor collection per kind, an anchor delete briefly blocks that kind's inserts. Ticket 12
+  measured this as well above any publish rate.
+- **A limit on readable anchors.** The array form is proven to 10,000 per caller on the
+  synthetic shape. At 25,500 the planner changed plan (ticket 12).
 - **Table evidence stops at the table.** Policies do not reach the graph (spec §2), so an
   anchor can only say "may read this table". Row values are ticket 06.
 - **Copies stay a known gap.** An artifact made from a restricted document has its own
