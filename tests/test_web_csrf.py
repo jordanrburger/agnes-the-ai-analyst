@@ -225,4 +225,4 @@ def test_configured_scripts_do_not_load_while_the_url_holds_a_live_link_token(se
         lambda: [{"placement": "head_end", "html": f"<script>{marker}</script>"}],
     )
     assert marker not in client.get("/auth/email/verify", params=body).text
-    assert marker in client.get("/login/email").text
+    assert marker in client.get("/auth/password/reset").text
