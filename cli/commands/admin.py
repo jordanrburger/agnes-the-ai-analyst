@@ -18,6 +18,7 @@ from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
 from cli.commands.admin_data_apps import admin_data_apps_app
 from cli.commands.admin_data_package import admin_data_package_app
+from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
@@ -32,13 +33,13 @@ from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
-from cli.commands.admin_data_request import admin_data_request_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
-from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_ops_export import admin_ops_export_app
+from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
+from cli.commands.admin_search import admin_search_key_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -253,6 +254,12 @@ admin_app.add_typer(
     admin_data_app_files_secret_app,
     name="data-app-files-secret",
     help="Set the object-store credentials for hosted app files.\n\nWrite-only; the values are kept in the server's vault.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_search_key_app,
+    name="search-key",
+    help="Set the API key for the artifact search models.\n\nWrite-only; the value is kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(

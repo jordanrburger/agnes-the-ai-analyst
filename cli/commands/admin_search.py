@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import json
+import sys
+
+import typer
+
+from cli.client import api_delete, api_get, api_put, error_detail
+
+admin_search_key_app = typer.Typer(
+    help="Store the API key for the artifact search models.",
+    no_args_is_help=True,
+)
+
+_API = "/api/admin/search/api-key"
+
+
+def _fail(resp) -> None:
+    typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+@admin_search_key_app.command("status")
+def status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
+    """Show whether the search models' API key is stored."""
+    resp = api_get(_API)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"search api key: {'set' if body.get('has_value') else 'unset'}")
+
+
+@admin_search_key_app.command("set")
+def set_key(
+    value_stdin: bool = typer.Option(False, "--value-stdin", help="Read the key from stdin instead of a prompt"),
+):
+    """Store or replace the search models' API key.
+
+    The key is read from a hidden prompt or from stdin, never from the
+    command line. The embedding and re-ranking models receive it as a
+    bearer token on their next call.
+    """
+    value = sys.stdin.readline().strip() if value_stdin else typer.prompt("search api key", hide_input=True)
+    if not value:
+        typer.echo("Error: empty value", err=True)
+        raise typer.Exit(1)
+    resp = api_put(_API, json={"value": value})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo("Search API key stored (encrypted in the server vault); the next search uses it.")
+
+
+@admin_search_key_app.command("clear")
+def clear_key(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt")):
+    """Remove the search models' API key."""
+    if not yes:
+        typer.confirm("Clear the search API key? The search models are then called without one.", abort=True)
+    resp = api_delete(_API)
+    if resp.status_code not in (200, 204):
+        _fail(resp)
+    typer.echo("Search API key cleared from the vault.")
