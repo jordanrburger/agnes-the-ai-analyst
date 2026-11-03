@@ -13667,7 +13667,8 @@ export interface paths {
          *     a search ranked by relevance, the response adds ``search_mode``:
          *     ``semantic`` when the configured embedding model ranked the results by
          *     meaning (each row may then carry ``best_section`` ``{heading, snippet}``,
-         *     and paging covers at most 200 results), ``degraded`` when it fell back to
+         *     paging covers at most 200 results and ``reranked`` says whether the
+         *     re-ranking model reordered them), ``degraded`` when it fell back to
          *     word matching; ``tag`` filters to one
          *     of the caller's tags, ``keyword`` to one keyword of the head version.
          *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
@@ -41137,6 +41138,11 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /**
+             * Reranked
+             * @description Only with search_mode semantic: true when the re-ranking model reordered the best results, false when it is not configured, failed or ran out of time and the results keep the order of the meaning and word ranking combined.
+             */
+            reranked?: boolean | null;
             /**
              * Search Mode
              * @description Only with better search on and a search term ranked by relevance: semantic when the results were ranked by meaning, degraded when the instance fell back to word matching.
