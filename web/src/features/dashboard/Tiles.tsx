@@ -114,6 +114,8 @@ function RetryButton({ onRetry }: { onRetry: () => void }) {
 
 const FAILED_TITLE = 'Couldn’t load'
 
+const UNPINNABLE_TITLE = 'Can’t pin this number yet'
+
 const shortTitle = (title: string) =>
   title === tileBlocked(undefined).title ? FAILED_TITLE : title
 
@@ -280,12 +282,11 @@ function CandidateCard({
   })
   const label = tileLabel(candidate.query_name, candidate.description)
   const source = candidate.artifact_title ?? 'Artifact'
-  const select = { pressed, onToggle, busy, disabled: disabled && !pressed }
   const value = data.data
+  const code = value ? undefined : apiErrorCode(data.error)
   const state = (() => {
     if (!value && !data.isError) return { kind: 'loading' as const }
     if (!value) {
-      const code = apiErrorCode(data.error)
       const blocked = tileBlocked(code)
       return {
         kind: 'unavailable' as const,
@@ -298,11 +299,14 @@ function CandidateCard({
       ? { ...view.state, title: shortTitle(view.state.title) }
       : view.state
   })()
+  const broken = state.kind === 'unavailable' && !waitsForApproval(code)
+  const shown = broken && !pressed ? { ...state, title: UNPINNABLE_TITLE } : state
+  const select = { pressed, onToggle, busy, disabled: (disabled || broken) && !pressed }
   return (
     <div ref={ref} className="metric-gallery__cell">
       <MetricTile
         label={label}
-        state={state}
+        state={shown}
         source={source}
         updated={value?.refreshed_at}
         stale={value ? tileView(value).stale : undefined}
@@ -370,6 +374,14 @@ function openingRank(rows: TileCandidate[]): Map<string, number> {
   )
   return new Map(order.map((c, index) => [candidateKey(c), index]))
 }
+
+const trackPrompt = (subject: string) =>
+  `Build a live number for my Home that tracks ${subject}`
+
+const noNumbersMessage = (brand: string, canAsk: boolean) =>
+  `Numbers come from artifacts with live data, and none you can open has it yet. ${
+    canAsk ? `Ask ${brand} to build one above, or ask` : 'Ask'
+  } an artifact’s owner or editor to turn on live data in its Data panel.`
 
 export function AddTileDialog({
   open,
@@ -455,12 +467,13 @@ export function AddTileDialog({
         title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
         sub="Describe it and it gets built with live data you can pin here"
         onClick={() => {
-          setHanding(subject ? `Track ${subject} for me` : 'Track  for me')
+          setHanding(trackPrompt(subject))
           onClose()
         }}
       />
     ) : null
   const count = pinnedCount ?? 0
+  const none = candidates.isSuccess && candidates.data.length === 0
   return (
     <DialogShell
       open={open}
@@ -492,21 +505,27 @@ export function AddTileDialog({
       }
     >
       <div className="metric-gallery">
-        <DebouncedSearchInput
-          q={term}
-          label="Search numbers and artifacts"
-          placeholder="Search numbers and artifacts"
-          onCommit={setTerm}
-        />
         {track}
+        {!none && (
+          <DebouncedSearchInput
+            q={term}
+            label="Search numbers and artifacts"
+            placeholder="Search numbers and artifacts"
+            onCommit={setTerm}
+          />
+        )}
         {candidates.isPending ? (
           <StateView state="loading" message="Finding numbers you can pin…" />
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
-        ) : candidates.data.length === 0 ? (
+        ) : none ? (
           <StateView
             state="empty"
-            message="No artifact you can open has live data yet. Numbers you can pin show up here."
+            title="No numbers to pin yet"
+            message={noNumbersMessage(brand, Boolean(track))}
+            action={
+              <AppLink href="/documentation/artifacts#live-data">How live data works</AppLink>
+            }
           />
         ) : groups.length === 0 ? (
           <StateView state="nothing_found" message="Nothing matches your search." />

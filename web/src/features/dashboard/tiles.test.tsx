@@ -81,7 +81,7 @@ describe('Add a number', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
     )
-    expect(onTrack).toHaveBeenCalledWith('Track churn rate for me')
+    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks churn rate')
   })
 
   it('unpins a number that is already on Home from the same list', async () => {
