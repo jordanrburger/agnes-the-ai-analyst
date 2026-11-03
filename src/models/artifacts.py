@@ -1378,7 +1378,7 @@ class ArtifactPageVersion(Base):
     imported_original_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     keywords: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
-    summary_source: Mapped[str | None] = mapped_column(String, nullable=True)
+    summary_source: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ArtifactSpace(Base):
