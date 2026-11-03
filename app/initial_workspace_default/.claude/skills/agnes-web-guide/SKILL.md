@@ -102,7 +102,7 @@ glossary instead.
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |
 | "What are the canonical metric definitions?" | `/semantic-layer` — the *All metrics* tab (or `agnes catalog --metrics` here) |
 | "Who can see this table?" (admin) | `/admin/access`, or the person's page under `/admin/users` |
-| "How do we make our files or SharePoint available — what to index, who can read them?" | `/documentation/files-and-access`; connecting SharePoint (admin): `/documentation/admin-sharepoint`. Files are uploaded at `/library` |
+| "How do we make our files or SharePoint available — what to index, who can read them?" | `/documentation` — the *Making files available* page; for connecting SharePoint (admin) the *Admin guide: connecting SharePoint* page. Files are uploaded at `/library` |
 
 ## References
 
