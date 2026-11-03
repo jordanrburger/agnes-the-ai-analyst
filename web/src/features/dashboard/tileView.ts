@@ -142,6 +142,7 @@ export function changeOf(
 export interface TileView {
   state: MetricTileState
   stale: boolean
+  previous?: number | null
 }
 
 export function tileView(result: QueryResult): TileView {
@@ -181,6 +182,7 @@ export function tileView(result: QueryResult): TileView {
   const spark = series ? rows.map(valueOf).filter((v): v is number => v !== null) : undefined
   return {
     stale,
+    previous,
     state: {
       kind: 'ready',
       value: formatValue(value, unit),

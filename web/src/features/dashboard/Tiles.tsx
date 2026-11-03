@@ -16,6 +16,7 @@ import { LandingSection } from '../../patterns/LandingPage'
 import {
   MetricTile,
   MetricTileAdd,
+  type MetricTileAddAction,
   MetricTileGrid,
   MetricTileNotice,
   MetricTileSuggested,
@@ -427,6 +428,32 @@ function openingRank(rows: TileCandidate[]): Map<string, number> {
 }
 
 const trackPrompt = (subject: string) => `Build a live number for my Home that tracks ${subject}`
+
+export function addTileActions({
+  brand,
+  usage,
+  onPick,
+  onBuild,
+}: {
+  brand: string
+  usage: boolean
+  onPick: () => void
+  onBuild?: (text: string) => void
+}): { hint?: string; onClick?: () => void; actions?: MetricTileAddAction[] } {
+  if (!onBuild)
+    return {
+      hint: usage
+        ? 'Pin a usage number or one from an artifact'
+        : 'Pin one from an artifact with live data',
+      onClick: onPick,
+    }
+  return {
+    actions: [
+      { label: 'Pick one', onClick: onPick },
+      { label: `Ask ${brand} to build one`, onClick: () => onBuild(trackPrompt('')), ask: true },
+    ],
+  }
+}
 
 const noNumbersMessage = (brand: string, canAsk: boolean) =>
   `Numbers come from artifacts with live data, and none you can open has it yet. ${
@@ -974,12 +1001,12 @@ export function Tiles({
               {addTile && (
                 <MetricTileAdd
                   label="Add a number"
-                  hint={
-                    usageOffered.data
-                      ? 'Pin a usage number or one from an artifact'
-                      : 'Pin one from an artifact with live data'
-                  }
-                  onClick={() => setAdding(true)}
+                  {...addTileActions({
+                    brand,
+                    usage: !!usageOffered.data,
+                    onPick: () => setAdding(true),
+                    onBuild: client.features.artifacts ? onTrack : undefined,
+                  })}
                 />
               )}
             </>

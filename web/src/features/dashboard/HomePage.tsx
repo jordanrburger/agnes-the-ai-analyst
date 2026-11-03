@@ -402,11 +402,13 @@ const canConnect = (group?: DayGroup) =>
 export function startSteps({
   features,
   canAsk,
+  pinned = false,
   meeting,
   tasks,
 }: {
   features: HomeFeatures
   canAsk: boolean
+  pinned?: boolean
   meeting?: DayGroup
   tasks?: DayGroup
 }): StartStep[] {
@@ -414,7 +416,7 @@ export function startSteps({
     canAsk && 'ask',
     canConnect(meeting) && 'calendar',
     features.agents && canAsk && 'agent',
-    features.artifacts && 'pin',
+    features.artifacts && !pinned && 'pin',
     canConnect(tasks) && 'linear',
   ]
   return steps.filter((step): step is StartStep => !!step).slice(0, START_STEPS)
@@ -469,7 +471,7 @@ function StartHereArea({
       <CtaTile
         key="pin"
         mark={<ChartLine size={18} />}
-        title="Pin a number"
+        title="Add a number"
         hint="Keep a number you check every day live here"
         onClick={() => setAdding(true)}
       />
@@ -689,6 +691,7 @@ export function HomeBlocks({
   const steps = startSteps({
     features,
     canAsk: !!onAsk,
+    pinned: (pins.data?.pins.length ?? 0) > 0,
     meeting: meetingGroup,
     tasks: tasksShown ? tasks : undefined,
   })

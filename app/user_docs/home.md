@@ -11,7 +11,7 @@ requires: home_dashboard
 ## What Home shows
 
 - **A greeting and one line about your day**: how many things need you, a meeting starting soon, the number that moved most and overdue tasks. Each part links to its section, and the line is hidden when there is nothing to say.
-- **An ask box.** Type a question, attach a data file or a document, and press **Enter**. {{ brand }} opens a new chat and sends it once. The suggestions under the box start from what changed for you today, then the questions people in your role usually ask.
+- **An ask box.** Type a question, attach a data file or a document, and press **Enter**. {{ brand }} opens a new chat and sends it once. The suggestions under the box start from what changed for you today, then the questions people in your role usually ask. A pinned number only prompts a "why did it go up" question when its previous value was at least 5, so a move from 1 to 3 doesn't read as a 200% jump.
 - **Your day**: the agents that need an action from you, each with the action first (Answer, Allow tool, Reconnect, Retry), and the things waiting in your [Inbox](/inbox).
 - **Today**: with Google Calendar connected, the rest of today's meetings, all-day events first, with **Join** shortly before a meeting that has a call link. Meetings you declined and ones that have ended drop out. **Calendar** opens the full day.
 - **Tasks**: with Linear connected, your open issues in two groups. **Your move** comes first: blocked, overdue, due today and issues on today's meeting agenda at the top, then work in progress, then what's still to do by priority. **Waiting on review** holds issues in a review, QA or verify status. Backlog issues are counted behind a link to Linear instead of listed. Each row shows its Linear status with Linear's icons, Urgent or High priority and the issue key, and **Help me** opens a chat about the issue. **All issues** opens your list in Linear. Both lists read through your own connection, so they show only what you can see there. When a read fails the card says so with **Retry**; when your sign-in has expired it asks you to sign in again.
@@ -37,7 +37,12 @@ Your arrangement is kept with your account, so it follows you to another browser
 
 ## Pinning a number
 
-A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. **Add a number** on Home lists every such query you can read; pick one and it becomes a tile. You can pin up to eight.
+A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. You can pin up to eight. The **Add a number** tile after your numbers offers two ways to get one:
+
+- **Pick one** lists every such query you can read; pick one and it becomes a tile.
+- **Ask {{ brand }} to build one** puts "Build a live number for my Home that tracks …" in the box on Home for you to finish and send.
+
+Without chat, the tile only opens the list. Before you pin your first number, **Start here** offers **Add a number** too; it leaves once a number is on Home.
 
 **Add a number** is also in the bar at the bottom of the page while you **Customize** Home. A number whose query fails right now is shown greyed out with the reason and can't be pinned until its query works again. The card offers the way out that fits the failure:
 

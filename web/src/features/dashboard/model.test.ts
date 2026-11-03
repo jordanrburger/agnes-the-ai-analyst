@@ -392,7 +392,7 @@ describe('personalSuggestions', () => {
       ...over,
     }) as HomePin
 
-  it('asks about the latest report and a moving number in plain words, and never repeats a chat', () => {
+  it('asks about the latest report and a moving number in plain words, skips a change from a base under 5, and never repeats a chat', () => {
     const moving = pin({
       last_value: {
         name: 'open_tickets',
@@ -403,9 +403,22 @@ describe('personalSuggestions', () => {
         truncated: false,
       } as HomePin['last_value'],
     })
+    const tiny = pin({
+      id: 'p2',
+      query_name: 'escalations',
+      query_description: 'Escalations',
+      last_value: {
+        name: 'escalations',
+        mode: 'viewer',
+        columns: ['value', 'previous', 'good'],
+        rows: [[3, 1, 'down']],
+        row_count: 1,
+        truncated: false,
+      } as HomePin['last_value'],
+    })
     const [report] = agentResults([reported('r1', '2026-10-21T06:00:00Z')], NOW)
     const out = personalSuggestions({
-      pins: [moving],
+      pins: [tiny, moving],
       results: report ? [report] : [],
       chats: [
         { id: 'junk', title: 'helllo', message_count: 2, last_message_at: '2026-10-21T08:00:00Z' },

@@ -78,6 +78,10 @@ describe('Start here steps', () => {
         tasks: group('task', 'expired'),
       }),
     ).toEqual(['ask', 'calendar', 'agent', 'pin'])
+    expect(startSteps({ features: ALL_FEATURES, canAsk: true, pinned: true })).toEqual([
+      'ask',
+      'agent',
+    ])
     expect(
       startSteps({ features: OFF, canAsk: true, tasks: group('task', 'not-connected') }),
     ).toEqual(['ask', 'agent', 'linear'])

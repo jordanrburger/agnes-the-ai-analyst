@@ -38,6 +38,7 @@ const candidates = [
 
 function client(pins: object[] = []): Client {
   return {
+    features: { artifacts: true, agents: true },
     pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
     unpin: vi.fn().mockResolvedValue(undefined),
     pin: vi.fn().mockResolvedValue({ id: 'pin-2' }),
@@ -98,11 +99,36 @@ describe('Add a number', () => {
       },
     ])
     renderTiles(vi.fn(), api)
-    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Pick one' }))
     await userEvent.click(
       await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true }),
     )
     expect(api.unpin).toHaveBeenCalledWith('pin-1')
+  })
+
+  it('asks Agnes to build a number straight from the tile, and offers only Pick one without chat', async () => {
+    const pinned = [
+      {
+        id: 'pin-1',
+        artifact_id: 'a1',
+        query_name: 'revenue_mtd',
+        query_description: 'Revenue MTD',
+        artifact_title: 'Finance pulse',
+        position: 0,
+        available: true,
+      },
+    ]
+    const onTrack = renderTiles(vi.fn(), client(pinned))
+    await userEvent.click(await screen.findByRole('button', { name: 'Ask Agnes to build one' }))
+    expect(onTrack).toHaveBeenCalledWith('Build a live number for my Home that tracks ')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queries}>
+        <Tiles client={client(pinned)} brand="Agnes" />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: /^Add a number/ })).toBeInTheDocument()
   })
 
   it('pins a number from its card and keeps the dialog open to pick more', async () => {

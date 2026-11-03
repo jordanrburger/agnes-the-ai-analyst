@@ -351,16 +351,24 @@ export function MetricTileGrid({ label, children }: { label: string; children: R
   return <MetricCardGrid label={label}>{children}</MetricCardGrid>
 }
 
+export interface MetricTileAddAction {
+  label: string
+  onClick: () => void
+  ask?: boolean
+}
+
 export function MetricTileAdd({
   label,
   hint,
   onClick,
+  actions,
   disabled,
   first = false,
 }: {
   label: string
   hint?: string
-  onClick: () => void
+  onClick?: () => void
+  actions?: MetricTileAddAction[]
   disabled?: boolean
   first?: boolean
 }) {
@@ -372,6 +380,24 @@ export function MetricTileAdd({
       hint={hint}
       onClick={onClick}
       disabled={disabled}
+      actions={
+        actions?.length ? (
+          <>
+            {actions.map((action) => (
+              <Button
+                key={action.label}
+                variant="secondary"
+                size="small"
+                disabled={disabled}
+                onClick={action.onClick}
+              >
+                {action.ask && <Sparkles size={14} aria-hidden />}
+                {action.label}
+              </Button>
+            ))}
+          </>
+        ) : undefined
+      }
     />
   )
 }
