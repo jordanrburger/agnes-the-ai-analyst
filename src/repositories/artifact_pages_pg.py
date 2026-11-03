@@ -73,7 +73,7 @@ class ArtifactPagesPgRepository:
                 return self.get_by_id(page_id, conn=opened)
         row = (
             conn.execute(
-                sa.text("SELECT * FROM artifact_pages WHERE id = :page" + (" FOR UPDATE" if lock else "")),
+                sa.text("SELECT * FROM artifact_pages WHERE id = :page AND kind = 'page'" + (" FOR UPDATE" if lock else "")),
                 {"page": page_id},
             )
             .mappings()
@@ -83,7 +83,7 @@ class ArtifactPagesPgRepository:
 
     def set_position(self, conn: Connection, page_id: str, position: int) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND head_version IS NULL"),
+            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND kind = 'page' AND head_version IS NULL"),
             {"position": position, "page": page_id},
         )
 

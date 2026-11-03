@@ -27,6 +27,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    DDL,
     REAL,
     BigInteger,
     Boolean,
@@ -43,6 +44,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, BYTEA, JSONB, TSVECTOR
@@ -50,6 +52,7 @@ from sqlalchemy.dialects.postgresql.base import ischema_names
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import UserDefinedType
 
+from src import db_home_page_ddl
 from src.db_pg import Base
 
 ARTIFACT_VISIBILITIES: tuple[str, ...] = ("instance", "public")
@@ -1384,3 +1387,12 @@ class ArtifactAgentContentGrant(Base):
     agent_id: Mapped[str] = mapped_column(String, ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     granted_by: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+for _table, _statements in (
+    (Artifact.__table__, db_home_page_ddl.ARTIFACTS_STATEMENTS),
+    (ArtifactPage.__table__, db_home_page_ddl.PAGES_STATEMENTS),
+    (ArtifactPageVersion.__table__, db_home_page_ddl.PAGE_VERSIONS_STATEMENTS),
+):
+    for _statement in _statements:
+        event.listen(_table, "after_create", DDL(_statement).execute_if(dialect="postgresql"))

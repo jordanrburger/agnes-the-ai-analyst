@@ -282,3 +282,138 @@ def test_the_home_row_is_invisible_to_page_surfaces_with_the_switch_on_or_off(
         assert [p["id"] for p in listed.json()["data"]] == ["home"]
     direct = c.get(f"/api/artifacts/{aid}/pages/{_home_id(aid)}", headers=tok)
     assert direct.status_code == 404
+
+
+def _seed_page_with_revision(engine, artifact_id: str, page_id: str) -> None:
+    _artifact(engine, artifact_id)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO artifact_pages (id, artifact_id, title) VALUES (:p, :a, 'Page')"),
+            {"p": page_id, "a": artifact_id},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_page_versions (page_id, number, title, html_key, source_key) "
+                "VALUES (:p, 1, 't', 'k', 's')"
+            ),
+            {"p": page_id},
+        )
+
+
+def test_a_page_revision_cannot_be_moved_onto_the_home_by_update_or_upsert(pg_engine_at_head):
+    _seed_page_with_revision(pg_engine_at_head, "mv", "ap_mv")
+    home = _home_id("mv")
+    with pytest.raises(DBAPIError):
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE artifact_page_versions SET page_id = :h WHERE page_id = 'ap_mv'"), {"h": home}
+            )
+    with pytest.raises(DBAPIError):
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_versions (page_id, number, title, html_key, source_key) "
+                    "VALUES ('ap_mv', 1, 't', 'k', 's') "
+                    "ON CONFLICT (page_id, number) DO UPDATE SET page_id = :h"
+                ),
+                {"h": home},
+            )
+    with pg_engine_at_head.connect() as conn:
+        assert (
+            conn.execute(sa.text("SELECT count(*) FROM artifact_page_versions WHERE page_id = 'ap_mv'")).scalar() == 1
+        )
+
+
+def test_the_state_migrator_copies_artifacts_without_writing_the_generated_column(pg_engine_at_head):
+    from scripts.db_state_migrator import copy_pg_to_pg
+
+    _seed_page_with_revision(pg_engine_at_head, "cp", "ap_cp")
+    url = str(pg_engine_at_head.url)
+    copy_pg_to_pg(url, url)
+    copy_pg_to_pg(url, url)
+    assert [p["kind"] for p in _pages(pg_engine_at_head, "cp") if p["id"] == _home_id("cp")] == ["home"]
+    assert len(_pages(pg_engine_at_head, "cp")) == 2
+
+
+def test_a_create_all_schema_gets_the_same_triggers_and_creates_artifacts(pg_engine):
+    from src.db_pg import Base
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    Base.metadata.create_all(pg_engine)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')"))
+    row = ArtifactsPgRepository(pg_engine).create(
+        owner_user_id="u1", title="t", visibility="instance", instance_audience="shared", reader_menu=True
+    )
+    assert [(p["id"], p["kind"]) for p in _pages(pg_engine, row["id"])] == [(_home_id(row["id"]), "home")]
+    with pytest.raises(DBAPIError):
+        with pg_engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO artifact_page_versions (page_id, number, title, html_key, source_key) "
+                    "VALUES (:p, 1, 't', 'k', 's')"
+                ),
+                {"p": _home_id(row["id"])},
+            )
+
+
+def test_a_home_id_is_not_found_or_moved_by_the_planned_page_lookups(pg_engine_at_head):
+    from src.repositories.artifact_pages_pg import ArtifactPagesPgRepository
+
+    _artifact(pg_engine_at_head, "hk")
+    repo = ArtifactPagesPgRepository(pg_engine_at_head)
+    home = _home_id("hk")
+    assert repo.get_by_id(home) is None
+    assert repo.get_by_id(home, lock=True) is None
+    with pg_engine_at_head.begin() as conn:
+        repo.set_position(conn, home, 7)
+    with pg_engine_at_head.connect() as conn:
+        assert conn.execute(sa.text("SELECT position FROM artifact_pages WHERE id = :p"), {"p": home}).scalar() == 0
+
+
+def test_an_import_interrupted_after_page_progress_resumes_with_one_home_and_intact_pages(
+    state_backend, seeded_app_both, monkeypatch, _artifacts_env
+):
+    if state_backend != "pg":
+        pytest.skip("Artifacts tables are Postgres-only (A3 ratchet)")
+    _knowledge(monkeypatch, True)
+    from src.artifacts.transfer_import import run_import
+    from src.db_pg import get_engine
+
+    c = seeded_app_both["client"]
+    tok = {"Authorization": f"Bearer {seeded_app_both['analyst_token']}"}
+    source = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
+    created = c.post(f"/api/artifacts/{source}/pages", json={"title": "Appendix", "markdown": "# Appx"}, headers=tok)
+    assert created.status_code == 201
+    archive = c.get(f"/api/artifacts/{source}/archive", headers=tok).content
+    new = c.post(
+        "/api/artifacts/imports", content=archive, headers={**tok, "Content-Type": "application/zip"}
+    ).json()["artifact_id"]
+    real_put = _artifacts_env.put_bytes
+
+    def interrupted(key, data, md5):
+        if "/pages/" in key:
+            raise SystemExit("worker killed")
+        real_put(key, data, md5)
+
+    monkeypatch.setattr(_artifacts_env, "put_bytes", interrupted)
+    with pytest.raises(SystemExit):
+        run_import(new)
+    monkeypatch.setattr(_artifacts_env, "put_bytes", real_put)
+    assert _count("SELECT count(*) FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=new) == 1
+    assert _count("SELECT count(*) FROM artifact_pages WHERE artifact_id = :a AND kind = 'home'", a=new) == 1
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET import_lease_until = now() - interval '1 minute' WHERE id = :a"), {"a": new}
+        )
+    assert run_import(new)["status"] == "complete"
+    assert _count("SELECT count(*) FROM artifact_pages WHERE artifact_id = :a AND kind = 'home'", a=new) == 1
+    assert _count("SELECT count(*) FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=new) == 1
+    assert (
+        _count(
+            "SELECT count(*) FROM artifact_page_versions v JOIN artifact_pages p ON p.id = v.page_id "
+            "WHERE p.artifact_id = :a AND v.state = 'live'",
+            a=new,
+        )
+        == 1
+    )
