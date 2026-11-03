@@ -21,6 +21,7 @@ import { IssueResponderPanel } from '../../features/issues/IssueResponderPanel'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 declare global {
   interface Window {
@@ -136,7 +137,7 @@ function MyIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -155,7 +156,7 @@ function MyIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -172,7 +173,7 @@ function MyIssuesRoute() {
       return refresh()
     },
     onError: (e: Error) => {
-      toast(e.message, 'error')
+      toast(humanError(e), 'error')
       return refresh()
     },
   })
@@ -191,7 +192,7 @@ function MyIssuesRoute() {
   })
 
   useEffect(() => {
-    if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
+    if (issues.error) toast('Failed to load: ' + humanError(issues.error), 'error')
   }, [issues.error])
 
   const rows = issues.data?.rows

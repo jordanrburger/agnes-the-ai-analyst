@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { humanError } from '../../api/errorMessages'
 import { AppLink, Note, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
@@ -28,7 +29,7 @@ export function WatchSection({ client, apiClient, artifact }: WatchSectionProps)
       toast.success('Stopped watching')
       refresh()
     },
-    onError: (error) => toast.error('Could not stop watching', { description: error.message }),
+    onError: (error) => toast.error('Could not stop watching', { description: humanError(error) }),
   })
   const rows = watches.data ?? []
   return (

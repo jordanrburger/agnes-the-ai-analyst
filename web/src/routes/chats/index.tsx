@@ -15,7 +15,7 @@ import {
 } from '../../patterns'
 import type { IndexAsk } from '../../patterns/AskSearch'
 import { useLookNext } from '../../patterns/look'
-import { validationMessage } from '../../api/errorMessages'
+import { validationMessage, humanError } from '../../api/errorMessages'
 import { chatsApi } from '../../features/chats/api'
 import {
   chatAskSearch,
@@ -123,7 +123,7 @@ function ChatsRoute() {
   const overview = useQuery({ queryKey: QUERY_KEY, queryFn: client.overview })
 
   useEffect(() => {
-    if (overview.error) toast('Failed to load: ' + overview.error.message, 'error')
+    if (overview.error) toast('Failed to load: ' + humanError(overview.error), 'error')
   }, [overview.error])
 
   const setSearch = (patch: Partial<ChatsSearch>) =>

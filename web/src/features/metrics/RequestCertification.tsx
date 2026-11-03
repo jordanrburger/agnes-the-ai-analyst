@@ -5,6 +5,7 @@ import { Note } from '../../patterns'
 import type { certificationApi } from './certificationApi'
 import type { EditorMetric } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { humanError } from '../../api/errorMessages'
 
 type Client = ReturnType<typeof certificationApi>
 
@@ -43,7 +44,7 @@ export function RequestCertification({ client, metric, toast }: RequestCertifica
       )
       setOpen(false)
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Filing the request failed.', 'error')
+      toast(error instanceof Error ? humanError(error) : 'Filing the request failed.', 'error')
     } finally {
       setBusy(false)
     }
