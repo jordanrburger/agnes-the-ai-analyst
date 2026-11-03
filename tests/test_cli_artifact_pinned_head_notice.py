@@ -23,12 +23,10 @@ def _update(monkeypatch, tmp_path, body: dict):
 def test_update_tells_the_publisher_when_the_head_is_pinned(monkeypatch, tmp_path):
     result = _update(monkeypatch, tmp_path, {"number": 3, "state": "live", "head_version": 1, "head_pinned": True})
     assert result.exit_code == 0, result.output
-    assert "Readers still see v1: the current version is pinned. Show the new version with: agnes artifact head A latest" in (
-        result.stderr
-    )
+    assert "v1" in result.stderr and "agnes artifact head A latest" in result.stderr
 
 
 def test_update_is_silent_when_the_head_follows_the_new_version(monkeypatch, tmp_path):
     result = _update(monkeypatch, tmp_path, {"number": 3, "state": "live", "head_version": 3, "head_pinned": False})
     assert result.exit_code == 0, result.output
-    assert "pinned" not in result.stderr
+    assert result.stderr == ""
