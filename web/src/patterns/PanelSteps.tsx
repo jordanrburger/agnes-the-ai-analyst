@@ -246,7 +246,13 @@ export function PanelSteps({
   )
 
   return (
-    <SidePanel {...panel} open={open} onOpenChange={onOpenChange} footer={footer}>
+    <SidePanel
+      {...panel}
+      open={open}
+      onOpenChange={onOpenChange}
+      footer={footer}
+      dirty={panel.dirty || (index > 0 && !finished)}
+    >
       <PanelStepsIndicator
         label={label}
         steps={indicatorSteps}
