@@ -30,8 +30,23 @@ _EMBEDDING_TYPE = (
 )
 
 
+HNSW_MAX_DIMENSIONS = 2000
+_INDEX_BUILD_LOCK = "hashtext('artifact_search_sections:hnsw')"
+
+
 def _is_vector(kind: object) -> bool:
     return bool(kind) and str(kind).startswith("vector")
+
+
+def hnsw_index_name(dimensions: int) -> str:
+    return f"ix_artifact_search_sections_embedding_hnsw_{int(dimensions)}"
+
+
+def hnsw_index_state(conn: sa.Connection, dimensions: int) -> bool | None:
+    return conn.execute(
+        sa.text("SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(:name)"),
+        {"name": hnsw_index_name(dimensions)},
+    ).scalar()
 
 
 class ArtifactSearchSectionsPgRepository:
@@ -61,6 +76,34 @@ class ArtifactSearchSectionsPgRepository:
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
         return True
+
+    def ensure_vector_index(self, dimensions: int) -> bool:
+        dims = int(dimensions)
+        if not 0 < dims <= HNSW_MAX_DIMENSIONS or not self.vector_enabled():
+            return False
+        with self._engine.connect() as conn:
+            if hnsw_index_state(conn, dims) is True:
+                return True
+        name = hnsw_index_name(dims)
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_INDEX_BUILD_LOCK})")).scalar():
+                return False
+            try:
+                state = hnsw_index_state(conn, dims)
+                if state is True:
+                    return True
+                if state is False:
+                    conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+                conn.execute(
+                    sa.text(
+                        f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON artifact_search_sections "
+                        f"USING hnsw ((embedding::vector({dims})) vector_cosine_ops) "
+                        f"WHERE page_id = '' AND vector_dims(embedding) = {dims}"
+                    )
+                )
+                return hnsw_index_state(conn, dims) is True
+            finally:
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock({_INDEX_BUILD_LOCK})"))
 
     @staticmethod
     def _lock(conn: sa.Connection, artifact_id: str) -> bool:

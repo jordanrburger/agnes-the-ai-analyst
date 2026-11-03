@@ -470,6 +470,7 @@ matching.
 | Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
 | Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
 | Results re-ranked | `search.reranker.top_n` | `20` |
+| Longest passage of each result sent to re-ranking, characters: the title and best section, plus the second-best section when both together fit in this length | `search.reranker.passage_chars` | `1200` |
 | Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
 
 The optional API key both servers receive as `Authorization: Bearer` is the

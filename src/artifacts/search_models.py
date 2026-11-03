@@ -97,6 +97,7 @@ class RerankerConfig:
     prompt_template: str
     timeout_ms: int
     top_n: int
+    passage_chars: int = 1200
 
 
 def _value(*keys: str) -> Any:
@@ -143,6 +144,7 @@ def reranker_config() -> RerankerConfig | None:
         prompt_template=template if template in PROMPT_TEMPLATES else "none",
         timeout_ms=_positive_int(800, "reranker", "timeout_ms"),
         top_n=_positive_int(20, "reranker", "top_n"),
+        passage_chars=_positive_int(1200, "reranker", "passage_chars"),
     )
 
 
@@ -205,7 +207,30 @@ def _read(url: str, body: dict[str, Any], headers: dict[str, str], deadline: flo
         raise SearchModelError("search model answered with invalid JSON") from None
 
 
-def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
+class PendingCall:
+    def __init__(self, future: Any, call: _Call) -> None:
+        self._future = future
+        self._call = call
+        self._cancelled = False
+
+    def result(self, deadline: float) -> Any:
+        try:
+            return self._future.result(timeout=max(0.0, deadline - time.monotonic()))
+        except FutureTimeout:
+            self.cancel()
+            raise SearchModelSkipped("search deadline exhausted") from None
+
+    def cancel(self) -> None:
+        if self._cancelled or self._future.done():
+            self._call.close()
+            return
+        self._cancelled = True
+        self._call.close()
+        if self._future.cancel():
+            _SLOTS.release()
+
+
+def _start(url: str, body: dict[str, Any], deadline: float) -> PendingCall:
     if deadline - time.monotonic() <= 0:
         raise SearchModelSkipped("search deadline exhausted")
     _require_allowed(url)
@@ -221,13 +246,25 @@ def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
     except BaseException:
         _SLOTS.release()
         raise
+    return PendingCall(future, call)
+
+
+def _post(url: str, body: dict[str, Any], deadline: float) -> Any:
+    return _start(url, body, deadline).result(deadline)
+
+
+def _vectors(config: EmbeddingsConfig, payload: Any, count: int) -> list[list[float]]:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list) or len(data) != count:
+        raise SearchModelError("embeddings answer does not match the request")
     try:
-        return future.result(timeout=max(0.0, deadline - time.monotonic()))
-    except FutureTimeout:
-        call.close()
-        if future.cancel():
-            _SLOTS.release()
-        raise SearchModelSkipped("search deadline exhausted") from None
+        ordered = sorted(data, key=lambda item: int(item["index"]))
+        vectors = [[float(x) for x in item["embedding"]] for item in ordered]
+    except (KeyError, TypeError, ValueError):
+        raise SearchModelError("embeddings answer is malformed") from None
+    if any(len(v) != config.dimensions for v in vectors):
+        raise SearchModelError("embeddings answer has the wrong dimensions")
+    return vectors
 
 
 def embed(
@@ -241,22 +278,27 @@ def embed(
         payload = _post(
             config.url, {"model": config.model, "input": batch}, end if deadline is None else min(end, deadline)
         )
-        data = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(data, list) or len(data) != len(batch):
-            raise SearchModelError("embeddings answer does not match the request")
-        try:
-            ordered = sorted(data, key=lambda item: int(item["index"]))
-            vectors = [[float(x) for x in item["embedding"]] for item in ordered]
-        except (KeyError, TypeError, ValueError):
-            raise SearchModelError("embeddings answer is malformed") from None
-        if any(len(v) != config.dimensions for v in vectors):
-            raise SearchModelError("embeddings answer has the wrong dimensions")
-        out.extend(vectors)
+        out.extend(_vectors(config, payload, len(batch)))
     return out
 
 
-def embed_with_deadline(config: EmbeddingsConfig, texts: list[str], deadline: float) -> list[list[float]]:
-    return embed(config, texts, deadline=deadline)
+class PendingEmbedding:
+    def __init__(self, config: EmbeddingsConfig, call: PendingCall, deadline: float) -> None:
+        self._config = config
+        self._call = call
+        self._deadline = deadline
+
+    def result(self) -> list[float]:
+        [vector] = _vectors(self._config, self._call.result(self._deadline), 1)
+        return vector
+
+    def cancel(self) -> None:
+        self._call.cancel()
+
+
+def start_query_embedding(config: EmbeddingsConfig, text: str, deadline: float) -> PendingEmbedding:
+    end = min(deadline, time.monotonic() + config.timeout_ms / 1000)
+    return PendingEmbedding(config, _start(config.url, {"model": config.model, "input": [text]}, end), end)
 
 
 def rerank(config: RerankerConfig, query: str, documents: list[str], deadline: float) -> list[float]:

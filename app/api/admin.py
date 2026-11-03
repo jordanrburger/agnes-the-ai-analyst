@@ -5178,6 +5178,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 20,
                     "hint": "How many of the best results are re-ranked. Read on every call.",
                 },
+                "passage_chars": {
+                    "kind": "int",
+                    "default": 1200,
+                    "hint": (
+                        "Longest passage of an artifact sent to the re-ranking model, in characters. Each "
+                        "result sends its title and best section, plus its second-best section when both fit "
+                        "together in this length. Smaller is faster. Read on every call."
+                    ),
+                },
             },
         },
         "deadline_ms": {

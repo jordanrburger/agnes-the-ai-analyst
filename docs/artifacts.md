@@ -1713,16 +1713,36 @@ deletes the section rows (they are derived data) and changes the column to `vect
 the same sweep starts filling it again. Until the extension exists the sweep logs that
 search waits for it and changes nothing.
 
+**The vector index.** Once the column is `vector`, every sweep makes sure a partial HNSW
+expression index exists for the configured `search.embeddings.dimensions` (up to 2,000):
+`ix_artifact_search_sections_embedding_hnsw_<dims>` on
+`(embedding::vector(<dims>)) vector_cosine_ops` where `page_id = ''` and
+`vector_dims(embedding) = <dims>`, so rows of another length never break it. It is built
+with `CREATE INDEX CONCURRENTLY` under a session advisory lock (one builder at a time,
+writes are not blocked), and an invalid leftover of a failed build is dropped and built
+again. An index for an earlier dimension stays until an operator drops it.
+
 `GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
-relevance then: embeds the query (`search.embeddings.timeout_ms`), takes the 100
-artifacts whose best section is closest to it among the artifacts the caller may list,
-under the list's own visibility predicate and filters (`_list_view_where`, restricted
-agent and shared-session scope included), and the 100 best word matches of the query
-above, and fuses both lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for
-words). With `search.reranker.*` set, the best `top_n` are re-ranked on their title and
-two best sections (2,500 characters each), all of them from artifacts the caller may
-read. Paging covers at most 200 results. Each row may carry `best_section {heading,
-snippet}` (only when the section belongs to the head version the row shows), and the
+relevance then: embeds the query (`search.embeddings.timeout_ms`) while the 100 best word
+matches of the query are fetched (ids, titles and summaries only, under the list's own
+visibility predicate and filters), takes the 100 artifacts whose best section is closest
+to the query among the artifacts the caller may list, under the same predicate
+(`_list_view_where`, restricted agent and shared-session scope included), and fuses both
+lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for words). When the HNSW
+index for the configured dimensions is valid, the closest artifacts come from the 400
+nearest sections of the index (`hnsw.ef_search` set for the transaction), the caller's
+access predicate is applied to that small set, and every section of the surviving
+artifacts is scored exactly; when fewer than 100 readable artifacts survive, it retries
+with the 1,000 nearest sections and then falls back to the exact scan under the access
+predicate, so no unreadable artifact ever reaches re-ranking or the answer. Without the
+index the exact scan runs directly. With `search.reranker.*` set, the best `top_n` are
+re-ranked on their title and best section, plus the second-best section only when both
+together fit in `search.reranker.passage_chars` (default 1,200 characters, also the cap of
+each passage), all of them from artifacts the caller may read. Only the returned page is
+then fetched in full. Paging covers at most 200 results. Each row may carry `best_section {heading,
+snippet}` (only when the section belongs to the head version the row shows); such a row's
+`search_snippet` is that section's text, and only rows without one run the highlighted
+word-match snippet query. The
 response says `search_mode: semantic` with `reranked: true` when the re-ranking model
 reordered the results, `false` when it is not configured, failed or ran out of time and
 the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a

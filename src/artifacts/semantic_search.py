@@ -11,10 +11,10 @@ from src.artifacts.search_models import (
     SearchModelError,
     SearchModelSkipped,
     deadline_ms,
-    embed_with_deadline,
     embeddings_config,
     rerank,
     reranker_config,
+    start_query_embedding,
 )
 from src.artifacts.search_sections import section_body
 from src.db_pg import bounded_statements, exceeded_statement_bound
@@ -25,8 +25,8 @@ RRF_K = 60
 VECTOR_WEIGHT = 1.0
 LEXICAL_WEIGHT = 0.3
 CANDIDATES = 100
+ANN_SECTIONS = 400
 MAX_RESULTS = 200
-RERANK_SECTION_CHARS = 2500
 SNIPPET_CHARS = 240
 HYDRATION_RESERVE_MS = 150
 SNIPPET_FLOOR_MS = 50
@@ -76,8 +76,10 @@ def _budget_ms(deadline: float) -> int:
     return remaining
 
 
-def _rerank_document(title: str, sections: list[dict[str, Any]], fallback: str) -> str:
-    passages = [s["text"][:RERANK_SECTION_CHARS] for s in sections[:2]] or [fallback[:RERANK_SECTION_CHARS]]
+def _rerank_document(title: str, sections: list[dict[str, Any]], fallback: str, cap: int) -> str:
+    passages = [s["text"][:cap] for s in sections[:2] if s.get("text")] or [fallback[:cap]]
+    if len(passages) > 1 and len(passages[0]) + len(passages[1]) > cap:
+        passages = passages[:1]
     return "\n".join([title, *passages])
 
 
@@ -102,7 +104,9 @@ def _reranked(
         found = by_id.get(artifact_id) or {}
         row = lexical.get(artifact_id) or {}
         title = found.get("title") or row.get("title") or ""
-        documents.append(_rerank_document(title, found.get("sections") or [], row.get("head_summary") or ""))
+        documents.append(
+            _rerank_document(title, found.get("sections") or [], row.get("head_summary") or "", reranker.passage_chars)
+        )
     try:
         scores = rerank(reranker, query, documents, deadline - HYDRATION_RESERVE_MS / 1000)
     except SearchModelSkipped as exc:
@@ -135,6 +139,15 @@ def _snippets(repo: Any, ids: list[str], query: str, deadline: float, outcome: S
     return {}
 
 
+def _best_section(candidate: dict[str, Any], row: dict[str, Any]) -> dict[str, str] | None:
+    sections_found = candidate.get("sections") or []
+    if not sections_found or candidate.get("version_number") != row.get("head_version"):
+        return None
+    best = sections_found[0]
+    body = section_body(best["text"], best["heading"], row.get("title") or "")
+    return {"heading": best["heading"], "snippet": " ".join(body.split())[:SNIPPET_CHARS]}
+
+
 def _semantic(
     repo: Any,
     uid: str,
@@ -153,16 +166,19 @@ def _semantic(
     if config is None:
         raise SearchModelError("embeddings are not configured")
     sections = artifact_search_sections_repo()
+    filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
+    query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
         if not sections.vector_enabled():
             raise SearchModelError("the section index has no vector support")
-        outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1))
-        query = q.strip()
-        [vector] = embed_with_deadline(config, [query], deadline)
-        _budget_ms(deadline)
-        lexical_rows, _ = repo.list_view(uid, q=query, sort="relevance", limit=CANDIDATES, offset=0, **list_kwargs)
+        pending = start_query_embedding(config, query, deadline)
+        try:
+            outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1))
+            lexical_rows = repo.lexical_candidates(uid, q=query, limit=CANDIDATES, **filters)
+            vector = pending.result()
+        finally:
+            pending.cancel()
         lexical = {row["id"]: row for row in lexical_rows}
-        filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
         _budget_ms(deadline)
         candidates = repo.semantic_candidates(
             uid,
@@ -170,6 +186,8 @@ def _semantic(
             fingerprint=config.fingerprint,
             limit=CANDIDATES,
             include_ids=list(lexical),
+            dimensions=config.dimensions,
+            ann_sections=ANN_SECTIONS,
             **filters,
         )
         by_id = {c["id"]: c for c in candidates}
@@ -188,18 +206,23 @@ def _semantic(
             uid, sort="updated", limit=len(page_ids), offset=0, artifact_ids=page_ids, **list_kwargs
         )
     found_rows = {row["id"]: row for row in rows}
-    snippets = _snippets(repo, list(found_rows), query, deadline, outcome)
+    best_sections = {
+        artifact_id: best
+        for artifact_id, row in found_rows.items()
+        if (best := _best_section(by_id.get(artifact_id) or {}, row)) is not None
+    }
+    without_section = [artifact_id for artifact_id in found_rows if artifact_id not in best_sections]
+    snippets = _snippets(repo, without_section, query, deadline, outcome)
     for artifact_id in page_ids:
         row = found_rows.get(artifact_id)
         if row is None:
             continue
-        row["search_snippet"] = snippets.get(artifact_id)
-        candidate = by_id.get(artifact_id) or {}
-        sections_found = candidate.get("sections") or []
-        if sections_found and candidate.get("version_number") == row.get("head_version"):
-            best = sections_found[0]
-            body = section_body(best["text"], best["heading"], row.get("title") or "")
-            row["best_section"] = {"heading": best["heading"], "snippet": " ".join(body.split())[:SNIPPET_CHARS]}
+        best = best_sections.get(artifact_id)
+        if best is not None:
+            row["best_section"] = best
+            row["search_snippet"] = best["snippet"] or None
+        else:
+            row["search_snippet"] = snippets.get(artifact_id)
         outcome.rows.append(row)
 
 

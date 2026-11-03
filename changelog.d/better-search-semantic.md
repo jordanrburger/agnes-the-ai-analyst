@@ -9,3 +9,6 @@
   bounds model calls and database statements rather than discarding results: a stage it skips or cuts (re-ranking,
   match snippets, or the meaning ranking when every model slot is busy) leaves `partial: true` on the answer. An instance
   that gains the `vector` extension later switches its section index over on the next index sweep.
+  A partial HNSW vector index, built by the index sweep without blocking writes, keeps the meaning ranking fast on
+  large instances; the re-ranking model reads each result's title and best section (plus the second-best one when both
+  fit in `search.reranker.passage_chars`, default 1,200 characters).

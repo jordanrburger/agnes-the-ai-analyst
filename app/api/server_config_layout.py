@@ -4133,6 +4133,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How many of the best results the re-ranking model reorders.",
         "control": "number",
     },
+    "search.reranker.passage_chars": {
+        "label": "Re-ranking passage length",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Longest passage of each result the re-ranking model reads. Smaller is faster.",
+        "unit": "characters",
+        "control": "number",
+    },
     "search.deadline_ms": {
         "label": "Search time limit",
         "area": "integrations",

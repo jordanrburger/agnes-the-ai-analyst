@@ -313,6 +313,73 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     return row
 
 
+_ANN_MAX_SECTIONS = 1000
+
+
+def _semantic_candidates_sql(where: str, dims: int | None) -> str:
+    if dims is None:
+        pool = ""
+        near = "TRUE"
+    else:
+        pool = f"""ann AS MATERIALIZED (
+              SELECT s.artifact_id
+                FROM artifact_search_sections s
+               WHERE s.page_id = '' AND vector_dims(s.embedding) = {dims}
+               ORDER BY s.embedding::vector({dims}) <=> CAST(:qv AS vector({dims}))
+               LIMIT :ann
+            ), pool AS (
+              SELECT artifact_id FROM ann
+              UNION
+              SELECT unnest(CAST(:include_ids AS varchar[]))
+            ), """
+        near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
+    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+    return f"""
+        WITH {pool}scored AS (
+          SELECT s.artifact_id, p.title, s.heading_path, s.text, s.ordinal, s.version_number,
+                 1 - (s.embedding <=> CAST(:qv AS vector)) AS sim, {near} AS near
+            FROM artifact_search_sections s
+            JOIN artifacts p ON p.id = s.artifact_id
+            LEFT JOIN users u ON u.id = p.owner_user_id
+            {_HEAD_VERSION_JOIN}
+           WHERE {where}
+             {in_pool}
+             AND s.page_id = ''
+             AND s.version_number = p.head_version
+             AND s.model_fingerprint = :fp
+             AND s.embedding IS NOT NULL
+        ), ranked AS (
+          SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, ordinal) AS rn
+            FROM scored
+        ), top AS (
+          SELECT artifact_id FROM ranked WHERE rn = 1 AND near ORDER BY sim DESC, artifact_id LIMIT :limit
+        )
+        SELECT r.artifact_id, r.title, r.heading_path, r.text, r.version_number, r.sim, r.rn,
+               r.artifact_id IN (SELECT artifact_id FROM top) AS in_top
+          FROM ranked r
+         WHERE r.rn <= 2
+           AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
+         ORDER BY r.artifact_id, r.rn
+    """
+
+
+def _semantic_entries(rows: Any) -> list[dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        entry = by_id.setdefault(
+            r["artifact_id"],
+            {
+                "id": r["artifact_id"],
+                "title": r["title"] or "",
+                "version_number": int(r["version_number"]),
+                "similarity": float(r["sim"]),
+                "sections": [],
+            },
+        )
+        entry["sections"].append({"heading": r["heading_path"] or "", "text": r["text"], "similarity": float(r["sim"])})
+    return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
+
+
 class ArtifactsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -1112,17 +1179,9 @@ class ArtifactsPgRepository:
                 )
         return out, total
 
-    def semantic_candidates(
-        self,
-        user_id: str,
-        *,
-        query_vector: str,
-        fingerprint: str,
-        limit: int = 100,
-        include_ids: Collection[str] = (),
-        **filters: Any,
-    ) -> list[dict[str, Any]]:
-        scope: dict[str, Any] = {
+    @staticmethod
+    def _candidate_scope(filters: dict[str, Any]) -> dict[str, Any]:
+        return {
             "group_ids": [],
             "view": "all",
             "is_admin": False,
@@ -1134,34 +1193,45 @@ class ArtifactsPgRepository:
             "watching": False,
             "principal_ids": None,
             "principal_agent_id": None,
-            **filters,
+            **{k: v for k, v in filters.items() if k != "opens_for_all"},
         }
-        where, params, _personal = self._list_view_where(user_id, q=None, **scope)
+
+    def lexical_candidates(self, user_id: str, *, q: str, limit: int = 100, **filters: Any) -> list[dict[str, Any]]:
+        if not q.strip():
+            return []
+        where, params, _personal = self._list_view_where(user_id, q=q, **self._candidate_scope(filters))
         sql = f"""
-            WITH scored AS (
-              SELECT s.artifact_id, p.title, s.heading_path, s.text, s.ordinal, s.version_number,
-                     1 - (s.embedding <=> CAST(:qv AS vector)) AS sim
-                FROM artifact_search_sections s
-                JOIN artifacts p ON p.id = s.artifact_id
-                LEFT JOIN users u ON u.id = p.owner_user_id
-                {_HEAD_VERSION_JOIN}
-               WHERE {where}
-                 AND s.page_id = ''
-                 AND s.version_number = p.head_version
-                 AND s.model_fingerprint = :fp
-                 AND s.embedding IS NOT NULL
-            ), ranked AS (
-              SELECT scored.*, row_number() OVER (PARTITION BY artifact_id ORDER BY sim DESC, ordinal) AS rn
-                FROM scored
-            ), top AS (
-              SELECT artifact_id FROM ranked WHERE rn = 1 ORDER BY sim DESC, artifact_id LIMIT :limit
-            )
-            SELECT r.artifact_id, r.title, r.heading_path, r.text, r.version_number, r.sim
-              FROM ranked r
-             WHERE r.rn <= 2
-               AND (r.artifact_id IN (SELECT artifact_id FROM top) OR r.artifact_id = ANY(:include_ids))
-             ORDER BY r.artifact_id, r.rn
+            SELECT p.id, p.title, hv.summary AS head_summary
+              FROM artifacts p
+              LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
+              {_SEARCH_JOIN}
+             WHERE {where}
+             ORDER BY COALESCE(ts_rank(si.tsv, {_search_tsquery("qraw")}), 0)
+                      + CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END DESC,
+                      p.updated_at DESC, p.id
+             LIMIT :limit
         """
+        params["limit"] = max(1, min(int(limit), 1000))
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), params).mappings().all()
+        return [{"id": r["id"], "title": r["title"] or "", "head_summary": r["head_summary"]} for r in rows]
+
+    def semantic_candidates(
+        self,
+        user_id: str,
+        *,
+        query_vector: str,
+        fingerprint: str,
+        limit: int = 100,
+        include_ids: Collection[str] = (),
+        dimensions: int | None = None,
+        ann_sections: int = 400,
+        **filters: Any,
+    ) -> list[dict[str, Any]]:
+        from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
+
+        where, params, _personal = self._list_view_where(user_id, q=None, **self._candidate_scope(filters))
         params.update(
             {
                 "qv": query_vector,
@@ -1170,24 +1240,21 @@ class ArtifactsPgRepository:
                 "include_ids": list(include_ids),
             }
         )
+        dims = int(dimensions or 0)
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), params).mappings().all()
-        by_id: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            entry = by_id.setdefault(
-                r["artifact_id"],
-                {
-                    "id": r["artifact_id"],
-                    "title": r["title"] or "",
-                    "version_number": int(r["version_number"]),
-                    "similarity": float(r["sim"]),
-                    "sections": [],
-                },
-            )
-            entry["sections"].append(
-                {"heading": r["heading_path"] or "", "text": r["text"], "similarity": float(r["sim"])}
-            )
-        return sorted(by_id.values(), key=lambda e: (-e["similarity"], e["id"]))
+            if 0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True:
+                first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
+                for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
+                    conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
+                    rows = (
+                        conn.execute(sa.text(_semantic_candidates_sql(where, dims)), {**params, "ann": ann})
+                        .mappings()
+                        .all()
+                    )
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                        return _semantic_entries(rows)
+            rows = conn.execute(sa.text(_semantic_candidates_sql(where, None)), params).mappings().all()
+        return _semantic_entries(rows)
 
     def list_view_facets(
         self,

@@ -235,12 +235,18 @@ def _current_fingerprint() -> str | None:
 def repair_vector_column() -> None:
     from app.switches import switch_value
 
-    if not switch_value("better_search") or embeddings_config() is None or _sections_repo().vector_enabled():
+    config = embeddings_config() if switch_value("better_search") else None
+    if config is None:
         return
-    if _sections_repo().enable_vector():
+    if not _sections_repo().vector_enabled():
+        if not _sections_repo().enable_vector():
+            log.info("artifacts: semantic search waits for the Postgres vector extension")
+            return
         log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
-    else:
-        log.info("artifacts: semantic search waits for the Postgres vector extension")
+    try:
+        _sections_repo().ensure_vector_index(config.dimensions)
+    except Exception:
+        log.exception("artifacts: building the section vector index failed")
 
 
 def _write_sections(
