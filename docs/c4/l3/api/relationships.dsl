@@ -307,7 +307,7 @@ apiWorkflows -> apiKnowledgeSearch "Searches one pinned collection as the workfl
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
 apiArtifacts -> apiSearchModelClient "Embeds a search query and re-ranks the best artifacts the caller may read" "in-process"
-apiSearchModelClient -> searchModels "Embedding and re-ranking requests from a separate worker process per call, killed at its deadline" "HTTPS"
+apiSearchModelClient -> searchModels "Embedding and re-ranking requests from separate worker processes that keep their connections to the server open, killed at the call deadline" "HTTPS"
 apiSearchModelClient -> appState "Reads the search model API key from the vault on every call" "SQL"
 apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
 apiArtifacts -> apiArtifactsBlobStore "Uploads design-system bundle versions; probes the store" "in-process"
