@@ -8,7 +8,7 @@
   search runs past `search.deadline_ms`, it falls back to word matching and says `search_mode: degraded`. The deadline
   bounds model calls and database statements rather than discarding results: a stage it skips or cuts (re-ranking,
   match snippets, or the meaning ranking when every model slot is busy) leaves `partial: true` on the answer. The Postgres `vector` extension is optional: without it the section vectors are
-  stored as arrays and ranked exactly in the app process; an instance that gains the extension later switches its
+  stored as arrays and ranked exactly in the app process (up to `search.memory_max_sections`, default 200,000 sections); an instance that gains the extension later switches its
   section index over on the next index sweep.
   Each call to a search model runs in a separate worker process that is killed at the search deadline, so a model
   server that stalls (even before it sends its headers) cannot hold the app's threads or call slots.

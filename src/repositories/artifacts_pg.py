@@ -318,8 +318,8 @@ _ANN_MAX_SECTIONS = 1000
 
 _MEMORY_SIMS = (
     "unnest(CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]), CAST(:v_ordinal AS bigint[]), "
-    "CAST(:v_version AS bigint[]), CAST(:v_sim AS float8[]), CAST(:v_near AS boolean[])) "
-    "AS v(artifact_id, page_id, ordinal, version_number, sim, near)"
+    "CAST(:v_version AS bigint[]), CAST(:v_generation AS bigint[]), CAST(:v_sim AS float8[]), "
+    "CAST(:v_near AS boolean[])) AS v(artifact_id, page_id, ordinal, version_number, generation, sim, near)"
 )
 
 
@@ -337,7 +337,8 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
         sim = "v.sim"
         sims_join = (
             f"JOIN {_MEMORY_SIMS} ON v.artifact_id = s.artifact_id AND v.page_id = s.page_id "
-            "AND v.ordinal = s.ordinal AND v.version_number = s.version_number"
+            "AND v.ordinal = s.ordinal AND v.version_number = s.version_number "
+            "AND v.generation = s.generation"
         )
     elif dims is None:
         pool = ""
@@ -1261,7 +1262,7 @@ class ArtifactsPgRepository:
         dimensions: int | None = None,
         ann_sections: int = 400,
         include_pages: bool = True,
-        memory: Callable[[int], dict[str, list]] | None = None,
+        memory: Callable[[int], dict[str, Any]] | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1279,10 +1280,14 @@ class ArtifactsPgRepository:
         if memory is not None:
             sql = sa.text(_semantic_candidates_sql(where, None, pages=include_pages, memory=True))
             with self._engine.connect() as conn:
-                for ann in dict.fromkeys((max(1, min(int(ann_sections), _ANN_MAX_SECTIONS)), _ANN_MAX_SECTIONS)):
-                    rows = conn.execute(sql, {**params, **memory(ann)}).mappings().all()
-                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                pool = max(1, int(ann_sections))
+                while True:
+                    sims = memory(pool)
+                    exhausted = sims.pop("exhausted")
+                    rows = conn.execute(sql, {**params, **sims}).mappings().all()
+                    if exhausted or sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
                         break
+                    pool *= 4
             return _semantic_entries(rows)
         with self._engine.connect() as conn:
             if 0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True:

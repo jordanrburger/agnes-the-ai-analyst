@@ -98,7 +98,7 @@ class ArtifactSearchSectionsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT artifact_id, page_id, ordinal, version_number, embedding FROM artifact_search_sections "
+                    "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding FROM artifact_search_sections "
                     "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
                     "AND cardinality(embedding::real[]) = :dims"
                 ),

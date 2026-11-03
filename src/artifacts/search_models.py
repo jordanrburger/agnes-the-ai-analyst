@@ -294,6 +294,10 @@ def deadline_ms() -> int:
     return _positive_int(1500, "deadline_ms")
 
 
+def memory_max_sections() -> int:
+    return _positive_int(200000, "memory_max_sections")
+
+
 def _api_key() -> str | None:
     from src.repositories import system_secrets_repo
 

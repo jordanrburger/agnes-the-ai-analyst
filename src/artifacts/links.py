@@ -322,6 +322,9 @@ def repair_vector_column() -> None:
     if not _sections_repo().vector_enabled():
         if not _sections_repo().enable_vector():
             return
+        from src.artifacts import section_vectors
+
+        section_vectors.reset()
         log.info("artifacts: the section index now stores pgvector embeddings; artifacts are indexed again")
     try:
         _sections_repo().ensure_vector_index(config.dimensions)

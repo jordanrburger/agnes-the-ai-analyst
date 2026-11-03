@@ -1,46 +1,98 @@
 from __future__ import annotations
 
+import logging
 import threading
-from collections.abc import Collection, Sequence
+import time
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from src.artifacts.search_models import memory_max_sections
+
+log = logging.getLogger(__name__)
+
 LOAD_CHUNK = 200
+SIM_KEYS = ("v_artifact", "v_page", "v_ordinal", "v_version", "v_generation", "v_sim", "v_near")
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Timeout(Unavailable):
+    pass
+
+
+class TooLarge(Unavailable):
+    pass
+
+
+def _empty_ids() -> np.ndarray:
+    return np.empty(0, dtype=object)
+
+
+def _empty_ints() -> np.ndarray:
+    return np.empty(0, dtype=np.int64)
 
 
 @dataclass(frozen=True)
 class Snapshot:
     key: tuple
     generations: dict[str, int] = field(default_factory=dict)
-    ids: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=object))
-    pages: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=object))
-    ordinals: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.int64))
-    versions: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=np.int64))
+    ids: np.ndarray = field(default_factory=_empty_ids)
+    pages: np.ndarray = field(default_factory=_empty_ids)
+    ordinals: np.ndarray = field(default_factory=_empty_ints)
+    versions: np.ndarray = field(default_factory=_empty_ints)
+    section_generations: np.ndarray = field(default_factory=_empty_ints)
+    names: np.ndarray = field(default_factory=_empty_ids)
+    codes: np.ndarray = field(default_factory=_empty_ints)
     matrix: np.ndarray = field(default_factory=lambda: np.empty((0, 0), dtype=np.float32))
 
-    def sections(self, query: Sequence[float], ann: int, include_ids: Collection[str]) -> dict[str, list]:
-        empty: dict[str, list] = {k: [] for k in ("v_artifact", "v_page", "v_ordinal", "v_version", "v_sim", "v_near")}
-        if not len(self.ids):
-            return empty
-        q = _normalise(np.asarray(query, dtype=np.float32).reshape(1, -1))[0]
-        if q.shape[0] != self.matrix.shape[1]:
-            return empty
-        sims = self.matrix @ q
-        count = min(max(1, int(ann)), len(sims))
-        top = np.argpartition(-sims, count - 1)[:count] if count < len(sims) else np.arange(len(sims))
-        near = set(self.ids[top].tolist())
-        wanted = near | set(include_ids)
-        chosen = np.flatnonzero(np.isin(self.ids, list(wanted)))
-        return {
-            "v_artifact": self.ids[chosen].tolist(),
-            "v_page": self.pages[chosen].tolist(),
-            "v_ordinal": self.ordinals[chosen].tolist(),
-            "v_version": self.versions[chosen].tolist(),
-            "v_sim": sims[chosen].astype(float).tolist(),
-            "v_near": [a in near for a in self.ids[chosen].tolist()],
-        }
+    def scorer(self, query: Sequence[float]) -> Scorer:
+        return Scorer(self, query)
+
+
+class Scorer:
+    def __init__(self, snapshot: Snapshot, query: Sequence[float]):
+        self.snapshot = snapshot
+        self.usable = bool(len(snapshot.ids))
+        if self.usable:
+            q = np.asarray(query, dtype=np.float32).reshape(1, -1)
+            self.usable = q.shape[1] == snapshot.matrix.shape[1]
+        if not self.usable:
+            return
+        self.sims = snapshot.matrix @ _normalise(q)[0]
+        best = np.full(len(snapshot.names), -np.inf, dtype=np.float32)
+        np.maximum.at(best, snapshot.codes, self.sims)
+        self.order = np.argsort(-best, kind="stable")
+
+    def sections_for(self, include_ids: Collection[str]) -> Callable[[int], dict[str, Any]]:
+        def pooled(pool: int) -> dict[str, Any]:
+            return self.sections(pool, include_ids)
+
+        return pooled
+
+    def sections(self, pool: int, include_ids: Collection[str]) -> dict[str, Any]:
+        out: dict[str, Any] = {key: [] for key in SIM_KEYS}
+        out["exhausted"] = True
+        if not self.usable:
+            return out
+        snap = self.snapshot
+        top = self.order[: max(1, int(pool))]
+        out["exhausted"] = len(top) >= len(snap.names)
+        lookup = {name: i for i, name in enumerate(snap.names.tolist())}
+        extra = [lookup[a] for a in include_ids if a in lookup]
+        chosen = np.flatnonzero(np.isin(snap.codes, np.concatenate([top, np.asarray(extra, dtype=top.dtype)])))
+        out["v_artifact"] = snap.ids[chosen].tolist()
+        out["v_page"] = snap.pages[chosen].tolist()
+        out["v_ordinal"] = snap.ordinals[chosen].tolist()
+        out["v_version"] = snap.versions[chosen].tolist()
+        out["v_generation"] = snap.section_generations[chosen].tolist()
+        out["v_sim"] = self.sims[chosen].astype(float).tolist()
+        out["v_near"] = np.isin(snap.codes[chosen], top).tolist()
+        return out
 
 
 def _normalise(matrix: np.ndarray) -> np.ndarray:
@@ -49,53 +101,122 @@ def _normalise(matrix: np.ndarray) -> np.ndarray:
     return matrix / norms
 
 
-_LOCK = threading.Lock()
+_BUILD = threading.Lock()
+_STATE = threading.Lock()
 _SNAPSHOT: Snapshot | None = None
+_warned = False
 
 
 def reset() -> None:
     global _SNAPSHOT
-    with _LOCK:
+    with _STATE:
         _SNAPSHOT = None
 
 
-def refresh(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
+def _current(key: tuple) -> Snapshot:
+    with _STATE:
+        found = _SNAPSHOT
+    return found if found is not None and found.key == key else Snapshot(key=key)
+
+
+def _publish(snapshot: Snapshot) -> None:
     global _SNAPSHOT
+    with _STATE:
+        _SNAPSHOT = snapshot
+
+
+def _diff(old: Snapshot, generations: dict[str, int]) -> tuple[list[str], list[str]]:
+    changed = [a for a, g in generations.items() if old.generations.get(a) != g]
+    gone = [a for a in old.generations if a not in generations]
+    return changed, gone
+
+
+def refresh(sections: Any, fingerprint: str, dimensions: int, deadline: float) -> Snapshot:
     key = (sections.cache_key(), fingerprint, int(dimensions))
-    with _LOCK:
-        old = _SNAPSHOT if _SNAPSHOT is not None and _SNAPSHOT.key == key else Snapshot(key=key)
-        generations = sections.generations()
-        changed = [a for a, g in generations.items() if old.generations.get(a) != g]
-        gone = [a for a in old.generations if a not in generations]
-        if not changed and not gone:
-            _SNAPSHOT = old
+    old = _current(key)
+    changed, gone = _diff(old, sections.generations())
+    if not changed and not gone:
+        return old
+    if not _BUILD.acquire(timeout=max(deadline - time.monotonic(), 0)):
+        if old.generations:
             return old
-        drop = np.isin(old.ids, changed + gone) if len(old.ids) else np.zeros(0, dtype=bool)
-        keep = ~drop
-        parts_ids, parts_pages, parts_ord, parts_ver, parts_mat = (
-            [old.ids[keep]],
-            [old.pages[keep]],
-            [old.ordinals[keep]],
-            [old.versions[keep]],
-            [old.matrix[keep]] if len(old.ids) else [],
-        )
-        for start in range(0, len(changed), LOAD_CHUNK):
-            rows = sections.vectors(changed[start : start + LOAD_CHUNK], fingerprint, dimensions)
-            if not rows:
-                continue
-            parts_ids.append(np.array([r[0] for r in rows], dtype=object))
-            parts_pages.append(np.array([r[1] for r in rows], dtype=object))
-            parts_ord.append(np.array([r[2] for r in rows], dtype=np.int64))
-            parts_ver.append(np.array([r[3] for r in rows], dtype=np.int64))
-            parts_mat.append(_normalise(np.array([r[4] for r in rows], dtype=np.float32)))
-        fresh = Snapshot(
-            key=key,
-            generations=generations,
-            ids=np.concatenate(parts_ids),
-            pages=np.concatenate(parts_pages),
-            ordinals=np.concatenate(parts_ord),
-            versions=np.concatenate(parts_ver),
-            matrix=np.concatenate(parts_mat) if parts_mat else np.empty((0, int(dimensions)), dtype=np.float32),
-        )
-        _SNAPSHOT = fresh
-        return fresh
+        raise Timeout("the section vectors are being loaded")
+    try:
+        old = _current(key)
+        generations = sections.generations()
+        changed, gone = _diff(old, generations)
+        if not changed and not gone:
+            return old
+        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), deadline)
+    finally:
+        _BUILD.release()
+
+
+def _build(
+    sections: Any,
+    old: Snapshot,
+    generations: dict[str, int],
+    changed: list[str],
+    gone: list[str],
+    fingerprint: str,
+    dims: int,
+    deadline: float,
+) -> Snapshot:
+    global _warned
+    ceiling = memory_max_sections()
+    if len(old.ids):
+        keep = np.flatnonzero(~np.isin(old.ids, changed + gone))
+    else:
+        keep = np.empty(0, dtype=np.int64)
+    kept = len(keep)
+    rows: list[tuple] = []
+    loaded: list[str] = []
+    timed_out = False
+    for start in range(0, len(changed), LOAD_CHUNK):
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        chunk = changed[start : start + LOAD_CHUNK]
+        rows.extend(sections.vectors(chunk, fingerprint, dims))
+        loaded.extend(chunk)
+        if kept + len(rows) > ceiling:
+            if not _warned:
+                _warned = True
+                log.warning(
+                    "artifacts: the section vectors exceed search.memory_max_sections (%d); semantic search "
+                    "falls back to word matching",
+                    ceiling,
+                )
+            raise TooLarge("the section vectors exceed the memory ceiling")
+    matrix = np.empty((kept + len(rows), dims), dtype=np.float32)
+    if kept:
+        np.take(old.matrix, keep, axis=0, out=matrix[:kept], mode="clip")
+    for i, row in enumerate(rows):
+        matrix[kept + i] = row[5]
+    if rows:
+        matrix[kept:] = _normalise(matrix[kept:])
+    ids = np.concatenate([old.ids[keep], np.array([r[0] for r in rows], dtype=object)])
+    names, codes = np.unique(ids, return_inverse=True) if len(ids) else (_empty_ids(), _empty_ints())
+    dropped = set(changed) | set(gone)
+    kept_generations = {a: g for a, g in old.generations.items() if a not in dropped}
+    snapshot = Snapshot(
+        key=old.key,
+        generations=kept_generations | {a: generations[a] for a in loaded},
+        ids=ids,
+        pages=np.concatenate([old.pages[keep], np.array([r[1] for r in rows], dtype=object)]),
+        ordinals=np.concatenate([old.ordinals[keep], np.array([r[2] for r in rows], dtype=np.int64)]),
+        versions=np.concatenate([old.versions[keep], np.array([r[3] for r in rows], dtype=np.int64)]),
+        section_generations=np.concatenate(
+            [old.section_generations[keep], np.array([r[4] for r in rows], dtype=np.int64)]
+        ),
+        names=names,
+        codes=codes.astype(np.int64),
+        matrix=matrix,
+    )
+    _publish(snapshot)
+    if timed_out:
+        if old.generations:
+            return old
+        raise Timeout("the section vectors are still loading")
+    _warned = False
+    return snapshot

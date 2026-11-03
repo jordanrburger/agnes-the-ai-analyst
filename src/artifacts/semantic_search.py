@@ -188,6 +188,10 @@ def _semantic(
     query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
         in_database = sections.vector_enabled()
+        if in_database:
+            from src.artifacts import section_vectors
+
+            section_vectors.reset()
         pending = start_query_embedding(config, query, deadline)
         try:
             outcome.refresh_index = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
@@ -197,15 +201,17 @@ def _semantic(
             pending.cancel()
         lexical = {row["id"]: row for row in lexical_rows}
         _budget_ms(deadline)
-        memory: Callable[[int], dict[str, list]] | None = None
+        memory: Callable[[int], dict[str, Any]] | None = None
         if not in_database:
             from src.artifacts import section_vectors
 
-            snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
-
-            def memory(ann: int) -> dict[str, list]:
-                return snapshot.sections(vector, ann, list(lexical))
-
+            try:
+                snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, deadline)
+            except section_vectors.Timeout as exc:
+                raise _Cut(str(exc)) from exc
+            except section_vectors.Unavailable as exc:
+                raise SearchModelError(str(exc)) from exc
+            memory = snapshot.scorer(vector).sections_for(list(lexical))
             _budget_ms(deadline)
         candidates = repo.semantic_candidates(
             uid,

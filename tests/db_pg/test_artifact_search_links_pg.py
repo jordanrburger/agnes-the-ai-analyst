@@ -958,6 +958,8 @@ def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_b
 
 def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backend, seeded_app_both, array_sections):
     _skip_unless_pg(state_backend)
+    import time
+
     from src.artifacts import section_vectors
     from src.repositories import artifacts_repo
     from src.repositories.artifact_search_sections_pg import SectionRow
@@ -970,10 +972,13 @@ def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backe
     assert run_index_job({"artifact_id": two}) == {"status": "indexed"}
 
     def best(snapshot, artifact_id):
-        found = snapshot.sections([0.0, 0.0, 1.0, 0.0], 100, [artifact_id])
+        found = snapshot.scorer([0.0, 0.0, 1.0, 0.0]).sections(100, [artifact_id])
         return [s for a, s in zip(found["v_artifact"], found["v_sim"]) if a == artifact_id]
 
-    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    def refreshed():
+        return section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+
+    snapshot = refreshed()
     assert {one, two} <= set(snapshot.generations)
     assert max(best(snapshot, one)) == pytest.approx(0.0)
 
@@ -987,9 +992,80 @@ def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backe
         stamp="",
         current_fingerprint=lambda: config.fingerprint,
     )
-    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    snapshot = refreshed()
     assert best(snapshot, one) == [pytest.approx(1.0)]
 
     assert sections.delete(two, generation=sections.next_generation())
-    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    snapshot = refreshed()
     assert best(snapshot, two) == []
+
+
+def _memory_hits(user_id: str, sections, config, **kw) -> list[dict]:
+    import time
+
+    from src.artifacts import section_vectors
+    from src.repositories import artifacts_repo
+
+    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+    scorer = snapshot.scorer([1.0, 0.0, 0.0, 0.0])
+    memory = kw.pop("memory", None) or scorer.sections_for([])
+    return artifacts_repo().semantic_candidates(
+        user_id, query_vector="", fingerprint=config.fingerprint, memory=memory, include_pages=True, **kw
+    )
+
+
+def test_inaccessible_high_scores_do_not_starve_an_accessible_result(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    sections, config = array_sections
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    _other_user(state_backend)
+    for n in range(3):
+        aid = _create(c, me, f"Private {n}", "The capybara salary list.")["id"]
+        assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    shared = _create(c, me, "Shared", "Quarterly numbers.", instance_audience="everyone")["id"]
+    assert run_index_job({"artifact_id": shared}) == {"status": "indexed"}
+    found = _memory_hits("other1", sections, config, limit=1, ann_sections=1)
+    assert [e["id"] for e in found] == [shared]
+
+
+def test_a_stale_generation_never_gets_a_similarity(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifacts_repo
+
+    sections, config = array_sections
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Wetlands", "The capybara habitat report.")["id"]
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    owner = artifacts_repo().get(aid)["owner_user_id"]
+    assert [e["id"] for e in _memory_hits(owner, sections, config)] == [aid]
+
+    def stale(pool):
+        out = _memory_scorer_sections(sections, config, pool)
+        out["v_generation"] = [g - 1 for g in out["v_generation"]]
+        return out
+
+    assert _memory_hits(owner, sections, config, memory=stale) == []
+
+
+def _memory_scorer_sections(sections, config, pool):
+    import time
+
+    from src.artifacts import section_vectors
+
+    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions, time.monotonic() + 10)
+    return snapshot.scorer([1.0, 0.0, 0.0, 0.0]).sections(pool, [])
+
+
+def test_a_section_index_above_the_memory_ceiling_degrades_to_words(
+    state_backend, seeded_app_both, array_sections, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid = _create(c, me, "Wetlands", "The capybara habitat report.")["id"]
+    assert run_index_job({"artifact_id": aid}) == {"status": "indexed"}
+    monkeypatch.setattr(section_vectors, "memory_max_sections", lambda: 0)
+    body = c.get("/api/artifacts", params={"q": "capybara"}, headers=me).json()
+    assert body["search_mode"] == "degraded"
+    assert [r["id"] for r in body["data"]] == [aid]
