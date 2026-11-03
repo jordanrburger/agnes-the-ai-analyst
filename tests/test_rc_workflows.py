@@ -12,8 +12,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "rc-regression.yml"
 NAMES = (NAME,)
 UPLOAD = "actions/upload-artifact@"
-TEST_JOBS = ("upgrade", "suite", "suite-exclusive", "rerun")
-CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "upgrade", "suite", "suite-exclusive", "rerun")
+TEST_JOBS = ("suite", "suite-exclusive", "rerun")
+CANDIDATE_CHECKOUT_JOBS = ("readiness", "align", "suite", "suite-exclusive", "rerun")
 
 
 def _workflow(name: str = NAME) -> dict:
@@ -72,7 +72,6 @@ def test_the_semaphore_is_last_and_always_runs():
 def test_the_stages_are_ordered():
     jobs = _jobs()
     assert jobs["align"]["needs"] == ["readiness"]
-    assert jobs["upgrade"]["needs"] == ["readiness"]
     assert set(jobs["suite"]["needs"]) == {"readiness", "align"}
     assert "suite" in jobs["suite-exclusive"]["needs"]
     assert {"suite", "suite-exclusive"} <= set(jobs["rerun"]["needs"])
@@ -141,22 +140,12 @@ def test_the_codex_shard_installs_the_pinned_cli():
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_permissions_are_read_only_except_where_a_job_says_why(name):
+def test_permissions_are_read_only(name):
     workflow = _workflow(name)
     assert workflow["permissions"] == {"contents": "read"}
-    allowed = {"upgrade": {"id-token": "write"}}
     for key, job in workflow["jobs"].items():
         for scope, level in (job.get("permissions") or {}).items():
-            if allowed.get(key, {}).get(scope) == level:
-                continue
             assert level == "read", f"{name}:{key} asks for {scope}: {level}"
-
-
-def test_only_the_upgrade_job_authenticates_to_the_registry():
-    for key, job in _jobs().items():
-        uses = [str(step.get("uses", "")) for step in job["steps"]]
-        authenticates = any(item.startswith("google-github-actions/auth@") for item in uses)
-        assert authenticates == (key == "upgrade"), key
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -188,12 +177,6 @@ def test_every_job_that_runs_tests_purges_what_it_seeded_even_after_a_failure():
             assert step["continue-on-error"] is True
 
 
-def test_the_upgrade_purges_the_seed_and_the_tests_under_their_own_run_ids():
-    scripts = " ".join(step.get("run", "") for step in _steps("upgrade"))
-    assert "-upg-seed" in scripts
-    assert "-upg-fast" in scripts
-
-
 @pytest.mark.parametrize("job", TEST_JOBS)
 def test_a_report_is_redacted_and_deleted_when_it_cannot_be_cleared_before_upload(job):
     steps = _steps(job)
@@ -208,15 +191,6 @@ def test_a_report_is_redacted_and_deleted_when_it_cannot_be_cleared_before_uploa
     assert script.index("--redact-in-place") < script.index("rm -f")
 
 
-def test_the_upgrade_record_is_scanned_before_it_is_uploaded():
-    steps = _steps("upgrade")
-    record = _index(steps, lambda step: step.get("id") == "record")
-    upload = _index(steps, lambda step: str(step.get("uses", "")).startswith(UPLOAD))
-    assert record < upload
-    assert "scan_secrets.py --redact-in-place" in steps[record]["run"]
-    assert 'rm -f "${OUT}/s2/upgrade.json"' in steps[record]["run"]
-
-
 def test_every_artifact_is_named_for_its_stage():
     for key in _jobs():
         for step in _uploads(key):
@@ -227,7 +201,6 @@ def test_every_artifact_is_named_for_its_stage():
 def test_the_stage_artifacts_carry_the_layout_the_semaphore_reads():
     assert _uploads("readiness")[0]["with"]["name"] == "rc-regression-s0"
     assert _uploads("align")[0]["with"]["name"] == "rc-regression-s1"
-    assert _uploads("upgrade")[0]["with"]["name"] == "rc-regression-s2"
     assert _uploads("suite")[0]["with"]["name"] == "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
     assert _uploads("suite-exclusive")[0]["with"]["name"] == (
         "rc-regression-s3-${{ matrix.instance }}-${{ matrix.shard.shard }}"
@@ -282,62 +255,6 @@ def test_the_summary_is_scanned_before_it_is_shown():
     step = next(step for step in _steps("semaphore") if step.get("name") == "Write the run summary")
     assert "scan_secrets.py semaphore/summary.md" in step["run"]
     assert "rm -f semaphore/summary.md" in step["run"]
-
-
-def test_the_upgrade_starts_from_the_exact_previous_release_and_ends_on_the_candidate_digest():
-    text = (WORKFLOWS / NAME).read_text()
-    for moving in (":stable", ":daily", ":rapid", ":latest", ":standard"):
-        assert moving not in text, moving
-    refs = next(step for step in _steps("upgrade") if step.get("id") == "refs")
-    assert '/agnes"' in refs["run"]
-    assert "${repo}:v${PREV_VERSION}" in refs["run"]
-    assert "${repo}@${CANDIDATE_DIGEST}" in refs["run"]
-    assert _jobs()["upgrade"]["env"]["PREV_VERSION"] == "${{ needs.readiness.outputs.prev_version }}"
-    prev = next(step for step in _steps("readiness") if step.get("id") == "prev")
-    assert "version-qa-baseline.json" in prev["run"]
-    assert '.version // ""' in prev["run"]
-
-
-def test_the_upgrade_goes_previous_seed_swap_diff_in_that_order():
-    steps = _steps("upgrade")
-    order = ["up", "mint", "seed", "before", "swap", "after", "diff", "pytest"]
-    positions = [_index(steps, lambda step, i=i: step.get("id") == i) for i in order]
-    assert positions == sorted(positions)
-    seed = steps[positions[order.index("seed")]]
-    assert "_seed --keep" in seed["run"]
-    pytest_step = steps[positions[order.index("pytest")]]
-    assert '"remote_fast or disposable"' in pytest_step["run"]
-    assert pytest_step["env"]["AGNES_RC_DISPOSABLE"] == "1"
-
-
-def test_the_stack_credentials_are_generated_in_the_job_masked_and_never_uploaded():
-    text = (WORKFLOWS / NAME).read_text()
-    assert not re.search(r"AGNES_RC_(PG_PASSWORD|JWT_SECRET|VAULT_KEY|ADMIN_PASSWORD|RUNNER_TOKEN)", text)
-    job = _jobs()["upgrade"]
-    assert "${{ secrets." not in json.dumps(job)
-    mint = next(step for step in job["steps"] if step.get("id") == "mint")
-    assert "::add-mask::" in mint["run"]
-    assert "> /dev/null" in mint["run"]
-    for step in job["steps"]:
-        if str(step.get("uses", "")).startswith(UPLOAD):
-            assert step["with"]["path"] == "${{ env.OUT }}"
-    assert "RC_STACK_ENV" not in job["env"]
-    stack = (ROOT / "scripts" / "rc" / "stack.sh").read_text()
-    write_state = stack[stack.index("write_state() {") : stack.index("require_state() {")]
-    assert write_state.index("::add-mask::") < write_state.index('> "${STATE_FILE}"')
-    assert "GITHUB_ACTIONS" in write_state
-
-
-def test_the_images_come_from_the_private_registries():
-    job = _jobs()["upgrade"]
-    assert job["env"]["AGNES_RC_POSTGRES_IMAGE"] == "${{ vars.RC_STACK_POSTGRES_IMAGE }}"
-    refs = next(step for step in job["steps"] if step.get("id") == "refs")
-    assert "-docker.pkg.dev/" in refs["run"]
-    login = next(step for step in job["steps"] if str(step.get("uses", "")).startswith("docker/login-action@"))
-    assert login["with"]["registry"] == "${{ vars.AR_LOCATION }}-docker.pkg.dev"
-    text = (WORKFLOWS / NAME).read_text()
-    assert "docker.io" not in text
-    assert "ghcr.io" not in text
 
 
 def _rc_run_scripts():
@@ -416,24 +333,6 @@ def test_a_pending_restart_is_named_in_the_alignment_record_and_nothing_is_resta
     )
 
 
-def test_the_candidate_is_pulled_before_the_swap_and_a_pull_failure_is_not_an_upgrade_failure():
-    steps = _steps("upgrade")
-    pull = _index(steps, lambda step: step.get("id") == "pull")
-    assert pull < _index(steps, lambda step: step.get("id") == "up")
-    assert "continue-on-error" not in steps[pull]
-    assert "docker pull" in steps[pull]["run"]
-    record = next(step for step in steps if step.get("id") == "record")
-    assert "steps.before.outcome == 'success'" in record["if"]
-
-
-def test_the_upgrade_tests_time_out_before_the_job_does():
-    job = _jobs()["upgrade"]
-    pytest_step = next(step for step in job["steps"] if step.get("id") == "pytest")
-    env = _workflow()["env"]
-    assert pytest_step["timeout-minutes"] == "${{ fromJSON(env.RC_UPGRADE_TEST_TIMEOUT_MINUTES) }}"
-    assert int(env["RC_UPGRADE_TEST_TIMEOUT_MINUTES"]) < job["timeout-minutes"]
-
-
 def test_a_bad_junit_still_reaches_the_semaphore_and_slack():
     steps = _steps("semaphore")
     scan = next(step for step in steps if step.get("id") == "report_scan")
@@ -441,3 +340,10 @@ def test_a_bad_junit_still_reaches_the_semaphore_and_slack():
     assert next(step for step in steps if step.get("id") == "verdict")["if"] == "always()"
     checkout = steps[0]
     assert checkout["with"]["persist-credentials"] is False
+
+
+def test_no_job_can_mint_an_identity_token():
+    workflow = _workflow()
+    assert "id-token" not in (workflow.get("permissions") or {})
+    for key, job in workflow["jobs"].items():
+        assert "id-token" not in (job.get("permissions") or {}), key

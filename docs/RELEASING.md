@@ -1364,21 +1364,10 @@ is one verdict message per candidate, posted at the end.
     comparison would be meaningless. So does a profile that was applied but
     needs a restart (`apply_profile.py` exit 3): the record says "restart
     pending on <instance>" and nothing is restarted.
-  - **S2 upgrade**, on a GitHub-hosted runner, parallel to S3. Starts the
-    exact previous release (`:v<prev>` from the private registry, where
-    `<prev>` is qa-baseline's `/api/version` version, never a channel tag) on
-    the ephemeral stack (`scripts/rc/stack.sh`), seeds it with the
-    `tests/remote` seeder, records an inventory, swaps in the candidate
-    image by digest, migrates, records the inventory again and diffs the two
-    (a lost or changed object fails), then runs `remote_fast or disposable`
-    against the upgraded stack. The candidate image is pulled in its own step first: a pull
-    failure is "no verdict", only a swap or migration failure after a
-    successful pull is RED. The stack's secrets are generated per run,
-    masked in the log and never uploaded. The job reads the registries
-    through the same Workload Identity Federation variables as `release.yml`
-    (`AR_LOCATION`, `AR_PROJECT`, `AR_REPO`, `AR_WIF_PROVIDER`,
-    `AR_WRITER_SA`); the Postgres image comes from the repository variable
-    `RC_STACK_POSTGRES_IMAGE`, a reference in the `agnes-releases` registry.
+  - **S2 upgrade.** Not part of the run yet: it is tracked in
+    [TEAG-1254](https://linear.app/keboola/issue/TEAG-1254). The semaphore is
+    called with `--no-upgrade-check`, so a missing upgrade record is not "no
+    verdict" and the summary says the upgrade check is not enabled.
   - **S3 suite.** The candidate's `tests/remote` runs on rc-qa and on qa-baseline,
     split into the shards of `tests/remote/shards.yaml` (`api`, `content`,
     `chat`, `surfaces`, `ui`, `codex`) that run in parallel on each instance,
@@ -1403,7 +1392,7 @@ is one verdict message per candidate, posted at the end.
   passed on the re-run: listed, no effect on the colour), `known` (matches
   `tests/remote/known_issues.yaml`), `new coverage` (the test id is not in
   `v<prev>`), `regression` (failed twice on the candidate, passed twice on
-  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed). Every
+  qa-baseline), `pre-existing` (failed on both), and `upgrade` (S2 failed; only once S2 is part of the run). Every
   failed UI page variant of one test is one finding.
 - **Verdict.**
   - **RED**: any `regression` or `upgrade`.
