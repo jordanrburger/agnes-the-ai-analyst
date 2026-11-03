@@ -133,6 +133,8 @@ def decision_update(
     decided_at: str | None = typer.Option(None, "--decided-at"),
     version: int | None = typer.Option(None, "--version"),
     page: str | None = typer.Option(None, "--page", help="The page it is about: home or a page id"),
+    clear_page: bool = typer.Option(False, "--clear-page", help="Make it about the whole artifact again"),
+    clear_version: bool = typer.Option(False, "--clear-version", help="Remove the revision, keep the page"),
     source_thread: list[str] = typer.Option([], "--source-thread", help="Replaces the source threads (repeatable)"),
     supersedes: str | None = typer.Option(None, "--supersedes", help="Make this decision replace an accepted one"),
     as_json: bool = typer.Option(False, "--json"),
@@ -151,6 +153,10 @@ def decision_update(
         source_thread_ids=list(source_thread),
         supersedes_id=supersedes,
     )
+    if clear_page:
+        payload["page_id"] = None
+    if clear_version:
+        payload["version_number"] = None
     if not payload:
         typer.echo("Nothing to change: pass at least one option.", err=True)
         raise typer.Exit(2)

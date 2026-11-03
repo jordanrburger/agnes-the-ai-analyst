@@ -198,10 +198,11 @@ def test_decisions_keep_their_target_meaning_and_stay_editable(state_backend, se
 
     moved = c.patch(f"{url}/{page_only['id']}", json={"version_number": 2}, headers=tok)
     assert moved.status_code == 200 and (moved.json()["page_id"], moved.json()["version_number"]) == (page, 2)
-    assert c.patch(f"{url}/{on_page['id']}", json={"page_id": None}, headers=tok).status_code == 400
     cleared = c.patch(f"{url}/{home_rev['id']}", json={"version_number": None}, headers=tok)
-    assert cleared.status_code == 200 and cleared.json()["page_id"] is None
-    assert _one("SELECT page_id FROM artifact_decisions WHERE id = :id", id=home_rev["id"]) is None
+    assert cleared.status_code == 200 and (cleared.json()["page_id"], cleared.json()["version_number"]) == (
+        "home",
+        None,
+    )
     explicit = c.patch(f"{url}/{wide['id']}", json={"page_id": "home"}, headers=tok)
     assert explicit.status_code == 200 and (explicit.json()["page_id"], explicit.json()["version_number"]) == (
         "home",
@@ -495,3 +496,113 @@ def test_the_migration_backfills_home_keeps_wide_decisions_null_and_refuses_a_lo
     columns = {c["name"] for c in sa.inspect(pg_engine).get_columns("artifact_comment_threads")}
     assert "page_id" not in columns
     command.upgrade(cfg, _THIS)
+
+
+def test_clearing_a_decision_page_clears_the_target_and_never_falls_back_to_home(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, home_versions=2, page_versions=2)
+    url = f"/api/artifacts/{aid}/decisions"
+    made = c.post(url, json={"title": "D", "page_id": page, "version_number": 2}, headers=tok).json()
+    cleared = c.patch(f"{url}/{made['id']}", json={"page_id": None}, headers=tok)
+    assert cleared.status_code == 200
+    assert (cleared.json()["page_id"], cleared.json()["version_number"]) == (None, None)
+    assert _sql("SELECT page_id, version_number FROM artifact_decisions WHERE id = :id", id=made["id"]) == [
+        {"page_id": None, "version_number": None}
+    ]
+    again = c.post(url, json={"title": "E", "page_id": page, "version_number": 2}, headers=tok).json()
+    home = c.patch(f"{url}/{again['id']}", json={"page_id": None, "version_number": 2}, headers=tok)
+    assert home.status_code == 200 and (home.json()["page_id"], home.json()["version_number"]) == ("home", 2)
+
+
+def test_a_page_decision_is_neither_shown_nor_edited_on_its_page_while_the_switch_is_off(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok)
+    url = f"/api/artifacts/{aid}/decisions"
+    made = c.post(url, json={"title": "D", "page_id": page, "version_number": 2}, headers=tok).json()
+    _knowledge(monkeypatch, False)
+    shown = c.get(f"{url}/{made['id']}", headers=tok).json()
+    assert (shown["page_id"], shown["version_number"]) == (None, None)
+    assert c.get(url, headers=tok).json()["data"][0]["page_id"] is None
+    refused = c.patch(f"{url}/{made['id']}", json={"version_number": 1}, headers=tok)
+    assert refused.status_code == 404 and refused.json()["detail"]["error"] == "artifact_knowledge_spaces_disabled"
+    assert c.patch(f"{url}/{made['id']}", json={"title": "Renamed"}, headers=tok).status_code == 200
+    assert _sql("SELECT page_id, version_number FROM artifact_decisions WHERE id = :id", id=made["id"])[0] == {
+        "page_id": page,
+        "version_number": 2,
+    }
+
+
+def test_comments_of_a_trashed_page_are_hidden_from_readers_and_kept_for_editors(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    from tests.db_pg.test_artifacts_api_pg import _shared_with_reader
+
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub, reader = _shared_with_reader(c, owner, "# Q3\n\nIntro.")
+    aid = pub["id"]
+    page = c.post(
+        f"/api/artifacts/{aid}/pages", json={"title": "Notes", "markdown": "More text"}, headers=owner
+    ).json()["id"]
+    thread = _comment(c, owner, aid, page_id=page, selector={"exact": "More"}).json()
+    assert c.delete(f"/api/artifacts/{aid}/pages/{page}", headers=owner).status_code == 204
+
+    assert c.get(f"/api/artifacts/{aid}/comments", params={"page_id": page}, headers=reader).status_code == 404
+    assert c.get(f"/api/artifacts/{aid}/comments/{thread['id']}", headers=reader).status_code == 404
+    assert (
+        c.post(f"/api/artifacts/{aid}/comments/{thread['id']}/replies", json={"body": "x"}, headers=reader).status_code
+        == 404
+    )
+    seen = c.get(f"/api/artifacts/{aid}/comments", params={"page_id": page}, headers=owner)
+    assert seen.status_code == 200 and len(seen.json()["data"]) == 1
+    bundle = c.get(f"/api/artifacts/{aid}/knowledge", headers=owner).json()
+    assert bundle["comments"]["open"] == []
+
+
+def test_a_passage_comment_without_a_revision_defaults_to_the_selected_pages_head(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, page = _setup(c, tok, home_versions=3, page_versions=2)
+    svc = _service()
+    assert svc.comment_default_revision(aid, page) == 2
+    assert svc.comment_default_revision(aid, None) == 3
+    assert svc.comment_default_revision(aid, "home") == 3
+
+
+def test_reopening_or_addressing_cannot_outlive_the_revision_it_needs(state_backend, seeded_app_both, monkeypatch):
+    _pg(state_backend)
+    _knowledge(monkeypatch)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    aid, _page = _setup(c, tok, home_versions=3)
+    svc = _service()
+    thread = svc.create_comment(actor=OWNER, artifact_id=aid, body="q", version_number=2, selector={"exact": "alpha"})
+    svc.set_comment_status(actor=OWNER, artifact_id=aid, thread_id=thread["id"], status="dismissed")
+    svc.delete_live_version(actor=OWNER, artifact_id=aid, number=2)
+    with pytest.raises(InvalidState):
+        svc.set_comment_status(actor=OWNER, artifact_id=aid, thread_id=thread["id"], status="open")
+    assert svc.comments.get_thread(thread["id"])["status"] == "dismissed"
+    other = svc.create_comment(actor=OWNER, artifact_id=aid, body="d", version_number=3)
+    real = svc.comments.set_status
+
+    def deleted_first(*args, **kwargs):
+        svc.delete_live_version(actor=OWNER, artifact_id=aid, number=1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(svc.comments, "set_status", deleted_first)
+    with pytest.raises(NotFound):
+        svc.set_comment_status(
+            actor=OWNER, artifact_id=aid, thread_id=other["id"], status="addressed", addressed_in_version=1
+        )
+    assert svc.comments.get_thread(other["id"])["status"] == "open"

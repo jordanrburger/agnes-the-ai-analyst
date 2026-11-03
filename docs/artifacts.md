@@ -2757,7 +2757,12 @@ the artifact row, that the artifact is live, the caller may still comment and th
 (and page) still exists; deleting a home revision counts open passage comments under the
 same lock, so one of the two wins and no thread is left on a deleted revision. A retried
 create after a lost response makes a second thread on the same page (there is no
-idempotency key); delete the duplicate. With the switch off, threads on other pages answer
+idempotency key); delete the duplicate. Threads of a trashed or unpublished page are hidden from
+everyone who cannot manage the artifact (list, get, reply, status, delete answer 404, as the page
+itself does) and from the knowledge bundle; an Editor keeps them for cleanup. Changing a status takes
+the artifact lock and re-checks the revision: addressing needs the revision to exist, and reopening a
+passage thread whose revision was deleted is refused. The dashboard's open-comment count stays
+artifact-wide across pages. With the switch off, threads on other pages answer
 404 on every route and list, create and decision routes refuse any page but `home`.
 
 On the reader host, `GET /p/<share_id>/comments` marks each thread and each
@@ -3336,8 +3341,11 @@ cannot be edited, cited or superseded; a decision is its own record:
   decision is about: omitted with no revision it stays NULL (about the whole
   artifact); omitted with `version_number` it is the home page; `page_id` alone
   records the page without a revision; `version_number` is validated against that
-  page. Decisions stay editable: `page_id: null` clears the page and an explicit
-  `version_number: null` on a home decision returns it to artifact-wide. Deleting
+  page. Decisions stay editable: `page_id: null` clears the target (page and
+  revision, unless a `version_number` is sent with it, which then means home); `version_number: null`
+  alone removes only the revision and keeps the page (MCP `clear_page` / `clear_version`, CLI
+  `--clear-page` / `--clear-version`). With the switch off a decision stored on a non-home page reads as
+  about the whole artifact and refuses target edits. Deleting
   a home revision clears `version_number` only on home decisions. Ids are `adc_<16 hex>`; storage is `artifact_decisions`
   (migration `0180`, Postgres-only, `ON DELETE CASCADE` from the artifact).
 - Every reader of the artifact lists and reads decisions; only an Editor

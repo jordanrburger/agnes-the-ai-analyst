@@ -19,7 +19,7 @@ Storage only: who may write, see or move a thread is decided by
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -51,9 +51,13 @@ def _filters(
     author_user_id: str | None = None,
     origin: str | None = None,
     page_id: str | None = None,
+    exclude_page_ids: Collection[str] = (),
 ) -> tuple[str, dict[str, Any]]:
     where = ["artifact_id = :pid"]
     params: dict[str, Any] = {"pid": artifact_id}
+    if exclude_page_ids:
+        where.append("NOT (page_id = ANY(:excluded))")
+        params["excluded"] = list(exclude_page_ids)
     if page_id is not None:
         where.append("page_id = :page")
         params["page"] = page_id
@@ -244,6 +248,7 @@ class ArtifactCommentsPgRepository:
         author_user_id: str | None = None,
         origin: str | None = None,
         page_id: str | None = None,
+        exclude_page_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
         """Threads with their replies embedded, oldest first.
 
@@ -261,6 +266,7 @@ class ArtifactCommentsPgRepository:
             author_user_id=author_user_id,
             origin=origin,
             page_id=page_id,
+            exclude_page_ids=exclude_page_ids,
         )
         with self._engine.connect() as conn:
             rows = (
@@ -279,10 +285,17 @@ class ArtifactCommentsPgRepository:
         return threads
 
     def counts(
-        self, artifact_id: str, *, author_user_id: str | None = None, page_id: str | None = None
+        self,
+        artifact_id: str,
+        *,
+        author_user_id: str | None = None,
+        page_id: str | None = None,
+        exclude_page_ids: Collection[str] = (),
     ) -> dict[str, int]:
         """``{"open": n, "addressed": n, "dismissed": n}`` — the list's filter."""
-        where, params = _filters(artifact_id, author_user_id=author_user_id, page_id=page_id)
+        where, params = _filters(
+            artifact_id, author_user_id=author_user_id, page_id=page_id, exclude_page_ids=exclude_page_ids
+        )
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT status, COUNT(*) AS n FROM artifact_comment_threads WHERE {where} GROUP BY status"),
@@ -303,8 +316,12 @@ class ArtifactCommentsPgRepository:
         by: str | None = None,
         expected_status: str | None = None,
         events: list[dict[str, Any]] | None = None,
+        before_update: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any] | None:
         """Move a thread to ``status``.
+
+        ``before_update`` runs first in the update transaction, so the caller
+        can lock the artifact and re-check the revision the new status needs.
 
         ``None`` when ``expected_status`` was given and no longer holds — the
         compare-and-set behind an author's withdrawal. Reopening clears the
@@ -327,6 +344,8 @@ class ArtifactCommentsPgRepository:
             where += " AND status = :expected"
             params["expected"] = expected_status
         with self._engine.begin() as conn:
+            if before_update is not None:
+                before_update(conn)
             changed = conn.execute(
                 sa.text(
                     f"""

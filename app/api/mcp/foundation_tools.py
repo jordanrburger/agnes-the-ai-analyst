@@ -16488,6 +16488,8 @@ def register_foundation_tools(
         source_thread_ids: list[str] | None = None,
         supersedes_id: str | None = None,
         page_id: str | None = None,
+        clear_page: bool = False,
+        clear_version: bool = False,
     ) -> dict:
         """Edit a decision as an Editor or explicitly granted agent with current independent read access.
 
@@ -16501,6 +16503,10 @@ def register_foundation_tools(
             artifact_id:  The artifact's id, share id, or reader link.
             decision_id:  The decision's ``id`` (from ``artifact_decisions``).
             Other fields: as in ``artifact_decision_add``.
+            clear_page:   Remove the page (and with it the revision unless
+                           ``version_number`` is also given): the decision is
+                           about the whole artifact again.
+            clear_version: Remove only the revision; the page stays.
 
         Returns the updated decision. Mirrors
         ``PATCH /api/artifacts/{id}/decisions/{decision_id}`` and
@@ -16520,10 +16526,15 @@ def register_foundation_tools(
             "source_thread_ids": source_thread_ids,
             "supersedes_id": supersedes_id,
         }
+        body = {k: v for k, v in given.items() if v is not None}
+        if clear_page:
+            body["page_id"] = None
+        if clear_version:
+            body["version_number"] = None
         return await _artifact_call(
             "patch",
             f"/api/artifacts/{_path_segment(artifact_id)}/decisions/{_path_segment(decision_id)}",
-            json={k: v for k, v in given.items() if v is not None},
+            json=body,
         )
 
     @tool(read_only=False, destructive=True, idempotent=True, title="Delete Artifact Decision")

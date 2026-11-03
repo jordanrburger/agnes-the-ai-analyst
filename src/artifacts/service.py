@@ -3003,6 +3003,12 @@ class ArtifactsService:
         if not (all_pages and self._pages_enabled()):
             scope_page = self._comment_page(artifact, page_id).canonical_id
         level = self._level(actor, artifact)
+        hidden = self._hidden_pages(artifact_id)
+        excluded: tuple[str, ...] = ()
+        if scope_page is None:
+            excluded = tuple(hidden)
+        elif scope_page in hidden and not at_least(level, "manage"):
+            raise NotFound("Page not found")
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
         open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
@@ -3014,8 +3020,9 @@ class ArtifactsService:
                 kind=kind,
                 origin=origin,
                 page_id=scope_page,
+                exclude_page_ids=excluded,
             )
-            counts = self.comments.counts(artifact_id, page_id=scope_page)
+            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded)
             scope = "all"
         elif own_id:
             rows = self.comments.list_threads(
@@ -3026,8 +3033,11 @@ class ArtifactsService:
                 author_user_id=own_id,
                 origin=origin,
                 page_id=scope_page,
+                exclude_page_ids=excluded,
             )
-            counts = self.comments.counts(artifact_id, author_user_id=own_id, page_id=scope_page)
+            counts = self.comments.counts(
+                artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
+            )
             scope = "own"
         else:
             rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
@@ -3194,6 +3204,7 @@ class ArtifactsService:
             number = int(version["number"])
         updated = self.comments.set_status(
             thread_id,
+            before_update=self._status_guard(artifact_id, thread, status, number),
             status=status,
             addressed_in_version=number,
             status_note=note if status != "open" else None,
@@ -3271,8 +3282,48 @@ class ArtifactsService:
                 labelled(reply)
         return threads
 
+    def _hidden_pages(self, artifact_id: str) -> set[str]:
+        from src.repositories import artifact_pages_repo
+
+        return artifact_pages_repo().hidden_page_ids(artifact_id)
+
+    def comment_page_filter(self, artifact: dict, level: str | None, threads: list[dict]) -> list[dict]:
+        """The threads whose page a reader may still open: home always, other
+        pages only while the knowledge switch is on and the page is neither
+        trashed nor unpublished; an Editor keeps the threads of hidden pages."""
+        from app.artifacts.access import at_least
+
+        own_home = home_page_id(str(artifact["id"]))
+        if all(t.get("page_id") in (None, own_home) for t in threads):
+            return threads
+        if not self._pages_enabled():
+            return [t for t in threads if t.get("page_id") in (None, own_home)]
+        hidden = set() if at_least(level, "manage") else self._hidden_pages(str(artifact["id"]))
+        return [t for t in threads if t.get("page_id") not in hidden]
+
+    def comment_default_revision(self, artifact_id: str, page_id: str | None) -> int | None:
+        artifact = self._require(artifact_id)
+        page = self._comment_page(artifact, page_id)
+        if page.is_home:
+            return artifact.get("head_version")
+        from src.repositories import artifact_pages_repo
+
+        row = artifact_pages_repo().get(artifact_id, page.storage_page_id)
+        if row is None or row["trashed_at"] is not None:
+            raise NotFound("Page not found")
+        return row["head_version"]
+
     def _require_thread_visible(self, actor: Any, artifact: dict, thread: dict) -> None:
-        from app.artifacts.access import may_see_all_comments
+        from app.artifacts.access import at_least, may_see_all_comments
+
+        stored = thread.get("page_id")
+        if (
+            stored
+            and stored != home_page_id(str(artifact["id"]))
+            and stored in self._hidden_pages(str(artifact["id"]))
+            and not at_least(self._level(actor, artifact), "manage")
+        ):
+            raise NotFound("no such comment thread")
 
         if may_see_all_comments(self._level(actor, artifact), artifact):
             return
@@ -3977,6 +4028,30 @@ class ArtifactsService:
         if data is None:
             raise NotFound("the stored document is missing from the object store")
         return data.decode("utf-8", "replace")
+
+    def _status_guard(
+        self, artifact_id: str, thread: dict, status: str, addressed_in: int | None
+    ) -> Callable[[Connection], None]:
+        from src.artifacts import page_targets
+
+        page = self._thread_page(artifact_id, thread)
+
+        def guard(conn: Connection) -> None:
+            if self.repo.get_in(conn, artifact_id, for_update=True) is None:
+                raise NotFound("no such artifact")
+            if status == "addressed" and addressed_in is not None:
+                if not page_targets.revision_available(conn, artifact_id, page, addressed_in, allow_trashed_page=True):
+                    raise NotFound(f"v{addressed_in} is no longer available")
+            elif status == "open" and thread.get("selector"):
+                if not page_targets.revision_available(
+                    conn, artifact_id, page, int(thread["version_number"]), allow_trashed_page=True
+                ):
+                    raise InvalidState(
+                        "the revision this comment quotes no longer exists",
+                        hint="dismiss or delete the comment instead of reopening it",
+                    )
+
+        return guard
 
     def _comment_target_guard(
         self, actor: Any, artifact_id: str, page: Any, number: int

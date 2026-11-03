@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts.errors import InvalidContent, InvalidState, NotFound, QuotaExceeded
+from src.artifacts.errors import ArtifactError, InvalidContent, InvalidState, NotFound, QuotaExceeded
 from src.repositories.artifact_decisions_pg import SupersedeConflict
 
 DECISION_OUTCOMES = ("accepted", "rejected", "deferred")
@@ -147,6 +147,8 @@ class Decisions:
     def update_decision(self, *, actor: Any, artifact_id: str, decision_id: str, **given: Any) -> dict:
         artifact = self.require_editor(actor, artifact_id)
         current = self._require_decision(artifact_id, decision_id)
+        if ("version_number" in given or "page_id" in given) and self._off_page(artifact_id, current):
+            raise ArtifactError("artifact_knowledge_spaces_disabled", 404, "Artifact knowledge spaces are disabled")
         fields: dict[str, Any] = {}
         if "title" in given:
             fields["title"] = _text("title", given["title"], limit=MAX_DECISION_TITLE_CHARS, required=True)
@@ -287,14 +289,17 @@ class Decisions:
         page = current_page
         version = current_version
         if page_given:
-            page = None if page_value is None else page_targets.target_ref(artifact, page_value).canonical_id
+            if page_value is None:
+                page = None
+                if not version_given:
+                    version = None
+            else:
+                page = page_targets.target_ref(artifact, page_value).canonical_id
         if version_given:
             version = version_value
             if version is not None and (isinstance(version, bool) or not isinstance(version, int) or version < 1):
                 raise InvalidContent("version_number must be a positive integer")
         if version is None:
-            if version_given and not page_given and page == page_targets.home_ref(artifact_id).canonical_id:
-                page = None
             return page, None
         if page is None:
             page = page_targets.home_ref(artifact_id).canonical_id
@@ -376,7 +381,17 @@ class Decisions:
             names[user_id] = str(user.get("name") or user.get("email") or "a colleague")[:200]
         return names
 
+    @staticmethod
+    def _off_page(artifact_id: str, row: dict) -> bool:
+        from app.artifacts.knowledge import enabled
+        from src.artifacts import page_targets
+
+        stored = row.get("page_id")
+        return bool(stored) and stored != page_targets.home_ref(artifact_id).canonical_id and not enabled()
+
     def _public_decision(self, artifact: dict, row: dict, threads: dict[str, dict], names: dict[str, str]) -> dict:
+        if self._off_page(str(artifact["id"]), row):
+            row = {**row, "page_id": None, "version_number": None}
         sources: list[dict] = []
         for thread_id in row.get("source_thread_ids") or []:
             thread = threads.get(thread_id)

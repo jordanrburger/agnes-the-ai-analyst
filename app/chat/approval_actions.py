@@ -783,6 +783,10 @@ def _decision_fields(ctx: _Ctx) -> None:
         ctx.fact("Linked account", account)
     ctx.fact("Decided on", _str(ctx.get("decided_at")))
     ctx.fact("Page", _str(ctx.get("page_id")))
+    if ctx.get("clear_page") is True:
+        ctx.fact("Removes the page", "yes")
+    if ctx.get("clear_version") is True:
+        ctx.fact("Removes the revision", "yes")
     n = _int(ctx.get("version_number"))
     ctx.fact("Version", str(n) if n is not None else None)
     threads = _list(ctx.get("source_thread_ids"))

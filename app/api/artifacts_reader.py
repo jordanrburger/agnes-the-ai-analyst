@@ -3654,7 +3654,7 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
     def _create() -> dict:
         # Blocking database work: run off the event loop (review #9).
         if exact:
-            number = version if version is not None else ctx.artifact.get("head_version")
+            number = version if version is not None else _service().comment_default_revision(ctx.artifact_id, page_id)
             if number is None:
                 raise NotFound("this artifact has no live version")
             thread = _service().create_comment(

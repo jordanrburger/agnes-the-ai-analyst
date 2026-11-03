@@ -47,6 +47,17 @@ class ArtifactPagesPgRepository:
         )
         return dict(row) if row else None
 
+    def hidden_page_ids(self, artifact_id: str) -> builtins.set[str]:
+        with self.engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM artifact_pages WHERE artifact_id = :id AND kind = 'page' "
+                    "AND (trashed_at IS NOT NULL OR head_version IS NULL)"
+                ),
+                {"id": artifact_id},
+            )
+            return {str(r[0]) for r in rows}
+
     def navigation_pages(
         self, artifact_id: str, *, limit: int = 50, offset: int = 0
     ) -> tuple[builtins.list[dict[str, Any]], bool]:
@@ -73,7 +84,9 @@ class ArtifactPagesPgRepository:
                 return self.get_by_id(page_id, conn=opened)
         row = (
             conn.execute(
-                sa.text("SELECT * FROM artifact_pages WHERE id = :page AND kind = 'page'" + (" FOR UPDATE" if lock else "")),
+                sa.text(
+                    "SELECT * FROM artifact_pages WHERE id = :page AND kind = 'page'" + (" FOR UPDATE" if lock else "")
+                ),
                 {"page": page_id},
             )
             .mappings()
@@ -83,7 +96,9 @@ class ArtifactPagesPgRepository:
 
     def set_position(self, conn: Connection, page_id: str, position: int) -> None:
         conn.execute(
-            sa.text("UPDATE artifact_pages SET position = :position WHERE id = :page AND kind = 'page' AND head_version IS NULL"),
+            sa.text(
+                "UPDATE artifact_pages SET position = :position WHERE id = :page AND kind = 'page' AND head_version IS NULL"
+            ),
             {"position": position, "page": page_id},
         )
 
