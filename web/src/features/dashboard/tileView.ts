@@ -284,7 +284,11 @@ export function failureCause({ code, status, text }: FailureInput): FailureCause
   const said = `${code ?? ''} ${text ?? ''}`
   if (NOT_A_NUMBER.test(said)) return 'not_a_number'
   if (status === 403 || status === 404 || NO_ACCESS.test(said)) return 'no_access'
-  if (status === 0 || (status !== undefined && status >= 502 && status <= 504) || NO_ANSWER.test(said))
+  if (
+    status === 0 ||
+    (status !== undefined && status >= 502 && status <= 504) ||
+    NO_ANSWER.test(said)
+  )
     return 'no_answer'
   return 'unknown'
 }
