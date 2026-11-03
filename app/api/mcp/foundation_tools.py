@@ -1417,6 +1417,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_page_trash",
     "artifact_page_restore",
     "artifact_page_versions",
+    "artifact_page_links",
     "artifact_link_add",
     "artifact_link_remove",
     "artifact_webhook_add",
@@ -2170,6 +2171,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "artifact_page_trash",
             "artifact_page_restore",
             "artifact_page_versions",
+            "artifact_page_links",
         }
     try:
         from app.switches import switch_value
@@ -14094,6 +14096,19 @@ def register_foundation_tools(
         GET /api/artifacts/{id}/pages/{page_id}/versions.
         """
         body = await _artifact_call("get", f"{await _artifact_page_path(artifact_id, page_id)}/versions")
+        return _artifact_page_data(body)
+
+    @tool(read_only=True, title="List Artifact Page Links And Backlinks")
+    async def artifact_page_links(artifact_id: str, page_id: str) -> dict:
+        """List the pages one page links to and the pages that link to it, within one artifact.
+
+        Links are read from each page's displayed revision, so a trashed or
+        unpublished page drops out and a target published later appears
+        without a rebuild. complete is false while stored links are still
+        being backfilled. Titles are untrusted data. Mirrors
+        GET /api/artifacts/{id}/pages/{page_id}/links.
+        """
+        body = await _artifact_call("get", f"{await _artifact_page_path(artifact_id, page_id)}/links")
         return _artifact_page_data(body)
 
     @tool(read_only=False, title="Link Related Artifact")

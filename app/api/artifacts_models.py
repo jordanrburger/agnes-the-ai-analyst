@@ -1267,12 +1267,14 @@ class ArtifactKnowledgePage(_Out):
     head_version: int | None = None
     summary: str | None = None
     keywords: list[str] = Field(default_factory=list)
+    backlink_count: int = 0
     mcp: str
     cli: str
 
 
 class ArtifactKnowledgePages(_Out):
     total: int
+    backlinks_complete: bool = True
     data: list[ArtifactKnowledgePage]
 
 

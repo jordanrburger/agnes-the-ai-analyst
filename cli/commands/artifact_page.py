@@ -176,6 +176,37 @@ def versions(
     _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/versions"), artifact_id, as_json)
 
 
+@page_app.command("links")
+def links(
+    artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+):
+    """Show the pages one page links to and the pages that link to it.
+
+    Server-only: stored page links are server app-state, never pulled locally.
+    """
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/links")
+    _check(response, artifact_id)
+    body = response.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo("Links from this page:")
+    for row in body["outgoing"]:
+        typer.echo(f"  {row.get('page_id') or row['target']}  {row.get('title') or ''}  [{row['state']}]")
+    typer.echo("Pages that link here:")
+    for row in body["backlinks"]:
+        typer.echo(f"  {row['page_id']}  {row['title']}")
+    if body["indexing"]:
+        typer.echo("Some stored links are still being indexed; run again shortly.")
+    elif body["truncation"] == "links":
+        typer.echo("This page has more links than the cap (artifacts.limits.max_links_per_revision); the list is cut.")
+    elif body["truncation"] == "budget":
+        typer.echo("This page is too large to scan completely; links past its first 512,000 characters are not listed.")
+    elif not body["complete"]:
+        typer.echo("Other pages have more links than are tracked, so the backlinks may be incomplete.")
+    typer.echo("source: server")
+
+
 @page_app.command("trash")
 def trash(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
     """Move a subpage to the bin without deleting its history."""

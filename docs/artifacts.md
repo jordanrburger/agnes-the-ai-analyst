@@ -5533,7 +5533,37 @@ Content and metadata remain untrusted author data. REST lives under
 `/api/artifacts/{id}/pages`; MCP provides
 `artifact_page_list`, `artifact_page_get`, `artifact_page_read`,
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
-`artifact_page_restore` and `artifact_page_versions`. Storage is Postgres-only.
+`artifact_page_restore`, `artifact_page_versions` and `artifact_page_links`. Storage is Postgres-only.
+
+**Page links and backlinks.** Every revision of the home page and of each Page stores
+the `agnes-page:` targets of its Markdown source in `artifact_revision_links` (raw
+`target_ref`, `home` or an `ap_` id, in source order, at most
+`artifacts.limits.max_links_per_revision`; extraction is `page_links.extract_targets`,
+the builder's parser), with one `artifact_revision_link_scans` row per revision that
+says the revision was scanned. The rows are written in the transaction that finalizes
+the revision (publish, page publish, import replay), so they exist exactly when the
+revision is live, are never rewritten, and are removed with the revision (deleting a
+home revision) or the artifact (`ON DELETE CASCADE`). Nothing is rebuilt when the
+displayed revision changes: `GET /api/artifacts/{id}/pages/{page}/links` reads the
+rows of the page's displayed revision (`artifacts.head_version` for the home,
+`artifact_pages.head_version` otherwise), resolves each target at read time (live
+page, alias, `home`, trashed or unresolved), and finds backlinks as the rows of
+displayed, untrashed source revisions whose `target_ref` is the target's canonical id,
+one of its aliases, or `home`. So an out-of-order finalize, a pin, a trash or restore
+and a target published later all show correctly without a rebuild, and a link to a
+page that does not exist yet is kept. Same artifact only. Only live, untrashed sources
+are listed, for editors too. The answer carries
+`complete`; it is false while a displayed revision has no scan row (revisions that
+predate the migration) or a revision was cut at the cap (or at the extraction budget of 512,000 characters of
+inline text), and reading it queues the
+resumable backfill, a payload (`links_backfill`) of the `artifacts-index` job that
+scans unscanned live revisions in batches (blob read outside any transaction, one
+short transaction per revision that rechecks the revision still exists after taking the
+artifact lock, idempotent) and re-enqueues itself until none are left. A revision whose
+blob is gone gets an `unreadable` scan row with no links; a transient failure makes the
+job fail so the queue retries it. The knowledge bundle adds `backlink_count` to every page item and
+`pages.backlinks_complete`. All of it sits behind `artifact_knowledge_spaces`. The
+migration's downgrade refuses while link rows exist; deploy with writers stopped.
 
 The nested `artifact_space_reader` rollout adds self-contained HTML
 publication and published reader URLs for Pages. Creation and publication
@@ -6762,6 +6792,7 @@ the table below except the form response cap, are set in
 | working copies per person (`max_working_copies_per_user`) | 100 |
 | Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
 | draft pages of one new document (`max_pages_per_new_document`) | 30 |
+| page links recorded per revision (`max_links_per_revision`) | 500 |
 | request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |

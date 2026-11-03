@@ -1142,6 +1142,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many draft pages one new web-editor document may hold before it is first published, 1 to 200.",
     },
+    "artifacts.limits.max_links_per_revision": {
+        "label": "Page links per revision",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many links to other pages of the same artifact are recorded for one page revision, 1 to 5,000. "
+        "Links past the cap are not tracked for backlinks.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
