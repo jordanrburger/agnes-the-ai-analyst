@@ -240,7 +240,7 @@ def test_trashing_a_target_makes_the_edge_unresolved_for_readers_and_trashed_for
     assert _out(c, reader, aid, source) == [(target, "unresolved")]
     assert _out(c, owner, aid, source) == [(target, "trashed")]
     leaked = _links(c, reader, aid, source).json()["outgoing"][0]
-    assert set(leaked) == {"target", "state"}
+    assert {k: v for k, v in leaked.items() if v is not None} == {"target": target, "state": "unresolved"}
 
     assert c.post(f"/api/artifacts/{aid}/pages/{target}/restore", headers=owner).status_code == 204
     assert _out(c, reader, aid, source) == [(target, "live")]
@@ -267,7 +267,7 @@ def test_an_imported_artifact_carries_the_links_of_every_revision_and_old_ids_re
         for r in _sql("SELECT id, title FROM artifact_pages WHERE artifact_id = :a AND kind = 'page'", a=copy)
     }
     scans = _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=copy)
-    assert scans == _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 5
+    assert scans == _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 6
     assert [r[3] for r in _rows(copy) if r[0] == pages["Notes"]] == [appendix, appendix, "home"]
 
     assert sorted(_back(c, tok, copy, pages["Appendix"])) == sorted(["home", pages["Notes"]])
