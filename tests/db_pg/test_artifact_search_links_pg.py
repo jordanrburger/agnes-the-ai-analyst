@@ -1106,3 +1106,25 @@ def test_the_pool_widens_past_a_stale_high_score_to_a_better_artifact(state_back
     owner = artifacts_repo().get(better)["owner_user_id"]
     found = _memory_hits(owner, sections, config, limit=1, ann_sections=1)
     assert [e["id"] for e in found] == [better]
+
+
+def test_a_reset_during_a_load_prevents_its_publication(monkeypatch):
+    from src.artifacts import section_vectors
+
+    class Sections:
+        def cache_key(self):
+            return "k"
+
+        def generations(self, timeout_ms=0):
+            return {"a": 1}
+
+        def count(self, fingerprint, dimensions, artifact_ids=None, timeout_ms=0):
+            return 1
+
+        def vectors(self, ids, fingerprint, dimensions, timeout_ms=0):
+            section_vectors.reset()
+            yield [("a", "", 0, 1, 1, [1.0, 0.0, 0.0, 0.0])]
+
+    section_vectors.reset()
+    section_vectors.load(Sections(), "f", 4)
+    assert section_vectors._SNAPSHOT is None

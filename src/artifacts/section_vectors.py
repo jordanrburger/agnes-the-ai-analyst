@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import sqlalchemy as sa
 
 from src.artifacts.search_models import memory_max_sections
 
@@ -114,12 +115,15 @@ _BUILD = threading.Lock()
 _STATE = threading.Lock()
 _SNAPSHOT: Snapshot | None = None
 _warned = False
+_EPOCH = 0
 
 
 def reset() -> None:
-    global _SNAPSHOT
+    global _SNAPSHOT, _TARGET, _EPOCH
     with _STATE:
         _SNAPSHOT = None
+        _TARGET = None
+        _EPOCH += 1
 
 
 def _current(key: tuple) -> Snapshot:
@@ -128,10 +132,11 @@ def _current(key: tuple) -> Snapshot:
     return found if found is not None and found.key == key else Snapshot(key=key)
 
 
-def _publish(snapshot: Snapshot) -> None:
+def _publish(snapshot: Snapshot, epoch: int) -> None:
     global _SNAPSHOT
     with _STATE:
-        _SNAPSHOT = snapshot
+        if epoch == _EPOCH:
+            _SNAPSHOT = snapshot
 
 
 def _diff(old: Snapshot, generations: dict[str, int]) -> tuple[list[str], list[str]]:
@@ -174,18 +179,19 @@ def current(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
 def load(sections: Any, fingerprint: str, dimensions: int) -> Snapshot:
     key = (sections.cache_key(), fingerprint, int(dimensions))
     with _BUILD:
+        epoch = _EPOCH
         ceiling = memory_max_sections()
         published = _published(key)
         old = published if published is not None else Snapshot(key=key)
         if len(old.ids) > ceiling:
             _too_large(ceiling)
-        generations = sections.generations()
+        generations = sections.generations(STATEMENT_TIMEOUT_MS)
         changed, gone = _diff(old, generations)
         if not changed and not gone:
             if published is None:
-                _publish(old)
+                _publish(old, epoch)
             return old
-        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), ceiling)
+        return _build(sections, old, generations, changed, gone, fingerprint, int(dimensions), ceiling, epoch)
 
 
 _WAKE = threading.Event()
@@ -201,6 +207,15 @@ def signal(sections: Any, fingerprint: str, dimensions: int) -> None:
             _THREAD = threading.Thread(target=_warm, name="artifact-section-vectors", daemon=True)
             _THREAD.start()
     _WAKE.set()
+
+
+def _still_wanted(sections: Any) -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("better_search")) and not sections.vector_enabled()
+    except sa.exc.SQLAlchemyError:
+        return True
 
 
 def _warm() -> None:
@@ -224,7 +239,10 @@ def _warm() -> None:
                 last_error = message
                 log.exception("artifacts: loading the section vectors failed")
             time.sleep(WARM_BACKOFF_SECONDS)
-            _WAKE.set()
+            if _still_wanted(target[0]):
+                _WAKE.set()
+            else:
+                reset()
 
 
 def _build(
@@ -236,16 +254,17 @@ def _build(
     fingerprint: str,
     dims: int,
     ceiling: int,
+    epoch: int,
 ) -> Snapshot:
     global _warned
-    if sections.count(fingerprint, dims) > ceiling:
+    if sections.count(fingerprint, dims, None, STATEMENT_TIMEOUT_MS) > ceiling:
         _too_large(ceiling)
     if len(old.ids):
         keep = np.flatnonzero(~np.isin(old.ids, changed + gone))
     else:
         keep = np.empty(0, dtype=np.int64)
     kept = len(keep)
-    capacity = kept + sections.count(fingerprint, dims, changed)
+    capacity = kept + sections.count(fingerprint, dims, changed, STATEMENT_TIMEOUT_MS)
     if capacity > ceiling:
         _too_large(ceiling)
     matrix = np.empty((capacity, dims), dtype=np.float32)
@@ -276,9 +295,10 @@ def _build(
     matrix = matrix[:filled].copy() if filled < capacity else matrix
     ids = np.concatenate([old.ids[keep], np.array(new_ids, dtype=object)])
     names, codes = np.unique(ids, return_inverse=True) if len(ids) else (_empty_ids(), _empty_ints())
+    dropped = set(changed) | set(gone)
     snapshot = Snapshot(
         key=old.key,
-        generations={a: g for a, g in old.generations.items() if a not in set(changed) | set(gone)}
+        generations={a: g for a, g in old.generations.items() if a not in dropped}
         | {a: generations[a] for a in changed},
         ids=ids,
         pages=np.concatenate([old.pages[keep], np.array(new_pages, dtype=object)]),
@@ -289,6 +309,6 @@ def _build(
         codes=codes.astype(np.int64),
         matrix=matrix,
     )
-    _publish(snapshot)
+    _publish(snapshot, epoch)
     _warned = False
     return snapshot

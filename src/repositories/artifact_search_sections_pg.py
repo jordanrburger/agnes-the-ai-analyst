@@ -37,6 +37,12 @@ def vector_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
+def _bound(conn: sa.Connection, timeout_ms: int) -> None:
+    if timeout_ms > 0:
+        for name in ("statement_timeout", "lock_timeout"):
+            conn.execute(sa.text("SELECT set_config(:name, :ms, true)"), {"name": name, "ms": str(int(timeout_ms))})
+
+
 def array_literal(values: Sequence[float]) -> str:
     return "{" + ",".join(repr(float(v)) for v in values) + "}"
 
@@ -85,15 +91,19 @@ class ArtifactSearchSectionsPgRepository:
     def cache_key(self) -> str:
         return str(self._engine.url)
 
-    def generations(self) -> dict[str, int]:
+    def generations(self, timeout_ms: int = 0) -> dict[str, int]:
         with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
             rows = conn.execute(
                 sa.text("SELECT artifact_id, max(generation) FROM artifact_search_sections GROUP BY artifact_id")
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def count(self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None) -> int:
+    def count(
+        self, fingerprint: str, dimensions: int, artifact_ids: Sequence[str] | None = None, timeout_ms: int = 0
+    ) -> int:
         with self._engine.connect() as conn:
+            _bound(conn, timeout_ms)
             return int(
                 conn.execute(
                     sa.text(
@@ -115,8 +125,7 @@ class ArtifactSearchSectionsPgRepository:
         if not artifact_ids:
             return
         with self._engine.connect() as conn:
-            if timeout_ms > 0:
-                conn.execute(sa.text("SELECT set_config('statement_timeout', :ms, true)"), {"ms": str(int(timeout_ms))})
+            _bound(conn, timeout_ms)
             result = conn.execution_options(stream_results=True).execute(
                 sa.text(
                     "SELECT artifact_id, page_id, ordinal, version_number, generation, embedding "
