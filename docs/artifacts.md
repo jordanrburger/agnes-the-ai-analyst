@@ -6003,8 +6003,14 @@ in `src/artifacts/viewer_authors.py`.
   home row alone fails at commit. Every page query that means "real pages"
   (listing, navigation, trash, reservation, finalize, empty-page cleanup,
   export, usage, search) filters `kind = 'page'`. A release carrying this
-  migration is deployed with web and workers stopped. *Check:*
-  `tests/db_pg/test_artifact_home_page_pg.py`.
+  migration is deployed with web and workers stopped. Every surface (REST, CLI,
+  MCP, reader routes, Space map, working copies) resolves a page reference
+  through `resolve_page` in `src/artifacts/pages.py`: `home` and the derived
+  home id name the home page, a page id of another artifact is not found. Page
+  items keep `id: "home"` for the home page and add `canonical_id` and `kind`
+  (`home` or `page`); working copies keep `page_id NULL` for the home page.
+  *Check:* `tests/db_pg/test_artifact_home_page_pg.py`,
+  `tests/db_pg/test_artifacts_pg.py`.
 
 ## Security model
 

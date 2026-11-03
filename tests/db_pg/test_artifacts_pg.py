@@ -940,3 +940,43 @@ def test_html_page_rollout_refusal_keeps_markdown_publication(page_service, repo
     assert (
         page_service.read(actor=actor, artifact_id=parent["id"], page_id=page["id"])["content"] == "Existing Markdown"
     )
+
+
+def test_home_page_answers_to_alias_and_canonical_id(page_service, repo, monkeypatch):
+    from src.artifacts.errors import ArtifactError, InvalidContent, NotFound
+    from src.artifacts.pages import home_page_id
+
+    parent = _mk(repo)
+    other = _mk(repo, title="Other")
+    actor = {"id": "u1"}
+    canonical = home_page_id(parent["id"])
+    by_alias = page_service.get(actor=actor, artifact_id=parent["id"], page_id="home")
+    by_canonical = page_service.get(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    assert by_alias == by_canonical
+    assert (by_alias["id"], by_alias["canonical_id"], by_alias["kind"]) == ("home", canonical, "home")
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Body")
+    assert (page["id"], page["canonical_id"], page["kind"]) == (page["id"], page["id"], "page")
+    listed = page_service.list(actor=actor, artifact_id=parent["id"])
+    assert listed[0] == by_alias
+    assert page_service.versions(actor=actor, artifact_id=parent["id"], page_id="home") == page_service.versions(
+        actor=actor, artifact_id=parent["id"], page_id=canonical
+    )
+    with pytest.raises(NotFound):
+        page_service.get(actor=actor, artifact_id=parent["id"], page_id=home_page_id(other["id"]))
+    with pytest.raises(InvalidContent):
+        page_service.trash(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    with pytest.raises(ArtifactError) as off:
+        page_service.get(actor=actor, artifact_id=parent["id"], page_id=canonical)
+    assert off.value.code == "artifact_knowledge_spaces_disabled"
+
+
+def test_working_copy_page_target_maps_both_home_refs_to_the_home_sentinel():
+    from src.artifacts.pages import home_page_id
+    from src.artifacts.working_copies import normalize_page_id
+
+    ap = "ap_" + "a" * 32
+    assert normalize_page_id("home", "art1") is None
+    assert normalize_page_id(home_page_id("art1"), "art1") is None
+    assert normalize_page_id(ap, "art1") == ap
+    assert normalize_page_id(home_page_id("art2"), "art1") == home_page_id("art2")

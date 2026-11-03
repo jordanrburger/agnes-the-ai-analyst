@@ -110,6 +110,7 @@ from app.file_response import DisconnectAwareFileResponse
 from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.data_reads import read_once_per_request
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
+from src.artifacts.pages import resolve_page
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
     handoff_key,
@@ -2538,7 +2539,7 @@ def _page_stream(ctx: ReaderContext, row: dict, *, markdown: bool = False) -> It
 
 
 def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: int | None, raw: bool) -> Response:
-    if page_id == "home":
+    if resolve_page(ctx.artifact_id, page_id).is_home:
         response = _page_home(request, ctx, number, suffix="/raw" if raw and number is None else "")
         if raw and number is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + "raw=1"
@@ -2717,7 +2718,7 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
 def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
 ) -> Response:
-    if page_id == "home":
+    if resolve_page(ctx.artifact_id, page_id).is_home:
         response = _page_home(request, ctx, suffix="/export/markdown")
         if version is not None:
             response.headers["location"] += ("&" if "?" in response.headers["location"] else "?") + urlencode(
@@ -2740,7 +2741,7 @@ def reader_page_versions(request: Request, page_id: str, ctx: ReaderContext = _R
     from src.artifacts.errors import InvalidContent
     from src.repositories import artifact_pages_repo
 
-    if page_id == "home":
+    if resolve_page(ctx.artifact_id, page_id).is_home:
         return _page_home(request, ctx, suffix="/versions")
     page, _ = _reader_page(ctx, page_id)
     parent = resolve_space_context(request, ctx)

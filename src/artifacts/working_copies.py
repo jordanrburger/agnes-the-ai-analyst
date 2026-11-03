@@ -45,11 +45,15 @@ DEFAULT_PAGE_TITLE = "Untitled page"
 PENDING_OUTCOMES: tuple[str, ...] = ("published", "reconciled")
 
 
-def normalize_page_id(value: Any) -> str | None:
+def normalize_page_id(value: Any, artifact_id: str | None = None) -> str | None:
     if value is None or value == HOME_PAGE:
         return None
     if not isinstance(value, str) or not value or len(value) > MAX_PAGE_ID_CHARS:
         raise InvalidContent("page_id must be the id of a page, or home")
+    if artifact_id is not None:
+        from src.artifacts.pages import resolve_page
+
+        return resolve_page(artifact_id, value).storage_page_id
     return value
 
 
@@ -427,6 +431,7 @@ class WorkingCopies:
         return head, False
 
     def edit_route(self, user_id: str, artifact: dict, page_id: str | None = None) -> tuple[str, str | None]:
+        page_id = normalize_page_id(page_id, artifact["id"])
         if page_id is not None:
             _page, closed = self._page_gate(artifact["id"], page_id)
             if closed is not None:
@@ -517,7 +522,7 @@ class WorkingCopies:
             self.require_pages_enabled()
             with self.repo.owner_lock(user_id):
                 return self._create_child_locked(user_id, parent_working_copy_id, title)
-        target = normalize_page_id(page_id)
+        target = normalize_page_id(page_id, artifact_id)
         if target is not None and artifact_id is None:
             raise InvalidContent("page_id needs an artifact_id")
         with self.repo.owner_lock(user_id):
