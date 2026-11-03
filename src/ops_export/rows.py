@@ -26,6 +26,7 @@ INSTANCE_TABLES = (
     "instance_health",
     "memory_impact",
     "memory_impact_nodes",
+    "llm_routes",
     "change_events_daily",
     "change_events_recent",
     STATUS_TABLE,

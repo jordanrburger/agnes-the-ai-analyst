@@ -385,6 +385,38 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert "export_status" not in by_table
 
 
+def test_llm_routes_lists_tiers_and_routes_with_the_model_each_resolves_to(env, monkeypatch):
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import llm_calls_repo
+
+    monkeypatch.setattr(
+        llm_calls_repo().__class__,
+        "route_stats",
+        lambda self, since: [
+            {
+                "workload": "session_analysis",
+                "purpose": "facets",
+                "requested": "claude-haiku-5-5",
+                "model": "claude-haiku-5-5",
+                "models": ["claude-haiku-5-5"],
+                "calls": 4,
+                "ok_calls": 3,
+                "cost_usd": 0.02,
+                "max_input_tokens": 100,
+                "format_failures": 1,
+                "by_model": [],
+            }
+        ],
+    )
+    columns, exported = read_instance_table("llm_routes")
+    assert {c["name"] for c in columns} >= {"route_kind", "workload", "purpose", "model", "source", "enabled"}
+    tiers = {r["workload"]: r for r in exported if r["route_kind"] == "tier"}
+    assert set(tiers) == {"light", "standard", "heavy"} and all(t["model"] for t in tiers.values())
+    route = next(r for r in exported if r["route_kind"] == "route")
+    assert (route["workload"], route["purpose"], route["format_failures"]) == ("session_analysis", "facets", 1)
+    assert route["model"] and route["source"]
+
+
 def test_every_change_event_action_is_a_cataloged_audit_action():
     from src.audit_events import CATALOG, DYNAMIC_ACTION_PREFIXES
     from src.ops_export.change_events import CHANGE_KINDS
