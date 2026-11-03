@@ -870,3 +870,126 @@ def test_a_trashed_artifact_is_not_indexed_or_returned_by_semantic_search(state_
         )
         is False
     )
+
+
+@pytest.fixture
+def array_sections(monkeypatch):
+    import sqlalchemy as sa
+
+    from src.artifacts import links, section_vectors, semantic_search
+    from src.artifacts.search_models import EmbeddingsConfig
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    engine = artifacts_repo().engine
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+        conn.execute(sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE real[] USING NULL"))
+    section_vectors.reset()
+    sections = artifact_search_sections_repo()
+    assert not sections.vector_enabled()
+    config = EmbeddingsConfig(url="http://127.0.0.1:9/v1/embeddings", model="m", dimensions=4, timeout_ms=300, batch=8)
+
+    def embed(cfg, texts, **kw):
+        return [[1.0, 0.0, 0.0, 0.0] if "capybara" in t else [0.0, 1.0, 0.0, 0.0] for t in texts]
+
+    class Pending:
+        def result(self):
+            return [1.0, 0.0, 0.0, 0.0]
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(links, "embeddings_config", lambda: config)
+    monkeypatch.setattr(links, "embed", embed)
+    monkeypatch.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 10000)
+    monkeypatch.setattr(semantic_search, "start_query_embedding", lambda cfg, query, deadline: Pending())
+    _switches_on(monkeypatch, "better_search")
+    yield sections, config
+    section_vectors.reset()
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_search_sections"))
+    sections.enable_vector()
+
+
+def test_without_pgvector_sections_are_stored_as_arrays_and_ranked(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.repositories import artifacts_repo
+
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    near = _create(c, me, "Wetlands", "The capybara habitat report.")["id"]
+    far = _create(c, me, "Budget", "Quarterly numbers.")["id"]
+    assert run_index_job({"artifact_id": near}) == {"status": "indexed"}
+    assert run_index_job({"artifact_id": far}) == {"status": "indexed"}
+    with artifacts_repo().engine.connect() as conn:
+        kind = conn.execute(
+            sa.text(
+                "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
+                "WHERE attrelid = 'artifact_search_sections'::regclass AND attname = 'embedding'"
+            )
+        ).scalar()
+        stored = conn.execute(
+            sa.text("SELECT count(*) FROM artifact_search_sections WHERE cardinality(embedding) = 4")
+        ).scalar()
+    assert kind == "real[]" and stored >= 2
+
+    body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=me).json()
+    assert body["search_mode"] == "semantic"
+    assert [r["id"] for r in body["data"]][:2] == [near, far]
+    assert body["data"][0]["best_section"]["heading"] is not None
+
+
+def test_memory_search_still_obeys_the_access_filter(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    secret = _create(c, me, "Private", "The capybara salary list.")["id"]
+    shared = _create(c, me, "Shared", "The capybara roadmap.", instance_audience="everyone")["id"]
+    assert run_index_job({"artifact_id": secret}) == {"status": "indexed"}
+    assert run_index_job({"artifact_id": shared}) == {"status": "indexed"}
+
+    body = c.get("/api/artifacts", params={"q": "zzqx", "sort": "relevance"}, headers=other).json()
+    assert body["search_mode"] == "semantic"
+    assert [r["id"] for r in body["data"]] == [shared]
+
+
+def test_the_vector_cache_follows_a_reindexed_and_a_deleted_artifact(state_backend, seeded_app_both, array_sections):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import section_vectors
+    from src.repositories import artifacts_repo
+    from src.repositories.artifact_search_sections_pg import SectionRow
+
+    sections, config = array_sections
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    one = _create(c, me, "One", "The capybara note.")["id"]
+    two = _create(c, me, "Two", "Quarterly numbers.")["id"]
+    assert run_index_job({"artifact_id": one}) == {"status": "indexed"}
+    assert run_index_job({"artifact_id": two}) == {"status": "indexed"}
+
+    def best(snapshot, artifact_id):
+        found = snapshot.sections([0.0, 0.0, 1.0, 0.0], 100, [artifact_id])
+        return [s for a, s in zip(found["v_artifact"], found["v_sim"]) if a == artifact_id]
+
+    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    assert {one, two} <= set(snapshot.generations)
+    assert max(best(snapshot, one)) == pytest.approx(0.0)
+
+    head = artifacts_repo().get(one)["head_version"]
+    assert sections.replace(
+        one,
+        version_number=head,
+        fingerprint=config.fingerprint,
+        generation=sections.next_generation(),
+        sections=[SectionRow(page_id="", ordinal=0, heading_path="", text="x", embedding=[0.0, 0.0, 5.0, 0.0])],
+        stamp="",
+        current_fingerprint=lambda: config.fingerprint,
+    )
+    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    assert best(snapshot, one) == [pytest.approx(1.0)]
+
+    assert sections.delete(two, generation=sections.next_generation())
+    snapshot = section_vectors.refresh(sections, config.fingerprint, config.dimensions)
+    assert best(snapshot, two) == []

@@ -316,13 +316,30 @@ def _row(mapping: Any) -> dict[str, Any] | None:
 _ANN_MAX_SECTIONS = 1000
 
 
-def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True) -> str:
+_MEMORY_SIMS = (
+    "unnest(CAST(:v_artifact AS varchar[]), CAST(:v_page AS varchar[]), CAST(:v_ordinal AS bigint[]), "
+    "CAST(:v_version AS bigint[]), CAST(:v_sim AS float8[]), CAST(:v_near AS boolean[])) "
+    "AS v(artifact_id, page_id, ordinal, version_number, sim, near)"
+)
+
+
+def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True, memory: bool = False) -> str:
     page_rows = (
         "(s.page_id = '' OR (ap.id IS NOT NULL AND ap.trashed_at IS NULL AND ap.head_version = s.page_version))"
         if pages
         else "s.page_id = ''"
     )
-    if dims is None:
+    sim = "1 - (s.embedding <=> CAST(:qv AS vector))"
+    sims_join = ""
+    if memory:
+        pool = ""
+        near = "v.near"
+        sim = "v.sim"
+        sims_join = (
+            f"JOIN {_MEMORY_SIMS} ON v.artifact_id = s.artifact_id AND v.page_id = s.page_id "
+            "AND v.ordinal = s.ordinal AND v.version_number = s.version_number"
+        )
+    elif dims is None:
         pool = ""
         near = "TRUE"
     else:
@@ -338,12 +355,13 @@ def _semantic_candidates_sql(where: str, dims: int | None, *, pages: bool = True
               SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
         near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+    in_pool = "" if dims is None or memory else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
-                 s.version_number, 1 - (s.embedding <=> CAST(:qv AS vector)) AS sim, {near} AS near
+                 s.version_number, {sim} AS sim, {near} AS near
             FROM artifact_search_sections s
+            {sims_join}
             JOIN artifacts p ON p.id = s.artifact_id
             LEFT JOIN artifact_pages ap ON ap.id = s.page_id AND ap.artifact_id = s.artifact_id AND ap.kind = 'page'
             LEFT JOIN users u ON u.id = p.owner_user_id
@@ -1243,6 +1261,7 @@ class ArtifactsPgRepository:
         dimensions: int | None = None,
         ann_sections: int = 400,
         include_pages: bool = True,
+        memory: Callable[[int], dict[str, list]] | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1257,6 +1276,14 @@ class ArtifactsPgRepository:
             }
         )
         dims = int(dimensions or 0)
+        if memory is not None:
+            sql = sa.text(_semantic_candidates_sql(where, None, pages=include_pages, memory=True))
+            with self._engine.connect() as conn:
+                for ann in dict.fromkeys((max(1, min(int(ann_sections), _ANN_MAX_SECTIONS)), _ANN_MAX_SECTIONS)):
+                    rows = conn.execute(sql, {**params, **memory(ann)}).mappings().all()
+                    if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
+                        break
+            return _semantic_entries(rows)
         with self._engine.connect() as conn:
             if 0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True:
                 first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))

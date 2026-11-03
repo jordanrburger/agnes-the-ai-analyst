@@ -37,6 +37,10 @@ def vector_literal(values: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(v)) for v in values) + "]"
 
 
+def array_literal(values: Sequence[float]) -> str:
+    return "{" + ",".join(repr(float(v)) for v in values) + "}"
+
+
 _ARTIFACT_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"
 _PARENT_LOCK = "SELECT 1 FROM artifacts WHERE id = :id FOR KEY SHARE"
 _SCHEMA_LOCK = "SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:schema'))"
@@ -77,6 +81,30 @@ class ArtifactSearchSectionsPgRepository:
     def vector_enabled(self) -> bool:
         with self._engine.connect() as conn:
             return _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
+
+    def cache_key(self) -> str:
+        return str(self._engine.url)
+
+    def generations(self) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT artifact_id, max(generation) FROM artifact_search_sections GROUP BY artifact_id")
+            ).all()
+        return {r[0]: int(r[1]) for r in rows}
+
+    def vectors(self, artifact_ids: Sequence[str], fingerprint: str, dimensions: int) -> list[tuple]:
+        if not artifact_ids:
+            return []
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT artifact_id, page_id, ordinal, version_number, embedding FROM artifact_search_sections "
+                    "WHERE artifact_id = ANY(:ids) AND model_fingerprint = :fp AND embedding IS NOT NULL "
+                    "AND cardinality(embedding::real[]) = :dims"
+                ),
+                {"ids": list(artifact_ids), "fp": fingerprint, "dims": int(dimensions)},
+            ).all()
+        return [tuple(r) for r in rows]
 
     def enable_vector(self) -> bool:
         with self._engine.begin() as conn:
@@ -189,6 +217,8 @@ class ArtifactSearchSectionsPgRepository:
             if current_fingerprint() != fingerprint:
                 return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections WHERE artifact_id = :id"), {"id": artifact_id})
+            as_vector = _is_vector(conn.execute(sa.text(_EMBEDDING_TYPE)).scalar())
+            render = vector_literal if as_vector else array_literal
             rows = [
                 {
                     "id": artifact_id,
@@ -198,7 +228,7 @@ class ArtifactSearchSectionsPgRepository:
                     "version": version_number,
                     "heading": s.heading_path,
                     "text": s.text,
-                    "embedding": vector_literal(s.embedding) if s.embedding is not None else None,
+                    "embedding": render(s.embedding) if s.embedding is not None else None,
                     "fp": fingerprint,
                     "stamp": stamp,
                     "gen": generation,
@@ -206,12 +236,13 @@ class ArtifactSearchSectionsPgRepository:
                 for s in sections
             ]
             if rows:
+                cast = "vector" if as_vector else "real[]"
                 conn.execute(
                     sa.text(
                         "INSERT INTO artifact_search_sections (artifact_id, page_id, page_version, ordinal, "
                         "version_number, heading_path, text, embedding, model_fingerprint, index_stamp, generation, "
                         "indexed_at) VALUES (:id, :page, :page_version, :ordinal, :version, :heading, :text, "
-                        "CAST(:embedding AS vector), :fp, :stamp, :gen, now())"
+                        f"CAST(:embedding AS {cast}), :fp, :stamp, :gen, now())"
                     ),
                     rows,
                 )
