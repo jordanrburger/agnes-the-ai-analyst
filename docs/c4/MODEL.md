@@ -1355,7 +1355,7 @@ Resolves the mandatory artifacts object store on every call (S3-compatible throu
 
 *Component · Python, httpx*
 
-src/artifacts/search_models.py: the embedding and re-ranking calls of artifact search. Each call runs in a separate Python worker process (src/artifacts/search_model_worker.py, started with -I, a small pool of idle workers kept warm) that receives the request and the API key over stdin; the caller kills the process at its deadline or when it is abandoned, and at most eight calls run at once, so a stalled model server can never hold a request or job past its budget. The key is read from the vault on every call, never placed in argv or the environment. Behind better_search.
+The embedding and re-ranking calls of artifact search. Each call runs in a separate isolated Python worker process (a small pool of idle workers kept warm) that receives the request and the API key over stdin; the caller kills the process at its deadline or when it is abandoned, and at most eight calls run at once, so a stalled model server can never hold a request or job past its budget. The key is read from the vault on every call, never placed in argv or the environment. Behind better_search.
 
 - Uses:
   - → `searchModels` Search model server — Embedding and re-ranking requests from a separate worker process per call, killed at its deadline [HTTPS]

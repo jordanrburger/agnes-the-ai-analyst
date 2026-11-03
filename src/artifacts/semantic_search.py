@@ -180,7 +180,10 @@ def _semantic(
     if config is None:
         raise SearchModelError("embeddings are not configured")
     sections = artifact_search_sections_repo()
+    if list_kwargs.get("status") == "trashed":
+        raise SearchModelError("semantic search covers live artifacts only")
     filters = {k: v for k, v in list_kwargs.items() if k != "opens_for_all"}
+    filters["include_trashed"] = False
     query = q.strip()
     with bounded_statements(_budget_ms(deadline)):
         if not sections.vector_enabled():
@@ -218,7 +221,12 @@ def _semantic(
             return
         _budget_ms(deadline)
         rows, _ = repo.list_view(
-            uid, sort="updated", limit=len(page_ids), offset=0, artifact_ids=page_ids, **list_kwargs
+            uid,
+            sort="updated",
+            limit=len(page_ids),
+            offset=0,
+            artifact_ids=page_ids,
+            **{**list_kwargs, "include_trashed": False},
         )
     found_rows = {row["id"]: row for row in rows}
     best_sections = {
