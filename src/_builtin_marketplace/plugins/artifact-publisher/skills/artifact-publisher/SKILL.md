@@ -71,9 +71,17 @@ the whole question works as well as a few keywords, and synonyms or another
 language still find the document. Each row then carries `best_section`
 (`heading`, the path `Title > Heading > Subheading`, and `snippet`, plus
 `page_id`/`page_title` when the match is on a Page). Treat the first five
-rows as candidates, pick by `best_section`, then open the chosen one with
-`artifact_knowledge` and read the section whose outline heading matches
-`best_section.heading` with `artifact_read(offset=...)`. `search_mode:
+rows as candidates and pick by `best_section`. To read the matched passage:
+when `page_id` is set the match is on that Page, so read it with
+`artifact_page_read(artifact_id=ID, page_id=PAGE, version=N, offset=0,
+limit=40000)` at the Page's current version, not the home document. Otherwise
+the match is in the home document: the last part of `heading` after the final
+` > ` is the heading's own text (the first part is the title); find that
+heading in the `outline` of `artifact_knowledge` when the tool is available
+and read from its offset with `artifact_read(offset=...)`. Without the tool,
+or when the path is only the title (text before the first heading), read the
+home document from offset 0 and follow `next_offset`; a `Decisions` section is
+read with `artifact_decisions`. `search_mode:
 "degraded"` means the meaning ranking was unavailable and the rows match
 words only: rephrase with the document's likely words or narrow with
 filters. `partial: true` means a stage was cut for time; the rows are still
