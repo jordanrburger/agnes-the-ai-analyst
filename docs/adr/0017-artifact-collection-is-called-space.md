@@ -14,4 +14,4 @@ The concept that connects independently shared Artifacts under one Home Page and
 
 ## Consequences
 
-An instance that had `artifact_collection_reader` or `artifact_collection_map` turned on must turn on `artifact_space_reader` and `artifact_space_map`. Archives exported before the rename (schema 2) are refused by a server that reads schema 3, and the reverse; both sides of a move must run the same release.
+An instance that had `artifact_collection_reader` or `artifact_collection_map` turned on keeps them on: configuration reads and writes map the old keys to `artifact_space_reader` and `artifact_space_map` in every layer, so no operator action is needed. Archives exported before the rename (schema 2) are refused by a server that reads schema 3, and the reverse; both sides of a move must run the same release.
