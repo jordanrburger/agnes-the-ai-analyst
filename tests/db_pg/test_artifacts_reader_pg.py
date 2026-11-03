@@ -979,3 +979,20 @@ def test_html_page_reader_uses_page_versions_and_never_parent_capabilities(
         ).status_code
         == 401
     )
+    monkeypatch.setattr(
+        reader_auth,
+        "_viewer_user",
+        lambda request, host: (
+            {"id": "revoked"} if request.headers.get("x-test-user") == "revoked" else previous_viewer(request, host)
+        ),
+    )
+    monkeypatch.setattr(
+        reader_auth,
+        "reader_level",
+        lambda user, artifact: None if user.get("id") == "revoked" else previous_level(user, artifact),
+    )
+    revoked = {"x-test-user": "revoked", "Accept": "application/json"}
+    document = client.get(f"/p/{member['share_id']}", headers=revoked)
+    canonical = client.get(f"/p/{member['share_id']}/pages/{home_page_id(member['id'])}", headers=revoked)
+    assert document.status_code == 404
+    assert canonical.status_code == 404

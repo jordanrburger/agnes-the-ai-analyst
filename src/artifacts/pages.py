@@ -39,13 +39,23 @@ def home_page_id(artifact_id: str) -> str:
     return "ap_" + hashlib.md5(f"home:{artifact_id}".encode()).hexdigest()
 
 
-def resolve_page(artifact: dict | str, ref: str) -> PageRef:
+def resolve_page(artifact: dict | str, ref: str, *, repo: Any = None, verify: bool = True) -> PageRef:
     artifact_id = artifact if isinstance(artifact, str) else str(artifact["id"])
     canonical = home_page_id(artifact_id)
-    if ref == HOME_ALIAS or ref == canonical:
+    if ref == HOME_ALIAS:
         return PageRef("home", canonical, None)
     if not isinstance(ref, str) or not ref:
         raise NotFound("Page not found")
+    if ref == canonical:
+        from app.artifacts.knowledge import enabled
+
+        if not enabled():
+            raise NotFound("Page not found")
+        return PageRef("home", canonical, None)
+    if verify:
+        pages_repo = repo if repo is not None else artifact_pages_repo()
+        if pages_repo.get(artifact_id, ref) is None:
+            raise NotFound("Page not found")
     return PageRef("page", ref, ref)
 
 
@@ -152,7 +162,7 @@ class ArtifactPagesService:
 
     def get(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
         parent = self._parent(actor, artifact_id)
-        ref = resolve_page(parent, page_id)
+        ref = resolve_page(parent, page_id, repo=self.repo)
         if ref.is_home:
             return self._metadata(parent, self._home(parent))
         page = self.repo.get(artifact_id, ref.storage_page_id)
@@ -163,7 +173,7 @@ class ArtifactPagesService:
     def versions(self, *, actor: Any, artifact_id: str, page_id: str) -> builtins.list[dict]:
         self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
         parent = self._parent(actor, artifact_id)
-        ref = resolve_page(parent, page_id)
+        ref = resolve_page(parent, page_id, repo=self.repo)
         rows = (
             self.artifacts.repo.list_versions(artifact_id) if ref.is_home else self.repo.versions(ref.storage_page_id)
         )
@@ -188,7 +198,7 @@ class ArtifactPagesService:
 
             require_reader_enabled()
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
-        ref = resolve_page(artifact_id, page_id)
+        ref = resolve_page(artifact_id, page_id, repo=self.repo)
         page_id = HOME_ALIAS if ref.is_home else ref.canonical_id
         if ref.is_home and representation == "source_markdown":
             from src.artifacts.agent_access import read_content
@@ -299,7 +309,7 @@ class ArtifactPagesService:
     ) -> dict:
         self._parent(actor, artifact_id, write=True)
         page = self.get(actor=actor, artifact_id=artifact_id, page_id=page_id)
-        ref = resolve_page(artifact_id, page_id)
+        ref = resolve_page(artifact_id, page_id, repo=self.repo)
         if ref.is_home:
             return self.artifacts.submit_version(
                 actor=actor,
@@ -391,7 +401,7 @@ class ArtifactPagesService:
 
     def _trash(self, actor: Any, artifact_id: str, page_id: str, trashed: bool) -> dict:
         self._parent(actor, artifact_id, write=True)
-        ref = resolve_page(artifact_id, page_id)
+        ref = resolve_page(artifact_id, page_id, repo=self.repo)
         if ref.is_home:
             raise InvalidContent("Manage the homepage through the artifact lifecycle")
         with self.repo.engine.begin() as conn:

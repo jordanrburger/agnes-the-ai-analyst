@@ -1257,6 +1257,8 @@ class ArtifactKnowledgePage(_Out):
     reader_url: str | None = None
     source_type: Literal["markdown", "html"] = "markdown"
     id: str
+    canonical_id: str | None = None
+    kind: Literal["home", "page"] | None = None
     title: str
     head_version: int | None = None
     mcp: str

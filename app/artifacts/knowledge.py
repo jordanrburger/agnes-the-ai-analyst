@@ -267,6 +267,8 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
         page_items.append(
             {
                 "id": page_id,
+                "canonical_id": page["canonical_id"],
+                "kind": page["kind"],
                 "title": page["title"],
                 "head_version": page["head_version"],
                 "reader_url": page.get("reader_url"),

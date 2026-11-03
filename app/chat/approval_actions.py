@@ -1458,7 +1458,10 @@ def _page_target(ctx: _Ctx, action: str) -> None:
     ctx.text(" in ")
     ctx.target()
     page_id = ctx.get("page_id")
-    ctx.fact("Page", "Homepage" if page_id == "home" else _str(page_id))
+    from src.artifacts.pages import home_page_id
+
+    is_home = page_id == "home" or (ctx.artifact is not None and page_id == home_page_id(str(ctx.artifact["id"])))
+    ctx.fact("Page", "Homepage" if is_home else _str(page_id))
 
 
 def _page_content(ctx: _Ctx) -> None:

@@ -971,12 +971,41 @@ def test_home_page_answers_to_alias_and_canonical_id(page_service, repo, monkeyp
     assert off.value.code == "artifact_knowledge_spaces_disabled"
 
 
-def test_working_copy_page_target_maps_both_home_refs_to_the_home_sentinel():
+def test_working_copy_page_target_maps_both_home_refs_to_the_home_sentinel(monkeypatch):
     from src.artifacts.pages import home_page_id
     from src.artifacts.working_copies import normalize_page_id
 
     ap = "ap_" + "a" * 32
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: True)
     assert normalize_page_id("home", "art1") is None
     assert normalize_page_id(home_page_id("art1"), "art1") is None
     assert normalize_page_id(ap, "art1") == ap
     assert normalize_page_id(home_page_id("art2"), "art1") == home_page_id("art2")
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    assert normalize_page_id("home", "art1") is None
+    with pytest.raises(Exception) as off:
+        normalize_page_id(home_page_id("art1"), "art1")
+    assert off.value.__class__.__name__ == "NotFound"
+
+
+def test_resolver_refuses_unknown_and_foreign_pages_and_gates_the_canonical_home(page_service, repo, monkeypatch):
+    from src.artifacts.errors import NotFound
+    from src.artifacts.page_links import PageLinkResolver
+    from src.artifacts.pages import home_page_id, resolve_page
+
+    parent = _mk(repo)
+    other = _mk(repo, title="Other")
+    actor = {"id": "u1"}
+    page = page_service.create(actor=actor, artifact_id=parent["id"], title="Notes", markdown="Body")
+    foreign = page_service.create(actor=actor, artifact_id=other["id"], title="Foreign", markdown="Body")
+    assert resolve_page(parent, page["id"], repo=page_service.repo).kind == "page"
+    for ref in ("nope", home_page_id(other["id"]), foreign["id"]):
+        with pytest.raises(NotFound):
+            resolve_page(parent, ref, repo=page_service.repo)
+    monkeypatch.setattr("app.artifacts.knowledge.enabled", lambda: False)
+    assert resolve_page(parent, "home", repo=page_service.repo).is_home
+    with pytest.raises(NotFound):
+        resolve_page(parent, home_page_id(parent["id"]), repo=page_service.repo)
+    resolver = PageLinkResolver({**parent, "head_version": 1, "share_id": "s"}, base_url="https://r.example/p/s")
+    assert resolver(home_page_id(parent["id"])) is None
+    assert resolver("home") == "https://r.example/p/s"
