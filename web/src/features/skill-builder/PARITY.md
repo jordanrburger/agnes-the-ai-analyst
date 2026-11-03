@@ -171,7 +171,7 @@ with the reason.
 - [x] .zip in the conversation goes to Contents (plugin) or is refused (skill / agent) — `takeChatFile`
 - [x] Multiple files: first taken, the rest named in a toast — `takeChatFile`
 - [x] Unsent attachment name survives a reload as a conversation line — `pending_file_name`, `chooseType`
-- [x] Drop on the conversation pane, paste a file into the composer (text paste untouched) — drop / paste handlers (ported: a drop anywhere on the Create tab's conversation pane attaches the file, `PaneDropTarget`; a drop on the composer stays the composer's, and the Preview tab takes none, as the Jinja `dropZoneAt` did; a paste is the `Composer` pattern's own handling, shared with /chat; audit row U13)
+- [x] Drop on the conversation pane, paste a file into the composer (text paste untouched) — drop / paste handlers (ported: a drop anywhere on the Create tab's conversation pane attaches the file, the shared `BuilderShell` `chatDrop` option the agent builder also uses; a drop on the composer stays the composer's, and the Preview tab takes none, as the Jinja `dropZoneAt` did; a paste is the `Composer` pattern's own handling, shared with /chat; audit row U13)
 - [x] Transcript line "[Attached {file} · meta]" — `attachTranscriptLine`
 - [x] Conversation is per type and memory-only — `convs`
 

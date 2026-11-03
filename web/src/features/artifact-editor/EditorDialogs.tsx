@@ -249,7 +249,13 @@ export function FormulaDialog({
               Remove formula
             </Button>
           )}
-          <Button type="button" variant="primary" disabled={!normalized} onClick={apply}>
+          <Button
+            type="button"
+            variant="primary"
+            disabled={!normalized}
+            disabledReason={normalized ? undefined : 'Write a formula first.'}
+            onClick={apply}
+          >
             Apply
           </Button>
         </>

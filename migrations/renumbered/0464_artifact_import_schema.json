@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0463_agent_exchanges",
+    "0464_ops_turn_outcomes"
+  ],
+  "stamp": "0466_artifact_import_schema"
+}

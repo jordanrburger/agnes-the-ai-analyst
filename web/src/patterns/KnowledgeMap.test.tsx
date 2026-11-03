@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   KnowledgeMap,
   boxesOverlap,
@@ -79,5 +79,40 @@ describe('KnowledgeMap bare', () => {
     fireEvent.click(decisions)
     expect(centre).toHaveAttribute('aria-pressed', 'false')
     expect(decisions).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('KnowledgeMap view switch', () => {
+  const card = (onViewChange: (view: '2d' | '3d') => void) => (
+    <KnowledgeMap
+      title="What Agnes knows"
+      label="Knowledge map"
+      nodes={NODES}
+      links={[]}
+      groups={GROUPS}
+      view="2d"
+      onViewChange={onViewChange}
+    />
+  )
+
+  afterEach(() => {
+    delete document.documentElement.dataset.look
+    vi.restoreAllMocks()
+  })
+
+  it('is hidden where 3D cannot run', () => {
+    render(card(vi.fn()))
+    expect(screen.queryByRole('group', { name: 'Map view' })).toBeNull()
+  })
+
+  it('offers 3D in the new look with WebGL', () => {
+    document.documentElement.dataset.look = 'next'
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      {} as unknown as ImageBitmapRenderingContext,
+    )
+    const onViewChange = vi.fn()
+    render(card(onViewChange))
+    fireEvent.click(screen.getByRole('radio', { name: '3D' }))
+    expect(onViewChange).toHaveBeenCalledWith('3d')
   })
 })

@@ -3203,7 +3203,7 @@ cannot be edited, cited or superseded; a decision is its own record:
 ## Imported artifacts: schema, visibility barrier and provenance
 
 Groundwork for moving a whole artifact between instances (migration
-`0464_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
+`0466_artifact_import_schema`, gated by the `artifact_knowledge_spaces`
 switch).
 
 - **Operation record on the artifact row.** `import_state` (`NULL` for every

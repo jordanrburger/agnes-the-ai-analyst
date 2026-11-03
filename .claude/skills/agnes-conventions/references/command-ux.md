@@ -108,6 +108,10 @@ goes in later paragraphs, which only the command's own `--help` shows.
   the sections by what a user wants to do ("Runs & results", "Sharing &
   access"), define them once as module constants, and put every visible
   subcommand in one.
+- **No Rich markup in help text.** Typer renders help with Rich, so a
+  bracketed word such as `[default: auto]` in a command's help, epilog or an
+  option's help is read as a style tag and disappears. Write a literal bracket
+  as `\[` (`"\\["` in Python source).
 
 `scripts/cli_help_lint.py` walks the whole command tree and checks these
 rules; `tests/test_cli_help_panels.py` fails on a command that breaks one.
@@ -183,7 +187,8 @@ next correct step, not just echo the server error:
       listed under "Server-only reads" above.
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Help text: a one-line summary in the user's language, details in later
-      paragraphs; a group past 12 subcommands is split into sections.
+      paragraphs; a group past 12 subcommands is split into sections; no Rich
+      markup in command or option help (a literal bracket is `\[`).
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
 - [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`

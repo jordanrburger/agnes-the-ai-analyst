@@ -2,6 +2,7 @@
 
 import json as json_lib
 import typer
+from cli.api_paths import encode_segment
 from cli.v2_client import api_get_json, V2ClientError
 
 
@@ -11,7 +12,7 @@ def schema(
 ):
     """Show column metadata for a table."""
     try:
-        data = api_get_json(f"/api/v2/schema/{table_id}")
+        data = api_get_json(f"/api/v2/schema/{encode_segment(table_id)}")
     except V2ClientError as e:
         if e.status_code == 404:
             typer.echo(

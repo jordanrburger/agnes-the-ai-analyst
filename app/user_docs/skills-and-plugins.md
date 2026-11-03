@@ -28,8 +28,9 @@ of skills) and **Connections** to your other tools. Each row says what it
 does and has one button: **Add** puts a skill or plugin in your stack, and
 **Added** takes it out again; the row stays where it is either way. Items your
 admin requires say **Always on**. A mark after the name says where it comes
-from: **Verified** (published or checked by your organization), **You**, or
-the person who shared it. Verified ones are listed first. Data,
+from: **Organization** (published by your organization), **Verified** (checked by
+your organization), **You**, or the person who shared it. Organization and Verified
+ones are listed first. An item's page shows the same mark beside its name. Data,
 files and memory stay in the [Library](/library). (Some instances call this page
 Marketplace in the navigation; it is the same page, at [/marketplace](/marketplace).)
 Agent templates now live on the [Agents](/agents?from_template=1) page, in the New agent window.
@@ -136,6 +137,13 @@ plugin instead, switch the type from the menu next to the Builder's title.
 4. **Save.** Drafts are kept in your browser while you work. The name
    your item gets in the store has your username appended, and the builder
    shows it before you save.
+
+For a plugin, the full name, including `-by-` and your username, must fit
+within 64 characters. Uploads, previews and renames explain how many
+characters are available for the name you choose. A plugin whose name is
+already too long must be renamed before you upload a new version or share it
+with everyone. If your username alone leaves no room for a plugin name, you
+need an account with a shorter username.
 
 Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. Your skill is added

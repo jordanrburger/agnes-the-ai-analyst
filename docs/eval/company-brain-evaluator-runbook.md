@@ -21,7 +21,8 @@ Every command runs from a checkout of this repository with its virtualenv active
 ## The fixture
 
 `tests/fixtures/eval/outfitters/` holds the documents, `facts.jsonl`, the training/held-out split, the held-out case
-sets (`heldout/regression.yaml`, `heldout/graph.yaml`) and `protocol.lock`, which pins all of them by sha256. The
+sets (`heldout/regression.yaml`, `heldout/graph.yaml`) and `protocol.lock`, which pins all of them by sha256. Once a
+company build is pinned, `saved_build/` holds its ontology, its extracted facts and its manifest, pinned the same way. The
 generator rebuilds it byte for byte from the committed seed:
 
 ```bash
@@ -30,20 +31,116 @@ generator rebuilds it byte for byte from the committed seed:
 
 Changing anything the lock pins is a new lock version, committed in the same PR. `run_eval check` refuses to start on a
 mismatch and names the file that differs. `tests/fixtures/eval/outfitters/mini/` is a small fixture with its own lock
-for tests and model-free runs.
+for tests and model-free runs: ten documents, fifteen facts, a split and a saved build from the scripted extractor.
 
 ## The stack
 
-`run_eval check` does not start the stack. Bring the bench stack up with `scripts/bench_memory/stack.sh up` (it needs an
-Anthropic key) and provision the company's users; the check refuses with a pointer when no stack is running or an asker
-is missing.
+`run_eval check` does not start the stack. There are two:
+
+- **The paid stack**, `scripts/bench_memory/stack.sh up`, runs the real engine and needs an Anthropic key. It uses the
+  machine-wide `agnes-bench-*` containers and ports, and `stack.sh reset` drops a database shared across worktrees, so
+  run `docker ps --filter name=agnes-bench` first and check nothing else is using it.
+- **The free stack**, `scripts/bench_memory/stub_stack.sh up`, runs on its own ports (8775, 5445, 3015) and in its own
+  `.bench-runs/stub/` directory, with Postgres from the virtualenv and `scripts/eval/stub_engine.py` as the engine. That
+  engine calls no model. It lists the tools the session is really offered, searches the graph when it is offered, and
+  answers with the quotes it may read, so `graph_mode` and every permission check are real. Point commands at it with
+  `--base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance`.
+
+Neither stack turns the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
+other benches keep their graph-off stack.
+
+## Test B: the real sequence
+
+Test B compares an agent with the knowledge graph against the same agent without it, so it needs a graph. These steps
+run in order; each is a separate decision about spend.
+
+| Step | Command | Model calls | Cost |
+|---|---|---|---|
+| 1. Company build | `run_eval build-company` | ontology once, then every document | about $0.30 estimated, once per lock version |
+| 2. Pin the build | `run_eval pin-build`, then commit | none | free |
+| 3. Load the build on a fresh stack | `run_eval load-build` | none | free |
+| 4. Extraction score | `run_eval score-build` | none | free |
+| 5. Test B | `run_eval check --tier comparison --kind graph` | 510 answers plus the judges | about $34 estimated |
+
+**Step 1.** It provisions the company's users and groups, uploads each document into the collection for its audience
+with that group's grant, and scopes the eval agent to those collections. Without that scope the agent reads nothing even
+when its asker may. It then authors the ontology, extracts with the product's own prompt and verbatim gate, loads the
+result through `POST /api/graph/ingest`, and checks each user's `GET /api/graph/type-map` against what it saved.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval build-company --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --provider anthropic --api-key-env ANTHROPIC_API_KEY --max-usd 3
+```
+
+It prints the command, document count and estimate before the first call. It stops at `--max-usd` with exit 3 and a
+resume command. Finished documents are not paid for again but still count toward the cap, so raise `--max-usd` to resume. Checkpoints
+and the ontology are tied to the provider that made them, so a scripted run's results can never reach a paid build. A provider refusal or usage limit stops it with an error
+rather than counting as a document with no facts.
+
+The extraction model is `extraction_model` in the lock, the product's default. The estimate uses `claude-haiku-5-5`
+for 200 short documents and `claude-sonnet-5-5` for one ontology call over the 104 training documents. The design
+document's $15–30 predates those prices and document sizes.
+
+**The ontology sees only the training half.** The prompt holds the `ontology-building` skill and the documents
+`split.json` lists under `train`, nothing from `facts.jsonl`. The build then refuses an ontology naming any entity or
+value that appears only in held-out facts. The manifest records the input documents and that check, under
+`ontology_provenance`.
+
+**Step 2.** A pinned build is a new lock version, committed with the build. Add the new version to `LOCK_SETTINGS` in
+`scripts/eval/cases_gen.py` in the same PR, because the generator rewrites the lock.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval pin-build --lock tests/fixtures/eval/outfitters/protocol.lock \
+  --build tests/fixtures/eval/outfitters/saved_build --version outfitters-3
+```
+
+**Step 3.** Later runs start here, for free.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval load-build --lock tests/fixtures/eval/outfitters/protocol.lock
+```
+
+**Step 4.** The score names the facts extraction found and the ones it missed, by fact type and by split. A fact counts
+only when the document `facts.jsonl` names for it yields it, and an edge using the fact's own relation name must point
+the same way. An edge the ontology renamed, such as `supplied_by`, may point either way, because its name decides that. It is its own
+block and never feeds the Test B verdict.
+
+```bash
+.venv/bin/python -m scripts.eval.run_eval score-build --lock tests/fixtures/eval/outfitters/protocol.lock --out <dir>
+```
+
+**Step 5.** `check --kind graph` refuses to start unless the lock pins a build, the stack's graph is on, each asker's
+type map matches the build, the eval agent is scoped to the collections, and the stack's facts and edge types are the
+build's own, not just the same counts. It names what is missing. A paid check also
+refuses a build from the scripted extractor, which reads the answer key. This applies on `--provider scripted` too.
+
+`result.json` and `summary.md` report how many answers in each arm called a graph tool, under `graph_tool_use`, next to
+the verdict. The rule is in the lock (`thresholds.graph_tool_use.min_candidate_share`, 25%):
+
+- If the graph-off arm called a graph tool, the arms are not distinct and the status is `unverified` (`arms_not_distinct`).
+- If graph-on got a non-empty graph result in under 25% of its answers, the finding is `graph_rarely_used`, and the
+  verdict carries the caveat that no difference means the agent did not use the graph.
+
+### What Test B cannot show
+
+The company is 200 short, clean, generated documents, each stating its facts in plain sentences, with 16 fact types and
+nothing contradictory. A result here says whether the graph helps on that company:
+
+- It says little about graph quality or value on a real corpus of hundreds of thousands of files, with scans,
+  duplicates, contradictions, long documents and entities named many ways.
+- The extraction score grades easy documents with known answers. It catches regressions and does not forecast quality
+  on real documents.
+- The cost does not scale from it either: real documents are far longer.
+- The arms differ only in graph access, so a win is the graph's contribution for this agent and prompt only.
 
 ## Running a check
 
 `--lock` takes a lock that pins `eval_agent`, the answer and judge models, `runs_per_case` and `margin`;
 `run_eval check` refuses a lock without them. The mini lock pins them.
 
-A run with a scripted judge, for checking the plumbing end to end (free on the stub stack):
+A run with a scripted judge, for checking the plumbing end to end (free on the free stack). The scripted judge only
+passes an answer that contains the expected sentence word for word, so a scripted run proves the path and says nothing
+about quality. On the full company, join and aggregation cases fail on it by design:
 
 ```bash
 .venv/bin/python -m scripts.eval.run_eval check --tier proposal --kind prompt --candidate prompt.md \

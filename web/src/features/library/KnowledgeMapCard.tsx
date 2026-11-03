@@ -22,6 +22,7 @@ import {
   type KnowledgeMapLink,
   type KnowledgeMapNode,
   type KnowledgeMapPanel,
+  type KnowledgeMapView,
 } from '../../patterns'
 import { askAgnes } from '../../patterns/askHandoff'
 import { useMotionEnv } from '../../patterns/motion'
@@ -126,11 +127,15 @@ export function KnowledgeMapCard({
   overview,
   failed,
   onDive,
+  view,
+  onViewChange,
 }: {
   brand: string
   overview: KnowledgeOverview | undefined
   failed: boolean
   onDive: (entityId: string | null) => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   return (
@@ -157,6 +162,8 @@ export function KnowledgeMapCard({
         writeCollapsed(next)
       }}
       height={340}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }
@@ -181,6 +188,8 @@ interface ExplorerArgs {
   onBack: (steps: number) => void
   linkTo: (entityId: string) => string
   onClose: () => void
+  view: KnowledgeMapView
+  onViewChange: (view: KnowledgeMapView) => void
 }
 
 const SEARCH_DELAY_MS = 220
@@ -266,6 +275,8 @@ export function KnowledgeExplorer({
   onBack,
   linkTo,
   onClose,
+  view,
+  onViewChange,
 }: ExplorerArgs) {
   const overview = knowledge.overview.data
   const neighbourhood = knowledge.neighbourhood.data
@@ -416,6 +427,8 @@ export function KnowledgeExplorer({
       results={results}
       resultsNote={resultsNote}
       onAsk={(question) => askAgnes(question)}
+      view={view}
+      onViewChange={onViewChange}
     />
   )
 }
