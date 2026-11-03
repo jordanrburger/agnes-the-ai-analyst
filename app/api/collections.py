@@ -2470,10 +2470,7 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
             from app.resource_types import ResourceType
             from src.repositories import resource_grants_repo
 
-            fc_repo.soft_delete(collection_id)
-            if cf_repo.list_for_corpus(collection_id):
-                fc_repo.restore(collection_id)
-            else:
+            if fc_repo.retire_if_empty(collection_id):
                 source_emptied = True
                 resource_grants_repo().delete_by_resource(ResourceType.COLLECTION.value, collection_id)
     except Exception as e:
