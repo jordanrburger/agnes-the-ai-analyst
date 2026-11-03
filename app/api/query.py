@@ -3300,7 +3300,7 @@ def _materialized_hint_for_query_error(
         return None
     rows = [r for r in rows if view_name_for_registry_row(r).lower() not in queryable]
     missing = (missing_table_name(error_msg) or "").lower()
-    searched_text = missing or sql.lower()
+    searched_text = missing or _mask_sql_for_guard(sql.lower(), mask_comments=True)
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
             continue

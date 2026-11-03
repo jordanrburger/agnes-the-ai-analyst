@@ -82,9 +82,16 @@ def test_a_view_that_exists_is_not_called_not_ready(catalog):
             f"Catalog Error: Table with name {NOT_READY_TABLE} does not exist!",
             [READY_MATERIALIZED_TABLE, HIDDEN_MATERIALIZED_TABLE, NOT_READY_TABLE],
         )
+        schema_hint = _materialized_hint_for_query_error(
+            analytics,
+            f"SELECT '{HIDDEN_MATERIALIZED_TABLE}' FROM {HIDDEN_VIEW}",
+            "Catalog Error: Schema with name gone does not exist!",
+            [HIDDEN_MATERIALIZED_TABLE, HIDDEN_VIEW],
+        )
     finally:
         analytics.close()
     assert hint is None
+    assert schema_hint is None
     assert "not ready to query yet" in literal_hint
 
 
