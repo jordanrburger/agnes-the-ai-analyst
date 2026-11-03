@@ -268,7 +268,7 @@ def test_an_imported_artifact_carries_the_links_of_every_revision_and_old_ids_re
     }
     scans = _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=copy)
     assert scans == _one("SELECT count(*) FROM artifact_revision_link_scans WHERE artifact_id = :a", a=aid) == 6
-    assert [r[3] for r in _rows(copy) if r[0] == pages["Notes"]] == [appendix, appendix, "home"]
+    assert [r[1:] for r in _rows(copy) if r[0] == pages["Notes"]] == [(1, 0, appendix), (2, 0, appendix), (2, 1, "home")], (_rows(aid), _rows(copy))
 
     assert sorted(_back(c, tok, copy, pages["Appendix"])) == sorted(["home", pages["Notes"]])
     assert _back(c, tok, copy, pages["Notes"]) == ["home"]
