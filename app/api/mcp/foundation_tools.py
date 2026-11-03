@@ -5540,7 +5540,7 @@ def register_foundation_tools(
         name: str | None = None,
         description: str | None = None,
     ) -> dict:
-        """Rename a Collection or rewrite its description (owner or admin only).
+        """Rename a Collection or rewrite its description (owner, or an admin on a full-surface credential).
 
         For tidying a library from chat: a collection created from a file drop
         is named after the file, and "call this one Q3 supplier contracts and
@@ -5552,7 +5552,8 @@ def register_foundation_tools(
         Omit an argument to leave that field alone; pass ``description=""`` to
         clear the description. Answers 404 when the collection does not exist
         or you cannot open it, 403 when you can open it but do not OWN it (a
-        group grant conveys reading, not renaming), 409 when the collection is
+        group grant conveys reading, not renaming, and an admin on a narrowed
+        credential such as this chat is treated like any other member), 409 when the collection is
         fed by a source connection, and 400 when neither field is given.
 
         The collection keeps its URL slug — renaming does not move
