@@ -28,7 +28,6 @@ import { CitationPanel } from './CitationPanel'
 import { DeckPane } from './DeckPane'
 import { EarlierConversationBar } from './EarlierConversationBar'
 import { FilePreviewDialog } from './FilePreviewDialog'
-import { FilesButton } from './FilesButton'
 import {
   asPreviewTarget,
   isDeck,
@@ -63,7 +62,6 @@ import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
 import { FILE_PREVIEW } from '../../islands/deck-preview/events'
-import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
 import { homeDashboardApi } from '../dashboard/api'
 import { DiscussSubject } from './DiscussSubject'
@@ -95,7 +93,7 @@ import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
-import { SessionFilesPanel } from './SessionFilesPanel'
+import { ConversationPopover } from './ConversationPopover'
 import { StarterList } from './StarterList'
 import { starterAction, type Starter } from './starters'
 import { designerStarters } from './designerStarters'
@@ -1072,7 +1070,6 @@ export const ChatPage = ({
             (sidePane.isOpen('agent') && panelAgent !== null) ||
             (chatId !== null &&
               (sidePane.isOpen('artifact') ||
-                sidePane.isOpen('files') ||
                 (sidePane.isOpen('deck') && deckPane.target !== null) ||
                 (sidePane.isOpen('citation') && citationPane.claim !== null) ||
                 (sidePane.isOpen('app') && appPreview.state !== null)))
@@ -1084,19 +1081,6 @@ export const ChatPage = ({
                 open={sidePane.isOpen('artifact')}
                 onHide={discuss.hideDock}
               />
-              {chatId && (
-                <SessionFilesPanel
-                  api={api}
-                  client={client}
-                  chatId={chatId}
-                  files={files}
-                  saves={saves}
-                  publicLinks={publicLinks}
-                  open={sidePane.isOpen('files')}
-                  onOpenChange={(next) => sidePane.set('files', next)}
-                  onPreview={openPreview}
-                />
-              )}
               {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
               {sidePane.isOpen('citation') && (
                 <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
@@ -1160,10 +1144,23 @@ export const ChatPage = ({
                       )}
                       {chatId && (
                         <>
-                          <FilesButton
-                            count={files.count}
-                            open={sidePane.isOpen('files')}
-                            onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                          <ConversationPopover
+          api={api}
+          client={client}
+          chatId={chatId}
+          artifacts={session.state.artifacts}
+          dock={
+            discuss.dockAvailable
+              ? {
+                  can: (item) => targetFrom(item, readerOrigin) !== null,
+                  show: discuss.showBeside,
+                }
+              : null
+          }
+          files={files}
+          saves={saves}
+          publicLinks={publicLinks}
+          onPreview={openPreview}
                           />
                           <Button
                             variant="invisible"
@@ -1240,19 +1237,6 @@ export const ChatPage = ({
                     draft.setValue(text)
                     textareaRef.current?.focus()
                   }}
-                />
-              )}
-              {session.state.artifacts.length > 0 && (
-                <ArtifactsStrip
-                  items={session.state.artifacts}
-                  dock={
-                    discuss.dockAvailable
-                      ? {
-                          can: (item) => targetFrom(item, readerOrigin) !== null,
-                          show: discuss.showBeside,
-                        }
-                      : null
-                  }
                 />
               )}
               {session.state.companionClosed !== null && (

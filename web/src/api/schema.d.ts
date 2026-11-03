@@ -46740,7 +46740,7 @@ export interface components {
         };
         /**
          * ConversationArtifact
-         * @description One artifact of the "Artifacts in this conversation" strip.
+         * @description One artifact this conversation touched, as the chat lists it under Artifacts.
          */
         ConversationArtifact: {
             /** Artifact Id */

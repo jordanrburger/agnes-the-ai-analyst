@@ -306,15 +306,15 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifacts strip and result cards
 
-- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow` (decided: the strip is gone; the same rows are the Artifacts section of the header's "Artifacts and files" popover, so the list no longer takes space above the messages)
 - [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
 - [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
 - [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 
-- [x] "Files" header button with count badge (hidden at zero) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
-- [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React: a docked side pane that pushes the transcript, a sheet on a phone; Escape closes it unless a dialog or menu is open)
+- [x] "Files" header button with count badge (hidden at zero; React: "Artifacts and files", counting artifacts and files) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
+- [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React: decided: a popover from the header button instead of a drawer, since the side pane is for details only; an Artifacts section above Files, each section hidden when empty and one line when both are, no Files section when the engine cannot list files; a file row keeps Download in its ⋮ menu only; Refresh becomes Retry on a failed load, since files reload after every answer; picking a file closes it and opens the preview; Escape closes it)
 - [x] "Open a conversation first" toast — files drawer open (decided: the thread header, and so the button, exists only inside a conversation, so the case cannot occur)
 - [x] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
 - [x] Save to Library with "Saving to Library…" / "Saved to Library" pill, toast "Saved to your Library" — files drawer row

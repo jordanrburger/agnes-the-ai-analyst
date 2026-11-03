@@ -5,11 +5,13 @@ export interface GroupHeadingProps {
   count?: number
   hint?: ReactNode
   id?: string
+  level?: 'h2' | 'h3'
 }
 
-export function GroupHeading({ label, count, hint, id }: GroupHeadingProps) {
+export function GroupHeading({ label, count, hint, id, level = 'h2' }: GroupHeadingProps) {
+  const Heading = level
   return (
-    <h2 className="group-heading" id={id}>
+    <Heading className="group-heading" id={id}>
       <span className="fbar-group__title">{label}</span>
       {count !== undefined && (
         <>
@@ -18,6 +20,6 @@ export function GroupHeading({ label, count, hint, id }: GroupHeadingProps) {
         </>
       )}
       {hint && <span className="fbar-group__hint">{hint}</span>}
-    </h2>
+    </Heading>
   )
 }

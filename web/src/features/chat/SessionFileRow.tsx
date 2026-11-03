@@ -1,5 +1,4 @@
-import { DownloadIcon } from '@keboola/design/icons'
-import { IconButton } from '../../patterns/IconButton'
+import { KindTile } from '../../patterns/KindTile'
 import { ListRow } from '../../patterns/ListRow'
 import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import type { SessionFile } from './api'
@@ -40,6 +39,8 @@ export const SessionFileRow = ({
       title={file.name}
       tooltip={file.path}
       sub={fileDetail(file)}
+      mark={<KindTile kind="doc" size={32} />}
+      actionReveal="hover"
       note={
         saved ? (
           <span role="status">
@@ -49,17 +50,7 @@ export const SessionFileRow = ({
       }
       onClick={onPreview}
       action={
-        <>
-          <IconButton
-            variant="invisible"
-            size="icon"
-            label={`Download ${file.name}`}
-            onClick={() => downloadFile(chatId, file)}
-          >
-            <DownloadIcon aria-hidden size={16} />
-          </IconButton>
-          <OverflowMenu variant="invisible" label={`More actions for ${file.name}`} items={items} />
-        </>
+        <OverflowMenu variant="invisible" label={`More actions for ${file.name}`} items={items} />
       }
     />
   )
