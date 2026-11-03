@@ -444,6 +444,37 @@ than silently ranking an arbitrary `LIMIT`-sized slice. At or under the cap,
 behavior is unchanged. `0` has no "unlimited" meaning here (unlike the
 retention knobs below) — a non-positive value clamps to `1`.
 
+### Artifact search models
+
+Semantic artifact search (rollout switch `better_search`, see
+[`artifacts.md`](artifacts.md)) calls two model servers, typically vLLM on the
+instance's own network. All keys live in the `search:` section, are editable in
+`/admin/server-config` (Integrations → Artifact search) and are read on every
+call through `src/artifacts/search_models.py`. With `search.embeddings.url` or
+`.model` empty, search stays word matching. Both URLs must name a host in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist `ai.base_url` uses, checked
+on save and before every call. The database needs the `vector` extension: the
+migration creates it when it can, and without it the instance stays on word
+matching.
+
+| Knob | `instance.yaml` path | Default |
+|------|----------------------|---------|
+| Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
+| Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
+| Vector length; changing the model or this re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
+| Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
+| Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
+| Rerank model, for example `BAAI/bge-reranker-v2-m3` or `Qwen/Qwen3-Reranker-4B` | `search.reranker.model` | empty |
+| Prompt wrapping: `none`, or `qwen3` for Qwen3 rerankers | `search.reranker.prompt_template` | `none` |
+| Wait for re-ranking, milliseconds | `search.reranker.timeout_ms` | `800` |
+| Results re-ranked | `search.reranker.top_n` | `20` |
+| Whole semantic search budget, milliseconds; past it the search answers with word matching | `search.deadline_ms` | `1500` |
+
+The optional API key both servers receive as `Authorization: Bearer` is the
+vault row `search/api_key`, set with `agnes admin search-key set` (or
+`PUT /api/admin/search/api-key`) and read on every call.
+
 ### SQL text size
 
 | Knob | `instance.yaml` path | Default | Resolver |

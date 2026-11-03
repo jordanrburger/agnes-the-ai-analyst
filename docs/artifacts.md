@@ -1680,6 +1680,37 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
+**Semantic search (same switch).** When `search.embeddings.url` and `.model` are set
+and the database has the `vector` extension, the `artifacts-index` job also splits
+the head version into heading sections and stores their embeddings in
+`artifact_search_sections` (one row per section, primary key `artifact_id, page_id,
+ordinal`; `page_id` `''` is the home document). A section is the text under a `#`,
+`##` or `###` heading of the retained Markdown source (an HTML-only version is one
+section of its text), prefixed with `title > heading path`; a section over 3,200
+characters is windowed with 400 overlap (`src/ingest/chunking.py`, the Collections
+windows), and the artifact's recorded decisions are one more section, `Decisions`.
+Each write replaces all of an artifact's rows in one transaction and only when the
+stored `generation` is older than the job's (a database clock read before the job reads
+the artifact), so a late job cannot overwrite newer sections. A non-live head deletes
+the rows. The sweep also backfills artifacts whose rows are missing, belong to an
+older head or to another model (`model_fingerprint` = model and dimensions), and stops
+at the first model failure. Pages are not indexed yet.
+
+`GET /api/artifacts?q=` (and MCP `artifact_list`, CLI `agnes artifact list`) ranked by
+relevance then: embeds the query (`search.embeddings.timeout_ms`), takes the 100
+artifacts whose best section is closest to it among the artifacts the caller may list,
+under the list's own visibility predicate and filters (`_list_view_where`, restricted
+agent and shared-session scope included), and the 100 best word matches of the query
+above, and fuses both lists by reciprocal rank (k 60, weight 1.0 for meaning, 0.3 for
+words). With `search.reranker.*` set, the best `top_n` are re-ranked on their title and
+two best sections (2,500 characters each), all of them from artifacts the caller may
+read. Paging covers at most 200 results. Each row may carry `best_section {heading,
+snippet}`, and the response says `search_mode: semantic`. Any model failure, missing
+configuration, missing `vector` extension or a search slower than `search.deadline_ms`
+answers the word-matching list above with `search_mode: degraded`. The models get the
+optional vault row `search/api_key` as a bearer token, and their hosts must be in
+`AGNES_LLM_BASE_URL_HOST_ALLOWLIST`, the allowlist of the AI base URL.
+
 The index lives in `artifact_search_index` (one row per artifact, built from
 the head version) and is filled by the `artifacts-index` worker job, never by
 a migration: it is enqueued, idempotently per artifact, after a publish, a head

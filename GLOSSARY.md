@@ -526,6 +526,10 @@ _Avoid_: Copilot, AI writer, autocomplete
 The heading font, body font and width of a Markdown Artifact, chosen with **Page** in the web editor and kept in the document's header (`agnes: font`, `agnes: width`). **Default** is Inter. A published version carries the fonts it uses, so it never changes. Not a design system, which stays provenance for a Markdown document.
 _Avoid_: Theme, style, layout
 
+**Semantic search**:
+Artifact search that ranks by meaning: the current version of each Artifact is split into **sections** at its headings, an embedding model the admin connected compares them with the query, and the result is merged with word matching and optionally re-ranked by a second model. Each result may name its **best section**, the heading of the part that matched best. When the model cannot answer in time the search is **degraded**: it answers with word matching only. Only Artifacts the person can open are compared.
+_Avoid_: Vector search, AI search, smart search
+
 ## Apps
 
 **App**:
