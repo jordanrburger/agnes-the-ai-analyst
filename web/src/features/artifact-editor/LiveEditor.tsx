@@ -23,12 +23,7 @@ import { applyEdit } from './assistant/applyEdit'
 import type { EditOperation } from './assistant/blockEdit'
 import { AssistantBubbleAction, refreshAssistantChat, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
-import {
-  SpaceContext,
-  hasSpaceContext,
-  showsIndexNote,
-  useSpaceContext,
-} from './SpaceContext'
+import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
 import { CommentsList } from './CommentsPanel'
 import { captureCover, coverBlocked } from './coverCapture'
 import {

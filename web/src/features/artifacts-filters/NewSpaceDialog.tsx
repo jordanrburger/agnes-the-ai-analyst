@@ -78,11 +78,7 @@ export function NewSpaceDialog({
               disabledReason={title.trim() ? undefined : 'Enter a title.'}
               onClick={() => create.mutate()}
             >
-              {create.isPending
-                ? 'Creating…'
-                : created
-                  ? 'Retry space setup'
-                  : 'Create space'}
+              {create.isPending ? 'Creating…' : created ? 'Retry space setup' : 'Create space'}
             </Button>
           </>
         }

@@ -27,8 +27,7 @@ export function SpaceContext({
   })
   const selected = parents.data?.data.find(
     (parent) =>
-      Boolean(spaceShareId) &&
-      (parent.share_id === spaceShareId || parent.id === spaceShareId),
+      Boolean(spaceShareId) && (parent.share_id === spaceShareId || parent.id === spaceShareId),
   )
   const available = parents.data?.data ?? []
   if (
@@ -49,10 +48,7 @@ export function SpaceContext({
               {' '}
               ·{' '}
               <AppLink
-                href={
-                  spaceReaderHref(readerUrl, readerUrl, spaceShareId, spacePath) ??
-                  readerUrl
-                }
+                href={spaceReaderHref(readerUrl, readerUrl, spaceShareId, spacePath) ?? readerUrl}
               >
                 Open space
               </AppLink>
@@ -64,8 +60,7 @@ export function SpaceContext({
       )}
       {parents.error && (
         <span>
-          Could not load spaces.{' '}
-          <AppLink href="#pd-space">Retry in space settings</AppLink>
+          Could not load spaces. <AppLink href="#pd-space">Retry in space settings</AppLink>
         </span>
       )}
       {available.map((parent) => (

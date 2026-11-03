@@ -168,9 +168,7 @@ export function SpaceContext({
               title={item.title}
             />
           ))}
-          {memberships?.partial && (
-            <Note tone="neutral">Some spaces are hidden from you.</Note>
-          )}
+          {memberships?.partial && <Note tone="neutral">Some spaces are hidden from you.</Note>}
         </>
       )}
       {problem && <Note tone="warn">{problem}</Note>}

@@ -52,11 +52,7 @@ function Outline({ data }: { data: MapData }) {
                   {node.title}
                 </a>{' '}
                 <span className="tw:text-muted-foreground">
-                  {node.kind === 'page'
-                    ? 'Page'
-                    : node.kind === 'space'
-                      ? 'Space'
-                      : 'Artifact'}
+                  {node.kind === 'page' ? 'Page' : node.kind === 'space' ? 'Space' : 'Artifact'}
                   {node.role ? ` · ${node.role}` : ''}
                   {node.current ? ' · You are here' : ''}
                   {node.cycle ? ' · Already on this path' : ''}
@@ -102,8 +98,7 @@ function SpaceMap({ data }: { data: MapData }) {
     tone: 'flow',
     glyph: node.locked ? 'locked' : node.kind,
     title: node.title,
-    kindLabel:
-      node.kind === 'page' ? 'Page' : node.kind === 'space' ? 'Space' : 'Artifact',
+    kindLabel: node.kind === 'page' ? 'Page' : node.kind === 'space' ? 'Space' : 'Artifact',
     detail: node.locked
       ? (node.action_label ?? 'Access required')
       : [
@@ -158,8 +153,8 @@ function SpaceMap({ data }: { data: MapData }) {
       notes={() =>
         data.partial || data.has_more ? (
           <Note tone="neutral">
-            This view shows a bounded part of the space. Use Explore branch or the page links
-            to continue.
+            This view shows a bounded part of the space. Use Explore branch or the page links to
+            continue.
           </Note>
         ) : null
       }
@@ -169,9 +164,7 @@ function SpaceMap({ data }: { data: MapData }) {
           title: 'Visual map',
           frame: false,
           body: (
-            <Suspense
-              fallback={<StateView state="loading" message="Drawing the space map…" />}
-            >
+            <Suspense fallback={<StateView state="loading" message="Drawing the space map…" />}>
               <FlowDiagram
                 label="Space hierarchy"
                 nodes={nodes}
@@ -218,9 +211,7 @@ function SpaceChooser({ data }: { data: Chooser }) {
           title: 'Spaces containing this artifact',
           body: (
             <nav className="tw:wrap-anywhere" aria-label="Choose space">
-              {data.choices.length === 0 && (
-                <p>No accessible spaces are available on this page.</p>
-              )}
+              {data.choices.length === 0 && <p>No accessible spaces are available on this page.</p>}
               <ul>
                 {data.choices.map((choice) => (
                   <li key={choice.url}>
@@ -228,9 +219,7 @@ function SpaceChooser({ data }: { data: Chooser }) {
                   </li>
                 ))}
               </ul>
-              {data.choices_previous_url && (
-                <a href={data.choices_previous_url}>Previous spaces</a>
-              )}{' '}
+              {data.choices_previous_url && <a href={data.choices_previous_url}>Previous spaces</a>}{' '}
               {data.choices_next_url && <a href={data.choices_next_url}>More spaces</a>}
             </nav>
           ),

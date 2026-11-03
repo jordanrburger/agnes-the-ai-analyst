@@ -56,11 +56,7 @@ export function SpaceSection({
       else if (action.id) await client.removeSpaceMember(artifactId, action.id)
     },
     onSuccess: async (_data, action) => {
-      toast.success(
-        action.kind === 'enable'
-          ? 'Space created'
-          : 'Artifact removed from space',
-      )
+      toast.success(action.kind === 'enable' ? 'Space created' : 'Artifact removed from space')
       setRemoving(null)
       await refresh()
       setMembershipGeneration((value) => value + 1)
@@ -261,9 +257,7 @@ export function SpaceSection({
           ],
         }}
       />
-      {parents.data?.partial && (
-        <Note tone="neutral">Some spaces are unavailable to you.</Note>
-      )}
+      {parents.data?.partial && <Note tone="neutral">Some spaces are unavailable to you.</Note>}
       <ConfirmAction
         open={removing !== null}
         title="Remove from space?"

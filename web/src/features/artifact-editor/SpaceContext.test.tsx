@@ -6,12 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { EditorApi } from './api'
-import {
-  SpaceContext,
-  hasSpaceContext,
-  showsIndexNote,
-  useSpaceContext,
-} from './SpaceContext'
+import { SpaceContext, hasSpaceContext, showsIndexNote, useSpaceContext } from './SpaceContext'
 
 vi.mock('@tanstack/react-router', () => ({
   useRouter: () => ({ options: {}, history: { push: vi.fn() } }),

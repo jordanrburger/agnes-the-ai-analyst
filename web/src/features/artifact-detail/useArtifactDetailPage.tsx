@@ -229,11 +229,7 @@ export function useArtifactDetailPage(
   const navigationEnabled = Boolean(
     page.data?.context.knowledge_spaces_enabled && page.data?.context.space_reader_enabled,
   )
-  const requestedPath = spacePath(
-    search.space,
-    search.space_path,
-    page.data?.artifact.share_id,
-  )
+  const requestedPath = spacePath(search.space, search.space_path, page.data?.artifact.share_id)
   const ancestors = useQuery({
     queryKey: ['artifact-detail', artifactId, 'space-path', requestedPath.join(',')],
     enabled: navigationEnabled && requestedPath.length > 0,
