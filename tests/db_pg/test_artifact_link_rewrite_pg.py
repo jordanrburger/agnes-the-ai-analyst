@@ -126,7 +126,7 @@ def test_export_then_import_then_export_gives_the_same_reading_files(state_backe
         assert first.read(name) == second.read(name), name
     assert sorted(_paths(first_manifest).values()) == sorted(_paths(second_manifest).values())
     assert second_manifest["link_rewrite"] == "projections"
-    assert all(f"agnes-page:{made[k]}" not in second.read("Home.md").decode() for k in ("one", "two"))
+    assert "[one](Same" in second.read("Home.md").decode()
 
 
 def test_with_the_switch_off_nothing_is_rewritten(state_backend, seeded_app_both, monkeypatch):

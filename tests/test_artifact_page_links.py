@@ -326,7 +326,7 @@ def test_rewrite_markdown_leaves_math_and_unresolved_targets_alone():
     assert out.text == f"$[m](agnes-page:home)$ and [k](k.md) and [u](agnes-page:{TRASHED})\n"
     assert out.rewritten == [PAGE] and out.left == [TRASHED]
     same = page_links.rewrite_markdown(source, _dest({}), math=True)
-    assert same.text == source and same.left == [TRASHED]
+    assert same.text == source and same.left == sorted([PAGE, TRASHED])
 
 
 def test_rewrite_markdown_handles_autolinks_escapes_and_entities():

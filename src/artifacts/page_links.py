@@ -118,7 +118,7 @@ def _expected(before: list[list[Any]], actions: dict[int, tuple], md: Any) -> li
         if skipping:
             if entry[0] == "link_close":
                 skipping = False
-                out.append(entry)
+                out.append([entry[0], entry[1], "", entry[3], entry[4]])
             continue
         if entry[0] == "link_open":
             index += 1
@@ -128,7 +128,7 @@ def _expected(before: list[list[Any]], actions: dict[int, tuple], md: Any) -> li
             elif action[0] == "href":
                 out.append([*entry[:4], md.normalizeLink(action[1])])
             elif action[0] == "auto":
-                out.append([*entry[:4], md.normalizeLink(action[1])])
+                out.append([entry[0], entry[1], "", entry[3], md.normalizeLink(action[1])])
                 out.append(["text", action[2], "", (), None])
                 skipping = True
             else:
