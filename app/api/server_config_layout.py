@@ -1158,6 +1158,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How many links to other pages of the same artifact are recorded for one page revision, 1 to 5,000. "
         "Links past the cap are not tracked for backlinks.",
     },
+    "artifacts.limits.max_sections_per_revision": {
+        "label": "Sections per page revision",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many sections (headings) one Markdown page revision is outlined with, 1 to 20,000. "
+        "A page over it cannot be edited by section.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

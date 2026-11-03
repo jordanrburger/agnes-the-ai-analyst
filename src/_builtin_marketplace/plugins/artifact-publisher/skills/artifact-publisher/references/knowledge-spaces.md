@@ -204,6 +204,16 @@ intervening edits, then publish against the new base. Never retry the same
 stale call or bypass the conflict check. `artifact_page_versions` reads its
 history; `artifact_page_read(version=N)` reads an older revision.
 
+To change one part of a long Markdown Page, call `artifact_page_outline(artifact_id=ID,
+page_id=PAGE)` for its sections, `artifact_page_section_read` for the one you
+need (it returns the section's `sha256`), then `artifact_page_section_replace(
+artifact_id=ID, page_id=PAGE, section_id=SEC, expected_sha256=HASH,
+markdown=NEW_SECTION, base_version=N, idempotency_key=KEY)`. `markdown` is the
+whole section, starting with its own heading of the same level. A
+`409 section_conflict` means the section changed since you read it: read it
+again and reapply. A `409 publish_in_progress` is retried with the same key.
+An HTML Page has no sections; use `artifact_page_publish`.
+
 Default `artifact_page_read` returns the Markdown companion, even when
 `source_type` is `html`. For editing the actual HTML, request
 `representation="source_html"` as well as the companion. Publish both with

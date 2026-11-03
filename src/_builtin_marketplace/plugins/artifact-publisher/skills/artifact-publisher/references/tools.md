@@ -103,6 +103,9 @@ take `artifact_id`; those targeting a page also require `page_id`.
 | `artifact_page_publish(page_id=PAGE, base_version=N, markdown=TEXT, title=TITLE, note=NOTE, summary=S?, keywords=K?)` or HTML plus `markdown_source` | `page update ID PAGE --markdown FILE --base-version N [--summary S] [--keywords a,b]` or `--html FILE --markdown-source FILE --base-version N` | `POST /pages/{page_id}/versions`, body `{markdown, base_version, title?, note?}` or `{html, markdown_source, base_version, title?, note?}` |
 | `artifact_page_versions(page_id=PAGE)` | `page versions ID PAGE [--json]` | `GET /pages/{page_id}/versions` |
 | `artifact_page_links(page_id=PAGE)` | `page links ID PAGE [--json]` | `GET /pages/{page_id}/links` |
+| `artifact_page_outline(page_id=PAGE, version=N?)` | `page outline ID PAGE [--version N] [--json]` | `GET /pages/{page_id}/outline` |
+| `artifact_page_section_read(page_id=PAGE, section_id=SEC, version=N?, offset=0, limit=40000)` | `page section ID PAGE SEC [--version N] [--offset N] [--limit N] [--json]` | `GET /pages/{page_id}/sections/{section_id}` |
+| `artifact_page_section_replace(page_id=PAGE, section_id=SEC, expected_sha256=H, markdown=TEXT, base_version=N, idempotency_key=KEY, note=NOTE?, title=T?, summary=S?, keywords=K?)` | `page section-update ID PAGE SEC --markdown FILE --expected-sha256 H --base-version N [--idempotency-key KEY]` | `PUT /pages/{page_id}/sections/{section_id}`, body `{expected_sha256, markdown, base_version, idempotency_key, note?, title?, summary?, keywords?}` |
 | `artifact_page_trash(page_id=PAGE)` | `page trash ID PAGE` | `DELETE /pages/{page_id}` |
 | `artifact_page_restore(page_id=PAGE)` | `page restore ID PAGE` | `POST /pages/{page_id}/restore` |
 | `artifact_space_set(enabled=True)` | `space enable ID` / `space disable ID` | `PUT /space`, body `{enabled}` |

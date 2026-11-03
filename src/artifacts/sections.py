@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from typing import Any
+
+from src.artifacts.errors import ArtifactError
+
+PARSER_VERSION = 1
+OK = "ok"
+NO_SOURCE = "no_source"
+TOO_MANY = "too_many"
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
+
+
+@dataclass(frozen=True)
+class Section:
+    ordinal: int
+    level: int
+    heading: str
+    start: int
+    end: int
+    heading_end: int
+    parent: int | None
+    sha256: str
+    content_sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
+class Outline:
+    status: str
+    source_sha256: str | None
+    section_count: int
+    sections: tuple[Section, ...]
+
+
+@dataclass(frozen=True)
+class SectionHint:
+    section_id: str
+    ordinal: int
+
+
+def max_sections() -> int:
+    from app.instance_config import artifacts_limits
+
+    return max(1, int(artifacts_limits()["max_sections_per_revision"]))
+
+
+def section_id(page_id: str, revision: int, ordinal: int) -> str:
+    return "sec_" + hashlib.sha256(f"{page_id}:{revision}:{ordinal}".encode()).hexdigest()[:16]
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    starts.extend(match.end() for match in _LINE_BREAK.finditer(text))
+    return starts
+
+
+def _parser() -> Any:
+    from app.switches import switch_value
+    from src.artifacts.builder import make_markdown
+
+    return make_markdown(math=bool(switch_value("artifact_web_editor")))
+
+
+def _headings(text: str) -> list[tuple[int, str, int, int]]:
+    starts = _line_starts(text)
+
+    def offset(line: int) -> int:
+        return starts[line] if line < len(starts) else len(text)
+
+    tokens = _parser().parse(text, {})
+    found: list[tuple[int, str, int, int]] = []
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open" or token.level != 0 or token.map is None:
+            continue
+        inline = tokens[index + 1] if index + 1 < len(tokens) else None
+        heading = inline.content if inline is not None and inline.type == "inline" else ""
+        found.append((int(token.tag[1:]), heading, offset(token.map[0]), offset(token.map[1])))
+    return found
+
+
+def parse(text: str) -> list[Section]:
+    headings = _headings(text)
+    spans: list[tuple[int, str, int, int, int]] = []
+    first = headings[0][2] if headings else len(text)
+    if text[:first].strip():
+        spans.append((0, "", 0, first, 0))
+    for level, heading, start, heading_end in headings:
+        spans.append((level, heading, start, heading_end, 0))
+    sections: list[Section] = []
+    stack: list[int] = []
+    for ordinal, (level, heading, start, heading_end, _) in enumerate(spans):
+        end = len(text)
+        if level == 0:
+            end = spans[ordinal + 1][2] if ordinal + 1 < len(spans) else len(text)
+        else:
+            for later in spans[ordinal + 1 :]:
+                if 0 < later[0] <= level:
+                    end = later[2]
+                    break
+        while stack and sections[stack[-1]].level >= level:
+            stack.pop()
+        parent = stack[-1] if stack and level > 0 else None
+        if level > 0:
+            stack.append(ordinal)
+        body = text[start:end]
+        sections.append(
+            Section(
+                ordinal=ordinal,
+                level=level,
+                heading=heading,
+                start=start,
+                end=end,
+                heading_end=heading_end if level > 0 else start,
+                parent=parent,
+                sha256=_digest(body),
+                content_sha256=_digest(text[(heading_end if level > 0 else start) : end]),
+                size=len(body.encode("utf-8")),
+            )
+        )
+    return sections
+
+
+def outline_of(source: bytes | None, source_type: str = "markdown") -> Outline:
+    if source is None or source_type != "markdown":
+        return Outline(NO_SOURCE, None, 0, ())
+    digest = hashlib.sha256(source).hexdigest()
+    try:
+        text = source.decode("utf-8")
+    except UnicodeDecodeError:
+        return Outline(NO_SOURCE, digest, 0, ())
+    sections = parse(text)
+    if len(sections) > max_sections():
+        return Outline(TOO_MANY, digest, len(sections), ())
+    return Outline(OK, digest, len(sections), tuple(sections))
+
+
+def reconcile(
+    sections: tuple[Section, ...] | list[Section], base: list[dict], forced: dict[int, str], page_id: str, revision: int
+) -> list[str]:
+    ids: list[str | None] = [None] * len(sections)
+    used: set[str] = set()
+    for ordinal, known in forced.items():
+        ids[ordinal] = known
+        used.add(known)
+    free = [row for row in base if row["id"] not in used]
+
+    by_hash: dict[str, list[dict]] = defaultdict(list)
+    for row in free:
+        by_hash[row["sha256"]].append(row)
+    wanted: dict[str, list[int]] = defaultdict(list)
+    for index, section in enumerate(sections):
+        if ids[index] is None:
+            wanted[section.sha256].append(index)
+    for digest, indexes in wanted.items():
+        rows = by_hash.get(digest, [])
+        if rows and len(rows) == len(indexes):
+            for index, row in zip(indexes, rows, strict=True):
+                ids[index] = row["id"]
+                used.add(row["id"])
+
+    free = [row for row in base if row["id"] not in used]
+    base_keys: Counter = Counter((row["parent_id"], row["heading"], row["level"]) for row in free)
+    base_rows = {(row["parent_id"], row["heading"], row["level"]): row for row in free}
+    new_keys: Counter = Counter(
+        (section.parent, section.heading, section.level) for index, section in enumerate(sections) if ids[index] is None
+    )
+    for index, section in enumerate(sections):
+        if ids[index] is not None:
+            continue
+        if section.parent is not None and ids[section.parent] is None:
+            continue
+        parent_id = ids[section.parent] if section.parent is not None else None
+        key = (section.parent, section.heading, section.level)
+        lookup = (parent_id, section.heading, section.level)
+        if new_keys[key] == 1 and base_keys[lookup] == 1 and base_rows[lookup]["id"] not in used:
+            ids[index] = base_rows[lookup]["id"]
+            used.add(ids[index])
+
+    free = [row for row in base if row["id"] not in used]
+    base_content: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    for row in free:
+        if row["size"] > 0 and row["content_sha256"] != _EMPTY:
+            base_content[(row["content_sha256"], row["level"])].append(row)
+    new_content: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for index, section in enumerate(sections):
+        if ids[index] is None and section.content_sha256 != _EMPTY:
+            new_content[(section.content_sha256, section.level)].append(index)
+    for key, indexes in new_content.items():
+        rows = base_content.get(key, [])
+        if len(indexes) == 1 and len(rows) == 1:
+            ids[indexes[0]] = rows[0]["id"]
+            used.add(rows[0]["id"])
+
+    result: list[str] = []
+    for index, known in enumerate(ids):
+        result.append(known if known is not None else section_id(page_id, revision, index))
+    if len(set(result)) != len(result):
+        raise ArtifactError("section_identity_broken", 500, "Section identifiers collided")
+    return result
+
+
+_EMPTY = _digest("")
+
+
+def rows_of(sections: tuple[Section, ...] | list[Section], ids: list[str]) -> list[dict]:
+    return [
+        {
+            "id": ids[section.ordinal],
+            "ordinal": section.ordinal,
+            "level": section.level,
+            "heading": section.heading,
+            "parent_id": ids[section.parent] if section.parent is not None else None,
+            "start": section.start,
+            "end": section.end,
+            "heading_end": section.heading_end,
+            "size": section.size,
+            "sha256": section.sha256,
+            "content_sha256": section.content_sha256,
+        }
+        for section in sections
+    ]
+
+
+def build_rows(outline: Outline, base: list[dict], hint: SectionHint | None, page_id: str, revision: int) -> list[dict]:
+    if outline.status != OK:
+        return []
+    forced = {hint.ordinal: hint.section_id} if hint is not None and hint.ordinal < len(outline.sections) else {}
+    return rows_of(outline.sections, reconcile(outline.sections, base, forced, page_id, revision))
+
+
+def line_ending_at(text: str, start: int, end: int) -> str:
+    chunk = text[start:end]
+    for ending in ("\r\n", "\n", "\r"):
+        if chunk.endswith(ending):
+            return ending
+    match = _LINE_BREAK.search(text)
+    return match.group(0) if match else "\n"
+
+
+def broken(reason: str) -> ArtifactError:
+    return ArtifactError(
+        "section_boundary_broken",
+        422,
+        f"The replacement would break the page structure: {reason}",
+        hint="send the whole section, starting with its own heading, with fences closed and no heading of the same or a higher level inside it",
+    )
+
+
+def splice(text: str, rows: list[dict], index: int, markdown: str) -> tuple[str, list[Section]]:
+    target = rows[index]
+    start, end = int(target["start"]), int(target["end"])
+    inserted = markdown
+    if end < len(text) and not inserted.endswith(("\n", "\r")):
+        inserted += line_ending_at(text, start, end)
+    spliced = text[:start] + inserted + text[end:]
+    check = parse(spliced)
+    if len(check) > max_sections():
+        raise ArtifactError("section_limit", 409, "The page would exceed the section limit")
+    subtree_end = index + 1
+    while subtree_end < len(rows) and rows[subtree_end]["start"] < end:
+        subtree_end += 1
+    if index >= len(check) or check[index].start != start or check[index].level != target["level"]:
+        raise broken("the section no longer starts at its heading")
+    if check[index].end != start + len(inserted):
+        raise broken("the section no longer ends where the replacement ends")
+    sub_count = 1
+    while index + sub_count < len(check) and check[index + sub_count].start < start + len(inserted):
+        sub_count += 1
+    tail = rows[subtree_end:]
+    if len(check) - (index + sub_count) != len(tail):
+        raise broken("the sections after it changed")
+    ancestors = set()
+    parent = target["parent_id"]
+    by_id = {row["id"]: row for row in rows}
+    while parent is not None:
+        ancestors.add(parent)
+        parent = by_id[parent]["parent_id"]
+    for position, old in enumerate(rows[:index]):
+        new = check[position]
+        if (new.level, new.heading, new.start) != (old["level"], old["heading"], old["start"]):
+            raise broken("an earlier section changed")
+        if old["id"] not in ancestors and new.sha256 != old["sha256"]:
+            raise broken("an earlier section changed")
+    for old, new in zip(tail, check[index + sub_count :], strict=True):
+        if (new.level, new.heading, new.sha256) != (old["level"], old["heading"], old["sha256"]):
+            raise broken("a later section changed")
+    return spliced, check

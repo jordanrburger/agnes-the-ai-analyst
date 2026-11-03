@@ -172,11 +172,22 @@ def load_page_design(ref: str, design_systems: Any, store: Any) -> PageDesign:
 
 
 def render_page(
-    markdown: str, title: str | None, *, design_systems: Any, store: Any, web_editor: bool = True
+    markdown: str,
+    title: str | None,
+    *,
+    design_systems: Any,
+    store: Any,
+    web_editor: bool = True,
+    fallback_design_ref: str | None = None,
 ) -> BuiltDocument:
     design = None
     if web_editor:
         header = design_header_of(markdown)
+        if header.kind == "absent" and fallback_design_ref and design_systems is not None and store is not None:
+            try:
+                design = load_page_design(fallback_design_ref, design_systems, store)
+            except DesignSystemInvalid:
+                design = None
         if header.kind == "replace" and header.ref is not None:
             if design_systems is None or store is None:
                 raise DesignSystemUnavailable(

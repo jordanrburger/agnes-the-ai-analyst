@@ -1397,6 +1397,28 @@ class ArtifactRevisionLink(Base):
     target_ref: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class ArtifactRevisionOutline(Base):
+    __tablename__ = "artifact_revision_outlines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_revision_outlines_page",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("status IN ('ok', 'no_source', 'too_many')", name="ck_artifact_revision_outlines_status"),
+    )
+    artifact_id: Mapped[str] = mapped_column(Text, nullable=False)
+    page_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    source_sha256: Mapped[str | None] = mapped_column(Text)
+    parser_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    section_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    sections: Mapped[Any] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (
