@@ -76,7 +76,7 @@ def test_page_review_is_the_trusted_wrapper_around_a_sandboxed_frame_without_aut
     assert "pageProof" not in response.text and "Alpha bravo" not in response.text
     soup = BeautifulSoup(response.text, "html.parser")
     frame = soup.select_one("#rv-frame")
-    assert frame["sandbox"] == "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    assert frame["sandbox"] == ["allow-scripts", "allow-popups", "allow-popups-to-escape-sandbox"]
     assert frame["src"] == world["base"] + "/review/frame?v=1"
     script = soup.select_one('script[src="/_static/review.js"]')
     assert (script["data-page"], script["data-revision"], script["data-head"]) == (world["page"]["id"], "1", "1")
