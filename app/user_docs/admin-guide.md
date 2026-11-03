@@ -498,6 +498,21 @@ memory and CPU, so raise the total together with the server's size, and
 lower it if the server slows down or runs out of memory when many people
 open reports at once.
 
+A query over a built-in table such as `agnes_audit` runs on its own copy of the
+rows it may read, so a few parallel reads of a large table could otherwise run
+the server out of memory. Four settings under **Query limits** in
+[Instance settings](/admin/server-config) bound them, all applied without a
+restart. **Built-in table queries at once** (`query.internal_max_concurrent`,
+default 2) limits how many copies exist. **Built-in table query memory**
+(`query.internal_memory_limit_mb`, default 768) is what DuckDB may use for one
+copy before it spills to disk; a request can hold somewhat more than that. A
+further query waits up to **Built-in table query wait**
+(`query.internal_queue_timeout_s`, default 60 seconds, never longer than the
+query timeout), and beyond **Built-in table queries waiting**
+(`query.internal_max_queued`, default 8) it is refused at once. A refused query
+answers `429` with `Retry-After`, and its audit record says `internal_busy`.
+Raise the number of copies only together with the server's memory limit.
+
 **Refreshes per report per day** (`artifacts.limits.max_refreshes_per_day`,
 default 500), in the same place, caps how often one report's data may be
 refreshed in a day, all its readers together. Every run with a reader's own

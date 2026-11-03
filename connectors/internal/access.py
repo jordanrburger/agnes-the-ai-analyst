@@ -41,6 +41,7 @@ from src.issue_participants import participants_on
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, restricted_page_sql
 from src.observability.llm_error_reason import REASONS as LLM_ERROR_REASONS
 from src.query_deadline import arm_query_deadline, interrupted_reason, query_cancelled
+from src.request_memo import without_request_memo
 from src.result_rows import cursor_rows
 from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
@@ -1590,7 +1591,8 @@ class _InternalCopySlots:
 
     def acquire(self, query_timeout_s: float | None = None) -> None:
         def limit() -> int:
-            return _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
+            with without_request_memo():
+                return _positive_query_setting("internal_max_concurrent", _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT, int)
 
         timeout_s = _positive_query_setting("internal_queue_timeout_s", _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT, float)
         retry_after_s = math.ceil(timeout_s)
@@ -1782,8 +1784,11 @@ def _raise_if_copy_stopped(give_up_at: float | None) -> None:
 
 
 def _execute_copy_statement(conn, statement: str, give_up_at: float | None) -> None:
-    _raise_if_copy_stopped(give_up_at)
-    deadline = arm_query_deadline(conn, None if give_up_at is None else give_up_at - time.monotonic())
+    _raise_if_query_cancelled()
+    remaining = None if give_up_at is None else give_up_at - time.monotonic()
+    if remaining is not None and remaining <= 0:
+        raise duckdb.InterruptException(interrupted_reason())
+    deadline = arm_query_deadline(conn, remaining)
     try:
         conn.execute(statement)
     finally:
