@@ -2741,7 +2741,6 @@ def reader_page_version_raw(request: Request, page_id: str, version: int, ctx: R
     return _page_response(request, ctx, page_id, version, True)
 
 
-@router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
 def _rewrite_within(stream: Iterator[bytes], limit: int, rewrite: Callable[[str], str]) -> Iterator[bytes]:
     head: list[bytes] = []
     size = 0
@@ -2757,6 +2756,7 @@ def _rewrite_within(stream: Iterator[bytes], limit: int, rewrite: Callable[[str]
         return iter([raw])
 
 
+@router.get("/p/{share_id}/pages/{page_id}/export/markdown", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def reader_page_markdown(
     request: Request, page_id: str, version: int | None = None, ctx: ReaderContext = _READ
