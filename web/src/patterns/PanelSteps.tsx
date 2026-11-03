@@ -112,6 +112,7 @@ export function PanelSteps({
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending>(null)
   const [finishedAt, setFinishedAt] = useState<number | null>(null)
+  const [progressed, setProgressed] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
   const run = useRef(0)
   if (open !== wasOpen) {
@@ -121,6 +122,7 @@ export function PanelSteps({
       setError(null)
       setPending(null)
       setFinishedAt(null)
+      setProgressed(false)
     }
   }
 
@@ -173,6 +175,7 @@ export function PanelSteps({
     void attempt('validate', step.validate, () => {
       if (!last) {
         setCurrent(index + 1)
+        setProgressed(true)
         return
       }
       void attempt('finish', onFinish, () => finish(index, false))
@@ -251,7 +254,7 @@ export function PanelSteps({
       open={open}
       onOpenChange={onOpenChange}
       footer={footer}
-      dirty={panel.dirty || (index > 0 && !finished)}
+      dirty={panel.dirty || (progressed && !finished)}
     >
       <PanelStepsIndicator
         label={label}

@@ -53,8 +53,8 @@ export function unguardedForms(source: string): number[] {
     true,
     ts.ScriptKind.TSX,
   )
-  let guarded = false
-  const forms: number[] = []
+  let guarded: boolean
+  let forms: number[] = []
   const visit = (node: ts.Node, hosted: boolean): void => {
     if (
       ts.isCallExpression(node) &&
@@ -74,8 +74,14 @@ export function unguardedForms(source: string): number[] {
     const inside = hosted || (tag !== null && GUARDED_HOSTS.has(tag))
     ts.forEachChild(node, (child) => visit(child, inside))
   }
-  visit(sf, false)
-  return guarded ? [] : forms
+  const unguarded: number[] = []
+  for (const statement of sf.statements) {
+    guarded = false
+    forms = []
+    visit(statement, false)
+    if (!guarded) unguarded.push(...forms)
+  }
+  return unguarded
 }
 
 let scanned: Map<string, number[]> | null = null
@@ -133,6 +139,14 @@ describe('unsaved-changes: detector', () => {
     ).toEqual([])
   })
 
+  it('counts a guard only for forms in the same top-level component', () => {
+    expect(
+      unguardedForms(
+        'function Guarded() {\n  return <><LeaveGuard dirty={d} /><form onSubmit={a} /></>\n}\nfunction Other() {\n  return <form onSubmit={b} />\n}\n',
+      ),
+    ).toEqual([5])
+  })
+
   it('ignores a form without onSubmit and a component named form-like', () => {
     expect(unguardedForms('export const A = () => <form action="/x" />\n')).toEqual([])
     expect(unguardedForms('export const A = () => <Form onSubmit={save} />\n')).toEqual([])
@@ -175,10 +189,9 @@ describe('unsaved-changes: web/src routes and features', () => {
 
   it('only ever lowers the debt ceiling', () => {
     const debt = Object.values(exemptions()).filter((e) => e.kind === 'debt').length
-    expect(
-      debt,
-      'A new "debt" exemption is not allowed: guard the form.',
-    ).toBeLessThanOrEqual(DEBT_CEILING)
+    expect(debt, 'A new "debt" exemption is not allowed: guard the form.').toBeLessThanOrEqual(
+      DEBT_CEILING,
+    )
     expect(
       debt,
       `Debt fell to ${debt}: lower DEBT_CEILING in web/src/patterns/ux-unsaved-changes.test.ts to ${debt}.`,

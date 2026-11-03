@@ -52,10 +52,23 @@ function typedInto(target: EventTarget | null): boolean {
   return target.isContentEditable
 }
 
+interface SurfaceEvent {
+  target: EventTarget | null
+  currentTarget: EventTarget | null
+}
+
+function ownEvent(event: SurfaceEvent): boolean {
+  return (
+    event.currentTarget instanceof Node &&
+    event.target instanceof Node &&
+    event.currentTarget.contains(event.target)
+  )
+}
+
 export interface DiscardGuard {
   asking: boolean
-  touch: (event: { target: EventTarget | null }) => void
-  settle: () => void
+  touch: (event: SurfaceEvent) => void
+  settle: (event: SurfaceEvent) => void
   dismiss: (close: () => void) => void
   prompt: ReactNode
 }
@@ -89,10 +102,10 @@ export function useDiscardGuard({
   return {
     asking: pending !== null,
     touch: (event) => {
-      if (on && open && !touched && typedInto(event.target)) setTouched(true)
+      if (on && open && !touched && ownEvent(event) && typedInto(event.target)) setTouched(true)
     },
-    settle: () => {
-      if (touched) setTouched(false)
+    settle: (event) => {
+      if (touched && ownEvent(event)) setTouched(false)
     },
     dismiss: (close) => {
       if (unsaved) setPending({ close })
