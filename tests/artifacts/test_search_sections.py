@@ -51,3 +51,11 @@ def test_long_sections_are_windowed_with_overlap_and_html_text_is_one_section():
     plain = split_sections("Html only", text="Just the page text.")
     assert [(s.heading_path, s.text) for s in plain] == [("", "Html only\n\nJust the page text.")]
     assert split_sections("Empty", markdown="  ", text="") == []
+
+
+def test_a_shorter_fence_inside_a_longer_one_does_not_close_it():
+    markdown = "# Guide\n````md\n```\n# example\n```\n````\n## After\nTail.\n"
+    sections = split_sections("Doc", markdown=markdown)
+
+    assert [s.heading_path for s in sections] == ["Guide", "Guide > After"]
+    assert "# example" in sections[0].text

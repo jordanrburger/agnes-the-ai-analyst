@@ -28,7 +28,7 @@ def _heading_blocks(markdown: str) -> list[tuple[str, str]]:
     blocks: list[tuple[str, str]] = []
     path: list[tuple[int, str]] = []
     current: list[str] = []
-    fence: str | None = None
+    fence: tuple[str, int] | None = None
 
     def flush() -> None:
         body = "\n".join(current).strip()
@@ -39,13 +39,15 @@ def _heading_blocks(markdown: str) -> list[tuple[str, str]]:
     for line in markdown.splitlines():
         marker = _FENCE.match(line)
         if marker:
-            token = marker.group(1)[0] * 3
+            run = marker.group(1)
             if fence is None:
-                fence = token
-            elif token == fence:
+                fence = (run[0], len(run))
+                current.append(line)
+                continue
+            if run[0] == fence[0] and len(run) >= fence[1] and not line.strip().lstrip(run[0]):
                 fence = None
-            current.append(line)
-            continue
+                current.append(line)
+                continue
         heading = None if fence else _HEADING.match(line)
         if heading is None:
             current.append(line)
