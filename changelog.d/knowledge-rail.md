@@ -9,6 +9,12 @@
   Definitions, Decisions and Memory by kind, and the Library page becomes "Data and documents" under Knowledge.
   Old Decisions, Memory and Semantic layer index links open the matching list with their search kept. Off:
   nothing changes. Documented in `docs/feature-flags.md`.
+- `GET /api/knowledge/topics` (behind the `knowledge` switch, 404 while off; people only). Topics are built once
+  from every definition, decision and memory item, so everyone gets the same topic names, addresses and areas; each
+  topic lists only the items the caller may see, and topics with nothing visible are left out. A measure joins its
+  concept (Monthly Churn Rate under Churn), three or more definitions that share a distinctive word fold into one
+  topic (Pipeline), related topics link both ways, and areas come only from the team areas used for decisions and
+  memory.
 
 ### Changed
 - **The map on a page no longer zooms when you scroll past it.** Zoom with its buttons or open Explore.

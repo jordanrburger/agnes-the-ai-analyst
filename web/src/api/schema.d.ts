@@ -21754,6 +21754,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Knowledge Topics
+         * @description The topics in Knowledge: each business concept with the definitions, ready answers, decisions and memory items that belong to it. Topics are built once from everything in Knowledge, so every viewer gets the same topic names, addresses and areas; each topic lists only the items the viewer may see, and topics with nothing visible are left out. Behind the `knowledge` switch (`404 knowledge_not_enabled` while off). Person credentials only.
+         */
+        get: operations["list_knowledge_topics_api_knowledge_topics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library": {
         parameters: {
             query?: never;
@@ -56423,6 +56443,32 @@ export interface components {
             name: string;
             /** Policied Tables */
             policied_tables?: components["schemas"]["PoliciedTable"][] | null;
+        };
+        /** KnowledgeTopicOut */
+        KnowledgeTopicOut: {
+            /** Answers */
+            answers: string[];
+            /** Area */
+            area: string | null;
+            /** Decisions */
+            decisions: string[];
+            /** Definitions */
+            definitions: string[];
+            /** Family */
+            family: boolean;
+            /** Id */
+            id: string;
+            /** Memory */
+            memory: string[];
+            /** Name */
+            name: string;
+            /** Related */
+            related: string[];
+        };
+        /** KnowledgeTopicsOut */
+        KnowledgeTopicsOut: {
+            /** Topics */
+            topics: components["schemas"]["KnowledgeTopicOut"][];
         };
         /** LabellingReport */
         LabellingReport: {
@@ -123233,6 +123279,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_knowledge_topics_api_knowledge_topics_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeTopicsOut"];
                 };
             };
             /** @description Not authenticated */

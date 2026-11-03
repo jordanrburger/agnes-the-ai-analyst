@@ -1853,6 +1853,10 @@ _EXEMPT: dict[str, str] = {
         "read behind the Knowledge Memory list, web UI only — CLI/MCP callers read the items that reach "
         "them through the memory bundle and the memory search tools."
     ),
+    "/api/knowledge/topics": (
+        "Web Knowledge pages only: groups definitions, decisions and memory into topics for the Knowledge home and "
+        "topic pages. Agents and the CLI read the same items through the glossary, decision and memory tools."
+    ),
     "/api/knowledge/reports": (
         "Report or ask on a Knowledge item, web UI only — agents file the same things through the issue, "
         "semantic feedback, memory report, decision request and certification request tools."

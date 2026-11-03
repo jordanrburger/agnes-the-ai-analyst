@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { KnowledgeDecisionRow } from './decisionGroups'
 import type { DefinitionRow } from './definitions'
 import type { KnowledgeMemoryRow } from './memoryGroups'
-import { areaFor, buildTopics, slugOf } from './topics'
+import { assembleTopics, familyLine, type TopicShape } from './topics'
 
 const def = (over: Partial<DefinitionRow>): DefinitionRow =>
   ({
@@ -73,208 +73,139 @@ const memory = (
     },
   }) as unknown as KnowledgeMemoryRow
 
-describe('topics', () => {
-  it('gathers a definition with the decision and memory that name it', () => {
-    const topics = buildTopics({
-      definitions: [
-        def({
-          name: 'Annual Recurring Revenue',
-          synonyms: ['annual_revenue'],
-          aliases: ['ARR'],
-          review: 'agreed',
+const shape = (over: Partial<TopicShape>): TopicShape => ({
+  id: 'topic',
+  name: 'Topic',
+  area: null,
+  family: false,
+  related: [],
+  definitions: [],
+  answers: [],
+  decisions: [],
+  memory: [],
+  ...over,
+})
+
+describe('assembleTopics', () => {
+  it('fills a topic with the rows the viewer can see and says what agents use', () => {
+    const arr = def({ key: 'def:metric:arr', name: 'Annual Recurring Revenue', review: 'agreed' })
+    const [topic] = assembleTopics(
+      [
+        shape({
+          id: 'arr',
+          name: 'ARR',
+          area: 'Finance',
+          definitions: ['def:metric:arr', 'def:metric:hidden'],
+          decisions: ['d1'],
+          memory: ['m1', 'm-hidden'],
         }),
       ],
-      decisions: [decision('d1', 'ARR excludes one-off services')],
-      memory: [
-        memory('m1', 'ARR is reported at plan FX rates'),
-        memory('m2', 'Arrival dates are UTC'),
-      ],
-    })
-    const arr = topics.find((t) => t.name === 'Annual Recurring Revenue')!
-    expect(arr.decisions.map((d) => d.title)).toEqual(['ARR excludes one-off services'])
-    expect(arr.memory.map((m) => m.title)).toEqual(['ARR is reported at plan FX rates'])
-    expect(arr.agentsUse).toMatchObject({
+      {
+        definitions: [arr],
+        decisions: [decision('d1', 'ARR excludes one-off services')],
+        memory: [memory('m1', 'ARR is reported at plan FX rates')],
+      },
+    )
+    expect(topic!.definitions).toEqual([arr])
+    expect(topic!.memory.map((m) => m.item.id)).toEqual(['m1'])
+    expect(topic!.agentsUse).toMatchObject({
       kind: 'decision',
       text: 'ARR excludes one-off services.',
     })
-    expect(arr.state).toBe('agreed')
+    expect(topic!.state).toBe('agreed')
+    expect(topic!.area).toBe('Finance')
   })
 
-  it('matches an acronym only in capitals', () => {
-    const topics = buildTopics({
-      definitions: [def({ name: 'Annual Recurring Revenue', aliases: ['ARR'] })],
-      decisions: [],
-      memory: [memory('m1', 'Our arr rate is fine')],
+  it('leaves out topics with nothing the viewer can see and drops related links to them', () => {
+    const topics = assembleTopics(
+      [
+        shape({ id: 'a', name: 'A', definitions: ['def:term:a'], related: ['b'] }),
+        shape({ id: 'b', name: 'B', definitions: ['def:term:hidden'] }),
+      ],
+      {
+        definitions: [def({ key: 'def:term:a', kind: 'term', name: 'A' })],
+        decisions: [],
+        memory: [],
+      },
+    )
+    expect(topics.map((t) => t.id)).toEqual(['a'])
+    expect(topics[0]!.related).toEqual([])
+  })
+
+  it('finds a folded glossary term through its metric', () => {
+    const metric = def({
+      key: 'def:metric:arr',
+      name: 'Annual Recurring Revenue',
+      glossary: { id: 'arr', name: 'ARR', text: 'x' },
     })
-    expect(topics[0]!.memory).toEqual([])
-  })
-
-  it('prefers the longer name when one topic name contains another', () => {
-    const topics = buildTopics({
-      definitions: [def({ name: 'ARR' }), def({ name: 'Expansion ARR' })],
+    const [topic] = assembleTopics([shape({ id: 'arr', definitions: ['def:term:arr'] })], {
+      definitions: [metric],
       decisions: [],
-      memory: [memory('m1', 'Expansion ARR counts add-ons')],
+      memory: [],
     })
-    expect(topics.find((t) => t.name === 'Expansion ARR')!.memory).toHaveLength(1)
-    expect(topics.find((t) => t.name === 'ARR')!.memory).toHaveLength(0)
+    expect(topic!.definitions).toEqual([metric])
   })
 
-  it('shows a decision and the memory it settles as a disagreement, decision first', () => {
-    const topics = buildTopics({
+  it('shows a decision that replaced a learned item as out of date, not a conflict', () => {
+    const [topic] = assembleTopics(
+      [shape({ id: 'fiscal-year', decisions: ['d1'], memory: ['m1'] })],
+      {
+        definitions: [],
+        decisions: [decision('d1', 'Fiscal year starts 1 February')],
+        memory: [
+          memory('m1', 'Fiscal year follows the calendar year', {
+            settled_by: {
+              decision_id: 'd1',
+              title: 'Fiscal year starts 1 February',
+              status: 'pending',
+            },
+          }),
+        ],
+      },
+    )
+    expect(topic!.disagreements).toHaveLength(1)
+    expect(topic!.disagreements[0]).toMatchObject({ why: 'settled', a: { kind: 'decision' } })
+    expect(topic!.state).toBe('agreed')
+  })
+
+  it('pairs two conflicting memory items once', () => {
+    const [topic] = assembleTopics([shape({ memory: ['a', 'b'] })], {
       definitions: [],
-      decisions: [
-        decision('d1', 'Fiscal year starts 1 February', { settles: [{ id: 'm1', title: 'x' }] }),
-      ],
-      memory: [
-        memory('m1', 'Fiscal year follows the calendar year', {
-          settled_by: {
-            decision_id: 'd1',
-            title: 'Fiscal year starts 1 February',
-            status: 'pending',
-          },
-        }),
-        memory('m2', 'Fiscal year starts in February'),
-      ],
-    })
-    const fy = topics.find((t) => t.id === 'fiscal-year')!
-    expect(fy.name).toBe('Fiscal year')
-    expect(fy.state).toBe('agreed')
-    expect(fy.disagreements).toHaveLength(1)
-    expect(fy.disagreements[0]).toMatchObject({
-      why: 'settled',
-      a: { kind: 'decision' },
-      b: { id: 'm1' },
-    })
-    expect(fy.agentsUse?.kind).toBe('decision')
-  })
-
-  it('pairs two conflicting memory items once and joins a definition that starts with their name', () => {
-    const topics = buildTopics({
-      definitions: [def({ name: 'Daily Active Users' })],
       decisions: [],
       memory: [
-        memory('a', 'Daily active means a rolling 24 hours', {
+        memory('a', 'Rolling 24 hours', {
           disputed: true,
           conflicts_with: [{ kind: 'item', id: 'b' }],
         }),
-        memory('b', 'Daily active means a calendar day', {
+        memory('b', 'Calendar day', {
           disputed: true,
           conflicts_with: [{ kind: 'item', id: 'a' }],
         }),
       ],
     })
-    expect(topics).toHaveLength(1)
-    expect(topics[0]!.name).toBe('Daily Active Users')
-    expect(topics[0]!.disagreements).toHaveLength(1)
-    expect(topics[0]!.agentsUse).toBeNull()
+    expect(topic!.disagreements).toHaveLength(1)
+    expect(topic!.state).toBe('conflict')
   })
 
-  it('turns a lone decision into a topic but not a lone memory item', () => {
-    const topics = buildTopics({
-      definitions: [],
-      decisions: [decision('d1', 'Enterprise means 1,000+ employees')],
-      memory: [memory('m1', 'Deploy freeze during close')],
-    })
-    expect(topics.map((t) => t.name)).toEqual(['Enterprise'])
-  })
-
-  it('merges a term and a metric with the same name', () => {
-    const topics = buildTopics({
-      definitions: [
-        def({ name: 'Active Accounts' }),
-        def({ kind: 'term', key: 'term:a', name: 'Active Account' }),
+  it('reads a family as several measures with no single meaning', () => {
+    const rows = ['Open Pipeline', 'Pipeline Value', 'Pipeline Coverage'].map((name) =>
+      def({ key: `def:metric:${name}`, name, review: 'agreed' }),
+    )
+    const [topic] = assembleTopics(
+      [
+        shape({
+          id: 'pipeline',
+          name: 'Pipeline',
+          family: true,
+          definitions: rows.map((r) => r.key),
+        }),
       ],
-      decisions: [],
-      memory: [],
-    })
-    expect(topics).toHaveLength(1)
-    expect(topics[0]!.definitions).toHaveLength(2)
-  })
-
-  it('makes readable addresses', () => {
-    expect(slugOf('Upsell & Expansion Revenue')).toBe('upsell-and-expansion-revenue')
-    expect(slugOf('Discounts above 20%')).toBe('discounts-above-20-percent')
-  })
-
-  it('puts a measure of a concept under the concept', () => {
-    const topics = buildTopics({
-      definitions: [
-        def({ kind: 'term', key: 'term:churn', id: 'churn', name: 'Churn' }),
-        def({ name: 'Monthly Churn Rate' }),
-        def({ kind: 'term', key: 'term:exp', id: 'expansion-arr', name: 'Expansion ARR' }),
-        def({ kind: 'term', key: 'term:arr', id: 'arr', name: 'ARR' }),
-      ],
-      decisions: [],
-      memory: [],
-    })
-    expect(topics.find((t) => t.name === 'Churn')!.definitions.map((d) => d.name)).toEqual([
-      'Churn',
-      'Monthly Churn Rate',
-    ])
-    expect(topics.map((t) => t.name).sort()).toEqual(['ARR', 'Churn', 'Expansion ARR'])
-  })
-
-  it('links related topics by see-also and shared names, not by aliases', () => {
-    const topics = buildTopics({
-      definitions: [
-        def({ kind: 'term', key: 'term:a', id: 'open-pipeline', name: 'Open Pipeline' }),
-        def({ name: 'Pipeline Value' }),
-        def({ name: 'New Customers', synonyms: ['first_time_buyers'] }),
-        def({ name: 'Support Resolution Time', synonyms: ['time_to_resolve'] }),
-        def({ kind: 'term', key: 'term:m', id: 'mrr', name: 'MRR', seeAlso: ['open-pipeline'] }),
-      ],
-      decisions: [],
-      memory: [],
-    })
-    const by = (name: string) => topics.find((t) => t.name === name)!
-    expect(by('Pipeline Value').related).toContain(by('Open Pipeline').id)
-    expect(by('MRR').related).toEqual([by('Open Pipeline').id])
-    expect(by('New Customers').related).toEqual([])
-  })
-
-  it('takes the area from the team area list', () => {
-    const areas = [
-      { name: 'Finance', slug: 'finance', description: 'Revenue, ARR and FX conventions.' },
-      { name: 'Sales', slug: 'sales', description: '' },
-      { name: 'Product', slug: 'product', description: '' },
-    ]
-    expect(areaFor('revenue', areas)).toBeNull()
-    expect(areaFor('sales_reporting', areas)).toBe('Sales')
-    expect(areaFor('product_usage', areas)).toBe('Product')
-    expect(areaFor('logistics', areas)).toBeNull()
-    const topics = buildTopics({
-      definitions: [def({ name: 'Total Revenue', category: 'revenue' })],
-      decisions: [decision('d1', 'Enterprise means 1,000+ employees')],
-      memory: [],
-      areas,
-    })
-    expect(topics.find((t) => t.name === 'Total Revenue')!.area).toBeNull()
-    expect(topics.find((t) => t.name === 'Enterprise')!.area).toBe('Organization-wide')
-  })
-
-  it('gathers a family of three or more definitions that share a word into one topic', () => {
-    const topics = buildTopics({
-      definitions: [
-        def({ kind: 'term', key: 'term:op', id: 'open-pipeline', name: 'Open Pipeline' }),
-        def({ name: 'Pipeline Value' }),
-        def({ name: 'Pipeline Coverage' }),
-        def({ name: 'Daily Active Users' }),
-        def({ kind: 'term', key: 'term:aa', id: 'active-account', name: 'Active Account' }),
-      ],
-      decisions: [],
-      memory: [memory('m1', 'Pipeline review is the first Monday')],
-    })
-    const pipeline = topics.find((t) => t.name === 'Pipeline')!
-    expect(pipeline.definitions.map((d) => d.name).sort()).toEqual([
-      'Open Pipeline',
-      'Pipeline Coverage',
-      'Pipeline Value',
-    ])
-    expect(pipeline.memory.map((m) => m.title)).toEqual(['Pipeline review is the first Monday'])
-    expect(topics.map((t) => t.name).sort()).toEqual([
-      'Active Account',
-      'Daily Active Users',
-      'Pipeline',
-    ])
+      { definitions: rows, decisions: [], memory: [] },
+    )
+    expect(topic!.agentsUse).toBeNull()
+    expect(topic!.aliases).toEqual([])
+    expect(familyLine(topic!)).toBe(
+      '3 related measures: Open Pipeline, Pipeline Value and Pipeline Coverage.',
+    )
   })
 })

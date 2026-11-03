@@ -1,0 +1,156 @@
+from src.knowledge_topics import (
+    ORG_WIDE,
+    Area,
+    Decision,
+    Definition,
+    Memory,
+    area_for,
+    build_topics,
+    common_name,
+    slug_of,
+)
+
+
+def metric(name, **kw):
+    return Definition(key=f"def:metric:{name}", kind="metric", name=name, **kw)
+
+
+def term(name, **kw):
+    return Definition(key=f"def:term:{name}", kind="term", name=name, term_id=kw.pop("term_id", name), **kw)
+
+
+def by_name(topics, name):
+    return next(t for t in topics if t.name == name)
+
+
+def test_gathers_a_definition_with_the_decision_and_memory_that_name_it():
+    topics = build_topics(
+        [metric("Annual Recurring Revenue", synonyms=("annual revenue", "ARR"))],
+        [Decision("d1", "ARR excludes one-off services", "Finance")],
+        [Memory("m1", "ARR is reported at plan FX rates", "Finance"), Memory("m2", "Arrival dates are UTC", "Data")],
+    )
+    arr = by_name(topics, "Annual Recurring Revenue")
+    assert arr.decisions == ["d1"]
+    assert arr.memory == ["m1"]
+    assert arr.area == "Finance"
+
+
+def test_matches_an_acronym_only_in_capitals():
+    topics = build_topics(
+        [metric("Annual Recurring Revenue", synonyms=("ARR",))], [], [Memory("m1", "Our arr rate is fine", None)]
+    )
+    assert topics[0].memory == []
+
+
+def test_prefers_the_longer_name():
+    topics = build_topics(
+        [term("ARR"), term("Expansion ARR")], [], [Memory("m1", "Expansion ARR counts add-ons", None)]
+    )
+    assert by_name(topics, "Expansion ARR").memory == ["m1"]
+    assert by_name(topics, "ARR").memory == []
+
+
+def test_a_settled_memory_joins_the_decision_topic():
+    topics = build_topics(
+        [],
+        [Decision("d1", "Fiscal year starts 1 February", "Finance", settles=("m1",))],
+        [
+            Memory("m1", "Fiscal year follows the calendar year", "Finance", settled_by="d1"),
+            Memory("m2", "Fiscal year starts in February", "Finance"),
+        ],
+    )
+    fy = next(t for t in topics if t.id == "fiscal-year")
+    assert fy.name == "Fiscal year"
+    assert sorted(fy.memory) == ["m1", "m2"]
+
+
+def test_conflicting_memory_joins_a_definition_starting_with_their_name():
+    topics = build_topics(
+        [metric("Daily Active Users")],
+        [],
+        [
+            Memory("a", "Daily active means a rolling 24 hours", "Data", conflicts_with=("b",)),
+            Memory("b", "Daily active means a calendar day", "Data", conflicts_with=("a",)),
+        ],
+    )
+    assert len(topics) == 1
+    assert sorted(topics[0].memory) == ["a", "b"]
+
+
+def test_a_lone_decision_is_a_topic_and_a_lone_memory_item_is_not():
+    topics = build_topics(
+        [],
+        [Decision("d1", "Enterprise means 1,000+ employees", None)],
+        [Memory("m1", "Deploy freeze during close", None)],
+    )
+    assert [t.name for t in topics] == ["Enterprise"]
+    assert topics[0].area == ORG_WIDE
+
+
+def test_a_term_and_a_metric_with_the_same_name_are_one_topic():
+    topics = build_topics([metric("Active Accounts"), term("Active Account")], [], [])
+    assert len(topics) == 1
+    assert len(topics[0].definitions) == 2
+    assert topics[0].name == "Active Account"
+
+
+def test_a_measure_of_a_concept_joins_the_concept():
+    topics = build_topics([term("Churn"), metric("Monthly Churn Rate"), term("Expansion ARR"), term("ARR")], [], [])
+    assert by_name(topics, "Churn").definitions == ["def:term:Churn", "def:metric:Monthly Churn Rate"]
+    assert sorted(t.name for t in topics) == ["ARR", "Churn", "Expansion ARR"]
+
+
+def test_a_family_of_three_folds_and_learned_items_join_only_in_its_area():
+    topics = build_topics(
+        [
+            term("Open Pipeline"),
+            metric("Pipeline Value", category="sales"),
+            metric("Pipeline Coverage", category="sales"),
+            metric("Daily Active Users"),
+            term("Active Account"),
+        ],
+        [],
+        [
+            Memory("m1", "Pipeline review is the first Monday", "Sales"),
+            Memory("m2", "Pipeline owners rotate monthly", "Data"),
+        ],
+        [Area("Sales", "sales"), Area("Data", "data")],
+    )
+    pipeline = by_name(topics, "Pipeline")
+    assert pipeline.family
+    assert len(pipeline.definitions) == 3
+    assert pipeline.memory == ["m1"]
+    assert pipeline.area == "Sales"
+
+
+def test_related_topics_are_two_way_and_ignore_aliases():
+    topics = build_topics(
+        [
+            term("Open Pipeline", term_id="open-pipeline"),
+            metric("Pipeline Value"),
+            metric("New Customers", synonyms=("first time buyers",)),
+            metric("Support Resolution Time", synonyms=("time to resolve",)),
+            term("MRR", see_also=("open-pipeline",)),
+        ],
+        [],
+        [],
+    )
+    ids = {t.name: t.id for t in topics}
+    assert ids["Open Pipeline"] in by_name(topics, "Pipeline Value").related
+    assert by_name(topics, "MRR").related == [ids["Open Pipeline"]]
+    assert ids["MRR"] in by_name(topics, "Open Pipeline").related
+    assert by_name(topics, "New Customers").related == []
+
+
+def test_areas_come_from_the_team_list_only():
+    areas = [Area("Finance", "finance"), Area("Sales", "sales"), Area("Product", "product")]
+    assert area_for("sales_reporting", areas) == "Sales"
+    assert area_for("product_usage", areas) == "Product"
+    assert area_for("revenue", areas) is None
+
+
+def test_names_and_addresses():
+    assert common_name(["Discounts above 20% need deal desk approval"]) == "Discounts above 20%"
+    assert common_name(["Travel budget per trip is 1,500 EUR"]) == "Travel budget"
+    assert slug_of("Upsell & Expansion Revenue") == "upsell-and-expansion-revenue"
+    assert slug_of("Discounts above 20%") == "discounts-above-20-percent"

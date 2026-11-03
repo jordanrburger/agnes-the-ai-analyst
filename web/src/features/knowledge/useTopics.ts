@@ -7,13 +7,14 @@ import { fromDecision } from './decisionGroups'
 import { MEMORY_QUERY_KEY, knowledgeMemoryApi } from './memory'
 import { fromMemoryItem } from './memoryGroups'
 import { decisionsAvailable } from './tabs'
-import { buildTopics, type Topic, type TopicArea } from './topics'
+import { assembleTopics, type Topic, type TopicShape } from './topics'
 import { unwrap } from '../../api/errors'
 import { useKnowledgeDefinitions } from './useDefinitions'
 
 const STALE_MS = 60_000
 
 export const TOPIC_DECISIONS_KEY = ['decisions', 'list', 'topics'] as const
+export const TOPICS_KEY = ['knowledge', 'topics'] as const
 
 export function useTopics(
   api: ApiClient,
@@ -33,30 +34,30 @@ export function useTopics(
     queryFn: () => knowledgeMemoryApi(api).list(),
     staleTime: STALE_MS,
   })
-  const areas = useQuery({
-    queryKey: ['memory', 'domains', 'topics'],
+  const shapes = useQuery({
+    queryKey: TOPICS_KEY,
     queryFn: () =>
-      unwrap(api.GET('/api/memory/domains')).then(
-        (body) => ((body as { domains?: TopicArea[] }).domains ?? []) as TopicArea[],
-      ),
+      unwrap(api.GET('/api/knowledge/topics')).then((body) => body.topics as TopicShape[]),
     staleTime: STALE_MS,
   })
   const viewerId = bootstrap.user.id
   const topics = useMemo<Topic[]>(
     () =>
-      buildTopics({
+      assembleTopics(shapes.data ?? [], {
         definitions: defs.rows,
         decisions: (decisions.data ?? [])
           .filter((d) => d.status === 'active' || d.status === 'pending')
           .map((d) => fromDecision(d, viewerId)),
         memory: (memory.data?.items ?? []).map(fromMemoryItem),
-        areas: areas.data ?? [],
       }),
-    [defs.rows, decisions.data, memory.data, areas.data, viewerId],
+    [shapes.data, defs.rows, decisions.data, memory.data, viewerId],
   )
   const pending =
-    defs.definitions.isPending || memory.isPending || (withDecisions && decisions.isPending)
-  const failed = defs.definitions.isError && memory.isError
+    shapes.isPending ||
+    defs.definitions.isPending ||
+    memory.isPending ||
+    (withDecisions && decisions.isPending)
+  const failed = shapes.isError
   return {
     topics,
     pending,

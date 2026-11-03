@@ -127,6 +127,33 @@ beforeEach(() => {
     if (url.pathname === '/api/glossary') return json({ terms: [] })
     if (url.pathname === '/api/semantic-layer/overview') return json({ models: [] })
     if (url.pathname === '/api/knowledge/definition-usage') return json({ usage: {} })
+    if (url.pathname === '/api/knowledge/topics')
+      return json({
+        topics: [
+          {
+            id: 'fiscal-year',
+            name: 'Fiscal year',
+            area: 'Finance',
+            family: false,
+            related: [],
+            definitions: [],
+            answers: [],
+            decisions: ['d1'],
+            memory: ['m1'],
+          },
+          {
+            id: 'annual-recurring-revenue',
+            name: 'Annual Recurring Revenue',
+            area: 'Finance',
+            family: false,
+            related: ['fiscal-year'],
+            definitions: ['def:metric:revenue/arr'],
+            answers: [],
+            decisions: [],
+            memory: ['m2'],
+          },
+        ],
+      })
     return json({ detail: `unhandled ${url.pathname}` }, 500)
   })
   window.localStorage.clear()
