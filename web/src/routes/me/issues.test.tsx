@@ -366,7 +366,10 @@ describe('MyIssuesPage', () => {
   it('reports a load failure through the shared toast', async () => {
     const view = mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
     await within(view.container).findByText(/Failed to load/)
-    await toastShown('Failed to load: boom', 'error')
+    await toastShown(
+      'Failed to load: Something went wrong on the server. Reload the page and try again.',
+      'error',
+    )
   })
 })
 

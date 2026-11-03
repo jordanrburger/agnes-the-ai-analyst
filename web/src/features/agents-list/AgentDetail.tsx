@@ -80,6 +80,7 @@ import {
   sortSchedules,
 } from './agentParts'
 import acronyms from './acronyms.json'
+import { humanError } from '../../api/errorMessages'
 
 type ReachArea = AgentReach['areas'][number]
 type ReachItem = NonNullable<ReachArea['items']>[number]
@@ -368,7 +369,7 @@ export function AgentDetail({
       toast(`Started “${s.name}”. It shows up under Runs as it goes.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not start the run: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not start the run: ' + humanError(e), 'error'),
   })
   const toggle = useMutation({
     mutationFn: (s: ScheduleRow) => scheduleClient.update(slug, s.id, { enabled: !s.enabled }),
@@ -376,7 +377,7 @@ export function AgentDetail({
       toast(s.enabled ? `Paused “${s.name}”.` : `Resumed “${s.name}”.`, 'success')
       onSchedulesChanged()
     },
-    onError: (e: Error) => toast('Could not change the schedule: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not change the schedule: ' + humanError(e), 'error'),
   })
   const runStop = useRunStopping(client)
   const stop = useMutation({
@@ -412,7 +413,7 @@ export function AgentDetail({
         next.delete(runId)
         return next
       })
-      toast('Could not dismiss the run: ' + e.message, 'error')
+      toast('Could not dismiss the run: ' + humanError(e), 'error')
     },
   })
   const hideStuck = (runId: string) => {

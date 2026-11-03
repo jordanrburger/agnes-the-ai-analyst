@@ -99,6 +99,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { humanError } from '../../api/errorMessages'
 
 type AgentsSearch = {
   q?: string
@@ -321,7 +322,7 @@ function AgentsRoute() {
       return settleAcks()
     },
     onFailed: (ack, e) => {
-      toast(`Could not mark “${ack.name}” as handled: ${e.message}`, 'error')
+      toast(`Could not mark “${ack.name}” as handled: ${humanError(e)}`, 'error')
       return settleAcks()
     },
   })
@@ -502,7 +503,7 @@ function AgentsRoute() {
       setDeleting(null)
       toast(`Deleted “${agent.name}”.`, 'success')
     },
-    onError: (e: Error) => toast('Could not delete the agent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not delete the agent: ' + humanError(e), 'error'),
   })
 
   const duplicate = useMutation({
@@ -539,7 +540,7 @@ function AgentsRoute() {
         }),
       })
     },
-    onError: (e: Error) => toast('Could not duplicate the agent: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not duplicate the agent: ' + humanError(e), 'error'),
   })
 
   const startNew = () => openGallery()
@@ -1010,7 +1011,7 @@ function AgentsRoute() {
         0,
       )
     },
-    onError: (e: Error) => toast('Could not delete the template: ' + e.message, 'error'),
+    onError: (e: Error) => toast('Could not delete the template: ' + humanError(e), 'error'),
   })
   const templatePane = templateId ? (
     <TemplateDetail

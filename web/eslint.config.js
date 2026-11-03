@@ -202,6 +202,13 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
+const rawErrorToast = {
+  selector:
+    "CallExpression[callee.name='toast'] MemberExpression[property.name='message']:matches([object.name=/^(e|err|error)$/], [object.property.name='error'])",
+  message:
+    'A toast shows humanError(error) from web/src/api/errorMessages, never error.message: an API error message can be raw JSON or "HTTP 500" (docs/ux-principles/mutation-feedback.md).',
+}
+
 const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
   name,
   message:
@@ -357,12 +364,12 @@ export default defineConfig([
     files: ['src/routes/**/*.{ts,tsx}', 'src/features/**/*.{ts,tsx}'],
     ignores: ['**/*.test.{ts,tsx}', ...nativeElementFiles],
     rules: {
-      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss],
+      'no-restricted-syntax': ['error', innerHtml, ...nativeElements, ...pageCss, rawErrorToast],
     },
   },
   {
     files: nativeElementFiles,
-    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss] },
+    rules: { 'no-restricted-syntax': ['error', innerHtml, ...pageCss, rawErrorToast] },
   },
   {
     files: ['src/**/*.{ts,tsx}'],

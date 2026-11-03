@@ -28,6 +28,7 @@ import type {
   UpdateMarketplaceRequest,
 } from '../../features/marketplaces/types'
 import { ApiError } from '../../api/errors'
+import { humanError } from '../../api/errorMessages'
 
 const QUERY_KEY = ['marketplaces'] as const
 const pluginsQueryKey = (id: string) => ['marketplaces', id, 'plugins'] as const
@@ -77,7 +78,7 @@ function MarketplacesRoute() {
 
   useEffect(() => {
     if (marketplaces.error)
-      toast('Failed to load marketplaces: ' + marketplaces.error.message, 'error')
+      toast('Failed to load marketplaces: ' + humanError(marketplaces.error), 'error')
   }, [marketplaces.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
@@ -115,7 +116,7 @@ function MarketplacesRoute() {
       setDeleting(null)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Delete failed: ' + e.message, 'error'),
+    onError: (e: ApiError) => toast('Delete failed: ' + humanError(e), 'error'),
   })
 
   const sync = useMutation({
@@ -171,7 +172,7 @@ function MarketplacesRoute() {
       queryClient.invalidateQueries({ queryKey: pluginsQueryKey(marketplaceId) })
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Update failed: ' + e.message, 'error'),
+    onError: (e: ApiError) => toast('Update failed: ' + humanError(e), 'error'),
   })
 
   const marketplaceIds = (marketplaces.data ?? []).map((m) => m.id)
