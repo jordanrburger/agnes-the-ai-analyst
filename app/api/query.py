@@ -3294,6 +3294,11 @@ def _materialized_hint_for_query_error(
     if allowed is not None:
         allowed_ids = set(allowed)
         rows = [r for r in rows if r.get("id") in allowed_ids]
+    try:
+        views = {name.lower() for name in local_view_names(analytics)}
+    except Exception:
+        return None
+    rows = [r for r in rows if not _registry_row_names(r) & views]
     sql_l = sql.lower()
     for r in rows:
         if (r.get("query_mode") or "") != "materialized":
@@ -3310,15 +3315,8 @@ def _materialized_hint_for_query_error(
             if re.search(r"\b" + re.escape(cand_l) + r"\b", sql_l):
                 return _build_materialized_hint(r)
     missing = (missing_table_name(error_msg) or "").lower()
-    matches = [r for r in rows if missing and missing in _registry_row_names(r)]
-    if not matches:
-        return None
-    try:
-        views = {name.lower() for name in local_view_names(analytics)}
-    except Exception:
-        return None
-    for r in matches:
-        if not _registry_row_names(r) & views:
+    for r in rows:
+        if missing and missing in _registry_row_names(r):
             return _table_not_ready_message(r)
     return None
 

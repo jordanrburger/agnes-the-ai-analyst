@@ -12,12 +12,15 @@ from tests.conftest import grant_table_via_package
 HIDDEN_VIEW = "payroll_secret_2026"
 NOT_READY_TABLE = "payroll_secret_2025"
 HIDDEN_MATERIALIZED_TABLE = "hidden_materialized_export"
+READY_MATERIALIZED_TABLE = "ready_materialized_export"
 
 
 @pytest.fixture
 def catalog(seeded_app, mock_extract_factory):
     env = seeded_app["env"]
-    mock_extract_factory("keboola", [{"name": HIDDEN_VIEW, "data": [{"id": "1"}]}])
+    mock_extract_factory(
+        "keboola", [{"name": name, "data": [{"id": "1"}]} for name in (HIDDEN_VIEW, READY_MATERIALIZED_TABLE)]
+    )
     SyncOrchestrator(analytics_db_path=env["analytics_db"]).rebuild()
     repo = table_registry_repo()
     repo.register(id=HIDDEN_VIEW, name=HIDDEN_VIEW, source_type="keboola", query_mode="local")
@@ -30,6 +33,13 @@ def catalog(seeded_app, mock_extract_factory):
         source_query='SELECT 1 FROM bq."secret_ds"."secret_export"',
         bucket="secret_ds",
         source_table="secret_export",
+    )
+    repo.register(
+        id=READY_MATERIALIZED_TABLE,
+        name=READY_MATERIALIZED_TABLE,
+        source_type="bigquery",
+        query_mode="materialized",
+        source_query='SELECT 1 FROM bq."ds"."ready"',
     )
     grant_table_via_package(None, NOT_READY_TABLE, "analyst1", group_name="fresh_table_readers")
     return seeded_app
@@ -65,9 +75,16 @@ def test_a_view_that_exists_is_not_called_not_ready(catalog):
             f"Catalog Error: Table with name {HIDDEN_VIEW} does not exist!",
             [HIDDEN_VIEW],
         )
+        literal_hint = _materialized_hint_for_query_error(
+            analytics,
+            f"SELECT '{READY_MATERIALIZED_TABLE}' FROM {NOT_READY_TABLE}",
+            f"Catalog Error: Table with name {NOT_READY_TABLE} does not exist!",
+            [READY_MATERIALIZED_TABLE, NOT_READY_TABLE],
+        )
     finally:
         analytics.close()
     assert hint is None
+    assert "not ready to query yet" in literal_hint
 
 
 def test_an_admin_keeps_the_full_suggestion():
