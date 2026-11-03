@@ -647,6 +647,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_usage_numbers",
+        purpose="rollout",
+        introduced="2026-11-03",
+        issue=5313,
+        config_keys=("features", "home_usage_numbers"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Usage numbers on Home: the Add numbers dialog offers counted usage figures (questions "
+            "asked and agent runs finished, over the last 30 days against the 30 before) that need no "
+            "artifact. Everyone can pin their own; admins can also pin the instance-wide ones and "
+            "active people. Off: the dialog shows artifact numbers only and a usage tile already "
+            "pinned shows as unavailable. Needs home_dashboard on and a Postgres-backed instance."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",

@@ -122,6 +122,13 @@ export const Grid: Story = {
         hint="From any artifact with live data"
         onClick={() => undefined}
       />
+      <MetricTileAdd
+        label="Add a number"
+        actions={[
+          { label: 'Pick one', onClick: () => undefined },
+          { label: 'Ask Agnes to build one', onClick: () => undefined, ask: true },
+        ]}
+      />
     </MetricTileGrid>
   ),
 }

@@ -2634,6 +2634,8 @@ _EXEMPT: dict[str, str] = {
     "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
     "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
     "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
+    "/api/me/home/pins/usage": "pins a counted usage number to the caller's own Home from the Add numbers dialog - Home page only",
+    "/api/me/home/usage/{key}": "one usage number for a Home tile - the same counts are on the admin Adoption page and /me/activity, which the CLI already reads",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "

@@ -1956,6 +1956,9 @@ CATALOG: dict[str, AuditEvent] = {
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
     "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
     "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
+    "home.usage.read": AuditEvent(
+        "home.usage.read", "read", "An admin read an instance-wide usage number on their Home."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -3583,9 +3586,7 @@ CATALOG: dict[str, AuditEvent] = {
     # (no "artifact."/"design_system." DYNAMIC_ACTION_PREFIXES entry) so
     # the catalog stays a precise description of what Agnes can write for
     # this feature, per Task 3 of the implementation plan.
-    "artifact.space.curate": AuditEvent(
-        "artifact.space.curate", "mutation", "Space curation changed atomically."
-    ),
+    "artifact.space.curate": AuditEvent("artifact.space.curate", "mutation", "Space curation changed atomically."),
     "artifact.space.set": AuditEvent("artifact.space.set", "mutation", "Space status changed."),
     "artifact.space.member.add": AuditEvent(
         "artifact.space.member.add", "mutation", "An artifact was added to a Space."

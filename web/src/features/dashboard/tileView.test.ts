@@ -207,6 +207,7 @@ describe('what a failing number offers', () => {
   it('retries a silent source, fixes a broken query, and leaves gates and lost access alone', () => {
     expect(failureFix({ status: 504, text: 'Gateway Timeout' })).toBe('retry')
     expect(failureFix({ text: 'Could not reach the server. Check your connection.' })).toBe('retry')
+    expect(failureFix({ status: 500, text: 'Internal Server Error' })).toBe('retry')
     expect(failureFix({ text: "Conversion Error: Could not convert string 'n/a'" })).toBe(
       'fix_query',
     )

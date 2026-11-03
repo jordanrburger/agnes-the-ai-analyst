@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,6 +19,7 @@ class HomePin(Base):
     artifact_id: Mapped[str] = mapped_column(String, nullable=False)
     query_name: Mapped[str] = mapped_column(String, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'artifact'"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=sql_text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -26,4 +27,5 @@ class HomePin(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "artifact_id", "query_name", name="uq_home_pins_user_artifact_query"),
         Index("ix_home_pins_user_id", "user_id"),
+        CheckConstraint("kind IN ('artifact', 'usage')", name="ck_home_pins_kind"),
     )

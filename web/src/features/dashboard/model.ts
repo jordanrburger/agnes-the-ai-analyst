@@ -255,14 +255,20 @@ export function taskSubject(title: string): string {
   return `the ${plain.slice(match[0].length)}`
 }
 
+const MIN_PREVIOUS = 5
+
+const meaningfulBase = (previous: number | null | undefined) =>
+  previous !== null && previous !== undefined && previous >= MIN_PREVIOUS
+
 function pinQuestion(
   pins: HomePin[],
   tones: ('good' | 'bad' | 'neutral')[],
 ): PersonalSuggestion | null {
   const moves = pins.flatMap((pin) => {
     if (!pin.available || !pin.last_value) return []
-    const { state } = tileView(pin.last_value)
+    const { state, previous } = tileView(pin.last_value)
     if (state.kind !== 'ready' || !state.change) return []
+    if (state.change.against !== 'target' && !meaningfulBase(previous)) return []
     const { movement, tone } = state.change
     if ((movement !== 'up' && movement !== 'down') || !tones.includes(tone)) return []
     const size = Number.parseFloat(
@@ -417,10 +423,10 @@ export function numberQuestion(label: string, change: string, movement: 'up' | '
     : null
   if (/target/i.test(change))
     return figure
-      ? `Why is ${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
-      : `Why is ${subject} ${movement === 'up' ? 'over' : 'under'} target?`
+      ? `Why did ${subject} come in ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
+      : `Why did ${subject} come in ${movement === 'up' ? 'over' : 'under'} target?`
   const way = movement === 'up' ? 'up' : 'down'
-  return figure ? `Why is ${subject} ${way} ${figure}?` : `Why is ${subject} ${way}?`
+  return figure ? `Why did ${subject} go ${way} ${figure}?` : `Why did ${subject} go ${way}?`
 }
 
 function seeded(text: string): number {
