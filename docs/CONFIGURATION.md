@@ -530,8 +530,8 @@ own deadline.
 
 On Postgres a statement over a built-in table (`agnes_audit`, `agnes_telemetry`
 and the like) runs on a per-request DuckDB copy of the caller's rows. Each copy
-may use up to 768 MB of memory and spills the rest to disk, so the number of
-copies alive at once is limited: without that, a few parallel reads of a large
+gives DuckDB up to 768 MB of memory and spills the rest to disk, so the number
+of copies alive at once is limited: without that, a few parallel reads of a large
 table exceed the app container's memory limit and the kernel kills the process.
 
 | Setting | Default | Meaning |

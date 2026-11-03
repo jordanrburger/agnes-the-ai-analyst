@@ -1550,7 +1550,9 @@ def find_internal_refs(sql: str) -> list[str]:
 # raises rather than risking an OOM — the one accepted behavioural divergence
 # from DuckDB, and only at extreme scale.
 _PG_MATERIALIZE_ROW_CAP = 1_000_000
+_PG_COPY_FETCH_ROWS = 1_000
 _PG_COPY_BATCH_ROWS = 20_000
+_PG_COPY_BATCH_BYTES = 32 * 1024 * 1024
 _INTERNAL_COPY_MAX_CONCURRENT_DEFAULT = 2
 _INTERNAL_COPY_MAX_QUEUED_DEFAULT = 8
 _INTERNAL_COPY_QUEUE_TIMEOUT_S_DEFAULT = 60.0
@@ -1568,9 +1570,9 @@ def _positive_query_setting(key: str, default, kind):
 
     try:
         value = kind(get_value("query", key, default=default))
-    except (TypeError, ValueError):
+        return value if math.isfinite(value) and value > 0 else default
+    except (TypeError, ValueError, OverflowError):
         return default
-    return value if math.isfinite(value) and value > 0 else default
 
 
 def _raise_if_query_cancelled() -> None:
@@ -1754,28 +1756,45 @@ def _create_empty_copy_from_pg(
     return True
 
 
+def _approximate_row_bytes(row: Mapping[str, Any]) -> int:
+    return sum(len(value) if isinstance(value, str | bytes) else 16 for value in row.values())
+
+
 def _copy_rows_from_pg(pg, conn, table: InternalTable, query: str) -> None:
     import pandas as pd
 
     target = quote_ident(_local_table(table))
     batches: list[tuple[str, set[str]]] = []
     copied = 0
+
+    def stage(rows: list) -> None:
+        _raise_if_query_cancelled()
+        frame = pd.DataFrame(rows)
+        batch = quote_ident(f"_pg_batch_{len(batches)}")
+        conn.register("_pg_src_df", frame)
+        conn.execute(f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df")
+        conn.unregister("_pg_src_df")
+        batches.append((batch, {name for name in col_names if frame[name].isna().all()}))
+
     with pg.exec_driver_sql(
-        query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_BATCH_ROWS}
+        query, execution_options={"stream_results": True, "max_row_buffer": _PG_COPY_FETCH_ROWS}
     ) as result:
         col_names = list(result.keys())
         integer_cols = {column[0] for column in result.cursor.description if column[1] in _PG_INTEGER_OIDS}
-        for rows in result.mappings().partitions(_PG_COPY_BATCH_ROWS):
+        pending: list = []
+        pending_bytes = 0
+        for rows in result.mappings().partitions(_PG_COPY_FETCH_ROWS):
             copied += len(rows)
             if copied > _PG_MATERIALIZE_ROW_CAP:
                 raise _pg_materialisation_cap_error(table)
-            _raise_if_query_cancelled()
-            frame = pd.DataFrame(list(rows))
-            batch = quote_ident(f"_pg_batch_{len(batches)}")
-            conn.register("_pg_src_df", frame)
-            conn.execute(f"CREATE TABLE {batch} AS SELECT * FROM _pg_src_df")
-            conn.unregister("_pg_src_df")
-            batches.append((batch, {name for name in col_names if frame[name].isna().all()}))
+            pending.extend(rows)
+            pending_bytes += sum(_approximate_row_bytes(row) for row in rows)
+            if len(pending) >= _PG_COPY_BATCH_ROWS or pending_bytes >= _PG_COPY_BATCH_BYTES:
+                stage(pending)
+                pending = []
+                pending_bytes = 0
+        if pending:
+            stage(pending)
     if not batches:
         conn.register("_pg_src_df", pd.DataFrame(columns=col_names))
         conn.execute(f"CREATE TABLE {target} AS SELECT * FROM _pg_src_df")
@@ -1803,6 +1822,7 @@ def _materialized_internal_duckdb(
     column_masks: Mapping[str, Mapping[str, str]] | None = None,
     *,
     empty_copy: bool = False,
+    timeout_s: float | None = None,
 ):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
@@ -1818,62 +1838,70 @@ def _materialized_internal_duckdb(
     """
     from src.db_pg import get_engine
 
-    holds_slot = not empty_copy
-    if holds_slot:
-        _internal_copy_slots.acquire()
+    def source_of(pg, table_id: str):
+        table = INTERNAL_TABLES_BY_ID[table_id]
+        # source_table values are trusted registry constants, never
+        # user input — safe to interpolate into the catalog lookup.
+        phys_cols = [
+            r[0]
+            for r in pg.exec_driver_sql(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() "
+                f"AND table_name = '{table.source_table}' "
+                "ORDER BY ordinal_position"
+            ).fetchall()
+        ]
+        masks = (column_masks or {}).get(table_id)
+        columns = _visible_columns(table, phys_cols)
+        return table, columns, masks, _select_list_with_json_as_text(table.source_table, columns, masks)
+
+    holds_slot = False
     conn = None
-    try:
-        conn = _open_internal_copy_duckdb()
-        engine = get_engine()
-        with engine.connect() as pg:
-            for table_id in refs:
-                table = INTERNAL_TABLES_BY_ID[table_id]
-                where_clause = where_clauses[table_id]
-                # source_table values are trusted registry constants, never
-                # user input — safe to interpolate into the catalog lookup.
-                phys_cols = [
-                    r[0]
-                    for r in pg.exec_driver_sql(
-                        "SELECT column_name FROM information_schema.columns "
-                        "WHERE table_schema = current_schema() "
-                        f"AND table_name = '{table.source_table}' "
-                        "ORDER BY ordinal_position"
-                    ).fetchall()
-                ]
-                masks = (column_masks or {}).get(table_id)
-                columns = _visible_columns(table, phys_cols)
-                select_list = _select_list_with_json_as_text(table.source_table, columns, masks)
-                if empty_copy and _create_empty_copy_from_pg(
-                    pg, conn, table, columns, masks or {}, select_list, where_clause
-                ):
-                    continue
-                if not holds_slot:
-                    _internal_copy_slots.acquire()
-                    holds_slot = True
-                _copy_rows_from_pg(
-                    pg,
-                    conn,
-                    table,
-                    f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
-                    f"{where_clause} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
-                )
-    except BaseException:
+    deadline = None
+
+    def release() -> None:
         try:
             if conn is not None:
                 conn.close()
         finally:
             if holds_slot:
                 _internal_copy_slots.release()
+
+    try:
+        engine = get_engine()
+        conn = _open_internal_copy_duckdb()
+        to_copy = list(refs)
+        if empty_copy:
+            with engine.connect() as pg:
+                to_copy = []
+                for table_id in refs:
+                    table, columns, masks, select_list = source_of(pg, table_id)
+                    if not _create_empty_copy_from_pg(
+                        pg, conn, table, columns, masks or {}, select_list, where_clauses[table_id]
+                    ):
+                        to_copy.append(table_id)
+        if to_copy:
+            _internal_copy_slots.acquire()
+            holds_slot = True
+            deadline = arm_query_deadline(conn, timeout_s)
+            with engine.connect() as pg:
+                for table_id in to_copy:
+                    table, _, _, select_list = source_of(pg, table_id)
+                    _copy_rows_from_pg(
+                        pg,
+                        conn,
+                        table,
+                        f"SELECT {select_list} FROM {quote_ident(table.source_table)} "
+                        f"{where_clauses[table_id]} LIMIT {_PG_MATERIALIZE_ROW_CAP + 1}",
+                    )
+    except BaseException:
+        if deadline is not None:
+            deadline.cancel()
+        release()
         raise
-
-    def close() -> None:
-        try:
-            conn.close()
-        finally:
-            if holds_slot:
-                _internal_copy_slots.release()
-
-    return conn, close
+    if deadline is not None:
+        deadline.cancel()
+    return conn, release
 
 
 def _materialized_internal_duckdb_from_duckdb(
@@ -2100,7 +2128,9 @@ def execute_internal_query(
     wrapped = f"{wrapper_prefix}{body}) AS _agnes_user_query"
 
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, where_clauses, column_masks, empty_copy=plan_only)
+        conn, _close = _materialized_internal_duckdb(
+            refs, where_clauses, column_masks, empty_copy=plan_only, timeout_s=timeout_s
+        )
     elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so

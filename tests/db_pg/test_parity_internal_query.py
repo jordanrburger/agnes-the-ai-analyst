@@ -248,34 +248,42 @@ def test_schema_drift_between_model_and_physical_table_degrades_not_breaks(_env)
     assert 'CAST("params" AS VARCHAR) AS "params"' in proj
 
 
-def test_batched_copy_keeps_the_types_one_frame_would_infer_pg(_env, monkeypatch):
+def test_batched_copy_matches_a_single_frame_copy_pg(_env, monkeypatch):
     if _env != "pg":
         pytest.skip("the batched copy is the Postgres path")
+    import pandas as pd
+
     import connectors.internal.access as access
-    from src.repositories import audit_repo
+    from src.db_pg import get_engine
 
-    repo = audit_repo()
-    for index in range(4):
-        repo.log(user_id="ua", action="early", duration_ms=index, params=None, resource="r")
-    for _ in range(2):
-        repo.log(user_id="ua", action="late", params={"k": 1})
+    source = """
+        SELECT * FROM (VALUES
+            (1, 1, 'a', NULL::bigint, 1.50::numeric, ARRAY['x'], true, NULL::boolean, TIMESTAMPTZ '2026-01-01 10:00+00'),
+            (2, 2, 'b', NULL, 12.345, ARRAY[]::text[], NULL, NULL, NULL),
+            (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (4, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            (5, 7, 'c', NULL, 1000, ARRAY['y', 'z'], false, NULL, TIMESTAMPTZ '2026-01-02 10:00+00')
+        ) AS source(id, nullable_int, label, empty_int, amount, tags, flag, empty_flag, at)
+    """
 
-    def run(batch_rows):
-        monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
-        return access.execute_internal_query(
-            system_db_path="unused",
-            user={"id": "admin"},
-            is_admin=True,
-            sql=(
-                "SELECT typeof(duration_ms), typeof(client_ip), typeof(params), count(*), count(duration_ms) "
-                "FROM agnes_audit GROUP BY ALL"
-            ),
-            limit=10,
-        )
+    def snapshot(conn, name):
+        columns = conn.execute(f"DESCRIBE {name}").fetchall()
+        return [column[:2] for column in columns], conn.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
 
-    batched = run(2)
-    assert batched == run(1000)
-    assert batched[1] == [("DOUBLE", "INTEGER", "VARCHAR", 6, 4)]
+    with get_engine().connect() as pg:
+        reference = access.duckdb.connect()
+        rows = pg.exec_driver_sql(source).mappings().all()
+        reference.register("frame", pd.DataFrame(list(rows)))
+        reference.execute("CREATE TABLE copied AS SELECT * FROM frame")
+
+        table = access.INTERNAL_TABLES_BY_ID["agnes_audit"]
+        local = access._local_table(table)
+        for fetch_rows, batch_rows in ((1, 2), (2, 2), (1, 1), (10, 1000)):
+            monkeypatch.setattr(access, "_PG_COPY_FETCH_ROWS", fetch_rows)
+            monkeypatch.setattr(access, "_PG_COPY_BATCH_ROWS", batch_rows)
+            batched = access.duckdb.connect()
+            access._copy_rows_from_pg(pg, batched, table, source)
+            assert snapshot(batched, local) == snapshot(reference, "copied"), (fetch_rows, batch_rows)
 
 
 def test_busy_internal_copy_is_refused_and_frees_its_slot_pg(_env, monkeypatch):

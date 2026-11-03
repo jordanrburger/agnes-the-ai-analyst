@@ -294,7 +294,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Query limits",
         "tier": "advanced",
         "control": "number",
-        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each may use up to 768 MB, so raise it only together with the app's memory limit.",
+        "help": "Queries over built-in tables that may hold a copy of their rows at once. Each gives DuckDB up to 768 MB, so raise it only together with the app's memory limit.",
     },
     "query.internal_max_queued": {
         "label": "Built-in table queries waiting",

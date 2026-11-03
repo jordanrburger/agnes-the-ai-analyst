@@ -5497,7 +5497,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 2,
             "hint": (
                 "Queries over built-in tables (agnes_audit and the like) that may hold a copy of "
-                "their rows at once. Each may use up to 768 MB plus disk spill, so raise it only "
+                "their rows at once. Each gives DuckDB up to 768 MB plus disk spill, so raise it only "
                 "together with the app's memory limit. Default 2; a non-positive or invalid value "
                 "uses the default. Read on every request; a save applies without a restart."
             ),
