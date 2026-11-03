@@ -1,10 +1,40 @@
-import { subjectTitle, type DockTarget } from './artifactTarget'
+import { httpHref, subjectTitle, type DockTarget } from './artifactTarget'
 import type { ConversationArtifact, HistoryMessage } from './model'
+
+export const STRIP_VISIBLE = 2
+
+export const STRIP_LABEL_HINT =
+  "What the agent read, commented on or published, from this conversation's most recent 500 messages (the server's ARTIFACTS_WINDOW)."
+
+const ROLES: readonly string[] = ['discussed', 'new version', 'commented', 'read']
+
+export interface RoleBadge {
+  key: string
+  text: string
+  href: string
+}
+
+export const rowTitle = (item: ConversationArtifact): string => subjectTitle(item.title)
+
+export const rowVersion = (item: ConversationArtifact): string | null =>
+  typeof item.version === 'number' && Number.isInteger(item.version) ? `v${item.version}` : null
+
+export const roleBadges = (item: ConversationArtifact): RoleBadge[] =>
+  item.roles
+    .filter((role) => ROLES.includes(role))
+    .map((role) => ({
+      key: role,
+      text:
+        role === 'new version' &&
+        typeof item.new_version === 'number' &&
+        Number.isInteger(item.new_version)
+          ? `new version v${item.new_version}`
+          : role,
+      href: role === 'commented' ? httpHref(item.comment_url) : '',
+    }))
 
 const isVersion = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value)
-
-export const rowTitle = (item: ConversationArtifact): string => subjectTitle(item.title)
 
 export const rowActivity = (item: ConversationArtifact): string => {
   const on = isVersion(item.version) ? ` v${item.version}` : ''
@@ -15,6 +45,9 @@ export const rowActivity = (item: ConversationArtifact): string => {
   if (item.roles.includes('read')) return `Read${on}`
   return on.trim()
 }
+
+export const moreLabel = (count: number, expanded: boolean): string =>
+  expanded ? 'Show fewer' : `${count} artifacts`
 
 export const artifactsFromHistory = (
   rows: readonly HistoryMessage[],
