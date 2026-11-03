@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -72,12 +73,12 @@ from src.repositories import (
 from src.sharepoint_access import turn_marks
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.source_links import source_urls_for_files
-from src.sql_ident import quote_ident
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "collection_create"
 
 logger = logging.getLogger(__name__)
+_corpus_file_write_lock = threading.Lock()
 
 router = APIRouter(prefix="/api/collections", tags=["collections"])
 
@@ -725,50 +726,43 @@ def get_collection(
 def _purge_derived_tabular_rows(corpus_id: str) -> None:
     """Remove derived table_registry rows + parquet files for a corpus.
 
-    Called synchronously from both ``delete_file`` (single-file variant, by
-    table_id) and ``delete_collection`` (corpus-wide variant). After removing
+    Runs on a worker thread or a job, never on the event loop: the rebuild takes
+    as long as every source's parquet hashing. After removing
     registry rows we call ``orchestrator.rebuild_source`` so the master views
     in ``analytics.duckdb`` no longer expose the deleted table(s). Best-effort:
     a rebuild failure is logged but not raised — the durable artifacts (registry
     + parquet) are already gone.
     """
 
-    from src.db import _get_data_dir
-    from src.orchestrator import SyncOrchestrator
-
     deleted_ids = table_registry_repo().delete_for_corpus(corpus_id)
     if not deleted_ids:
         return
+    _remove_derived_tables(f"collection_{corpus_id}", deleted_ids)
 
-    source_name = f"collection_{corpus_id}"
+
+def _remove_derived_tables(source_name: str, table_ids: list[str]) -> None:
+    from src.db import _get_data_dir
+    from src.orchestrator import SyncOrchestrator, drop_extract_tables, rebuild_mutex
+
     data_dir = _get_data_dir() / "extracts" / source_name / "data"
     ext_db = _get_data_dir() / "extracts" / source_name / "extract.duckdb"
 
-    # Remove parquet files and drop views from extract.duckdb.
-    for table_id in deleted_ids:
-        parquet = data_dir / f"{table_id}.parquet"
-        if parquet.exists():
-            try:
-                parquet.unlink()
-            except OSError as exc:
-                logger.warning("could not remove parquet %s: %s", parquet, exc)
+    with rebuild_mutex():
+        for table_id in table_ids:
+            parquet = data_dir / f"{table_id}.parquet"
+            if parquet.exists():
+                try:
+                    parquet.unlink()
+                except OSError as exc:
+                    logger.warning("could not remove parquet %s: %s", parquet, exc)
 
-    # Drop the views from extract.duckdb (best-effort — DB may not exist yet
-    # if the file was never ingested, e.g. processing_status='rejected').
-    if ext_db.exists():
-        try:
-            from src.duckdb_conn import _open_duckdb
-
-            ec = _open_duckdb(str(ext_db))
+        # The extract may not exist yet if the file was never ingested, e.g.
+        # processing_status='rejected'.
+        if ext_db.exists():
             try:
-                for table_id in deleted_ids:
-                    safe_name = table_id.replace('"', '""')
-                    ec.execute(f"DROP VIEW IF EXISTS {quote_ident(safe_name)}")
-                    ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            finally:
-                ec.close()
-        except Exception as exc:
-            logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
+                drop_extract_tables(ext_db, table_ids)
+            except Exception as exc:
+                logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
 
     # Rebuild master views so the deleted tables are no longer queryable.
     try:
@@ -903,41 +897,7 @@ def _purge_derived_tabular_row_for_file(corpus_id: str, file_id: str) -> None:
     for row in matching:
         table_registry_repo().unregister(row["id"])
 
-    from src.db import _get_data_dir
-    from src.orchestrator import SyncOrchestrator
-
-    data_dir = _get_data_dir() / "extracts" / source_name / "data"
-    ext_db = _get_data_dir() / "extracts" / source_name / "extract.duckdb"
-
-    for row in matching:
-        table_id = row["id"]
-        parquet = data_dir / f"{table_id}.parquet"
-        if parquet.exists():
-            try:
-                parquet.unlink()
-            except OSError as exc:
-                logger.warning("could not remove parquet %s: %s", parquet, exc)
-
-    if ext_db.exists():
-        try:
-            from src.duckdb_conn import _open_duckdb
-
-            ec = _open_duckdb(str(ext_db))
-            try:
-                for row in matching:
-                    table_id = row["id"]
-                    safe_name = table_id.replace('"', '""')
-                    ec.execute(f"DROP VIEW IF EXISTS {quote_ident(safe_name)}")
-                    ec.execute("DELETE FROM _meta WHERE table_name = ?", [table_id])
-            finally:
-                ec.close()
-        except Exception as exc:
-            logger.warning("could not clean extract.duckdb for %s: %s", source_name, exc)
-
-    try:
-        SyncOrchestrator().rebuild_source(source_name)
-    except Exception as exc:
-        logger.warning("rebuild_source(%s) after single-file purge failed: %s", source_name, exc)
+    _remove_derived_tables(source_name, [row["id"] for row in matching])
 
 
 @router.patch("/{collection_id}")
@@ -1074,7 +1034,7 @@ def update_collection(
 
 
 @router.delete("/{collection_id}", status_code=204)
-async def delete_collection(
+def delete_collection(
     collection_id: str,
     user: dict = Depends(get_current_user),
 ):
@@ -1432,6 +1392,11 @@ def _purge_file_row_with_event(collection_id: str, row: dict, *, source_stable_i
         path=row.get("path"),
         source_stable_id=source_stable_id,
     )
+
+
+def _upsert_corpus_file_serialized(collection_id: str, **fields: Any) -> tuple[str, bool, int]:
+    with _corpus_file_write_lock:
+        return _upsert_corpus_file(collection_id, **fields)
 
 
 def _upsert_corpus_file(
@@ -2056,7 +2021,8 @@ async def upload_files(
             # path/source anchor.
             effective_path = path if storage_path is not None else None
             effective_stable_id = stable_id if storage_path is not None else None
-            file_id, _, claims_purged = _upsert_corpus_file(
+            file_id, _, claims_purged = await asyncio.to_thread(
+                _upsert_corpus_file_serialized,
                 collection_id,
                 path=effective_path,
                 stable_id=effective_stable_id,
@@ -2106,7 +2072,8 @@ async def upload_files(
             # Match-then-insert-or-update-in-place. `needs_processing` is
             # False only for the unchanged-content short-circuit (rename/
             # move) — that row keeps whatever chunks/status it already had.
-            file_id, needs_processing, claims_purged = _upsert_corpus_file(
+            file_id, needs_processing, claims_purged = await asyncio.to_thread(
+                _upsert_corpus_file_serialized,
                 collection_id,
                 path=path,
                 stable_id=stable_id,
@@ -2449,7 +2416,7 @@ async def move_file(
 
 
 @router.delete("/{collection_id}/files/{file_id}", status_code=204)
-async def delete_file(
+def delete_file(
     collection_id: str,
     file_id: str,
     user=Depends(require_collection_edit("{collection_id}")),
@@ -2465,7 +2432,8 @@ async def delete_file(
     _require_sp_readable_file(file_id, user)
     # Read BEFORE the purge cascades corpus_file_sources' own mapping row away.
     source_stable_id = _resolve_source_stable_id(file_id)
-    _purge_file_row(collection_id, row)
+    with _corpus_file_write_lock:
+        _purge_file_row(collection_id, row)
     _record_corpus_file_event(
         corpus_id=collection_id,
         file_id=file_id,
@@ -2504,7 +2472,7 @@ def _is_stale_processing(row: dict) -> bool:
 
 
 @router.post("/{collection_id}/files/{file_id}/reingest", status_code=202)
-async def reingest_file(
+def reingest_file(
     collection_id: str,
     file_id: str,
     background_tasks: BackgroundTasks,
