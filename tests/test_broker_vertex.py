@@ -302,3 +302,8 @@ def test_vertex_bodies_drop_thinking_fields_vertex_rejects(thinking, expected):
     _path, body, _model = bv.messages_to_vertex(raw, "p", "global")
     assert json.loads(body)["thinking"] == expected
     assert bv.strip_unsupported_thinking_fields(b"not json adaptive") == b"not json adaptive"
+
+
+def test_strip_thinking_fields_sees_a_type_written_with_a_json_escape():
+    raw = b'{"thinking": {"type": "adap\\u0074ive", "display": "full", "block_binding": "x"}}'
+    assert json.loads(bv.strip_unsupported_thinking_fields(raw))["thinking"] == {"type": "adaptive"}

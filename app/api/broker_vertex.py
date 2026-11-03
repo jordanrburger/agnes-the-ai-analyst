@@ -177,7 +177,7 @@ def _drop_unsupported_thinking_fields(body: dict[str, Any]) -> bool:
 
 
 def strip_unsupported_thinking_fields(raw_body: bytes) -> bytes:
-    if b'"adaptive"' not in raw_body:
+    if b'"adaptive"' not in raw_body and b"\\u" not in raw_body:
         return raw_body
     try:
         body = json.loads(raw_body)
