@@ -1051,7 +1051,7 @@ def send_direct(*, session_id: str, caller_user_id: str, text: str, sources: lis
         if locked is None or locked["state"] != "asked":
             raise TaskRefusal(409, "exchange_waiting_for_owner")
         policy = agent_exchanges_pg.AgentExchangesPgRepository.policy_on(conn, str(task["owner_user_id"]))
-        if policy is None or policy.get("approval") != "when_needed" or policy["updated_at"] > locked["created_at"]:
+        if policy is None or policy.get("approval") != "when_needed" or locked.get("approval") != "when_needed":
             raise TaskRefusal(409, "approval_required")
         agent_exchanges_pg.AgentExchangesPgRepository.update_on(conn, exchange["id"], state="answered", draft=answer)
     try:
