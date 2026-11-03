@@ -429,6 +429,7 @@ def create_user_identity(
     confirm = httpx.post(
         f"{api.base_url}/auth/password/reset/confirm",
         data={"email": email, "token": reset_token, "password": password, "confirm_password": password},
+        headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
         timeout=30.0,
         follow_redirects=False,
     )

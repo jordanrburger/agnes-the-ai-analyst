@@ -270,8 +270,16 @@ def _password_login_error(next_path: str, code: str) -> RedirectResponse:
     return RedirectResponse(url=f"/login/password?error={code}{suffix}", status_code=302)
 
 
-def _form_error(error: str, reason: str = "") -> JSONResponse:
-    return JSONResponse({"detail": error, "reason": reason}, status_code=400)
+def _form_error(error: str, reason: str = "", status_code: int = 400) -> JSONResponse:
+    return JSONResponse({"detail": error, "reason": reason}, status_code=status_code)
+
+
+def _link_page_csrf_refusal(request: Request) -> JSONResponse | None:
+    from app.web.csrf import web_csrf_ok
+
+    if web_csrf_ok(request, request.headers.get("x-csrf-token", "")):
+        return None
+    return _form_error("This page has expired. Reload it and try again.", "csrf_check_failed", status_code=403)
 
 
 def _render_message(request: Request, title: str, message: str, status_code: int = 200):
@@ -644,6 +652,8 @@ async def reset_confirm(
     referer leaks have surfaced partial tokens before, and there's no
     reason to allow unbounded attempts.
     """
+    if (refusal := _link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     if sso_forced_for_email(email):
         # The redemption leg too, not just the request leg: a link minted
@@ -871,6 +881,8 @@ async def setup_confirm(
     high-entropy ``setup_token`` should still not be brute-forceable at
     unbounded RPS in case a partial token leaks via logs / referer.
     """
+    if (refusal := _link_page_csrf_refusal(request)) is not None:
+        return refusal
     email = (email or "").strip()
     door = sign_in_door_for_email(email)
     if door:
