@@ -24,16 +24,22 @@ import asyncio
 import collections
 import contextlib
 import contextvars
+import dataclasses
 import functools
 import json
+import logging
 import os
+import sys
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Iterator, NamedTuple, Optional, TypedDict
 
 import sqlalchemy as sa
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from src.audit_context import auto_correlation_id
 
 
 class Base(DeclarativeBase):
@@ -208,6 +214,27 @@ def _resolve_pool_settings() -> tuple[int, int, int]:
 
 _LOOP_RESERVED_CONNECTIONS = 2
 _THREAD_SLOT = "agnes_thread_slot"
+_CONNECTION_HOLD = "agnes_connection_hold"
+_HOLD_CALLER_FRAMES = 3
+_HOLD_REPORT_INTERVAL_S = 60.0
+_HOLD_WAITING = "waiting"
+_HOLD_CONNECTING = "connecting"
+_HOLD_HELD = "held"
+_HOLD_PHASES = (_HOLD_HELD, _HOLD_CONNECTING, _HOLD_WAITING)
+_HOLD_FRAMEWORK_MODULES = frozenset(
+    {
+        "anyio",
+        "asyncio",
+        "concurrent",
+        "contextlib",
+        "fastapi",
+        "functools",
+        "sqlalchemy",
+        "starlette",
+        "threading",
+        "uvicorn",
+    }
+)
 
 
 _reserved_loop: asyncio.AbstractEventLoop | None = None
@@ -228,7 +255,7 @@ def _on_reserved_loop() -> bool:
 class _FirstComeSlots:
     def __init__(self, count: int) -> None:
         self._free = count
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._waiters: collections.deque[threading.Event] = collections.deque()
 
     def acquire(self, timeout: float) -> bool:
@@ -254,17 +281,119 @@ class _FirstComeSlots:
                 self._free += 1
 
 
+def _connection_callers() -> tuple[str, ...]:
+    callers: list[str] = []
+    frame: types.FrameType | None = sys._getframe(1)
+    while frame is not None and len(callers) < _HOLD_CALLER_FRAMES:
+        module = str(frame.f_globals.get("__name__", ""))
+        if module != __name__ and module.partition(".")[0] not in _HOLD_FRAMEWORK_MODULES:
+            callers.append(f"{module}.{frame.f_code.co_name}:{frame.f_lineno}")
+        frame = frame.f_back
+    return tuple(callers)
+
+
+@dataclasses.dataclass(eq=False)
+class _ConnectionHold:
+    since: float
+    thread: str
+    request_id: str | None
+    callers: tuple[str, ...]
+    phase: str = _HOLD_WAITING
+
+
+def _hold_groups(holds: list[_ConnectionHold], now: float) -> str:
+    groups: dict[tuple[str, str], list[_ConnectionHold]] = {}
+    for hold in holds:
+        groups.setdefault((hold.phase, " < ".join(hold.callers) or "unknown"), []).append(hold)
+    ordered = sorted(groups.items(), key=lambda item: (_HOLD_PHASES.index(item[0][0]), -len(item[1])))
+    return "; ".join(
+        f"{phase} {len(members)}x {callers} (oldest {now - min(h.since for h in members):.1f}s)"
+        for (phase, callers), members in ordered
+    )
+
+
+class _ConnectionHolds:
+    def __init__(self) -> None:
+        self._holds: set[_ConnectionHold] = set()
+        self._lock = threading.RLock()
+        self._last_report: float | None = None
+
+    def begin(self) -> _ConnectionHold:
+        hold = _ConnectionHold(
+            since=time.monotonic(),
+            thread=threading.current_thread().name,
+            request_id=auto_correlation_id(),
+            callers=_connection_callers(),
+        )
+        with self._lock:
+            self._holds.add(hold)
+        return hold
+
+    def end(self, hold: _ConnectionHold) -> None:
+        with self._lock:
+            self._holds.discard(hold)
+
+    def report_exhaustion(self, *, capacity: int) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if self._last_report is not None and now - self._last_report < _HOLD_REPORT_INTERVAL_S:
+                return
+            self._last_report = now
+            holds = list(self._holds)
+        holds.sort(key=lambda hold: hold.since)
+        logging.getLogger(__name__).warning(
+            "database connection wait timed out, capacity %d: %s",
+            capacity,
+            _hold_groups(holds, now),
+            extra={
+                "connection_capacity": capacity,
+                "connection_holds": [
+                    {
+                        "phase": hold.phase,
+                        "seconds": round(now - hold.since, 1),
+                        "thread": hold.thread,
+                        "request_id": hold.request_id,
+                        "callers": hold.callers,
+                    }
+                    for hold in holds
+                ],
+            },
+        )
+
+
 class LoopReservedQueuePool(sa.pool.QueuePool):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self._connection_holds = _ConnectionHolds()
         self._thread_slots: _FirstComeSlots | None = None
         if self._max_overflow >= 0:
             capacity = self.size() + self._max_overflow
             self._thread_slots = _FirstComeSlots(max(capacity - _LOOP_RESERVED_CONNECTIONS, 1))
 
     def connect(self) -> sa.pool.PoolProxiedConnection:
+        holds = self._connection_holds
+        hold = holds.begin()
+        try:
+            connection = self._connect_under_hold(hold)
+        except sa.exc.TimeoutError:
+            holds.end(hold)
+            holds.report_exhaustion(capacity=self.size() + max(self._max_overflow, 0))
+            raise
+        except BaseException:
+            holds.end(hold)
+            raise
+        record_info = connection.record_info
+        if record_info is None:
+            holds.end(hold)
+        else:
+            hold.phase = _HOLD_HELD
+            record_info[_CONNECTION_HOLD] = functools.partial(holds.end, hold)
+        return connection
+
+    def _connect_under_hold(self, hold: _ConnectionHold) -> sa.pool.PoolProxiedConnection:
         slots = self._thread_slots
         if slots is None or _reserved_loop is None or _on_reserved_loop():
+            hold.phase = _HOLD_CONNECTING
             return super().connect()
         if not slots.acquire(timeout=max(self._timeout, 0)):
             raise sa.exc.TimeoutError(
@@ -272,6 +401,7 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
                 f"{_LOOP_RESERVED_CONNECTIONS} for that loop, timed out after {self._timeout}s",
                 code="3o7r",
             )
+        hold.phase = _HOLD_CONNECTING
         try:
             connection = super().connect()
         except BaseException:
@@ -286,15 +416,18 @@ class LoopReservedQueuePool(sa.pool.QueuePool):
 
 
 @sa.event.listens_for(LoopReservedQueuePool, "checkin")
-def _release_thread_slot_on_checkin(dbapi_connection, connection_record) -> None:
+def _release_connection_on_checkin(dbapi_connection, connection_record) -> None:
+    end_hold = connection_record.record_info.pop(_CONNECTION_HOLD, None)
+    if end_hold is not None:
+        end_hold()
     slots = connection_record.record_info.pop(_THREAD_SLOT, None)
     if slots is not None:
         slots.release()
 
 
 @sa.event.listens_for(LoopReservedQueuePool, "detach")
-def _release_thread_slot_on_detach(dbapi_connection, connection_record) -> None:
-    _release_thread_slot_on_checkin(dbapi_connection, connection_record)
+def _release_connection_on_detach(dbapi_connection, connection_record) -> None:
+    _release_connection_on_checkin(dbapi_connection, connection_record)
 
 
 _statement_bound_ms: contextvars.ContextVar[int] = contextvars.ContextVar("agnes_pg_statement_bound_ms", default=0)
