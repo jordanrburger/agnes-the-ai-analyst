@@ -34,12 +34,15 @@ def _routers():
     ]
 
 
+_BODY_STREAMING_HANDLERS = {"/api/artifacts/imports"}
+
+
 def test_main_origin_artifact_handlers_are_sync():
     offenders = [
         f"{route.path} {sorted(route.methods)}"
         for router in _routers()
         for route in router.routes
-        if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
+        if inspect.iscoroutinefunction(getattr(route, "endpoint", None)) and route.path not in _BODY_STREAMING_HANDLERS
     ]
     assert offenders == []
 
