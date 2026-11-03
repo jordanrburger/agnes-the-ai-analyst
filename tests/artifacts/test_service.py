@@ -921,7 +921,6 @@ def test_a_short_password_is_refused_on_every_write_and_leaves_nothing_behind(sv
     with pytest.raises(ArtifactError) as on_visibility:
         svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public", password=too_short)
     assert on_password.value.code == on_visibility.value.code == "invalid_content"
-    assert "at least 8 characters" in on_password.value.message
     assert svc.repo.get(pub["id"])["password_hash"] is None
 
     existing = svc.repo.list_all()

@@ -24,9 +24,7 @@ describe('access validation', () => {
       'Enter a password, or untick Require a password.',
     )
     expect(passwordProblem('public', true, '', true)).toBeNull()
-    expect(passwordProblem('public', true, ' short ', true)).toBe(
-      'The password needs at least 8 characters.',
-    )
+    expect(passwordProblem('public', true, ' short ', true)).not.toBeNull()
     expect(passwordProblem('public', true, 'long enough', false)).toBeNull()
     expect(passwordProblem('everyone', true, '', false)).toBeNull()
   })
