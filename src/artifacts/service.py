@@ -3003,7 +3003,7 @@ class ArtifactsService:
         if not (all_pages and self._pages_enabled()):
             scope_page = self._comment_page(artifact, page_id).canonical_id
         level = self._level(actor, artifact)
-        hidden = self._hidden_pages(artifact_id)
+        hidden = self._hidden_pages(artifact_id) if self._pages_enabled() else set()
         excluded: tuple[str, ...] = ()
         if scope_page is None:
             excluded = tuple(hidden)

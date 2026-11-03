@@ -57,7 +57,7 @@ class _Comments:
     def __init__(self, threads):
         self._threads = threads
 
-    def list_threads(self, artifact_id):
+    def list_threads(self, artifact_id, page_id=None):
         return self._threads
 
 

@@ -553,7 +553,9 @@ def test_comments_of_a_trashed_page_are_hidden_from_readers_and_kept_for_editors
     page = c.post(
         f"/api/artifacts/{aid}/pages", json={"title": "Notes", "markdown": "More text"}, headers=owner
     ).json()["id"]
-    thread = _comment(c, owner, aid, page_id=page, selector={"exact": "More"}).json()
+    made = _comment(c, owner, aid, page_id=page, selector={"exact": "More"}, version=1)
+    assert made.status_code == 201, made.text
+    thread = made.json()
     assert c.delete(f"/api/artifacts/{aid}/pages/{page}", headers=owner).status_code == 204
 
     assert c.get(f"/api/artifacts/{aid}/comments", params={"page_id": page}, headers=reader).status_code == 404
