@@ -108,6 +108,8 @@ from src.artifacts.page_design import render_page
 from src.artifacts.pages import home_page_id
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
+from src.artifacts.revision_links import prepare as prepare_links
+from src.artifacts.revision_links import record as record_links
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
@@ -930,6 +932,7 @@ class ArtifactsService:
             )
         document, source_bytes, source_name = built
         html_bytes = self.check_built_sizes(document, source_bytes)
+        revision_links = prepare_links(source_bytes)
         self._check_retention(artifact_id, state)
 
         actor_key = self._actor_key(actor)
@@ -1018,6 +1021,7 @@ class ArtifactsService:
                     inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
+                record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
             except ReservationLost as exc:
                 # The upload outlived the grace window and the expiry job
                 # claimed the reservation; its blobs are already on the
@@ -1088,6 +1092,7 @@ class ArtifactsService:
         html_bytes = self.check_built_sizes(document, source_bytes)
         if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
             raise ImportMismatch(f"v{imported.original_number} no longer matches the checksum in the archive")
+        revision_links = prepare_links(source_bytes)
         ctx.take_version()
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
@@ -1165,6 +1170,7 @@ class ArtifactsService:
                     html_sha256=imported.html_sha256,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
+                record_links(conn, artifact_id, home_page_id(artifact_id), number, revision_links)
                 if queries is not None:
                     self.repo.set_version_queries(
                         conn,

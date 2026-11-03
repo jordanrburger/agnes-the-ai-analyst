@@ -18,6 +18,7 @@ from src.artifacts.errors import (
 )
 from src.artifacts.import_context import ImportAborted, ImportMismatch
 from src.artifacts.links import enqueue_page_index
+from src.artifacts.revision_links import page_links, prepare, record
 from src.repositories import artifact_pages_repo
 from src.repositories.artifact_pages_pg import AliasCollision
 
@@ -424,6 +425,9 @@ class ArtifactPagesService:
         enqueue_page_index(artifact_id)
         return page
 
+    def links(self, *, actor: Any, artifact_id: str, page_id: str) -> dict:
+        return page_links(self, actor=actor, artifact_id=artifact_id, page_id=page_id)
+
     def write_version(
         self,
         *,
@@ -463,6 +467,7 @@ class ArtifactPagesService:
             from src.artifacts.spaces import require_reader_enabled
 
             require_reader_enabled()
+        revision_links = prepare(source_bytes)
         with self.repo.engine.begin() as conn:
             used = self.artifacts.repo.bump_counter(
                 conn, "versions", f"{artifact_id}:{self.artifacts._actor_key(actor)}", _utc_day()
@@ -563,6 +568,7 @@ class ArtifactPagesService:
                     title=document.title,
                 ):
                     raise StorageFailed("Page reservation expired during publication")
+                record(conn, artifact_id, page_id, number, revision_links)
         except Exception as exc:
             with self.repo.engine.begin() as conn:
                 self.repo.abort(conn, page_id, number)
@@ -591,6 +597,7 @@ class ArtifactPagesService:
             raise InvalidContent("Artifact pages require Markdown source")
         if hashlib.sha256(html_bytes).hexdigest() != imported.html_sha256:
             raise ImportMismatch(f"page version {imported.original_number} no longer matches the archive checksum")
+        revision_links = prepare(source_bytes)
         with self.repo.engine.begin() as conn:
             ctx.fence(conn)
             if create_page:
@@ -651,6 +658,7 @@ class ArtifactPagesService:
                     title=document.title,
                 ):
                     raise StorageFailed("Page reservation was lost during the import")
+                record(conn, artifact_id, page_id, number, revision_links)
                 ctx.record(conn, ["page_versions", f"{imported.original_page_id}:{imported.original_number}"], number)
         except ImportAborted:
             raise

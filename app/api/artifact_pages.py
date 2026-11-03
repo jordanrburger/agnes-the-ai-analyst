@@ -199,3 +199,43 @@ def list_page_versions(
         return {"data": svc.versions(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)}
     except ArtifactError as exc:
         raise _translate(exc) from exc
+
+
+class OutgoingLink(BaseModel):
+    target: str
+    state: Literal["live", "trashed", "unresolved"]
+    page_id: str | None = None
+    canonical_id: str | None = None
+    kind: Literal["home", "page"] | None = None
+    title: str | None = None
+    reader_url: str | None = None
+
+
+class Backlink(BaseModel):
+    page_id: str
+    canonical_id: str
+    kind: Literal["home", "page"]
+    title: str
+    revision: int
+    trashed: bool = False
+    reader_url: str | None = None
+
+
+class PageLinks(BaseModel):
+    artifact_id: str
+    page_id: str
+    canonical_id: str
+    kind: Literal["home", "page"]
+    revision: int | None = None
+    complete: bool
+    truncated: bool
+    outgoing: list[OutgoingLink]
+    backlinks: list[Backlink]
+
+
+@router.get("/{artifact_id}/pages/{page_id}/links", response_model=PageLinks)
+def page_links(artifact_id: str, page_id: str, user: Any = Depends(_require_read), svc: Any = Depends(_pages)) -> dict:
+    try:
+        return svc.links(actor=_actor(user[0], level=user[2]), artifact_id=artifact_id, page_id=page_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc

@@ -404,6 +404,10 @@ def run_index_job(payload: dict) -> dict:
     from src.artifacts.service import service
 
     svc = service()
+    if payload.get("links_backfill"):
+        from src.artifacts.revision_links import run_backfill
+
+        return run_backfill(svc)
     artifact_id = payload.get("artifact_id")
     if artifact_id:
         return {"status": index_artifact(svc, str(artifact_id))}

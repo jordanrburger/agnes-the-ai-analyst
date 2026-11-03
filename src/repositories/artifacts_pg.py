@@ -2386,6 +2386,13 @@ class ArtifactsPgRepository:
             ),
             {"pid": artifact_id, "n": number},
         )
+        conn.execute(
+            sa.text(
+                "DELETE FROM artifact_revision_link_scans "
+                "WHERE artifact_id = :pid AND page_id = 'ap_' || md5('home:' || :pid) AND revision = :n"
+            ),
+            {"pid": artifact_id, "n": number},
+        )
         row = (
             conn.execute(
                 sa.text("DELETE FROM artifact_versions WHERE artifact_id = :pid AND number = :n RETURNING *"),

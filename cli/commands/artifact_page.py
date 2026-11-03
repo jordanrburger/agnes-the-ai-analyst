@@ -159,6 +159,31 @@ def versions(
     _output(api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/versions"), artifact_id, as_json)
 
 
+@page_app.command("links")
+def links(
+    artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...), as_json: bool = typer.Option(False, "--json")
+):
+    """Show the pages one page links to and the pages that link to it.
+
+    Server-only: stored page links are server app-state, never pulled locally.
+    """
+    response = api_get(f"/api/artifacts/{artifact_id}/pages/{page_id}/links")
+    _check(response, artifact_id)
+    body = response.json()
+    if as_json:
+        typer.echo(json.dumps({**body, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo("Links from this page:")
+    for row in body["outgoing"]:
+        typer.echo(f"  {row.get('page_id') or row['target']}  {row.get('title') or ''}  [{row['state']}]")
+    typer.echo("Pages that link here:")
+    for row in body["backlinks"]:
+        typer.echo(f"  {row['page_id']}  {row['title']}{'  [trashed]' if row['trashed'] else ''}")
+    if not body["complete"]:
+        typer.echo("Some stored links are still being indexed; run again shortly.")
+    typer.echo("source: server")
+
+
 @page_app.command("trash")
 def trash(artifact_id: str = _ARTIFACT, page_id: str = typer.Argument(...)):
     """Move a subpage to the bin without deleting its history."""

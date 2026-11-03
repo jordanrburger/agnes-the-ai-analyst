@@ -1350,6 +1350,48 @@ class ArtifactPageAlias(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+class ArtifactRevisionLinkScan(Base):
+    __tablename__ = "artifact_revision_link_scans"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_revision_link_scans_page",
+            ondelete="CASCADE",
+        ),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    page_id: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class ArtifactRevisionLink(Base):
+    __tablename__ = "artifact_revision_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["artifact_id", "page_id"],
+            ["artifact_pages.artifact_id", "artifact_pages.id"],
+            name="fk_artifact_revision_links_page",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["page_id", "revision"],
+            ["artifact_revision_link_scans.page_id", "artifact_revision_link_scans.revision"],
+            name="fk_artifact_revision_links_scan",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("target_ref ~ '^(home|ap_[0-9a-f]{32})$'", name="ck_artifact_revision_links_target"),
+        Index("ix_artifact_revision_links_target", "artifact_id", "target_ref"),
+    )
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    page_id: Mapped[str] = mapped_column(String, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String, nullable=False)
+
+
 class ArtifactPageVersion(Base):
     __tablename__ = "artifact_page_versions"
     __table_args__ = (
