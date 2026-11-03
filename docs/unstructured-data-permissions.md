@@ -10,6 +10,16 @@ on this page is a narrowing of that one rule — a single-file exception, two
 detail levels inside one collection, or keeping content out of Agnes
 altogether.
 
+The user-facing version of this page ships with the image and is what the
+chat agent answers from: [`app/user_docs/files-and-access.md`](../app/user_docs/files-and-access.md)
+(what to index, who can read it) and
+[`app/user_docs/admin-sharepoint.md`](../app/user_docs/admin-sharepoint.md)
+(connecting SharePoint, the read model). When a rule here changes, change
+those pages in the same PR. For SharePoint documents, the **Read Model**
+(`sharepoint.read_model`) can replace the collection rule with SharePoint's
+own per-document permissions; that model is specified in
+[`sharepoint-document-access.md`](sharepoint-document-access.md), not here.
+
 Structured data (tables) is a different mechanism with a different document:
 [`RBAC.md`](RBAC.md) for grants, [`table-access-policies.md`](table-access-policies.md)
 for row/column filtering. Nothing here applies to tables, and nothing there
@@ -92,7 +102,7 @@ curl -X POST https://<host>/api/admin/grants \
   *owner-scoped*: the creator of a collection can share it with groups they
   themselves belong to, plus `Everyone`. An owner can neither push an item into
   a team they are not in, nor revoke a grant an admin wrote.
-- **The SharePoint connect wizard, step 3** — the group checkboxes there write
+- **The SharePoint connect wizard, the Share step** — the group pickers there write
   exactly these same `resource_grants` rows on the scope's collection. There is
   no separate "SharePoint sharing" table.
 
@@ -220,23 +230,35 @@ Two caveats to take seriously:
 
 ## 5. Layer 0 — keeping content out of Agnes entirely
 
-The strongest permission is content that was never ingested. Four mechanisms,
-all automatic once a scope is mirrored:
+The strongest permission is content that was never ingested.
 
 - **Don't connect the folder.** A scope nobody selected produces no collection
   and no content. Boring, and the most reliable control on this page.
-- **Files with unique permissions are excluded.** The sweep probes files, not
+- **Leave old files out.** A scope's *Crawl files modified since* date keeps
+  documents not changed since then out of the crawl.
+
+**Retired: the broken-inheritance sweep.** The mechanisms below ran only for
+`mirrored` scopes, and mirrored mode is retired for new scopes (§7). The
+subtree sweep no longer runs (`POST …/subtree-sweep` answers
+`409 subtree_sweep_retired`); exclusions and zones it already recorded stay on
+their scopes, and the ingest gate below still enforces them. A `manual` scope
+is never swept, so **a file with unique permissions in a manual scope is
+ingested and readable by every reader of its collection** under the
+Collection read model. Under the Document read model it is shown only to the
+people its own SharePoint permissions name.
+
+- **Files with unique permissions were excluded.** The sweep probes files, not
   just folders; a file whose ACL differs from its parent is excluded from the
   crawl and never ingested. Per-file ACLs are never mirrored — Agnes does not
   pretend to a granularity it cannot enforce.
-- **Broken-inheritance folders become their own permission zone.** A subfolder
+- **Broken-inheritance folders became their own permission zone.** A subfolder
   that stopped inheriting its parent's permissions is promoted to a *zone*: a
   fresh collection of its own, with its own mirrored ACL, and the crawl
   descends into it instead of stopping. If the folder later re-links
   inheritance, the zone is marked `dissolved` (never deleted from the record)
   and its collection is retired — files, grants and row.
-- **Retroactive purge.** Content already ingested that later falls under an
-  exclusion, or moves into a zone, is purged on the next sweep through the same
+- **Retroactive purge.** Content already ingested that later fell under an
+  exclusion, or moved into a zone, was purged on the next sweep through the same
   code path a manual file delete uses.
 
 On top of that there is a server-side **ingest gate**: uploads and fact-ingest
@@ -271,7 +293,7 @@ versa.
 | `admin` | `/admin/access`, `agnes admin group add-member`, REST | whatever you name it | immediately |
 | `google_sync` | Google Workspace sync at sign-in | the Workspace group's email address | on each Google sign-in |
 | `microsoft_sync` | Entra `GET /me/transitiveMemberOf/microsoft.graph.group` at sign-in (off by default) | the Entra group's `mail`, or `displayName` when it is not mail-enabled | on each Microsoft sign-in |
-| `sharepoint_sync` | the `sharepoint-acl-sync` job | `entra:<group-object-id>` for an Entra/M365 group; `sp-direct:<scope-id>` for the synthetic group collecting direct user assignments on a folder | every ACL sync run (§7) |
+| `sharepoint_sync` | the `sharepoint-acl-sync` job (scopes that are still `mirrored` only) | `entra:<group-object-id>` for an Entra/M365 group; `sp-direct:<scope-id>` for the synthetic group collecting direct user assignments on a folder | every ACL sync run (§7) |
 | `system_seed` | the seeded `Admin` / `Everyone` groups | — | — |
 
 Setup for the two login-time syncs: [`auth-groups.md`](auth-groups.md) (Google),
@@ -300,9 +322,20 @@ Setup for the two login-time syncs: [`auth-groups.md`](auth-groups.md) (Google),
 
 ---
 
-## 7. Mirroring SharePoint permissions
+## 7. Mirroring SharePoint permissions (retired for new scopes)
 
-Two postures per scope, chosen with `access_mode` when the scope is confirmed:
+**Mirrored mode is retired for new scopes.** Asking for `mirrored` on a scope
+that is not already mirrored answers `409 mirrored_mode_retired`, and the
+connect wizard always confirms `manual` scopes. A scope that is already
+mirrored keeps working and can be switched to `manual` with
+`agnes admin sharepoint scope set-mode`. To make SharePoint's permissions
+decide, use the **Document** read model instead
+([`sharepoint-document-access.md`](sharepoint-document-access.md)): it checks
+every document against its own SharePoint permissions, at item grain, and
+honors site groups, which mirroring did not. The rest of this section
+describes how a scope that is still mirrored behaves.
+
+Two postures per scope, recorded in `access_mode`:
 
 - **`manual`** (default) — **an admin decides who sees which collection and
   Agnes enforces it.** SharePoint's own ACLs are not consulted. This is the
@@ -336,7 +369,7 @@ sharepoint:
   enabled: true          # AGNES_SHAREPOINT_ENABLED
 ```
 
-Turning it on changes nothing until a scope opts into `mirrored`.
+Turning it on changes nothing for permissions: new scopes are `manual`.
 
 ### Which SharePoint principals are honored
 
@@ -418,15 +451,19 @@ including what `agnes pull` distributes.
 
 ### B. Let SharePoint decide
 
-1. Make sure the folder's permissions are **Entra groups** (see the honored
-   table in §7).
-2. Confirm the scope with `access_mode: "mirrored"` and its `drive_id`.
-3. `POST …/acl-sync`, then read the source card: matched vs unmatched
-   identities, and which principal types were not honored.
-4. Fix the unmatched ones (usually: the person has no Agnes account, or their
-   Agnes login email differs from their SharePoint email).
+Use the **Document** read model, not mirroring (§7 is retired for new
+scopes):
 
-Keep in mind the revocation window is `acl_sync.interval_hours`, not instant.
+1. Readers sign in with the instance's Entra SSO, so their accounts link to
+   Entra users.
+2. Run `agnes admin sharepoint access consent-check <connection-id>` and the
+   first `agnes admin sharepoint access walk <connection-id>`; wait until every
+   library is *ready*.
+3. Grant each SharePoint collection to `Everyone` ("SharePoint decides"), then
+   switch `sharepoint.read_model` to `document`.
+
+The runbook, prerequisites and known gaps are in
+[`sharepoint-document-access.md`](sharepoint-document-access.md).
 
 ### C. One person, one file
 
@@ -441,8 +478,8 @@ one recipe with real gaps.
 
 ### E. Never ingest it at all
 
-Don't select the folder; or let the sweep exclude it (unique-permission files,
-broken-inheritance subtrees promoted to zones). §5.
+Don't select the folder. The sweep that excluded unique-permission files and
+promoted broken-inheritance subtrees to zones is retired (§5).
 
 ---
 
@@ -478,14 +515,14 @@ what the read surfaces *answer* — and those are different code paths.
 
 | limit | what it means in practice |
 |---|---|
-| **Collection grain, not item grain** | SharePoint can express per-item ACLs; a collection cannot. Agnes closes the gap by *excluding* what it cannot express (unique-permission files) and by *splitting* what it can (zones) — it never approximates an item ACL with a coarser grant. |
-| **Unified search is not tier-aware** | `/api/knowledge/search` and the MCP `knowledge_search` tool filter chunk hits by collection reachability only. On a **tiered** collection they will return document snippets to a caller below the top class, which `/api/collections/search`, `/preview` and `/raw` withhold. If audience tiers are load-bearing, treat `collections_search` as the tier-safe search surface, and do not rely on tiering alone for content that must not reach the lower class at all. |
+| **Collection grain, not item grain** (Collection read model) | SharePoint can express per-item ACLs; a collection cannot. A file with unique permissions in a `manual` scope is readable by every reader of its collection. The Document read model closes this gap for SharePoint documents. |
+| **Unified search is not tier-aware** (Collection read model) | Under the Document read model on Postgres, both search surfaces exclude text-withheld (tiered) collections through the shared chunk predicate. Under the Collection read model, `/api/knowledge/search` and the MCP `knowledge_search` tool filter chunk hits by collection reachability only. On a **tiered** collection they will return document snippets to a caller below the top class, which `/api/collections/search`, `/preview` and `/raw` withhold. If audience tiers are load-bearing, treat `collections_search` as the tier-safe search surface, and do not rely on tiering alone for content that must not reach the lower class at all. |
 | **Distribution is not tier-aware** | `agnes pull` delivers per-collection `knowledge.duckdb` chunk artifacts and knowledge digests to analyst workspaces, filtered by collection grants only. Tiering narrows *server* reads; it does not narrow what a reachable collection ships to a laptop. Audience tiers are therefore a read-surface control, not a data-distribution boundary. |
 | **"Top class only" is not redaction** | A lower class gets *no* document text, not a redacted version. Per-audience document derivations do not exist yet. |
 | **Grants are additive; there is no deny** | You cannot carve an exception out of a grant. Split the collection instead. |
-| **Mirroring under-shares by design** | Site groups, sharing links, guests and application principals are not honored (§7). A library shared exclusively that way mirrors to nearly nobody. |
-| **Identity join is by email** | A SharePoint principal with no Agnes account of the same email grants nobody. Counted, not silently dropped — but still invisible access until someone reads the count. |
-| **Revocation is eventually consistent** | A source-side revocation lands within `acl_sync.interval_hours` (default 4 h), not instantly. If the guarantee must be hard, that window is a violation budget to agree with the customer, not "eventual consistency" to wave through. |
+| **Mirroring under-shares by design** (retired mode) | Site groups, sharing links, guests and application principals are not honored (§7). A library shared exclusively that way mirrors to nearly nobody. |
+| **Identity join is by email** (retired mode) | A SharePoint principal with no Agnes account of the same email grants nobody. Counted, not silently dropped — but still invisible access until someone reads the count. |
+| **Revocation is eventually consistent** | Under the Document read model a SharePoint permission change usually lands within minutes ([`sharepoint-document-access.md`](sharepoint-document-access.md) → *Freshness and latency*). For a scope that is still mirrored, a source-side revocation lands within `acl_sync.interval_hours` (default 4 h), not instantly. If the guarantee must be hard, that window is a violation budget to agree with the customer, not "eventual consistency" to wave through. |
 | **Audience classes are API-only** | No UI editor; and enabling tiers does not retag already-indexed claims. |
 | **Anonymization is not access control** | It masks for everyone equally (§5). |
 
@@ -493,9 +530,11 @@ what the read surfaces *answer* — and those are different code paths.
 
 ## See also
 
+- [`sharepoint-document-access.md`](sharepoint-document-access.md) — the
+  Document read model: per-document SharePoint permissions, switching runbook,
+  known gaps
 - [`sharepoint-acl-current-implementation.md`](sharepoint-acl-current-implementation.md)
-  — code-verified walkthrough of the pipeline and the ACL gaps; lists where
-  this page and the code disagree
+  — superseded walkthrough of the collection-only and mirrored pipeline
 - [`RBAC.md`](RBAC.md) — groups, members, resource grants, the god-mode and
   `Everyone` rules, sync-source segregation
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md)
