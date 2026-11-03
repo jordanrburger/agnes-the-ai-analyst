@@ -31,6 +31,8 @@ export interface SpaceOverviewProps {
   notice?: string
   more?: { onClick: () => void; busy: boolean }
   markdownHref?: string | null
+  /** One line for someone who can change the Space, with the way to change it. */
+  editorNote?: { text: string; action: { label: string; onClick: () => void } }
   onOpen?: (item: SpaceOverviewItem) => void
 }
 
@@ -72,6 +74,7 @@ export function SpaceOverview({
   notice,
   more,
   markdownHref,
+  editorNote,
   onOpen,
 }: SpaceOverviewProps) {
   const rows = groups.flatMap((g) => g.items)
@@ -83,6 +86,11 @@ export function SpaceOverview({
   return (
     <div className="space-overview" data-layout={layout}>
       <div className="space-overview__inner">
+        {editorNote && (
+          <Note tone="neutral" action={editorNote.action}>
+            {editorNote.text}
+          </Note>
+        )}
         <div className="space-overview__head">
           <p className="space-overview__lede">{lede}</p>
           {markdownHref && (
@@ -91,14 +99,16 @@ export function SpaceOverview({
             </AppLink>
           )}
         </div>
-        <div className="space-overview__search">
-          <SearchInput
-            aria-label="Filter documents"
-            placeholder="Filter documents"
-            value={search.value}
-            onChange={(event) => search.onChange(event.target.value)}
-          />
-        </div>
+        {(rows.length > 0 || search.value || more) && (
+          <div className="space-overview__search">
+            <SearchInput
+              aria-label="Filter documents"
+              placeholder="Filter documents"
+              value={search.value}
+              onChange={(event) => search.onChange(event.target.value)}
+            />
+          </div>
+        )}
         <IndexBody<SpaceOverviewItem>
           columns={columns}
           rows={rows}
@@ -112,7 +122,7 @@ export function SpaceOverview({
           messages={{
             loading: 'Loading the space…',
             empty: 'No documents you can open are in this space yet.',
-            nothingFound: 'No documents match. Clear the filter to see the whole space.',
+            nothingFound: 'No documents match. Clear the filter to see the space.',
             failed: 'The space couldn’t be loaded.',
           }}
           onClear={search.value ? () => search.onChange('') : undefined}

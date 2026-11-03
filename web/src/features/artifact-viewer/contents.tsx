@@ -174,7 +174,7 @@ export function Contents({ api, id, title, url, shareId, isSpace, trail, pageId 
   const root = trail[0]?.id ?? (isSpace ? id : null)
   const currentPath = [...trail.map((s) => s.shareId), ...(shareId ? [shareId] : [])]
   const map = useQuery({
-    queryKey: ['artifact-viewer', id, 'contents-map', root, currentPath.join(','), pageId],
+    queryKey: ['artifact-detail', id, 'contents-map', root, currentPath.join(','), pageId],
     enabled: !!root,
     staleTime: 30_000,
     retry: false,

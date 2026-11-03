@@ -1,10 +1,10 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import { SpaceOverview, type SpaceOverviewGroup } from '../../patterns'
-import { spaceManageHref } from '../artifact-detail/model'
+import { memberSpacePath, spaceManageHref } from '../artifact-detail/model'
 
 type SpaceIndex = components['schemas']['SpaceIndex']
 
@@ -20,7 +20,7 @@ async function fetchIndex(api: ApiClient, id: string, q: string, offset: number)
 
 export function useSpaceHome(api: ApiClient, id: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['artifact-viewer', id, 'space-home'],
+    queryKey: ['artifact-detail', id, 'space-home'],
     queryFn: () => fetchIndex(api, id, '', 0),
     enabled,
     staleTime: 30_000,
@@ -36,6 +36,42 @@ function useDebounced(value: string, ms: number) {
   return settled
 }
 
+export function mergeIndex(
+  pages: SpaceIndex[],
+  shareId: string | null | undefined,
+  trail: string[] | null,
+): SpaceOverviewGroup[] {
+  const path = memberSpacePath(trail ?? [], shareId)
+  const seen = new Set<string>()
+  const merged = new Map<string, SpaceOverviewGroup>()
+  for (const page of pages)
+    for (const group of page.groups) {
+      const key = group.label ?? ''
+      const target = merged.get(key) ?? { key: key || 'other', label: group.label ?? '', items: [] }
+      for (const item of group.items) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        target.items.push({
+          id: item.id,
+          title: item.title,
+          summary: item.summary,
+          cover: item.cover_url
+            ? `/api/artifacts/${encodeURIComponent(item.id)}/cover?w=480`
+            : null,
+          href:
+            trail === null
+              ? `/artifacts/${encodeURIComponent(item.id)}`
+              : spaceManageHref(item.id, path.at(-1), path),
+        })
+      }
+      merged.set(key, target)
+    }
+  const groups = [...merged.values()].map((g) =>
+    g.label || merged.size === 1 ? g : { ...g, label: 'Other documents' },
+  )
+  return groups
+}
+
 export function SpaceHome({
   api,
   id,
@@ -43,45 +79,30 @@ export function SpaceHome({
   url,
   trail,
   first,
+  onSettings,
 }: {
   api: ApiClient
   id: string
   shareId: string | null | undefined
   url: string | null | undefined
-  trail: string[]
+  trail: string[] | null
   first: SpaceIndex
+  onSettings?: () => void
 }) {
   const router = useRouter()
   const [q, setQ] = useState('')
   const settled = useDebounced(q.trim(), 250)
   const index = useInfiniteQuery({
-    queryKey: ['artifact-viewer', id, 'space-home', settled],
+    queryKey: ['artifact-detail', id, 'space-home', settled],
     queryFn: ({ pageParam }) => fetchIndex(api, id, settled, pageParam),
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_offset ?? undefined,
     ...(settled === '' ? { initialData: { pages: [first], pageParams: [0] } } : {}),
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
   })
   const pages = index.data?.pages ?? []
-  const path = shareId ? [...trail, shareId] : trail
-  const merged = new Map<string, SpaceOverviewGroup>()
-  for (const page of pages)
-    for (const group of page.groups) {
-      const key = group.label ?? ''
-      const target = merged.get(key) ?? { key: key || 'other', label: group.label ?? '', items: [] }
-      for (const item of group.items)
-        target.items.push({
-          id: item.id,
-          title: item.title,
-          summary: item.summary,
-          cover: item.cover_url ? `/api/artifacts/${encodeURIComponent(item.id)}/cover` : null,
-          href: spaceManageHref(item.id, shareId, path),
-        })
-      merged.set(key, target)
-    }
-  const groups = [...merged.values()].map((g) =>
-    g.label || merged.size === 1 ? g : { ...g, label: 'Other documents' },
-  )
+  const groups = mergeIndex(pages, shareId, trail)
   const latest = pages.at(-1) ?? first
   const markdown = url ? `${url}?representation=markdown` : null
   return (
@@ -109,6 +130,14 @@ export function SpaceHome({
           : undefined
       }
       markdownHref={markdown}
+      editorNote={
+        onSettings
+          ? {
+              text: 'Readers see this automatic overview instead of the authored page. Change it in Space settings.',
+              action: { label: 'Space settings', onClick: onSettings },
+            }
+          : undefined
+      }
       onOpen={(item) => void router.navigate({ href: item.href })}
     />
   )

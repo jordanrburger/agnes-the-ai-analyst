@@ -22,7 +22,7 @@
 
 .space-overview__lede {
   margin: 0;
-  font-size: var(--fs-15, 15px);
+  font-size: var(--ds-fs-body, 14px);
   color: var(--ds-text-secondary);
 }
 
@@ -45,12 +45,12 @@
 .space-overview__name {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
 }
 
 .space-overview__name a {
-  font-weight: var(--fw-600, 600);
+  font-weight: var(--ds-fw-semibold, 600);
   color: var(--ds-text-primary);
   text-decoration: none;
 }

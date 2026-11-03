@@ -697,8 +697,6 @@ export function useArtifactViewer(
           pair={comparing}
           onClose={closeCompare}
         />
-      ) : !trashed && showing === head && spaceContext.data?.is_space && spaceHome.isPending ? (
-        <StateView size="page" state="loading" message="Loading the space…" />
       ) : !trashed &&
         showing !== null &&
         showing === head &&
@@ -708,8 +706,9 @@ export function useArtifactViewer(
           id={id}
           shareId={a.share_id}
           url={a.url}
-          trail={trail.steps.map((s) => s.shareId)}
+          trail={trail.pending ? null : trail.steps.map((s) => s.shareId)}
           first={spaceHome.data}
+          onSettings={at(a.viewer?.level, 'manage') ? () => setSettings('pd-space') : undefined}
         />
       ) : trashed || showing === null || !a.url ? (
         <StateView
