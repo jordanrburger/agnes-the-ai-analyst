@@ -597,6 +597,8 @@ def list_artifacts(
     can read, as ``{id, title}``).
     """
     uid = human_id(user)
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        return {"data": [], "total": 0, "limit": limit, "offset": offset, "view": view}
     scope = pub_access.restricted_principal_scope(user)
     searching = bool(q and q.strip())
     sort = sort or ("relevance" if searching else "updated")
@@ -673,23 +675,46 @@ def _spaces_on() -> bool:
 
 
 def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
-    """``is_space``, ``space_member_count`` and the readable ``spaces`` a row sits in, for one page."""
+    """``is_space``, ``space_member_count`` (documents the caller can open) and the readable
+    ``spaces`` a row sits in, for one page."""
     from app.artifacts.access import effective_levels
     from src.repositories import artifact_spaces_repo
 
     summary = artifact_spaces_repo().list_summaries([row["id"] for row in rows])
-    parent_ids = sorted({space for ids in summary["memberships"].values() for space in ids})
-    parents = svc.repo.get_many(parent_ids) if parent_ids else {}
-    live = {key: row for key, row in parents.items() if row.get("status") != "trashed"}
+    parent_ids = {space for ids in summary["memberships"].values() for space in ids}
+    member_ids = {member for ids in summary["counts"].values() for member in ids}
+    related = svc.repo.get_many(sorted(parent_ids | member_ids)) if parent_ids or member_ids else {}
+    live = {key: row for key, row in related.items() if row.get("status") != "trashed"}
     levels = effective_levels(user, live, repo=svc.repo) if live else {}
+
+    def readable(artifact_id: str) -> bool:
+        return artifact_id in live and levels.get(artifact_id) is not None
+
     for row in rows:
         row["is_space"] = row["id"] in summary["spaces"]
-        row["space_member_count"] = summary["counts"].get(row["id"], 0) if row["is_space"] else None
+        row["space_member_count"] = (
+            sum(1 for member in summary["counts"].get(row["id"], []) if readable(member))
+            if row["is_space"]
+            else None
+        )
         row["spaces"] = [
             {"id": space, "title": str(live[space].get("title") or "Untitled space")}
             for space in summary["memberships"].get(row["id"], [])
-            if space in live and levels.get(space) is not None
+            if readable(space)
         ]
+
+
+def _readable_space(user: Any, svc: Any, space: str | None) -> bool:
+    """Whether ``space`` names a live space the caller can read; the list filter answers nothing otherwise."""
+    if not space:
+        return True
+    from app.artifacts.access import effective_level
+    from src.repositories import artifact_spaces_repo
+
+    artifact = svc.repo.get(space)
+    if artifact is None or artifact.get("status") == "trashed" or artifact_spaces_repo().get(space) is None:
+        return False
+    return effective_level(user, artifact) is not None
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
@@ -721,6 +746,8 @@ def list_facets(
     and is ``null`` for an agent or shared-session credential. ``report`` keeps
     only reports, as on the list.
     """
+    if space and _spaces_on() and not _readable_space(user, svc, space):
+        space = "-unreadable-"
     uid = human_id(user)
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     return svc.repo.list_view_facets(

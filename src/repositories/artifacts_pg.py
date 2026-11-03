@@ -847,8 +847,8 @@ class ArtifactsPgRepository:
         """The distinct owners of the rows :meth:`list_view` would show.
 
         Feeds the list page's owner typeahead: the SAME visibility predicate
-        and structured filters (view, principal restriction, status/trash,
-        live data, watching, tag, keyword) as :meth:`list_view`, so it never
+        and the view, principal, status/trash, live-data, watching, tag and
+        keyword filters of :meth:`list_view` (not agent, report or space), so it never
         names an owner whose artifacts the caller cannot read. It takes no
         ``q``, ``owner`` or paging on purpose — a text search that matched
         nothing, or an owner filter already in place, must not stop the

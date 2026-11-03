@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { Note, ResourcePicker, StateView, type PickerItem } from '../../patterns'
+import { Note, ResourcePicker, type PickerItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { KEYS } from './api'
 import type { ArtifactRowData } from './types'
@@ -34,7 +34,6 @@ export function AddToSpaceDialog({
   const chosenIds = new Set(artifacts.map((row) => row.id))
   const byId = new Map((spaces.data ?? []).map((space) => [space.id, space]))
   const noun = artifacts.length === 1 ? 'it' : 'them'
-  if (spaces.isPending) return <StateView state="loading" message="Loading spaces…" />
   const items: PickerItem[] = (spaces.data ?? []).map((space) => ({
     id: space.id,
     kind: 'space',
@@ -54,14 +53,22 @@ export function AddToSpaceDialog({
       }
       source="artifacts-add-to-space"
       noun={{ one: 'space', other: 'spaces' }}
-      empty="There are no spaces yet. Make one with New space."
+      empty={
+        spaces.isPending
+          ? 'Loading spaces…'
+          : spaces.isError
+            ? 'Spaces couldn’t be loaded. Close this and try again.'
+            : 'There are no spaces yet. Make one with New space.'
+      }
       kinds={[{ key: 'space', label: 'Spaces', glyph: 'page', items }]}
       unavailable={(item) =>
         chosenIds.has(item.id)
           ? 'A space can’t hold itself.'
-          : byId.get(item.id)?.capabilities?.edit !== true
-            ? 'Only the space’s editors can add to it.'
-            : null
+          : artifacts.every((row) => (row.spaces ?? []).some((space) => space.id === item.id))
+            ? 'Already in this space.'
+            : byId.get(item.id)?.capabilities?.edit !== true
+              ? 'Only the space’s editors can add to it.'
+              : null
       }
       footer={
         <Note tone="neutral">

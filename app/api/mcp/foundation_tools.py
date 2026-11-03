@@ -12753,7 +12753,9 @@ def register_foundation_tools(
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
-        "verifiable_numbers", ...}, ...], "total", "limit", "offset", "view"}``.
+        "verifiable_numbers", "is_space", "space_member_count", "spaces", ...}, ...],
+        "total", "limit", "offset", "view"}``. ``space_member_count`` counts the documents
+        you can open; ``spaces`` names the spaces you can read that it sits in.
         ``verifiable_numbers`` counts the current version's bound queries
         (a report has at least one). ``opens_*`` is
         ``null`` where you may not see the artifact's open counts.

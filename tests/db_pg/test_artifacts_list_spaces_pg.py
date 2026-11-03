@@ -57,7 +57,7 @@ def test_summaries_name_spaces_counts_and_memberships(spaces_world):
     _repo, spaces, ids = spaces_world
     summary = spaces.list_summaries(list(ids.values()))
     assert summary["spaces"] == {ids["handbook"], ids["policies"]}
-    assert summary["counts"] == {ids["handbook"]: 3, ids["policies"]: 1}
+    assert {k: len(v) for k, v in summary["counts"].items()} == {ids["handbook"]: 3, ids["policies"]: 1}
     assert sorted(summary["memberships"][ids["travel"]]) == sorted([ids["handbook"], ids["policies"]])
     assert ids["loose"] not in summary["memberships"]
     assert spaces.list_summaries([]) == {"spaces": set(), "counts": {}, "memberships": {}}

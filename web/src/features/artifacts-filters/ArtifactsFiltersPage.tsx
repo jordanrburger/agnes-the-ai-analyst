@@ -605,7 +605,7 @@ export function ArtifactsFiltersPage({
   )
     .filter(
       (f) =>
-        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(appsOff && !reportsOn && !spacesOn && f.key === 'kind') &&
         !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
     )
     .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
@@ -1173,7 +1173,7 @@ export function ArtifactsFiltersPage({
     if (place === 'mine')
       return {
         title: 'You haven’t made any artifacts yet',
-        message: 'Reports, decks and pages you or your agents publish land here.',
+        message: 'Reports, decks and other artifacts you or your agents publish land here.',
         action: (
           <>
             <NewReportButton />
@@ -1661,11 +1661,18 @@ export function ArtifactsFiltersPage({
                     type="button"
                     variant="secondary"
                     size="small"
-                    disabled={bulk.isPending || !checkedRows.some((row) => !row.app)}
-                    disabledReason={
-                      checkedRows.some((row) => !row.app) ? undefined : 'Apps can’t go in a space.'
+                    disabled={
+                      bulk.isPending ||
+                      !checkedRows.some((row) => !row.app && row.status !== 'trashed')
                     }
-                    onClick={() => setSpacing(checkedRows.filter((row) => !row.app))}
+                    disabledReason={
+                      checkedRows.some((row) => !row.app && row.status !== 'trashed')
+                        ? undefined
+                        : 'Apps and artifacts in the trash can’t go in a space.'
+                    }
+                    onClick={() =>
+                      setSpacing(checkedRows.filter((row) => !row.app && row.status !== 'trashed'))
+                    }
                   >
                     Add to space…
                   </Button>
@@ -1709,7 +1716,7 @@ export function ArtifactsFiltersPage({
             <span className="tw:text-sm" style={{ color: T.textSecondary }}>
               {appsChecked === checkedRows.length
                 ? "Apps can't be changed together yet. Open one to change it."
-                : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+                : `${plural(appsChecked, 'app')} selected: these actions change artifacts only.`}
             </span>
           )}
         </div>
@@ -1820,7 +1827,7 @@ export function ArtifactsFiltersPage({
           <span className="tw:text-sm" style={{ color: T.textSecondary }}>
             {appsChecked === checkedRows.length
               ? "Apps can't be changed together yet. Open one to change it."
-              : `${plural(appsChecked, 'app')} selected: these actions change pages only.`}
+              : `${plural(appsChecked, 'app')} selected: these actions change artifacts only.`}
           </span>
         )}
       </div>

@@ -623,7 +623,7 @@ function NextArtifactExamplesButton({
                     title: example.title,
                     description: example.story,
                     leading: <ExampleIcon example={example} size={32} />,
-                    group: apps ? (example.kind === 'page' ? 'Pages' : 'Apps') : undefined,
+                    group: apps ? (example.kind === 'page' ? 'Artifacts' : 'Apps') : undefined,
                     detail: narrow ? stage : undefined,
                   }))}
                 />
