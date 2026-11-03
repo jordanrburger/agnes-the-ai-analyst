@@ -1270,7 +1270,11 @@ what those documents already contributed: `agnes admin sharepoint
 facts-prune-excluded <connection_id> --dry-run` counts it, and the same
 command without `--dry-run` deletes those claims in batches, then removes
 the nodes and edges left without evidence. It can be stopped and run again,
-and the dry run's counts are what the real run deletes.
+and the dry run's counts are what the real run deletes. The command waits up
+to 600 seconds for each request, and a smaller `--batch` makes each request
+shorter. A request that timed out may still be running on the server, so before
+running the command again, repeat the dry run until its `claims` count stops
+falling. A run overlapping a request still in progress is untested.
 
 Every pass walks each collection its connection routes into, so with two
 connections on one collection a file excluded by only one of them is still
