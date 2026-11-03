@@ -7,7 +7,7 @@ import type { ArtifactRowData } from './types'
 
 const noop = () => undefined
 
-const ctx = (searchMode: boolean): RowContext => ({
+const ctx = (searchMode: boolean, pageLinks: boolean): RowContext => ({
   me: 'u-me',
   checked: new Set(),
   onCheck: noop,
@@ -18,6 +18,7 @@ const ctx = (searchMode: boolean): RowContext => ({
   onTrash: noop,
   onRestore: noop,
   searchMode,
+  pageLinks,
 })
 
 const row = (extra: Partial<ArtifactRowData>): ArtifactRowData =>
@@ -35,10 +36,10 @@ const row = (extra: Partial<ArtifactRowData>): ArtifactRowData =>
     ...extra,
   }) as ArtifactRowData
 
-function draw(r: ArtifactRowData, searchMode: boolean) {
+function draw(r: ArtifactRowData, searchMode: boolean, pageLinks = searchMode) {
   return render(
     <TooltipProvider>
-      <ArtifactCard row={r} ctx={ctx(searchMode)} />
+      <ArtifactCard row={r} ctx={ctx(searchMode, pageLinks)} />
     </TooltipProvider>,
   )
 }
@@ -52,7 +53,7 @@ describe('search rows', () => {
       }),
       true,
     )
-    expect(screen.getByText('Page Finance · Results')).toBeTruthy()
+    expect(screen.getByText('Finance · Results')).toBeTruthy()
     expect(container.querySelector('mark')?.textContent).toBe('grew')
     expect(screen.getByRole('link', { name: /Quarterly review/ }).getAttribute('href')).toBe(
       'https://reader.test/p/abc/pages/pg_1',
@@ -96,6 +97,21 @@ describe('search rows', () => {
   it('does not build a Page link from an unsafe page id', () => {
     const r = row({ best_section: { heading: '', snippet: '', page_id: '../x', page_title: null } })
     expect(readerUrl(r, true)).toBe('https://reader.test/p/abc')
+  })
+
+  it('opens the artifact, not the Page, when the Page reader is off', () => {
+    const { container } = draw(
+      row({
+        search_snippet: 'text',
+        best_section: { heading: 'Results', snippet: 'x', page_id: 'pg_1', page_title: 'Finance' },
+      }),
+      true,
+      false,
+    )
+    expect(screen.getByRole('link', { name: /Quarterly review/ }).getAttribute('href')).toBe(
+      'https://reader.test/p/abc',
+    )
+    expect(container.querySelector('[data-matched-section]')?.textContent).toBe('Finance · Results')
   })
 
   it('names the mode, and warns when only words ranked the results', () => {

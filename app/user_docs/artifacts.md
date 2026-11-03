@@ -1507,11 +1507,13 @@ carries it as `search_mode`, `reranked` and `partial`.
 On the web list, a search ranked this way says so above the results: **Ranked by
 meaning**, or, when the search fell back to matching words, **Ranked by words
 only** with a note that meaning search is unavailable right now. A result whose
-best match is inside the document names the section under the title, as
-"Page *name* · *section*" when it is on a Page, followed by the matching text in
-plain words (up to two lines, the matched words highlighted); opening that
-result opens the Page. Only the first five results are shown, and **Show N more
-results** reveals the rest of the results that are loaded.
+best match is inside the document names the section under the title (with the
+Page's name first when the match is on a Page), followed by the start of that
+section in plain words, up to two lines. A result without a matching section
+shows the words that matched, highlighted. When Pages can be opened on their
+own, opening a result that matched on a Page opens that Page. Only the first
+five results are shown, and **Show N more results** reveals the rest of the
+results that are loaded.
 
 Artifacts can point at each other. The **Knowledge map** card on an artifact's
 page shows those relations two ways, switched with the **Map | List** control

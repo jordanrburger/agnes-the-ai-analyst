@@ -65,13 +65,14 @@ export interface RowContext {
   kinds?: boolean
   unpublished?: ReadonlySet<string>
   searchMode?: boolean
+  pageLinks?: boolean
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
 
-export function readerUrl(row: ArtifactRowData, searchMode = false): string | null {
+export function readerUrl(row: ArtifactRowData, pageLinks = false): string | null {
   if (row.status === 'trashed' || !row.url) return null
-  const pageId = searchMode ? row.best_section?.page_id : null
+  const pageId = pageLinks ? row.best_section?.page_id : null
   if (pageId && PAGE_ID.test(pageId)) return `${row.url.replace(/\/+$/, '')}/pages/${pageId}`
   return row.url
 }
@@ -317,7 +318,7 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
-  const opens = readerUrl(row, ctx.searchMode)
+  const opens = readerUrl(row, ctx.pageLinks)
   const link = opens
     ? {
         href: opens,
@@ -369,11 +370,9 @@ function sectionLine(row: ArtifactRowData): string | null {
   const section = row.best_section
   if (!section) return null
   const heading = section.heading.trim()
-  if (section.page_id) {
-    const page = `Page ${section.page_title?.trim() ?? ''}`.trim()
-    return heading ? `${page} · ${heading}` : page
-  }
-  return heading || null
+  const page = section.page_id ? (section.page_title?.trim() ?? '') : ''
+  const line = [page, heading].filter(Boolean).join(' · ')
+  return line || null
 }
 
 function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: boolean }) {
@@ -392,7 +391,7 @@ function SummaryLine({ row, search = false }: { row: ArtifactRowData; search?: b
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-col">
       <span
-        className="tw:line-clamp-1 tw:text-xs tw:font-medium"
+        className="tw:line-clamp-1 tw:text-xs"
         style={{ color: T.textMuted }}
         data-matched-section=""
       >
@@ -744,7 +743,7 @@ function PreviewLink({
   preview: ReactNode
   className?: string
 }) {
-  const opens = readerUrl(row, ctx.searchMode)
+  const opens = readerUrl(row, ctx.pageLinks)
   if (!opens) return <>{preview}</>
   return (
     <a

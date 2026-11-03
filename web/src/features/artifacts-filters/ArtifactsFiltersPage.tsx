@@ -26,6 +26,7 @@ import {
   SidePanel,
   StateView,
   useFacetMenu,
+  LoadMore,
   LoadMoreOnScroll,
   ViewBar,
 } from '../../patterns'
@@ -100,6 +101,7 @@ import { findSystem, SystemsList, systemSel, unlistedDesignSystemRef } from './S
 import { NewArtifactButton, NewArtifactContext, NewReportButton, PageWordsContext } from './Menus'
 import { SearchBox } from './SearchBox'
 import { SearchModeBadge } from './SearchModeBadge'
+import { collapsedRows, expandedCount, moreResultsLabel, SEARCH_VISIBLE } from './searchPaging'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { NewSpaceDialog } from './NewSpaceDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
@@ -161,7 +163,6 @@ const DOCK_MIN = 1100
 const DRAWER_WIDTH = 400
 const AUTO_PAGES = 4
 const RENDER_STEP = 50
-const SEARCH_VISIBLE = 5
 const EXAMPLES_NOTES: Partial<Record<Place, string>> = {
   mine: 'You have not published any artifacts yet.',
 }
@@ -1043,8 +1044,9 @@ export function ArtifactsFiltersPage({
     },
     onError: fail,
   })
-  const checkedRows = rows.filter((row) => checked.has(row.id))
-  const visibleKey = rows.map((row) => row.id).join('|')
+  const selectable = searchCollapsed ? collapsedRows(rows) : rows
+  const checkedRows = selectable.filter((row) => checked.has(row.id))
+  const visibleKey = selectable.map((row) => row.id).join('|')
   useEffect(() => {
     const visible = new Set(visibleKey.split('|'))
     setChecked((prev) => {
@@ -1084,6 +1086,7 @@ export function ArtifactsFiltersPage({
           },
     unpublished,
     searchMode: searchMode !== null,
+    pageLinks: searchMode !== null && instanceSettings?.space_reader_enabled === true,
     show: (property) =>
       shows(display, property, lookNext ? layout : 'list', instanceSettings?.web_editor === true),
     checked,
@@ -1257,12 +1260,16 @@ export function ArtifactsFiltersPage({
   ) : null
   const drawn = rows.slice(0, shownCount)
   const footer =
-    searchCollapsed && rows.length > drawn.length ? (
-      <div className="tw:mt-3 tw:flex tw:justify-center">
-        <Button variant="secondary" onClick={() => setExpanded(scopeKey)}>
-          Show {rows.length - drawn.length} more{' '}
-          {rows.length - drawn.length === 1 ? 'result' : 'results'}
-        </Button>
+    searchCollapsed && moreResultsLabel(rows.length) ? (
+      <div className="tw:mt-3">
+        <LoadMore
+          hasMore
+          label={moreResultsLabel(rows.length) ?? ''}
+          onLoad={() => {
+            setReveal({ key: scopeKey, count: expandedCount(rows.length, RENDER_STEP) })
+            setExpanded(scopeKey)
+          }}
+        />
       </div>
     ) : rows.length > drawn.length ? (
       <div className="tw:mt-3">
@@ -1388,7 +1395,10 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(row, searchMode !== null)
+          const url = readerUrl(
+            row,
+            searchMode !== null && instanceSettings?.space_reader_enabled === true,
+          )
           if (url) window.open(url, '_blank', 'noopener,noreferrer')
           else {
             rememberScroll()

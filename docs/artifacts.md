@@ -1796,7 +1796,8 @@ shows; `page_id` and `page_title` are null for the home document, and a Page hit
 `/artifacts/<id>/pages/<page_id>`); such a row's
 `search_snippet` is that section's text, and only rows without one run the highlighted
 word-match snippet query. With `better_search` on, both snippets are plain text: Markdown
-syntax is stripped (`src/artifacts/snippet_text.py`) and the `<mark>` highlights stay. The
+syntax is stripped (`src/artifacts/snippet_text.py`, the first 600 characters only). The
+word-match snippet keeps its `<mark>` highlights; a `best_section` snippet has none. The
 response says `search_mode: semantic` with `reranked: true` when the re-ranking model
 reordered the results, `false` when it is not configured, failed or ran out of time and
 the fused order stands. `search.deadline_ms` bounds the whole search in wall time from a

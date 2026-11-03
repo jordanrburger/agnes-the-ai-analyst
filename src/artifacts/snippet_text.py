@@ -2,50 +2,99 @@ from __future__ import annotations
 
 import re
 
-_FENCE = re.compile(r"^\s*(?:```|~~~).*$", re.MULTILINE)
-_RULE = re.compile(r"^\s*(?:[-*_][ \t]*){3,}$", re.MULTILINE)
-_TABLE_DIVIDER = re.compile(r"^\s*\|?(?:[ \t]*:?-+:?[ \t]*\|?)+\s*$", re.MULTILINE)
-_HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+", re.MULTILINE)
-_QUOTE = re.compile(r"^[ \t]*>+[ \t]?", re.MULTILINE)
-_BULLET = re.compile(r"^[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?", re.MULTILINE)
-_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)\s]*(?:\s+\"[^\"]*\")?\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_REFERENCE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
+from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
+
+MAX_INPUT_CHARS = 600
+
+_RULE_CHARS = frozenset("-: \t|")
+_STAR_RULE_CHARS = frozenset("*_ \t")
+_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+")
+_QUOTE = re.compile(r"^[ \t]*>+[ \t]?")
+_BULLET = re.compile(r"^[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
+_LINK = re.compile(r"!?\[([^\[\]]*)\]\([^()]*\)")
+_REFERENCE = re.compile(r"\[([^\[\]]+)\]\[[^\[\]]*\]")
 _AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
-_HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
-_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", re.DOTALL)
-_EMPHASIS = re.compile(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])")
-_STRIKE = re.compile(r"~~(.+?)~~", re.DOTALL)
-_CODE = re.compile(r"`+([^`]*)`+")
-_LEFTOVER = re.compile(r"\*\*|__|~~|`")
-_PIPE_ROW = re.compile(r"^.*\|.*$", re.MULTILINE)
+_TAG_NAMES = (
+    "a|abbr|b|blockquote|br|code|details|div|em|h[1-6]|hr|i|img|kbd|li|ol|p|pre|s|small|span|strong|"
+    "sub|summary|sup|table|tbody|td|tfoot|th|thead|tr|u|ul"
+)
+_ATTRIBUTE = r"[ \t]+[A-Za-z_:][\w:.-]*=(?:\"[^\"<>]*\"|'[^'<>]*'|[^\s\"'<>=`]+)"
+_HTML_TAG = re.compile(rf"</?(?:{_TAG_NAMES})(?:{_ATTRIBUTE})*[ \t]*/?>", re.IGNORECASE)
+_STAR = re.compile(r"(?<![\w*])\*+(?=[^\s*])|(?<=[^\s*])\*+(?![\w*])")
+_UNDERSCORE = re.compile(r"(?<![\w_])__(?=[^\s_])([^_\n]*[ \t][^_\n]*)__(?![\w_])")
 
 
-def _row(match: re.Match[str]) -> str:
-    cells = [cell.strip() for cell in match.group(0).strip().strip("|").split("|")]
+def _without_comments(text: str) -> str:
+    out: list[str] = []
+    at = 0
+    while True:
+        start = text.find("<!--", at)
+        if start < 0:
+            break
+        end = text.find("-->", start + 4)
+        if end < 0:
+            break
+        out.append(text[at:start])
+        out.append(" ")
+        at = end + 3
+    out.append(text[at:])
+    return "".join(out)
+
+
+def _is_rule(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return False
+    chars = set(stripped)
+    if "-" in chars and chars <= _RULE_CHARS:
+        return True
+    return len(stripped) >= 3 and chars <= _STAR_RULE_CHARS and len(chars - {" ", "\t"}) == 1
+
+
+def _cells(line: str) -> str:
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
     return " · ".join(cell for cell in cells if cell)
+
+
+def _line(line: str) -> str | None:
+    if line.lstrip().startswith(("```", "~~~")) or _is_rule(line):
+        return None
+    if "|" in line:
+        line = _cells(line)
+    line = _HEADING.sub("", line, count=1)
+    line = _QUOTE.sub("", line, count=1)
+    return _BULLET.sub("", line, count=1)
+
+
+def _balanced(text: str) -> str:
+    out: list[str] = []
+    opened: int | None = None
+    for char in text:
+        if char == SNIPPET_START:
+            if opened is not None:
+                continue
+            opened = len(out)
+        elif char == SNIPPET_STOP:
+            if opened is None:
+                continue
+            opened = None
+        out.append(char)
+    if opened is not None:
+        del out[opened]
+    return "".join(out)
 
 
 def plain_markdown(text: str | None) -> str:
     if not text:
         return ""
-    out = _HTML_COMMENT.sub(" ", text)
-    out = _FENCE.sub(" ", out)
-    out = _TABLE_DIVIDER.sub(" ", out)
-    out = _RULE.sub(" ", out)
-    out = _PIPE_ROW.sub(_row, out)
-    out = _HEADING.sub("", out)
-    out = _QUOTE.sub("", out)
-    out = _BULLET.sub("", out)
-    out = _IMAGE.sub(r"\1", out)
+    out = _without_comments(text[:MAX_INPUT_CHARS])
+    lines = [kept for kept in (_line(line) for line in out.splitlines()) if kept is not None]
+    out = "\n".join(lines)
     out = _LINK.sub(r"\1", out)
     out = _REFERENCE.sub(r"\1", out)
     out = _AUTOLINK.sub(r"\1", out)
     out = _HTML_TAG.sub(" ", out)
-    out = _CODE.sub(r"\1", out)
-    out = _STRONG.sub(r"\2", out)
-    out = _STRIKE.sub(r"\1", out)
-    out = _EMPHASIS.sub(r"\1", out)
-    out = _LEFTOVER.sub("", out)
-    return " ".join(out.split())
+    out = out.replace("`", "").replace("**", "").replace("~~", "")
+    out = _UNDERSCORE.sub(r"\1", out)
+    out = _STAR.sub("", out)
+    return " ".join(_balanced(out).split())
