@@ -13,5 +13,7 @@
     "guard": "email_login",
     "redirect": "email_verify"
   },
-  "gate": {}
+  "gate": {
+    "seed": "email-verify"
+  }
 }
