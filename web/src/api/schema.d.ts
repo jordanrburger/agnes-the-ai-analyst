@@ -13656,7 +13656,11 @@ export interface paths {
          *     queries (0 when the metric governance switch is off, in which case
          *     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
          *     caller's visibility. A restricted principal gets ``400 person_only_filter``
-         *     for ``tag``, ``watching`` and ``made_by_agents``.
+         *     for ``tag``, ``watching`` and ``made_by_agents``. With Spaces on, ``space``
+         *     keeps the members of one space (each still under its own access) and
+         *     ``is_space`` keeps or drops spaces; each row adds ``is_space``,
+         *     ``space_member_count`` and ``spaces`` (the spaces it sits in that the caller
+         *     can read, as ``{id, title}``).
          */
         get: operations["list_artifacts_api_artifacts_get"];
         put?: never;
@@ -40882,6 +40886,8 @@ export interface components {
             id: string;
             /** Instance Audience */
             instance_audience?: string | null;
+            /** Is Space */
+            is_space?: boolean | null;
             /** Meta Url */
             meta_url?: string | null;
             /** My Tags */
@@ -40940,6 +40946,10 @@ export interface components {
              * @description Set by some publish paths; absent otherwise.
              */
             source_type?: string | null;
+            /** Space Member Count */
+            space_member_count?: number | null;
+            /** Spaces */
+            spaces?: components["schemas"]["ArtifactSpaceRef"][] | null;
             /** Status */
             status?: string | null;
             /** Title */
@@ -41454,6 +41464,13 @@ export interface components {
             name: string;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactSpaceRef */
+        ArtifactSpaceRef: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -105473,6 +105490,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
                 sort?: ("updated" | "created" | "opens" | "title" | "relevance") | null;
                 limit?: number;
                 offset?: number;
@@ -105828,6 +105847,8 @@ export interface operations {
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
+                space?: string | null;
+                is_space?: boolean | null;
             };
             header?: {
                 authorization?: string | null;

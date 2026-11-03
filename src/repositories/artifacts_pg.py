@@ -503,6 +503,8 @@ class ArtifactsPgRepository:
         made_by_agents: bool = False,
         report: bool = False,
         opens_for_all: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -566,6 +568,8 @@ class ArtifactsPgRepository:
             artifact_id=artifact_id,
             made_by_agents=made_by_agents,
             report=report,
+            space=space,
+            is_space=is_space,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -709,6 +713,8 @@ class ArtifactsPgRepository:
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -735,6 +741,8 @@ class ArtifactsPgRepository:
             "report": report,
             "principal_ids": principal_ids,
             "principal_agent_id": principal_agent_id,
+            "space": space,
+            "is_space": is_space,
         }
         where, params, personal = self._list_view_where(
             user_id, status=status, include_trashed=include_trashed, **common
@@ -918,6 +926,8 @@ class ArtifactsPgRepository:
         artifact_id: str | None = None,
         made_by_agents: bool = False,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -1001,6 +1011,15 @@ class ArtifactsPgRepository:
         if artifact_id:
             where += " AND p.id = :artifact_id"
             params["artifact_id"] = artifact_id
+        if space:
+            where += (
+                " AND p.id IN (SELECT sm.member_artifact_id FROM artifact_space_members sm"
+                " WHERE sm.space_artifact_id = :space)"
+            )
+            params["space"] = space
+        if is_space is not None:
+            exists = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
+            where += f" AND {exists}" if is_space else f" AND NOT {exists}"
         if agent:
             where += " AND p.created_by_agent_id = :agent"
             params["agent"] = agent

@@ -127,6 +127,40 @@ class ArtifactSpacesPgRepository:
             space = self.get(artifact_id, conn=conn, for_share=True)
             return space, self.list_index_members(artifact_id, conn=conn) if space is not None else []
 
+    def list_summaries(self, artifact_ids: list[str]) -> dict[str, Any]:
+        """For one page of the artifacts list: which ids are spaces, how many documents each holds,
+        and which spaces each id sits in (space ids only; the caller filters them by access)."""
+        if not artifact_ids:
+            return {"spaces": set(), "counts": {}, "memberships": {}}
+        with self._engine.connect() as conn:
+            spaces = {
+                row[0]
+                for row in conn.execute(
+                    sa.text("SELECT artifact_id FROM artifact_spaces WHERE artifact_id = ANY(:ids)"),
+                    {"ids": artifact_ids},
+                )
+            }
+            counts = {
+                row[0]: int(row[1])
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT space_artifact_id, COUNT(*) FROM artifact_space_members "
+                        "WHERE space_artifact_id = ANY(:ids) GROUP BY space_artifact_id"
+                    ),
+                    {"ids": artifact_ids},
+                )
+            }
+            memberships: dict[str, list[str]] = {}
+            for member, space in conn.execute(
+                sa.text(
+                    "SELECT member_artifact_id, space_artifact_id FROM artifact_space_members "
+                    "WHERE member_artifact_id = ANY(:ids) ORDER BY created_at, space_artifact_id"
+                ),
+                {"ids": artifact_ids},
+            ):
+                memberships.setdefault(member, []).append(space)
+        return {"spaces": spaces, "counts": counts, "memberships": memberships}
+
     def list_spaces(self, member_artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

@@ -187,12 +187,20 @@ class ArtifactCapabilities(_Out):
     )
 
 
+class ArtifactSpaceRef(_Out):
+    id: str
+    title: str
+
+
 class ArtifactListItem(ArtifactDetail):
     """One row of ``GET /api/artifacts`` — the artifact plus the caller's
     per-row projections (``null``/empty where the caller may not see them)."""
 
     owner_name: str | None = None
     owner_email: str | None = None
+    is_space: bool | None = None
+    space_member_count: int | None = None
+    spaces: list[ArtifactSpaceRef] | None = None
     via_group_ids: list[str] | None = None
     open_comments: int | None = None
     opens_total: int | None = None

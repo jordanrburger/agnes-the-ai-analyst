@@ -552,6 +552,8 @@ def list_artifacts(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=MAX_OFFSET),
@@ -588,7 +590,11 @@ def list_artifacts(
     queries (0 when the metric governance switch is off, in which case
     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
     caller's visibility. A restricted principal gets ``400 person_only_filter``
-    for ``tag``, ``watching`` and ``made_by_agents``.
+    for ``tag``, ``watching`` and ``made_by_agents``. With Spaces on, ``space``
+    keeps the members of one space (each still under its own access) and
+    ``is_space`` keeps or drops spaces; each row adds ``is_space``,
+    ``space_member_count`` and ``spaces`` (the spaces it sits in that the caller
+    can read, as ``{id, title}``).
     """
     uid = human_id(user)
     scope = pub_access.restricted_principal_scope(user)
@@ -615,6 +621,8 @@ def list_artifacts(
         owner=owner,
         agent=agent,
         artifact_id=id,
+        space=space if _spaces_on() else None,
+        is_space=is_space if _spaces_on() else None,
         **filters,
     )
     from app.instance_config import artifact_chat_enabled
@@ -645,6 +653,8 @@ def list_artifacts(
         }
         if not edits:
             _drop_manager_only(row)
+    if _spaces_on():
+        _add_space_fields(user, rows, svc)
     if scope is not None:
         rows = [_principal_row(user, row, opens_for_all=opens_for_all) for row in rows]
     return {
@@ -654,6 +664,32 @@ def list_artifacts(
         "offset": offset,
         "view": view,
     }
+
+
+def _spaces_on() -> bool:
+    from src.artifacts.spaces import reader_enabled
+
+    return reader_enabled()
+
+
+def _add_space_fields(user: Any, rows: list[dict], svc: Any) -> None:
+    """``is_space``, ``space_member_count`` and the readable ``spaces`` a row sits in, for one page."""
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo
+
+    summary = artifact_spaces_repo().list_summaries([row["id"] for row in rows])
+    parent_ids = sorted({space for ids in summary["memberships"].values() for space in ids})
+    parents = svc.repo.get_many(parent_ids) if parent_ids else {}
+    live = {key: row for key, row in parents.items() if row.get("status") != "trashed"}
+    levels = effective_levels(user, live, repo=svc.repo) if live else {}
+    for row in rows:
+        row["is_space"] = row["id"] in summary["spaces"]
+        row["space_member_count"] = summary["counts"].get(row["id"], 0) if row["is_space"] else None
+        row["spaces"] = [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in summary["memberships"].get(row["id"], [])
+            if space in live and levels.get(space) is not None
+        ]
 
 
 @router.get("/facets", response_model=ArtifactFacetsResponse, response_model_exclude_unset=True)
@@ -670,6 +706,8 @@ def list_facets(
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
+    space: str | None = Query(default=None, max_length=200),
+    is_space: bool | None = None,
     user: Any = Depends(get_current_user),
     svc: Any = Depends(_service),
 ) -> dict:
@@ -694,6 +732,8 @@ def list_facets(
         has_live_data=has_live_data,
         owner=owner,
         agent=agent,
+        space=space if _spaces_on() else None,
+        is_space=is_space if _spaces_on() else None,
         **filters,
     )
 

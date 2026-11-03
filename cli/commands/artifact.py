@@ -667,6 +667,8 @@ def list_artifacts(
         "--reports",
         help="Only reports: artifacts whose current version has a query bound to an approved metric or certified query",
     ),
+    space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
+    spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
     ),
@@ -711,6 +713,10 @@ def list_artifacts(
         params["owner"] = owner
     if status is not None:
         params["status"] = status
+    if space:
+        params["space"] = space
+    if spaces_only:
+        params["is_space"] = True
     if live:
         params["has_live_data"] = True
     if agent:

@@ -12700,6 +12700,8 @@ def register_foundation_tools(
         made_by_agents: bool = False,
         watching: bool = False,
         report: bool = False,
+        space: str | None = None,
+        is_space: bool | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -12740,6 +12742,11 @@ def register_foundation_tools(
                     version holds at least one query bound to an approved
                     metric or a certified query. Ignored while metric
                     governance is off.
+            space:  Only the documents in this space (a space's artifact id),
+                    each still under its own access. Ignored while Spaces are off.
+            is_space: ``True`` for only spaces, ``False`` for only artifacts that
+                    aren't one. Rows then carry ``is_space``, ``space_member_count``
+                    and ``spaces`` (the readable spaces each sits in).
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
@@ -12779,6 +12786,10 @@ def register_foundation_tools(
             params["watching"] = True
         if report:
             params["report"] = True
+        if space:
+            params["space"] = space
+        if is_space is not None:
+            params["is_space"] = is_space
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
