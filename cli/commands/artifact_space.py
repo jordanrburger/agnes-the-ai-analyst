@@ -8,7 +8,7 @@ import typer
 from cli.client import api_delete, api_get, api_put
 from cli.lib.user_input import read_user_text
 
-collection_app = typer.Typer(help="Organize independently shared artifacts around a homepage.", no_args_is_help=True)
+space_app = typer.Typer(help="Organize independently shared artifacts around a homepage.", no_args_is_help=True)
 
 
 def _resolve(ctx: typer.Context, value: str) -> str:
@@ -28,36 +28,36 @@ def _check(response, artifact_id: str) -> None:
         _fail(response, ref=artifact_id)
 
 
-@collection_app.command("enable")
+@space_app.command("enable")
 def enable(artifact_id: str = _ARTIFACT):
-    """Use this artifact as a collection homepage; source access stays independent."""
-    response = api_put(f"/api/artifacts/{artifact_id}/collection", json={"enabled": True})
+    """Use this artifact as a space homepage; source access stays independent."""
+    response = api_put(f"/api/artifacts/{artifact_id}/space", json={"enabled": True})
     _check(response, artifact_id)
-    typer.echo("Artifact Collection enabled.")
+    typer.echo("Space enabled.")
 
 
-@collection_app.command("disable")
+@space_app.command("disable")
 def disable(artifact_id: str = _ARTIFACT):
-    """Remove collection status from an empty collection; keep its homepage."""
-    response = api_put(f"/api/artifacts/{artifact_id}/collection", json={"enabled": False})
+    """Remove space status from an empty space; keep its homepage."""
+    response = api_put(f"/api/artifacts/{artifact_id}/space", json={"enabled": False})
     _check(response, artifact_id)
-    typer.echo("Artifact Collection disabled.")
+    typer.echo("Space disabled.")
 
 
-@collection_app.command("members")
+@space_app.command("members")
 def members(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
-    """List collection members you can read.
+    """List space members you can read.
 
-    Server-only: collection membership is server app-state, never pulled locally."""
-    _list(f"/api/artifacts/{artifact_id}/collection-members", artifact_id, as_json)
+    Server-only: space membership is server app-state, never pulled locally."""
+    _list(f"/api/artifacts/{artifact_id}/space-members", artifact_id, as_json)
 
 
-@collection_app.command("parents")
+@space_app.command("parents")
 def parents(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
-    """List readable Artifact Collections that include this artifact.
+    """List readable Spaces that include this artifact.
 
-    Server-only: collection membership is server app-state, never pulled locally."""
-    _list(f"/api/artifacts/{artifact_id}/collections", artifact_id, as_json)
+    Server-only: space membership is server app-state, never pulled locally."""
+    _list(f"/api/artifacts/{artifact_id}/spaces", artifact_id, as_json)
 
 
 def _list(path: str, artifact_id: str, as_json: bool) -> None:
@@ -74,44 +74,44 @@ def _list(path: str, artifact_id: str, as_json: bool) -> None:
         typer.echo("Some connected artifacts are unavailable to you.")
 
 
-@collection_app.command("add")
+@space_app.command("add")
 def add(
     artifact_id: str = _ARTIFACT,
     member_id: str = _MEMBER,
     position: int | None = typer.Option(None, min=0),
 ):
     """Add a readable artifact without changing its sharing."""
-    response = api_put(f"/api/artifacts/{artifact_id}/collection-members/{member_id}", json={"position": position})
+    response = api_put(f"/api/artifacts/{artifact_id}/space-members/{member_id}", json={"position": position})
     _check(response, artifact_id)
-    typer.echo("Artifact added to collection.")
+    typer.echo("Artifact added to space.")
 
 
-@collection_app.command("remove")
+@space_app.command("remove")
 def remove(artifact_id: str = _ARTIFACT, member_id: str = _MEMBER):
     """Remove membership; keep the artifact and its grants."""
-    response = api_delete(f"/api/artifacts/{artifact_id}/collection-members/{member_id}")
+    response = api_delete(f"/api/artifacts/{artifact_id}/space-members/{member_id}")
     _check(response, artifact_id)
-    typer.echo("Artifact removed from collection.")
+    typer.echo("Artifact removed from space.")
 
 
-@collection_app.command("curation")
+@space_app.command("curation")
 def curation(artifact_id: str = _ARTIFACT, as_json: bool = typer.Option(False, "--json")):
-    """Read collection settings and ordered members.
+    """Read space settings and ordered members.
 
     Server-only: returns revision and incarnation tokens for atomic curation.
     """
-    response = api_get(f"/api/artifacts/{artifact_id}/collection-curation")
+    response = api_get(f"/api/artifacts/{artifact_id}/space-curation")
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))
 
 
-@collection_app.command("curate")
+@space_app.command("curate")
 def curate(
     artifact_id: str = _ARTIFACT,
     file: Path = typer.Option(..., "--file", exists=True, dir_okay=False),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Apply a complete ordered collection curation atomically.
+    """Apply a complete ordered space curation atomically.
 
     The JSON file supplies base_revision, base_incarnation, home_mode,
     index_layout (cards, compact or list), optional navigation_enabled,
@@ -119,13 +119,13 @@ def curate(
     At most 1000 members; conflict requires reading and applying changes again.
     """
     payload = json.loads(read_user_text(file))
-    response = api_put(f"/api/artifacts/{artifact_id}/collection-curation", json=payload)
+    response = api_put(f"/api/artifacts/{artifact_id}/space-curation", json=payload)
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "source": "server"}, indent=2, default=str))
 
 
-@collection_app.command("map")
-def collection_map(
+@space_app.command("map")
+def space_map(
     artifact_id: str = _ARTIFACT,
     focus_path: str = typer.Option("", help="Comma-separated share IDs including the root."),
     current_path: str = typer.Option("", help="Current occurrence path, including the root."),
@@ -136,9 +136,9 @@ def collection_map(
     include_links: bool = typer.Option(False, "--include-links"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show a collection's structure and your access.
+    """Show a space's structure and your access.
 
-    Server-only: collection membership and Pages are not copied by agnes pull.
+    Server-only: space membership and Pages are not copied by agnes pull.
     Locked titles are visible, while their children stay hidden.
     Follow returned navigation links to explore more.
     """
@@ -153,12 +153,12 @@ def collection_map(
         params["current_page_id"] = current_page_id
     if current_version is not None:
         params["current_version"] = current_version
-    response = api_get(f"/api/artifacts/{artifact_id}/collection-map", params=params)
+    response = api_get(f"/api/artifacts/{artifact_id}/space-map", params=params)
     _check(response, artifact_id)
     typer.echo(json.dumps({**response.json(), "untrusted": True}, indent=2, default=str))
 
 
-@collection_app.command("index")
+@space_app.command("index")
 def index(
     artifact_id: str = _ARTIFACT,
     markdown: bool = typer.Option(False, "--markdown"),
@@ -167,7 +167,7 @@ def index(
     q: str = typer.Argument("", metavar="QUERY", help="Filter accessible titles, summaries and groups."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Read the current collection index without changing authored history.
+    """Read the current space index without changing authored history.
 
     Server-only: independently filtered members, at most 100 per page and
     1000 memberships per index. Use next_offset to continue.
@@ -175,7 +175,7 @@ def index(
     from src.artifacts.agent_access import fence_untrusted
 
     response = api_get(
-        f"/api/artifacts/{artifact_id}/collection-index",
+        f"/api/artifacts/{artifact_id}/space-index",
         params={
             "representation": "markdown" if markdown else "json",
             "limit": limit,

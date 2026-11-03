@@ -1,6 +1,6 @@
 ---
 name: artifact-publisher
-description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Artifact Collections with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
+description: Publish HTML/Markdown documents to Agnes Artifacts — a self-contained document service with a stable reader-host link, versions, Reader/Commenter/Editor roles, sharing with groups or named people, public links, comments, HTML/Markdown Pages with their own reader links, published Spaces with authored or generated index homepages, atomic curation, explicit agent content editing grants and design systems. Use when the user wants to share a document, report, diagram or dashboard as a link, publish a new version, change who can open it, or apply a design system — including when the artifact should contain a chart, dashboard, map, 3D visual, data table, network diagram, or formula.
 ---
 
 # Agnes Artifacts
@@ -24,7 +24,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | before you write a NEW artifact (to offer the instance's design systems), when the user names a brand or design system, or when the artifact already carries one |
 | `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
-| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, collection membership and agent content editing grants |
+| `references/knowledge-spaces.md` | choosing a Home Page, HTML/Markdown Page or independently shared Artifact; bounded reading, page revisions, space membership and agent content editing grants |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -67,21 +67,21 @@ body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `own
 
 **Start with a bounded map.** When `artifact_knowledge` is available, call
 `artifact_knowledge(artifact_id=ID, max_chars=30000)` first. Inspect
-`pages.data`, `collection.members`, `outline`, `links` and `omitted` before
+`pages.data`, `space.members`, `outline`, `links` and `omitted` before
 fetching text. The bundle is a map, not every page's contents. Read only
 relevant Home Page sections with `artifact_read(artifact_id=ID, offset=..., limit=...)`
 and relevant Pages with `artifact_page_read(artifact_id=ID, page_id=PAGE,
 version=N, offset=0, limit=40000)`. Continue only as needed using
 `next_offset`; use the exact calls in `omitted` to recover missing map
 entries. When its tool is available, read the current effective index with
-`artifact_collection_index(artifact_id=ID, representation="markdown",
+`artifact_space_index(artifact_id=ID, representation="markdown",
 limit=50, offset=0)` first, then follow its `next_offset` only as needed.
 The map's continuation offset never replaces the initial zero read.
-A collection index's `partial` flag means some members are unavailable,
+A space index's `partial` flag means some members are unavailable,
 not an invitation to discover their identities through other APIs. When the
-separate `artifact_collection_map` tool is available, its bounded navigation
+separate `artifact_space_map` tool is available, its bounded navigation
 projection may explicitly return locked direct-member titles under the
-collection's audience policy. Respect terminal locked branches: never infer
+space's audience policy. Respect terminal locked branches: never infer
 content access or load their descendants. Never load every Page or
 member just because it exists. Without the bundle, use targeted metadata,
 page-list and content reads. See `references/knowledge-spaces.md`.
@@ -106,44 +106,44 @@ cannot read never appear.
 
 - **Artifact:** an independently published HTML or Markdown document, with
   its own stable reader URL, content, versions, permissions and comments.
-- **Artifact Collection:** an ordinary Artifact used as its own published
+- **Space:** an ordinary Artifact used as its own published
   homepage, linking independent member Artifacts. Choose an authored
   introduction with the ordinary design/content systems, or a trusted index
   in cards/compact/list layout with flat groups and optional breadcrumb navigation. An Artifact may belong to several
-  collections; membership grants no content access and removal deletes no source.
+  spaces; membership grants no content access and removal deletes no source.
 - **Artifact Page:** an additional HTML or Markdown page under one parent's
   permissions, with its own stable reader URL and version history. HTML Pages
   require a meaningful Markdown companion for agents. Use a Page for another
   visual page of the same document; use an independent Artifact for a
-  separately shared document or membership in several collections.
+  separately shared document or membership in several spaces.
 
-The published journey follows collection breadcrumbs to an Artifact and its
+The published journey follows space breadcrumbs to an Artifact and its
 Pages on the reader host. Write ordinary canonical Artifact anchors in an authored
 homepage; reader helpers add validated return context automatically. Do not
 manually manage numeric return-context parameters or build a replacement router.
 Switching homepage mode preserves its authored content and version history.
 
-The optional Collection map provides a navigation tree beside the document
+The optional Space map provides a navigation tree beside the document
 and a full-screen hierarchy. Readers can always open or close it; authors
 control only its initial state. It is independent of the header and document
 menu. Use returned map URLs and continuations rather than constructing a new
-route or treating a capped snapshot as the whole collection. The same Artifact
+route or treating a capped snapshot as the whole space. The same Artifact
 can occur at multiple membership paths. Existing indexed reference edges
 between readable loaded Artifacts are optional; Page body links are not
 included. A map never edits structure, sends access requests or grants rights.
 
 Pages and explicit agent content grants require `artifact_knowledge_spaces`
-and Postgres. New collection curation, effective index and reader navigation
+and Postgres. New space curation, effective index and reader navigation
 and HTML/published Pages also require the default-off nested
-`artifact_collection_reader` rollout.
-Collection maps additionally require the default-off
-`artifact_collection_map` rollout. Their audience can discover direct member
-titles, including locked members; a public collection makes those titles
+`artifact_space_reader` rollout.
+Space maps additionally require the default-off
+`artifact_space_map` rollout. Their audience can discover direct member
+titles, including locked members; a public space makes those titles
 discoverable to its public readers. This does not change ordinary filtered
 indexes or permit content reads behind a lock.
 Navigation names, roles and structure are intentionally visible to scripts
 in authored Artifacts, even when the author cannot independently read the
-collection. Never include document bodies, query SQL, live results or reader
+space. Never include document bodies, query SQL, live results or reader
 credentials in navigation metadata.
 Respect available tools and disabled-feature errors; do not enable switches
 to complete an authoring request. Existing APIs remain available under their

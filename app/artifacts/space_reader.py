@@ -4,20 +4,20 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Request
 
-from app.artifacts.reader_auth import ReaderContext, resolve_collection_context, resolve_collection_members
+from app.artifacts.reader_auth import ReaderContext, resolve_space_context, resolve_space_members
 
 
 def project_reader_index(
     request: Request,
     ctx: ReaderContext,
-    collection: dict,
+    space: dict,
     memberships: list[dict],
     *,
     limit: int,
     offset: int,
     q: str = "",
 ) -> dict:
-    from src.artifacts.collection_index import project_index, validate_memberships
+    from src.artifacts.space_index import project_index, validate_memberships
     from src.artifacts.covers import cover_extension
     from src.repositories import artifacts_repo
 
@@ -25,7 +25,7 @@ def project_reader_index(
     share = str(ctx.artifact["share_id"])
     validate_memberships(memberships)
     metadata = artifacts.get_many_with_heads([row["member_artifact_id"] for row in memberships])
-    authorized = resolve_collection_members(request, ctx, metadata, repo=artifacts)
+    authorized = resolve_space_members(request, ctx, metadata, repo=artifacts)
 
     def resolve(member_id: str) -> dict | None:
         member = authorized.get(member_id)
@@ -36,7 +36,7 @@ def project_reader_index(
         cover_url = f"/p/{artifact['share_id']}/cover.{cover_extension(cover)}"
         return {**artifact, "summary": artifact.get("index_summary"), "cover_url": cover_url}
 
-    parent = resolve_collection_context(request, ctx)
+    parent = resolve_space_context(request, ctx)
     chain = (str(parent.get("path") or parent["share_id"]).split(",") if parent else []) + [share]
     if len(chain) > 8:
         chain = [share]
@@ -48,17 +48,17 @@ def project_reader_index(
             + "?"
             + urlencode(
                 {
-                    "collection": share,
-                    "collection_path": ",".join(chain),
-                    "collection_offset": offset,
-                    "collection_limit": limit,
-                    **({"collection_q": q} if q else {}),
+                    "space": share,
+                    "space_path": ",".join(chain),
+                    "space_offset": offset,
+                    "space_limit": limit,
+                    **({"space_q": q} if q else {}),
                 }
             )
         )
 
     projection = project_index(
-        collection,
+        space,
         ctx.artifact,
         memberships,
         resolve,
@@ -67,7 +67,7 @@ def project_reader_index(
         offset=offset,
         q=q,
     )
-    projection["navigation_enabled"] = bool(collection.get("navigation_enabled", True))
+    projection["navigation_enabled"] = bool(space.get("navigation_enabled", True))
     return projection
 
 
@@ -86,7 +86,7 @@ def index_url(
     if representation != "html":
         query["representation"] = representation
     if parent is not None:
-        from app.artifacts.pages import collection_context_query
+        from app.artifacts.pages import space_context_query
 
-        query.update(collection_context_query(parent))
+        query.update(space_context_query(parent))
     return "/p/" + quote(share_id, safe="") + "?" + urlencode(query)

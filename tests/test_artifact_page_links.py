@@ -56,7 +56,7 @@ class _Pages:
 @pytest.fixture
 def linked(reader_state, monkeypatch):
     state = {"on": True}
-    monkeypatch.setattr("src.artifacts.collections.reader_enabled", lambda: state["on"])
+    monkeypatch.setattr("src.artifacts.spaces.reader_enabled", lambda: state["on"])
     monkeypatch.setattr("src.repositories.artifact_pages_repo", lambda: _Pages())
     reader_state["service"].html = DOC.encode()
     return state
@@ -127,7 +127,7 @@ def test_stream_resolves_degrades_and_survives_any_chunking():
 
 
 def test_a_document_without_markers_is_identical_and_streamed():
-    data = (b"<p>" + b"x &amp; <b>y</b> " * 200_000 + b"</p>")
+    data = b"<p>" + b"x &amp; <b>y</b> " * 200_000 + b"</p>"
     chunks = [data[i : i + 65536] for i in range(0, len(data), 65536)]
     pulled = []
 

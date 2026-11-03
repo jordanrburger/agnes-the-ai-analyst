@@ -26,7 +26,7 @@ def _artifacts_env(monkeypatch):
     from app import switches
 
     real = switches.switch_value
-    on = {"artifact_knowledge_spaces", "artifact_collection_reader", "artifact_collection_map"}
+    on = {"artifact_knowledge_spaces", "artifact_space_reader", "artifact_space_map"}
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name in on else real(name))
     return store
 
@@ -120,34 +120,32 @@ def test_importing_artifact_is_not_served_by_the_reader_host(world):
     assert rc.get(f"/p/{art['share_id']}/v/1").status_code == 404
 
 
-def test_importing_artifact_is_not_found_as_collection(world):
+def test_importing_artifact_is_not_found_as_space(world):
     c, tok = world
     art = _publish(c, tok)
-    assert c.put(f"/api/artifacts/{art['id']}/collection", json={"enabled": True}, headers=tok).status_code == 204
-    assert c.get(f"/api/artifacts/{art['id']}/collection-members", headers=tok).status_code == 200
-    assert c.get(f"/api/artifacts/{art['id']}/collection-map", headers=tok).status_code == 200
+    assert c.put(f"/api/artifacts/{art['id']}/space", json={"enabled": True}, headers=tok).status_code == 204
+    assert c.get(f"/api/artifacts/{art['id']}/space-members", headers=tok).status_code == 200
+    assert c.get(f"/api/artifacts/{art['id']}/space-map", headers=tok).status_code == 200
     _set_state(art["id"], "importing")
-    assert c.get(f"/api/artifacts/{art['id']}/collection-members", headers=tok).status_code == 404
-    assert c.get(f"/api/artifacts/{art['id']}/collection-map", headers=tok).status_code == 404
-    assert c.get(f"/api/artifacts/{art['id']}/collection-index", headers=tok).status_code == 404
+    assert c.get(f"/api/artifacts/{art['id']}/space-members", headers=tok).status_code == 404
+    assert c.get(f"/api/artifacts/{art['id']}/space-map", headers=tok).status_code == 404
+    assert c.get(f"/api/artifacts/{art['id']}/space-index", headers=tok).status_code == 404
 
 
-def test_importing_member_is_left_out_of_its_collections(world):
+def test_importing_member_is_left_out_of_its_spaces(world):
     c, tok = world
-    collection = _publish(c, tok, title="Shelf")
+    space = _publish(c, tok, title="Shelf")
     member = _publish(c, tok, title="Book")
-    assert (
-        c.put(f"/api/artifacts/{collection['id']}/collection", json={"enabled": True}, headers=tok).status_code == 204
-    )
-    r = c.put(f"/api/artifacts/{collection['id']}/collection-members/{member['id']}", json={}, headers=tok)
+    assert c.put(f"/api/artifacts/{space['id']}/space", json={"enabled": True}, headers=tok).status_code == 204
+    r = c.put(f"/api/artifacts/{space['id']}/space-members/{member['id']}", json={}, headers=tok)
     assert r.status_code == 204, r.text
-    listed = c.get(f"/api/artifacts/{collection['id']}/collection-members", headers=tok).json()["data"]
+    listed = c.get(f"/api/artifacts/{space['id']}/space-members", headers=tok).json()["data"]
     assert [row["id"] for row in listed] == [member["id"]]
-    mapped = c.get(f"/api/artifacts/{collection['id']}/collection-map", headers=tok)
+    mapped = c.get(f"/api/artifacts/{space['id']}/space-map", headers=tok)
     assert mapped.status_code == 200 and member["id"] in mapped.text
     _set_state(member["id"], "importing")
-    assert c.get(f"/api/artifacts/{collection['id']}/collection-members", headers=tok).json()["data"] == []
-    nav = c.get(f"/api/artifacts/{collection['id']}/collection-map", headers=tok)
+    assert c.get(f"/api/artifacts/{space['id']}/space-members", headers=tok).json()["data"] == []
+    nav = c.get(f"/api/artifacts/{space['id']}/space-map", headers=tok)
     assert nav.status_code == 200 and member["id"] not in nav.text
 
 

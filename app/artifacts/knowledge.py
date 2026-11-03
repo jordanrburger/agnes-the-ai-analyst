@@ -230,7 +230,7 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
     ref = json.dumps(aid)
     return {
         "pages": (f"artifact_page_list(artifact_id={ref})", f"agnes artifact page list {aid}"),
-        "collection": (f"artifact_collection_members(artifact_id={ref})", f"agnes artifact collection members {aid}"),
+        "space": (f"artifact_space_members(artifact_id={ref})", f"agnes artifact space members {aid}"),
         "artifact": (f"artifact_get(artifact_id={ref})", f"agnes artifact show {aid} --json"),
         "outline": (
             f"artifact_read(artifact_id={ref}, offset=<heading offset>)",
@@ -253,8 +253,8 @@ def _calls(aid: str) -> dict[str, tuple[str, str]]:
 
 
 def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
-    from src.artifacts.collections import reader_enabled
-    from src.artifacts.collections import service as collections_service
+    from src.artifacts.spaces import reader_enabled
+    from src.artifacts.spaces import service as spaces_service
     from src.artifacts.pages import ArtifactPagesService
 
     aid = pub["id"]
@@ -275,14 +275,14 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
                 "cli": f"agnes artifact page read {aid} {page_id}",
             }
         )
-    collections = collections_service()
-    is_collection = collections.repo.get(aid) is not None
+    spaces = spaces_service()
+    is_space = spaces.repo.get(aid) is not None
     members, partial = (
-        collections.list_members(user=user, artifact_id=aid) if is_collection and not reader_enabled() else ([], False)
+        spaces.list_members(user=user, artifact_id=aid) if is_space and not reader_enabled() else ([], False)
     )
     reader_context = {}
-    if is_collection and reader_enabled():
-        projection = collections.knowledge_index(user=user, artifact_id=aid)
+    if is_space and reader_enabled():
+        projection = spaces.knowledge_index(user=user, artifact_id=aid)
         members = [item for group in projection["groups"] for item in group["items"]]
         partial = projection["partial"]
         reader_context = {
@@ -292,14 +292,14 @@ def space_context(svc: Any, user: Any, pub: dict, actor: dict) -> dict:
             "revision": projection["revision"],
             "index_error": projection.get("index_error"),
             "next_offset": projection["next_offset"],
-            "index_mcp": f'artifact_collection_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
-            "index_cli": f"agnes artifact collection index {aid} --markdown --offset 0",
+            "index_mcp": f'artifact_space_index(artifact_id={json.dumps(aid)}, representation="markdown", offset=0)',
+            "index_cli": f"agnes artifact space index {aid} --markdown --offset 0",
         }
     return {
         "pages": page_items,
-        "collection": {
+        "space": {
             **reader_context,
-            "is_collection": is_collection,
+            "is_space": is_space,
             "partial": partial,
             "members": [
                 {
@@ -359,14 +359,14 @@ def build(
     live = _live_data_block(pub, level)
 
     page_items = (space or {}).get("pages", [])
-    collection = (space or {}).get("collection", {"is_collection": False, "partial": False, "members": []})
-    if collection.get("index_mcp"):
-        calls["collection"] = (collection["index_mcp"], collection["index_cli"])
+    space = (space or {}).get("space", {"is_space": False, "partial": False, "members": []})
+    if space.get("index_mcp"):
+        calls["space"] = (space["index_mcp"], space["index_cli"])
     artifact_block, artifact_cuts = _artifact_block(svc, pub, latest)
     bundle: dict[str, Any] = {
         "artifact": artifact_block,
         "pages": {"total": len(page_items), "data": []},
-        "collection": {**collection, "members": []},
+        "space": {**space, "members": []},
         "outline": {**outline_meta, "headings": []},
         "decisions": {"current": [], "superseded_count": superseded},
         "comments": {"scope": listed.get("scope"), "counts": listed.get("counts"), "open": [], "recent": []},
@@ -380,7 +380,7 @@ def build(
 
     plan: list[tuple[str, str, list, str, str]] = [
         ("pages", "pages", page_items, "pages", "data"),
-        ("collection", "collection.members", collection["members"], "collection", "members"),
+        ("space", "space.members", space["members"], "space", "members"),
         ("outline", "outline.headings", headings, "outline", "headings"),
         ("decisions", "decisions", current, "decisions", "current"),
         ("comments.open", "comments.open", open_threads, "comments", "open"),
@@ -411,8 +411,8 @@ def build(
             bundle[key][slot] = kept
             if len(kept) < len(items):
                 omit(call, section, len(items) - len(kept), "budget")
-        if collection.get("index_error"):
-            omit("collection", "collection.members", 0, "cap")
+        if space.get("index_error"):
+            omit("space", "space.members", 0, "cap")
         for section in artifact_cuts:
             omit("artifact", section, 1, "truncated")
         if superseded:

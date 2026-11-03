@@ -9,11 +9,11 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Request
 
-from app.artifacts.reader_auth import ReaderContext, resolve_collection_context, resolve_collection_members
-from src.artifacts.collection_map import MapAccess
+from app.artifacts.reader_auth import ReaderContext, resolve_space_context, resolve_space_members
+from src.artifacts.space_map import MapAccess
 from src.artifacts.errors import InvalidContent
 
-ENTRY = "src/islands/collection-map/main.tsx"
+ENTRY = "src/islands/space-map/main.tsx"
 STATIC = Path(__file__).resolve().parents[1] / "web" / "static"
 SAFE_ASSET = re.compile(r"assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2|svg|png)$")
 
@@ -43,7 +43,7 @@ def bundle() -> tuple[str, set[str]]:
         tags += f'<script type="module" src="/static/spa/{manifest[ENTRY]["file"]}"></script>'
         return tags, assets
     except (OSError, ValueError, KeyError, TypeError):
-        return '<p role="alert">The collection map is unavailable. Please try again after the next update.</p>', set()
+        return '<p role="alert">The space map is unavailable. Please try again after the next update.</p>', set()
 
 
 def _path(request: Request, name: str) -> list[str] | None:
@@ -51,7 +51,7 @@ def _path(request: Request, name: str) -> list[str] | None:
     if not values:
         return None
     if len(values) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+){0,7}", values[0]):
-        raise InvalidContent("Use a collection path of at most eight artifacts")
+        raise InvalidContent("Use a space path of at most eight artifacts")
     return values[0].split(",")
 
 
@@ -73,7 +73,7 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
     repo = artifacts_repo()
 
     def authorize(metadata: dict[str, dict]) -> dict[str, MapAccess]:
-        resolved = resolve_collection_members(request, ctx, metadata, repo=repo)
+        resolved = resolve_space_members(request, ctx, metadata, repo=repo)
         if ctx.artifact_id in metadata and metadata[ctx.artifact_id].get("share_id") == ctx.share_id:
             resolved[ctx.artifact_id] = ctx
         levels = effective_levels(_without_admin(ctx.user), metadata, repo=repo) if ctx.user is not None else {}
@@ -102,13 +102,13 @@ def _authorize(request: Request, ctx: ReaderContext) -> Callable[[dict[str, dict
 def _choices(
     request: Request, ctx: ReaderContext, *, page_id: str | None, version: int | None, native: bool = False
 ) -> dict | None:
-    from src.repositories import artifact_collections_repo, artifacts_repo
+    from src.repositories import artifact_spaces_repo, artifacts_repo
 
     offset = _number(request, "parents_offset", 0, 100000)
     repo = artifacts_repo()
-    rows, more = artifact_collections_repo().navigation_collections(ctx.artifact_id, limit=50, offset=offset)
-    metadata = repo.get_many_with_heads([row["collection_artifact_id"] for row in rows])
-    readable = resolve_collection_members(request, ctx, metadata, repo=repo)
+    rows, more = artifact_spaces_repo().navigation_spaces(ctx.artifact_id, limit=50, offset=offset)
+    metadata = repo.get_many_with_heads([row["space_artifact_id"] for row in rows])
+    readable = resolve_space_members(request, ctx, metadata, repo=repo)
     path = "/p/" + quote(ctx.share_id, safe="")
     if page_id:
         path += "/pages/" + quote(page_id, safe="")
@@ -124,8 +124,8 @@ def _choices(
                 + "/map?"
                 + urlencode(
                     {
-                        "collection": member.share_id,
-                        "collection_path": member.share_id,
+                        "space": member.share_id,
+                        "space_path": member.share_id,
                         **({"current_page_id": page_id} if page_id else {}),
                         **({"current_version": version} if version is not None else {}),
                     }
@@ -135,9 +135,9 @@ def _choices(
                 + "?"
                 + urlencode(
                     {
-                        "collection": member.share_id,
-                        "collection_path": member.share_id,
-                        "collection_map": "open",
+                        "space": member.share_id,
+                        "space_path": member.share_id,
+                        "space_map": "open",
                     }
                 )
             ),
@@ -148,7 +148,7 @@ def _choices(
         return None
 
     def url(start: int) -> str:
-        query: dict[str, str | int] = {"choose_collection": "1", "parents_offset": start}
+        query: dict[str, str | int] = {"choose_space": "1", "parents_offset": start}
         if page_id:
             query["current_page_id"] = page_id
         if version is not None:
@@ -160,7 +160,7 @@ def _choices(
         "choices_next_url": url(offset + 50) if more else None,
         "choices_previous_url": url(max(0, offset - 50)) if offset else None,
         "current_url": path,
-        "initially_open": request.query_params.get("collection_map") == "open",
+        "initially_open": request.query_params.get("space_map") == "open",
         "nodes": [],
         "root": None,
     }
@@ -174,16 +174,16 @@ def project(
     version: int | None = None,
     native: bool = False,
 ) -> dict | None:
-    from src.artifacts.collection_map import map_enabled, snapshot
-    from src.repositories import artifact_collections_repo, artifacts_repo
+    from src.artifacts.space_map import map_enabled, snapshot
+    from src.repositories import artifact_spaces_repo, artifacts_repo
 
     if not map_enabled():
         return None
     repo = artifacts_repo()
-    collections = artifact_collections_repo()
+    spaces = artifact_spaces_repo()
     authorize = _authorize(request, ctx)
     rebased = False
-    if native and request.query_params.get("choose_collection") == "1":
+    if native and request.query_params.get("choose_space") == "1":
         return _choices(
             request,
             ctx,
@@ -201,7 +201,7 @@ def project(
     if native and (current_path is not None or focus_path is not None):
         root = ctx.artifact
     else:
-        parent = resolve_collection_context(request, ctx)
+        parent = resolve_space_context(request, ctx)
         if parent:
             ancestor_path = str(parent.get("path") or parent["share_id"]).split(",")
             root = repo.get_by_share_id(ancestor_path[0])
@@ -212,7 +212,7 @@ def project(
                 current_path = [ancestor_path[-1], ctx.share_id]
                 root = repo.get_by_share_id(ancestor_path[-1])
                 rebased = True
-        elif collections.get(ctx.artifact_id) is not None:
+        elif spaces.get(ctx.artifact_id) is not None:
             root = ctx.artifact
             current_path = [ctx.share_id]
         else:
@@ -262,7 +262,7 @@ def project(
                 node["action_label"] = "Request access"
     if rebased:
         value["root_rebased"] = True
-    hint = request.query_params.get("collection_map")
+    hint = request.query_params.get("space_map")
     if hint in {"open", "closed"}:
         value["initially_open"] = hint == "open"
     return value
@@ -273,16 +273,16 @@ def script(request: Request, ctx: ReaderContext, *, page_id: str | None = None, 
     if value is None:
         return b""
     payload = html.escape(json.dumps(value, separators=(",", ":")), quote=True)
-    return f'<script src="/_static/collection-map.js" data-collection-map="{payload}" defer></script>'.encode()
+    return f'<script src="/_static/space-map.js" data-space-map="{payload}" defer></script>'.encode()
 
 
 def native_html(value: dict) -> str:
     tags, _ = bundle()
     payload = json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Collection map</title>'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Space map</title>'
         + tags
-        + '</head><body><div class="container container--full"><main id="agnes-spa"></main></div><script id="collection-map-data" type="application/json">'
+        + '</head><body><div class="container container--full"><main id="agnes-spa"></main></div><script id="space-map-data" type="application/json">'
         + payload
         + "</script></body></html>"
     )

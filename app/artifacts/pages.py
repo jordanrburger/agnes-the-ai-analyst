@@ -757,28 +757,26 @@ site is not affected.</p>
     )
 
 
-def collection_return_path(parent: dict) -> str:
+def space_return_path(parent: dict) -> str:
     href = "/p/" + quote(parent["share_id"], safe="")
     query = {name: parent[name] for name in ("offset", "limit", "q") if name in parent}
     chain = str(parent.get("path") or parent["share_id"]).split(",")[:-1]
     if "position" in parent and not chain:
-        query["collection_position"] = parent["position"]
+        query["space_position"] = parent["position"]
     if chain:
-        query.update({"collection": chain[-1], "collection_path": ",".join(chain)})
+        query.update({"space": chain[-1], "space_path": ",".join(chain)})
     return href + ("?" + urlencode(query) if query else "")
 
 
-def collection_context_query(parent: dict) -> dict[str, str]:
-    query = {"collection": parent["share_id"]}
+def space_context_query(parent: dict) -> dict[str, str]:
+    query = {"space": parent["share_id"]}
     if parent.get("path"):
-        query["collection_path"] = parent["path"]
-    query.update(
-        {"collection_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent}
-    )
+        query["space_path"] = parent["path"]
+    query.update({"space_" + name: parent[name] for name in ("offset", "limit", "q", "position") if name in parent})
     return query
 
 
-def collection_reader_script_tag(
+def space_reader_script_tag(
     share_id: str,
     *,
     parent: dict | None,
@@ -788,16 +786,16 @@ def collection_reader_script_tag(
     navigation_enabled: bool = True,
     current_title: str | None = None,
     page_title: str | None = None,
-    collection_scope: bool = False,
+    space_scope: bool = False,
 ) -> str:
     attrs = f' data-share="{html.escape(share_id, quote=True)}"'
     chain = str(parent.get("path") or parent["share_id"]).split(",") if parent else []
-    attrs += f' data-collection-path="{html.escape(",".join(chain), quote=True)}"'
+    attrs += f' data-space-path="{html.escape(",".join(chain), quote=True)}"'
     if parent:
-        context_query = urlencode(collection_context_query(parent))
-        attrs += f' data-collection-query="{html.escape(context_query, quote=True)}"'
-    if collection_scope:
-        attrs += ' data-collection-scope="1"'
+        context_query = urlencode(space_context_query(parent))
+        attrs += f' data-space-query="{html.escape(context_query, quote=True)}"'
+    if space_scope:
+        attrs += ' data-space-scope="1"'
     if page_title is not None:
         attrs += ' data-page-reader="1"'
     if authored_home:
@@ -811,10 +809,10 @@ def collection_reader_script_tag(
             query = {}
             if index:
                 prefix = chain[:index]
-                query = {"collection": prefix[-1], "collection_path": ",".join(prefix)}
+                query = {"space": prefix[-1], "space_path": ",".join(prefix)}
             href = "/p/" + quote(item["share_id"], safe="")
             if index == len(ancestors) - 1:
-                href = collection_return_path(parent)
+                href = space_return_path(parent)
             elif query:
                 href += "?" + urlencode(query)
             crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(item["title"])}</a>')
@@ -822,19 +820,19 @@ def collection_reader_script_tag(
     if page_title is not None:
         href = "/p/" + quote(share_id, safe="")
         if parent is not None:
-            href += "?" + urlencode(collection_context_query(parent))
+            href += "?" + urlencode(space_context_query(parent))
         crumbs.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(title)}</a>')
         title = page_title
     crumbs.append(f'<span aria-current="page">{html.escape(title)}</span>')
     header = (
-        '<header class="pubcollection-return" data-agnes-chrome="">'
+        '<header class="pubspace-return" data-agnes-chrome="">'
         '<nav aria-label="Breadcrumb">'
         + '<span aria-hidden="true"> / </span>'.join(crumbs)
         + '</nav><span data-reader-menu-slot=""></span></header>'
         if navigation_enabled
         else ""
     )
-    return header + '<script src="/_static/collection-reader.js"' + attrs + "></script>"
+    return header + '<script src="/_static/space-reader.js"' + attrs + "></script>"
 
 
 def reader_document_list(
@@ -889,7 +887,7 @@ def reader_document_list(
     )
 
 
-def collection_index_page(
+def space_index_page(
     projection: dict,
     *,
     share_id: str,
@@ -952,9 +950,9 @@ def collection_index_page(
     )
     empty = (
         (
-            '<p role="status">No documents match. Clear the filter to see the collection.</p>'
+            '<p role="status">No documents match. Clear the filter to see the space.</p>'
             if q
-            else "<p>No documents are available on this page. Ask the collection owner about access or use the previous page.</p>"
+            else "<p>No documents are available on this page. Ask the space owner about access or use the previous page.</p>"
         )
         if count == 0
         else ""
@@ -969,18 +967,18 @@ def collection_index_page(
     body = (
         '<main class="pubindex">'
         f"<header><h1>{escape(projection['title'])}</h1>"
-        "<p>Explore the documents in this collection.</p>"
+        "<p>Explore the documents in this space.</p>"
         f'<a href="{escape(markdown_url, quote=True)}">Read as Markdown</a></header>'
         f'{filters}<div id="pubindex-documents" class="pubindex-{escape(projection["index_layout"], quote=True)}">'
         f"{''.join(groups)}{empty}</div>"
         f"{partial}{navigation}</main>"
-        + collection_reader_script_tag(
+        + space_reader_script_tag(
             share_id,
             parent=parent,
             authored_home=False,
             index_home=True,
             home_title=str(projection["title"]),
-            collection_scope=True,
+            space_scope=True,
             navigation_enabled=bool(
                 parent.get("navigation_enabled", True) if parent else projection.get("navigation_enabled", True)
             ),
@@ -1041,8 +1039,8 @@ def reader_menu_script_tag(
     edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
-    collection_parent: dict | None = None,
-    collection_home: bool = False,
+    space_parent: dict | None = None,
+    space_home: bool = False,
     copy_path: str | None = None,
     page_id: str | None = None,
     pages_url: str | None = None,
@@ -1152,12 +1150,12 @@ def reader_menu_script_tag(
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:
         attrs += ' data-numbers="1"'
-    if collection_parent is not None:
-        return_path = collection_return_path(collection_parent)
-        attrs += f' data-collection-title="{html.escape(collection_parent["title"], quote=True)}"'
-        attrs += f' data-collection-return="{html.escape(return_path, quote=True)}"'
-    if collection_home:
-        attrs += ' data-collection-home="1"'
+    if space_parent is not None:
+        return_path = space_return_path(space_parent)
+        attrs += f' data-space-title="{html.escape(space_parent["title"], quote=True)}"'
+        attrs += f' data-space-return="{html.escape(return_path, quote=True)}"'
+    if space_home:
+        attrs += ' data-space-home="1"'
     if page_id:
         attrs += f' data-page="{html.escape(page_id, quote=True)}"'
     if pages_url:

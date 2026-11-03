@@ -3672,7 +3672,7 @@ class ArtifactsPgRepository:
 
     def navigation_links(self, artifact_ids: list[str], *, limit: int = 800) -> list[dict[str, Any]]:
         if len(artifact_ids) > 400 or not 1 <= limit <= 1000:
-            raise ValueError("Invalid collection navigation link limit")
+            raise ValueError("Invalid space navigation link limit")
         if not artifact_ids:
             return []
         with self._engine.connect() as conn:

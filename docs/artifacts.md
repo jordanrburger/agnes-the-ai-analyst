@@ -547,7 +547,7 @@ With `features.artifact_settings_redesign` enabled, the artifact menu opens a fo
 
 The sharing draft uses existing endpoints. Groups and people are written together; audience, public visibility and password changes are independent commits. The client checks for changed access before saving, applies restrictions before grants and broadens access only after prerequisites succeed. A failed operation stops later writes, refreshes actual access and keeps pending edits. No rollback or atomic whole-form transaction is implied. A concurrent change after the preflight remains subject to existing endpoint locking; there is no client revision precondition. With the rollout switch off, the existing sharing surface remains available.
 
-Mark as final records that the current published version has completed a creation phase. It does not publish a working copy or change the audience. Final remains editable: new versions, Pages, version selection and collection curation keep their usual permission and concurrency checks without requiring reopening as Draft. Changes do not silently reset Final to Draft. Final is neither approval nor a snapshot of live data; publishing still follows the current-version policy. With the switch off, existing Final content protection remains in force.
+Mark as final records that the current published version has completed a creation phase. It does not publish a working copy or change the audience. Final remains editable: new versions, Pages, version selection and space curation keep their usual permission and concurrency checks without requiring reopening as Draft. Changes do not silently reset Final to Draft. Final is neither approval nor a snapshot of live data; publishing still follows the current-version policy. With the switch off, existing Final content protection remains in force.
 
 An owner webhook can explicitly subscribe to `final` while this feature is enabled. A committed Draft-to-Final transition queues an existing signed `artifact.changed` delivery with `kinds: ["final"]`, `status: "final"` and the `version_number` captured at that transition. Re-saving Final or publishing a later update does not repeat the phase-completion event. Existing `version` subscriptions can observe later updates. Defaults are unchanged, and ordinary reader watches do not subscribe to this event. Deliveries use the existing best-effort enqueue and retry pipeline; consumers must deduplicate by event identity and fetch the specified version rather than assume the head is unchanged. No Library or external catalog publisher is installed by enabling the feature.
 
@@ -3221,7 +3221,7 @@ switch).
 - **Deny by default.** An artifact with `import_state IS NOT NULL` answers as
   not found on every read path: `ArtifactsPgRepository.get`, `get_many`,
   `get_by_share_id`, `get_in`, the list, facets and search predicate
-  (`_list_view_where`), the reader host, the knowledge bundle, collection
+  (`_list_view_where`), the reader host, the knowledge bundle, space
   members and map, links, the event feed, the notifications inbox, the workflow
   authority routes, workflow run reconciliation and the summary and code-review
   jobs. The barrier does
@@ -5318,7 +5318,7 @@ Content and metadata remain untrusted author data. REST lives under
 `artifact_page_create`, `artifact_page_publish`, `artifact_page_trash`,
 `artifact_page_restore` and `artifact_page_versions`. Storage is Postgres-only.
 
-The nested `artifact_collection_reader` rollout adds self-contained HTML
+The nested `artifact_space_reader` rollout adds self-contained HTML
 publication and published reader URLs for Pages. Creation and publication
 accept exactly `markdown`, or `html` with a nonblank `markdown_source`
 companion. The existing artifact builder and atomic Page reservation,
@@ -5347,20 +5347,20 @@ those capabilities are bound to a different document/version. Rich inline
 HTML, CSS, JavaScript, SVG and data images remain supported. Page-specific
 live-data capabilities require a separate author/version/review contract.
 
-### Artifact Collections
+### Spaces
 
 With `artifact_knowledge_spaces` enabled, an ordinary artifact can be an
-Artifact Collection: a homepage with its own content, versions, comments and
+Space: a homepage with its own content, versions, comments and
 sharing, linked to several independently permissioned artifacts. An artifact
-may belong to several Artifact Collections. This is distinct from a Library
-Collection, which contains Documents.
+may belong to several Spaces. This is distinct from a Library
+Space, which contains Documents.
 
 Membership grants no content access to the homepage or its members. Editors of the
 homepage can add artifacts they can read, remove membership and set its order.
-Each read checks current access to every member and parent collection. The
+Each read checks current access to every member and parent space. The
 ordinary listing returns readable items and a `partial` flag when something is
 unavailable, without exposing unavailable titles, identifiers or contents.
-Initial collections use links, with no live embeds. Authored homepage text is
+Initial spaces use links, with no live embeds. Authored homepage text is
 shared under the homepage's own permissions.
 
 Grant missing source access explicitly through the source artifact's existing
@@ -5368,73 +5368,73 @@ Share dialog or access-request flow. Only its owner or an admin can grant it;
 being an Editor of the homepage is insufficient. Removing membership neither
 deletes the member nor revokes a separate grant.
 
-REST uses `/api/artifacts/{id}/collection`, `/collection-members` and
-`/collections`; MCP provides `artifact_collection_set`,
-`artifact_collection_members`, `artifact_collection_member_add`,
-`artifact_collection_member_remove` and `artifact_collections`. The feature
-uses Postgres-only collection and membership rows; disabling a collection
+REST uses `/api/artifacts/{id}/space`, `/space-members` and
+`/spaces`; MCP provides `artifact_space_set`,
+`artifact_space_members`, `artifact_space_member_add`,
+`artifact_space_member_remove` and `artifact_spaces`. The feature
+uses Postgres-only space and membership rows; disabling a space
 requires removing its members first.
 
-#### Published collection reader
+#### Published space reader
 
-The nested `artifact_collection_reader` rollout switch adds authored or
-automatic collection homepages. Existing collections remain authored, with
+The nested `artifact_space_reader` rollout switch adds authored or
+automatic space homepages. Existing spaces remain authored, with
 unchanged document identities, source versions and grants. The automatic
 index uses current membership and current accessible metadata, not a stored
 audience-specific version. Numbered versions, raw content, source and exports
 retain the authored document contract.
 
-Collection curation changes mode, cards/compact/list layout, navigation
+Space curation changes mode, cards/compact/list layout, navigation
 visibility, flat groups and order
-atomically. Clients send both the current revision and collection incarnation;
+atomically. Clients send both the current revision and space incarnation;
 a stale client or an incomplete membership view receives a conflict instead
 of replacing another editor's organization or deleting unseen members.
 Legacy membership mutations invalidate the same revision. Grouping happens
 after per-member authorization; inaccessible members do not expose their
 titles, identifiers, covers, group names or positions.
 
-Published member links may carry a collection share identifier as optional
+Published member links may carry a space share identifier as optional
 navigation context. The reader first authorizes the member normally, then
-checks the collection through reader-host access policy and verifies current
+checks the space through reader-host access policy and verifies current
 direct membership. Invalid optional context leaves the authorized standalone
 document available without protected parent metadata. The context never
 supplies member permissions or a password grant. Return navigation works
 independently of the optional reader menu. The reader menu uses the same
-validated parent context and identifies collection homepages. Copy-link,
+validated parent context and identifies space homepages. Copy-link,
 AI-copy and management links are built from the shown version and the
 validated navigation context; arbitrary query parameters and URL-fragment
 form state are not propagated. Management independently matches any incoming
-collection identifier against authorized collection memberships before
+space identifier against authorized space memberships before
 showing a parent title or navigation link.
 
-Ordinary same-reader-host artifact anchors in an authored collection homepage
+Ordinary same-reader-host artifact anchors in an authored space homepage
 gain this context without exposing a reader-private member list to author
 code. Arbitrary JavaScript navigation is outside that anchor enhancement.
 Keep the existing opaque sandbox, author/live-data gates and immutable source
 bytes. A separate effective index read provides current accessible membership
 to agents as Markdown; it is not an authored version export.
 
-Collection membership remains many-to-many, including collections as members.
-An optional `collection_path` contains at most eight unique share IDs in
+Space membership remains many-to-many, including spaces as members.
+An optional `space_path` contains at most eight unique share IDs in
 root-to-immediate-parent order, comma-delimited, ending with the legacy
-`collection` parameter. It is bounded to 1031 decoded characters. The reader
-checks each edge right-to-left for independent read access, live collection
+`space` parameter. It is bounded to 1031 decoded characters. The reader
+checks each edge right-to-left for independent read access, live space
 status and current direct membership, retaining only a contiguous valid
 suffix. Invalid extra context falls back to independent legacy-parent
-validation; duplicate `collection` inputs supply no context. It never searches
+validation; duplicate `space` inputs supply no context. It never searches
 the membership graph, assigns a permanent parent or reveals rejected prefixes.
 Ancestor links truncate the trail. Immediate-parent view hints do not become
 hints for a different ancestor; nested return links omit the overloaded
 scroll-position hint while retaining index offset/filter.
 
-The first validated collection controls `navigation_enabled` for that route;
-a directly opened collection uses its own preference. The header stays in
+The first validated space controls `navigation_enabled` for that route;
+a directly opened space uses its own preference. The header stays in
 normal document flow and hides during presentation. With the artifact's
 `reader_menu` enabled, its existing menu button moves into the header; when
 navigation is disabled, the same menu remains floating. Both settings are
 independent, as is required tracking disclosure. A directly opened Page of a
-collection uses that collection's navigation preference. A Page of an ordinary
-artifact without collection context follows its owning artifact's `reader_menu`.
+space uses that space's navigation preference. A Page of an ordinary
+artifact without space context follows its owning artifact's `reader_menu`.
 Current breadcrumbs have no homepage
 self-link. Contextual Manage preserves `version` for a pinned artifact or
 `page` plus `page_version` for a pinned Page; management editing still loads
@@ -5445,14 +5445,14 @@ through management, but blocks their editing until HTML authoring is enabled
 again. It never changes an HTML draft into Markdown implicitly. Existing
 Markdown Pages remain editable.
 
-The curation contract is `GET`/`PUT /api/artifacts/{id}/collection-curation`.
+The curation contract is `GET`/`PUT /api/artifacts/{id}/space-curation`.
 Read `revision` and `incarnation`, then supply `base_revision` and
 `base_incarnation` with the complete ordered member array when saving.
-The incarnation distinguishes a newly enabled collection from a previously
+The incarnation distinguishes a newly enabled space from a previously
 disabled one, even when its numeric revision starts again. Curation and the
 effective index support at most 1,000 source memberships. Oversized curation
 writes are rejected; reading an oversized index receives an explicit
-`collection_index_too_large` conflict rather than a silently truncated
+`space_index_too_large` conflict rather than a silently truncated
 overview. Legacy membership operations retain their existing contract.
 
 `index_layout` accepts `cards`, `compact` or `list`; `navigation_enabled`
@@ -5461,12 +5461,12 @@ it, or supplying null, preserves the stored value for older clients. Both
 fields participate in the same revision/incarnation comparison as membership
 organization. The knowledge bundle also advertises them.
 
-`GET /api/artifacts/{id}/collection-index` returns the caller's effective
+`GET /api/artifacts/{id}/space-index` returns the caller's effective
 index as JSON or with `representation=markdown`. Visible pagination uses
 `limit` from 1 to 100 and `offset`, with `next_offset` when more remain.
-The CLI exposes `artifact collection curation`, `curate` and `index`; MCP
-exposes `artifact_collection_curation`, `artifact_collection_curate` and
-`artifact_collection_index`. The knowledge bundle advertises the effective
+The CLI exposes `artifact space curation`, `curate` and `index`; MCP
+exposes `artifact_space_curation`, `artifact_space_curate` and
+`artifact_space_index`. The knowledge bundle advertises the effective
 index read separately from continuation.
 
 The optional `q` value filters current accessible titles, summaries and group
@@ -5480,18 +5480,18 @@ On the reader host, an index-mode homepage also supports
 and member checks as its HTML. This is separate from the main-origin API's
 caller policy. An authored homepage does not expose that effective-index
 representation. Normal source and export routes retain authored content.
-Contextual member links can carry bounded collection position and pagination
+Contextual member links can carry bounded space position and pagination
 hints; they control only the verified return location, never authorization.
 
 Reader cover requests support allowlisted 480/960-pixel WebP variants when
-the collection reader rollout is enabled. Authorization precedes both source
+the space reader rollout is enabled. Authorization precedes both source
 and cached-variant reads. Invalid widths and rollout-off requests preserve
 the original cover response.
 
-#### Artifact Collection map
+#### Space map
 
-The additional `artifact_collection_map` rollout requires both
-`artifact_knowledge_spaces` and `artifact_collection_reader`. It adds an
+The additional `artifact_space_map` rollout requires both
+`artifact_knowledge_spaces` and `artifact_space_reader`. It adds an
 optional reader navigation tree and a full-screen visual map of the same
 current hierarchy. The map follows membership and Page ownership; it is not
 the Artifact connections graph or a global Knowledge Graph.
@@ -5500,15 +5500,15 @@ The author controls only whether the map starts open. Readers can open or
 close it independently of the breadcrumb header and document menu, including
 on an authored HTML homepage. The sidebar leaves authored content intact.
 Opening a direct ordinary Artifact offers its independently readable parent
-collections when more than one is available; it does not disclose private
+spaces when more than one is available; it does not disclose private
 parent names merely because the Artifact itself is readable. A direct
-collection can use itself as the map root. Explicit validated arrival context
+space can use itself as the map root. Explicit validated arrival context
 takes precedence.
 
 This projection has an explicit metadata-sharing policy: anyone who can open
-a collection's map may see the current titles of its live direct members,
+a space's map may see the current titles of its live direct members,
 including locked members. This includes anonymous readers of an intentionally
-public collection. Membership still grants no content access. A locked branch
+public space. Membership still grants no content access. A locked branch
 is terminal: no descendant titles, Pages, source, grants or descendant counts
 are read or returned. Password and sign-in challenges remain distinct from
 missing permission; eligible readers use the existing access-request page.
@@ -5526,7 +5526,7 @@ Page and reference reads. A focused branch applies its limit and offset
 independently to its Pages and members; each continuation advances both
 slices until both lists are exhausted. The limit is not a combined row count. Current ancestors have priority, and clipped
 branches or pages have explicit continuation links in the full-screen map.
-The existing eight-ancestor route bound remains; a deeper collection can be
+The existing eight-ancestor route bound remains; a deeper space can be
 opened as a new root. A limited snapshot is never presented as a complete
 inventory. Ordinary reference/related edges start hidden and connect only
 readable Artifacts already loaded in the current map. They use the existing
@@ -5534,8 +5534,8 @@ Artifact reference index, which does not index Page body links.
 
 Navigation metadata is intentionally available to the JavaScript of authored
 Artifacts that render the map, even when that Artifact's author cannot read
-the collection through their own account. This includes names, roles,
-hierarchy, Page titles, identifiers, links, groups and order. Collection
+the space through their own account. This includes names, roles,
+hierarchy, Page titles, identifiers, links, groups and order. Space
 participation authorizes that metadata presentation; it does not add grants
 to the author's account. A reader-visible map is not confidential from code
 running in that document, whether the navigation is open or closed.
@@ -5552,15 +5552,15 @@ are rendered as text.
 
 ### Knowledge bundle
 
-An oversized legacy collection does not block the rest of its knowledge
-bundle. `collection.index_error="collection_index_too_large"` marks the
+An oversized legacy space does not block the rest of its knowledge
+bundle. `space.index_error="space_index_too_large"` marks the
 unavailable effective index; the bundle retains other content/history and a
 bounded, independently authorized member preview. The preview examines at
 most 1000 membership rows and includes at most 100 readable members before
-the normal knowledge-size budget. `partial=true` and a `collection.members`
+the normal knowledge-size budget. `partial=true` and a `space.members`
 cap omission make this incomplete state explicit; its count of zero means
 unquantified omission, not zero omitted members. Effective index reads still
-refuse collections above the supported cap. Read selected preview members
+refuse spaces above the supported cap. Read selected preview members
 normally; do not retry the unsupported index or remove members automatically.
 
 
@@ -6287,9 +6287,9 @@ binary archive.
   artifacts (never recreated as edges); `projections[]` lists every generated
   reading file with its sha256; `excluded` is the fixed list of everything
   deliberately not carried (sharing, links, passwords, webhooks, live-data
-  settings, actions and expiry). `links[]` also names the collections this
-  artifact belongs to (`collection_member_of`) and, for a collection, its members
-  (`collection_member`), as informational external references that an import
+  settings, actions and expiry). `links[]` also names the spaces this
+  artifact belongs to (`space_member_of`) and, for a space, its members
+  (`space_member`), as informational external references that an import
   never recreates and lists in its report.
 - **Two scopes, one format.** `scope=history` (the default) carries every retained
   revision of every Page including trashed ones, and every comment, reply and
@@ -6366,8 +6366,8 @@ binary archive.
   so a member whose bytes spell a declared name is that name (its content is still
   checksum-verified); a name that only exists in its cp437 spelling is not something
   the exporter writes. Two declared paths that collide after NFC or case folding are
-  refused. A schema 1 archive is refused as `422 unsupported_schema` ("re-export from the
-  source instance"); schema 1 files stay valid downloads but are not imported. The manifest must be strict JSON
+  refused. A schema 1 or 2 archive is refused as `422 unsupported_schema` ("re-export from the
+  source instance"); schema 1 and 2 files stay valid downloads but are not imported. The manifest must be strict JSON
   (no NaN or Infinity, no unpaired surrogates, no NUL characters, at most 64
   levels deep, `schema` an integer). NUL bytes inside stored documents are
   allowed because the server itself stores them. Checksums prove integrity, not
@@ -6400,7 +6400,7 @@ only.
 - **Checked before anything is stored.** `validate_archive` plus an import-specific
   pass (NUL characters, unpaired surrogates, titles, notes, summaries, comment,
   reply and decision text and limits, selectors, statuses, version counts against
-  `max_live_versions`, HTML Pages only while the Collection reader is on) run on the
+  `max_live_versions`, HTML Pages only while the Space reader is on) run on the
   spooled upload; a failure answers `422 archive_invalid` naming the file or field
   and creates no row. The worker validates the stored copy again.
 - **Retry safety.** The sha256 of the uploaded bytes is the import digest: the same
@@ -6457,7 +6457,7 @@ only.
   here is not linked by accident. The report lists every such link and every `/_static/` asset the
   content uses that this instance does not serve.
 - **Completion** is one short transaction: settings, head (`head_mode`/`head_version`
-  mapped), Page position, head and trash state, the cover and the collection settings
+  mapped), Page position, head and trash state, the cover and the space settings
   are applied, `import_state` is cleared and `import_progress` is replaced by the report.
   The one `artifact.imported` audit row (export id, size, counts) and an
   `artifacts-import-finalize` job are written in that same transaction; the finalizer queues the search and

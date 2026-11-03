@@ -1,12 +1,12 @@
 (function () {
   'use strict';
-  var script = document.querySelector('script[data-collection-map-url],script[data-collection-map]');
-  if (!script || document.querySelector('[data-agnes-collection-map-host]')) return;
+  var script = document.querySelector('script[data-space-map-url],script[data-space-map]');
+  if (!script || document.querySelector('[data-agnes-space-map-host]')) return;
   var data;
-  var mapUrl = script.getAttribute('data-collection-map-url');
-  try { data = mapUrl ? { url: mapUrl } : JSON.parse(script.getAttribute('data-collection-map')); } catch (_) { return; }
+  var mapUrl = script.getAttribute('data-space-map-url');
+  try { data = mapUrl ? { url: mapUrl } : JSON.parse(script.getAttribute('data-space-map')); } catch (_) { return; }
   var host = document.createElement('div');
-  host.setAttribute('data-agnes-collection-map-host', '');
+  host.setAttribute('data-agnes-space-map-host', '');
   host.setAttribute('data-agnes-chrome', '');
   var shadow = host.attachShadow({ mode: 'open' });
   var style = document.createElement('style');
@@ -32,21 +32,21 @@
   if (mapUrl) {
     var target = safeHref(mapUrl);
     if (!target || new URL(target).origin !== location.origin) return;
-    var control = link('Collection map', target, { id: 'toggle', 'aria-label': 'Open collection map' });
+    var control = link('Space map', target, { id: 'toggle', 'aria-label': 'Open space map' });
     control.style.cssText = 'pointer-events:auto;border:1px solid var(--ds-border,ButtonBorder);border-radius:6px;background:var(--ds-surface,Canvas);color:var(--ds-text-link,LinkText);padding:8px 12px;text-decoration:none';
     shadow.appendChild(control);
     document.body.appendChild(host);
     return;
   }
-  var toggle = element('button', 'Collection map', { id: 'toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'panel' });
-  var panel = element('section', '', { id: 'panel', 'aria-label': 'Collection map', hidden: '' });
-  var backdrop = element('button', '', { id: 'backdrop', type: 'button', 'aria-label': 'Close collection map', tabindex: '-1', hidden: '' });
+  var toggle = element('button', 'Space map', { id: 'toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'panel' });
+  var panel = element('section', '', { id: 'panel', 'aria-label': 'Space map', hidden: '' });
+  var backdrop = element('button', '', { id: 'backdrop', type: 'button', 'aria-label': 'Close space map', tabindex: '-1', hidden: '' });
   var heading = element('header');
-  heading.appendChild(element('h2', 'Collection map'));
-  var close = element('button', 'Close', { type: 'button', 'aria-label': 'Close collection map' });
+  heading.appendChild(element('h2', 'Space map'));
+  var close = element('button', 'Close', { type: 'button', 'aria-label': 'Close space map' });
   heading.appendChild(close);
   panel.appendChild(heading);
-  var nav = element('nav', '', { 'aria-label': 'Collection structure' });
+  var nav = element('nav', '', { 'aria-label': 'Space structure' });
   panel.appendChild(nav);
   var open = false;
   var wasMobile = false;
@@ -79,15 +79,15 @@
     else if (!event.shiftKey && shadow.activeElement === last) { event.preventDefault(); first.focus(); }
   });
   if (data.choices) {
-    nav.appendChild(element('p', 'This artifact belongs to collections. Choose where to explore it.'));
+    nav.appendChild(element('p', 'This artifact belongs to spaces. Choose where to explore it.'));
     var choices = element('ul');
     data.choices.forEach(function (choice) {
       var item = element('li'); item.appendChild(link(choice.title, choice.url)); choices.appendChild(item);
     });
     nav.appendChild(choices);
-    if (data.choices_next_url) nav.appendChild(link('More collections', data.choices_next_url));
+    if (data.choices_next_url) nav.appendChild(link('More spaces', data.choices_next_url));
   } else {
-    if (data.root_rebased) nav.appendChild(element('p', 'This map starts at the nearest collection because the full incoming path exceeds the navigation depth.'));
+    if (data.root_rebased) nav.appendChild(element('p', 'This map starts at the nearest space because the full incoming path exceeds the navigation depth.'));
     var children = new Map();
     (data.nodes || []).forEach(function (node) {
       var key = node.parent_id || '';
@@ -106,7 +106,7 @@
           else row.appendChild(element('small', 'Access required'));
         } else {
           row.appendChild(link(node.title, node.url, node.current ? { 'aria-current': 'page' } : {}));
-          row.appendChild(element('small', (node.kind === 'page' ? 'Page' : node.kind === 'collection' ? 'Collection' : 'Artifact') + (node.role ? ' · ' + node.role : '') + (node.current ? ' · You are here' : '') + (node.cycle ? ' · Already on this path' : '')));
+          row.appendChild(element('small', (node.kind === 'page' ? 'Page' : node.kind === 'space' ? 'Space' : 'Artifact') + (node.role ? ' · ' + node.role : '') + (node.current ? ' · You are here' : '') + (node.cycle ? ' · Already on this path' : '')));
         }
         var descendants = children.get(node.id);
         if (!node.locked && descendants && descendants.length) {
@@ -114,11 +114,11 @@
           details.open = !!(node.ancestor || node.current || !node.parent_id);
           var summary = element('summary'); summary.appendChild(row); details.appendChild(summary);
           var next = new Set(seen); next.add(node.id); details.appendChild(branch(node.id, next));
-          if (node.explore_url) details.appendChild(link(node.path.length >= 8 && node.kind === 'collection' ? 'Open as a new map root' : 'Explore this branch in full map', node.explore_url));
+          if (node.explore_url) details.appendChild(link(node.path.length >= 8 && node.kind === 'space' ? 'Open as a new map root' : 'Explore this branch in full map', node.explore_url));
           item.appendChild(details);
         } else {
           item.appendChild(row);
-          if (!node.locked && node.explore_url) item.appendChild(link(node.path.length >= 8 && node.kind === 'collection' ? 'Open as a new map root' : node.has_more ? 'Explore more' : 'Explore this branch', node.explore_url));
+          if (!node.locked && node.explore_url) item.appendChild(link(node.path.length >= 8 && node.kind === 'space' ? 'Open as a new map root' : node.has_more ? 'Explore more' : 'Explore this branch', node.explore_url));
         }
         list.appendChild(item);
       });
@@ -127,7 +127,7 @@
     nav.appendChild(branch('', new Set()));
     var actions = element('div', '', { class: 'actions' });
     actions.appendChild(link('Open full map', data.map_url));
-    if (data.root && data.root.settings_url) actions.appendChild(link('You own this collection · Edit settings', data.root.settings_url));
+    if (data.root && data.root.settings_url) actions.appendChild(link('You own this space · Edit settings', data.root.settings_url));
     panel.appendChild(actions);
     if (data.partial || data.has_more) panel.appendChild(element('p', 'This is a preview. Open the full map to explore more.'));
   }
@@ -140,7 +140,7 @@
     try {
       var url = new URL(anchor.href, location.href);
       if (url.origin !== location.origin || !/^\/p\/[A-Za-z0-9_-]+(?:\/pages\/[A-Za-z0-9_-]+)?(?:\/v\/[0-9]+)?$/.test(url.pathname)) return;
-      url.searchParams.set('collection_map', open ? 'open' : 'closed');
+      url.searchParams.set('space_map', open ? 'open' : 'closed');
       anchor.href = url.href;
     } catch (_) {}
   }, true);

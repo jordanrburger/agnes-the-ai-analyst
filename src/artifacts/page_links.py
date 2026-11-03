@@ -78,7 +78,7 @@ class PageLinkResolver:
             return None
         if target == HOME:
             return self._base
-        from src.artifacts.collections import reader_enabled
+        from src.artifacts.spaces import reader_enabled
 
         if not reader_enabled():
             return None

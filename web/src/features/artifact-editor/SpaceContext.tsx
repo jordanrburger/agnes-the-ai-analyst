@@ -3,21 +3,21 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { GroupHeading, ListRow, ListSearch, Note } from '../../patterns'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
-import { errorCode, KEYS, type CollectionItem, type EditorApi } from './api'
+import { errorCode, KEYS, type SpaceItem, type EditorApi } from './api'
 import type { SwitchResult } from './pages'
 
 export interface Listing {
-  data: readonly CollectionItem[]
+  data: readonly SpaceItem[]
   partial: boolean
 }
 
-export function memberLink(item: CollectionItem): { href: string; newTab: boolean } {
+export function memberLink(item: SpaceItem): { href: string; newTab: boolean } {
   return item.url
     ? { href: item.url, newTab: true }
     : { href: `/artifacts/${encodeURIComponent(item.id)}`, newTab: false }
 }
 
-export function useCollectionContext(
+export function useSpaceContext(
   api: EditorApi,
   artifactId: string | null,
   enabled: boolean,
@@ -25,23 +25,23 @@ export function useCollectionContext(
 ) {
   const members = useQuery({
     queryKey: KEYS.members(artifactId ?? ''),
-    queryFn: () => api.collectionMembers(artifactId ?? ''),
+    queryFn: () => api.spaceMembers(artifactId ?? ''),
     enabled: enabled && artifactId !== null,
     retry: false,
     staleTime: 60_000,
   })
   const memberships = useQuery({
     queryKey: KEYS.memberships(artifactId ?? ''),
-    queryFn: () => api.collections(artifactId ?? ''),
+    queryFn: () => api.spaces(artifactId ?? ''),
     enabled: enabled && artifactId !== null,
     retry: false,
     staleTime: 60_000,
   })
-  const isCollection = members.isSuccess
+  const isSpace = members.isSuccess
   const homeMode = useQuery({
     queryKey: KEYS.homeMode(artifactId ?? ''),
     queryFn: () => api.homeMode(artifactId ?? ''),
-    enabled: enabled && artifactId !== null && isCollection && readerOn,
+    enabled: enabled && artifactId !== null && isSpace && readerOn,
     retry: false,
     staleTime: 60_000,
   })
@@ -62,20 +62,20 @@ export function useCollectionContext(
 export function showsIndexNote(input: {
   pageId: string | null
   readerOn: boolean
-  isCollection: boolean
+  isSpace: boolean
   homeMode: string | null
 }): boolean {
-  return input.pageId === null && input.readerOn && input.isCollection && input.homeMode === 'index'
+  return input.pageId === null && input.readerOn && input.isSpace && input.homeMode === 'index'
 }
 
-export function hasCollectionContext(input: {
+export function hasSpaceContext(input: {
   members: Listing | null
   memberships: Listing | null
 }): boolean {
   return input.members !== null || (input.memberships?.data.length ?? 0) > 0
 }
 
-export function CollectionContext({
+export function SpaceContext({
   members,
   memberships,
   busy,
@@ -87,7 +87,7 @@ export function CollectionContext({
   onEdit: (artifactId: string) => Promise<SwitchResult>
 }) {
   const [problem, setProblem] = useState<string | null>(null)
-  const edit = async (item: CollectionItem) => {
+  const edit = async (item: SpaceItem) => {
     setProblem(null)
     const result = await onEdit(item.id)
     if (!result.ok) setProblem(`${item.title}: ${result.message}`)
@@ -103,9 +103,9 @@ export function CollectionContext({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       {members && (
         <>
-          <GroupHeading label="Members of this collection" count={members.data.length} />
+          <GroupHeading label="Members of this space" count={members.data.length} />
           {members.data.length === 0 && (
-            <Note tone="neutral">You can see no members of this collection yet.</Note>
+            <Note tone="neutral">You can see no members of this space yet.</Note>
           )}
           {members.data.length > QUICK_FILTER_THRESHOLD && (
             <ListSearch
@@ -153,13 +153,13 @@ export function CollectionContext({
           {belongs.length > QUICK_FILTER_THRESHOLD && (
             <ListSearch
               count={belongs.length}
-              noun={{ one: 'collection', other: 'collections' }}
+              noun={{ one: 'space', other: 'spaces' }}
               value={partTerm}
               onChange={setPartTerm}
             />
           )}
           {shownBelongs.length === 0 && (
-            <Note tone="neutral">No collection matches. Clear the search to see them all.</Note>
+            <Note tone="neutral">No space matches. Clear the search to see them all.</Note>
           )}
           {shownBelongs.map((item) => (
             <ListRow
@@ -168,9 +168,7 @@ export function CollectionContext({
               title={item.title}
             />
           ))}
-          {memberships?.partial && (
-            <Note tone="neutral">Some collections are hidden from you.</Note>
-          )}
+          {memberships?.partial && <Note tone="neutral">Some spaces are hidden from you.</Note>}
         </>
       )}
       {problem && <Note tone="warn">{problem}</Note>}

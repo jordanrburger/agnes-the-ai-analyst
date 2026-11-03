@@ -2,37 +2,36 @@ import { useQuery } from '@tanstack/react-query'
 import { AppLink, Note, StateView } from '../../patterns'
 import { byUrgency, type NoteItem } from '../../patterns/Note'
 import type { ArtifactDetailApi } from './api'
-import { collectionManageHref, collectionReaderHref } from './model'
+import { spaceManageHref, spaceReaderHref } from './model'
 
-export function CollectionContext({
+export function SpaceContext({
   client,
   artifactId,
-  collectionShareId,
-  collectionPath,
-  isCollection,
+  spaceShareId,
+  spacePath,
+  isSpace,
   readerUrl,
   notes = [],
 }: {
   client: ArtifactDetailApi
   artifactId: string
-  collectionShareId?: string
-  collectionPath: string[]
-  isCollection: boolean
+  spaceShareId?: string
+  spacePath: string[]
+  isSpace: boolean
   readerUrl?: string | null
   notes?: NoteItem[]
 }) {
   const parents = useQuery({
-    queryKey: ['artifact-detail', artifactId, 'collections'],
-    queryFn: () => client.collections(artifactId),
+    queryKey: ['artifact-detail', artifactId, 'spaces'],
+    queryFn: () => client.spaces(artifactId),
   })
   const selected = parents.data?.data.find(
     (parent) =>
-      Boolean(collectionShareId) &&
-      (parent.share_id === collectionShareId || parent.id === collectionShareId),
+      Boolean(spaceShareId) && (parent.share_id === spaceShareId || parent.id === spaceShareId),
   )
   const available = parents.data?.data ?? []
   if (
-    !isCollection &&
+    !isSpace &&
     !parents.isPending &&
     !parents.error &&
     available.length === 0 &&
@@ -41,36 +40,32 @@ export function CollectionContext({
     return notes.length ? <Note items={byUrgency(notes)} /> : null
   const navigation = (
     <span className="tw:flex tw:flex-col tw:gap-2">
-      {isCollection && (
+      {isSpace && (
         <span>
-          <strong>Collection homepage</strong>
+          <strong>Space homepage</strong>
           {readerUrl && (
             <>
               {' '}
               ·{' '}
               <AppLink
-                href={
-                  collectionReaderHref(readerUrl, readerUrl, collectionShareId, collectionPath) ??
-                  readerUrl
-                }
+                href={spaceReaderHref(readerUrl, readerUrl, spaceShareId, spacePath) ?? readerUrl}
               >
-                Open collection
+                Open space
               </AppLink>
             </>
           )}
           {' · '}
-          <AppLink href="#pd-collection">Manage collection</AppLink>
+          <AppLink href="#pd-space">Manage space</AppLink>
         </span>
       )}
       {parents.error && (
         <span>
-          Could not load collections.{' '}
-          <AppLink href="#pd-collection">Retry in collection settings</AppLink>
+          Could not load spaces. <AppLink href="#pd-space">Retry in space settings</AppLink>
         </span>
       )}
       {available.map((parent) => (
         <span key={parent.id}>
-          {selected?.id === parent.id ? 'From collection: ' : 'In collection: '}
+          {selected?.id === parent.id ? 'From space: ' : 'In space: '}
           <strong>{parent.title}</strong>
           {parent.url && (
             <>
@@ -79,44 +74,44 @@ export function CollectionContext({
               <AppLink
                 href={
                   selected?.id === parent.id
-                    ? (collectionReaderHref(
+                    ? (spaceReaderHref(
                         parent.url,
                         readerUrl,
-                        collectionPath.at(-2),
-                        collectionPath.slice(0, -1),
+                        spacePath.at(-2),
+                        spacePath.slice(0, -1),
                       ) ?? parent.url)
                     : parent.url
                 }
               >
-                Open collection
+                Open space
               </AppLink>
             </>
           )}
           {' · '}
           <AppLink
-            href={collectionManageHref(
+            href={spaceManageHref(
               parent.id,
-              selected?.id === parent.id ? collectionPath.at(-2) : undefined,
-              selected?.id === parent.id ? collectionPath.slice(0, -1) : undefined,
+              selected?.id === parent.id ? spacePath.at(-2) : undefined,
+              selected?.id === parent.id ? spacePath.slice(0, -1) : undefined,
             )}
           >
-            Manage collection
+            Manage space
           </AppLink>
         </span>
       ))}
-      {parents.data?.partial && <span>Some collections are unavailable to you.</span>}
+      {parents.data?.partial && <span>Some spaces are unavailable to you.</span>}
     </span>
   )
   const items: NoteItem[] = [
     ...notes,
-    ...(isCollection || !parents.isPending
-      ? [{ id: 'artifact-collection-context', tone: 'neutral' as const, title: navigation }]
+    ...(isSpace || !parents.isPending
+      ? [{ id: 'artifact-space-context', tone: 'neutral' as const, title: navigation }]
       : []),
   ]
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
       {items.length > 0 && <Note items={byUrgency(items)} />}
-      {parents.isPending && <StateView state="loading" message="Loading collection context" />}
+      {parents.isPending && <StateView state="loading" message="Loading space context" />}
     </div>
   )
 }
