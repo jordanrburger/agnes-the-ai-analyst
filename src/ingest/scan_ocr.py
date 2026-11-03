@@ -1095,8 +1095,11 @@ class ScanTranscriber:
         client: Any | None = None,
         sleep: Callable[[float], None] = time.sleep,
         source_path: str | None = None,
+        run_scoped: bool = True,
     ) -> None:
         self.settings = settings or load_settings()
+        self.run_scoped = run_scoped
+        self.page_text_found = False
         #: The document's drive-relative path — used ONLY for stage-0 pattern
         #: matching (:func:`stage0_decision`) and the per-document log line;
         #: never sent to the model, never persisted by this module. ``None``
@@ -1471,7 +1474,7 @@ class ScanTranscriber:
         self.last_usage = dict(_empty_usage(), model=self.settings.model, concurrency=self.concurrency)
         self.total_usage["concurrency"] = max(self.total_usage["concurrency"], self.concurrency)
 
-        if run_disabled() is not None:
+        if self.run_scoped and run_disabled() is not None:
             return ""
 
         pdfium = _import_pdfium()
@@ -1514,6 +1517,8 @@ class ScanTranscriber:
                     )
                 return self._transcribe_full(pdf, total, limit)
             except _PermanentProviderRefusal as exc:
+                if not self.run_scoped:
+                    raise ScanOcrUnavailable(f"the provider refused ({exc.reason}): {exc}") from exc
                 self._mark_disabled(exc)
                 return ""
         finally:
@@ -1530,6 +1535,7 @@ class ScanTranscriber:
         (an explicit ``full_path_patterns`` match, or ``min_pages``) reaches
         too, with no preview and no classify call."""
         chunks = self._dispatch(pdf, limit)
+        self.page_text_found = any(chunk.strip() for chunk in chunks)
 
         if int(self.last_usage["transcribed_pages"]) == 0 and limit > 0:  # type: ignore[arg-type]
             raise ScanOcrUnavailable(
@@ -1620,6 +1626,7 @@ class ScanTranscriber:
             return ""
 
         preview_chunks = self._dispatch(pdf, preview_n)
+        self.page_text_found = any(chunk.strip() for chunk in preview_chunks)
 
         if int(self.last_usage["transcribed_pages"]) == 0:  # type: ignore[arg-type]
             raise ScanOcrUnavailable(
@@ -1647,6 +1654,7 @@ class ScanTranscriber:
 
         if verdict.should_continue and limit > preview_n:
             rest_chunks = self._dispatch(pdf, limit, begin=preview_n)
+            self.page_text_found = self.page_text_found or any(chunk.strip() for chunk in rest_chunks)
             pages_this_document += limit - preview_n
             markdown = (
                 f"{_triage_marker(preview_pages=preview_n, total_pages=total, verdict=verdict)}\n\n"
@@ -1660,11 +1668,12 @@ class ScanTranscriber:
                     f"{MAX_PAGES_CEILING}) to transcribe more]"
                 )
 
-        _record_triage_document(
-            continued=verdict.should_continue,
-            pages=pages_this_document,
-            stop_category=None if verdict.should_continue else _stop_category(verdict.reason),
-        )
+        if self.run_scoped:
+            _record_triage_document(
+                continued=verdict.should_continue,
+                pages=pages_this_document,
+                stop_category=None if verdict.should_continue else _stop_category(verdict.reason),
+            )
         logger.info(
             "scan OCR triage: %s doc_type=%s continue=%s pages=%d/%d reason=%s",
             self.source_path or "<document>",
@@ -1928,6 +1937,12 @@ def transcribe_scan(
         _publish(transcriber.last_usage)
 
 
+def transcribe_upload_scan(path: Path | str, *, source_path: str | None = None) -> str:
+    transcriber = ScanTranscriber(source_path=source_path, run_scoped=False)
+    text = transcriber.transcribe(path)
+    return text if transcriber.page_text_found else ""
+
+
 __all__ = [
     "ABORT_AFTER_LEADING_FAILURES",
     "DEFAULT_CONCURRENCY",
@@ -1951,5 +1966,6 @@ __all__ = [
     "scan_ocr_enabled",
     "stage0_decision",
     "transcribe_scan",
+    "transcribe_upload_scan",
     "triage_run_usage",
 ]

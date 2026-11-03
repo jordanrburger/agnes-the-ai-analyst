@@ -187,7 +187,7 @@ def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, t
     calls = []
     monkeypatch.setattr(
         scan_ocr,
-        "transcribe_scan",
+        "transcribe_upload_scan",
         lambda path, *, source_path=None: calls.append(source_path) or "Invoice 2026-17 total due 4200 EUR",
     )
     corpus_id = _new_corpus("scan-pdf-ocr")
@@ -208,7 +208,7 @@ def test_scanned_pdf_upload_with_failed_ocr_needs_review(e2e_env, tmp_path, monk
     def _fail(path, *, source_path=None):
         raise scan_ocr.ScanOcrUnavailable("every page failed")
 
-    monkeypatch.setattr(scan_ocr, "transcribe_scan", _fail)
+    monkeypatch.setattr(scan_ocr, "transcribe_upload_scan", _fail)
     corpus_id = _new_corpus("scan-pdf-ocr-fail")
     file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
     assert ingest_file(file_id) == "needs_review"

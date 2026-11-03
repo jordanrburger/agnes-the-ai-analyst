@@ -225,9 +225,11 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
     from src.ingest import scan_ocr
 
     try:
-        text = scan_ocr.transcribe_scan(storage_path, source_path=filename)
+        text = scan_ocr.transcribe_upload_scan(storage_path, source_path=filename)
     except scan_ocr.ScanOcrUnavailable as exc:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
+    if not text.strip():
+        raise ScanOcrFailed("scan OCR read no text on the pages")
     return ExtractResult(full_text=text)
 
 

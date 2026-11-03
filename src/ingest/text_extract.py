@@ -190,7 +190,7 @@ class UnsupportedDocument(Exception):
 
 
 class ScannedPdf(UnsupportedDocument):
-    """A PDF that parses but carries no text layer: page images only."""
+    pass
 
 
 def _ext_of(path: str, file_type: str | None) -> str:
