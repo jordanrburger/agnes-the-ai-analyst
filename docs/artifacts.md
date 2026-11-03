@@ -4286,7 +4286,8 @@ last assistant row on the unpaged messages route (see
 newest 500 messages, which the strip label's tooltip says — so it updates as
 turns complete and is the same after a reload with no new store; `/chat`
 draws it as a strip
-under the subject line, folded behind "N artifacts" past two. The companion
+under the subject line, folded behind "N artifacts" past two (in the new look,
+as the Artifacts section of the header's "Artifacts and files" popover). The companion
 page has a fixed subject and shows an answer's own sources instead.
 
 **"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
@@ -5936,6 +5937,13 @@ owner switches to `instance` but is **inert** there (every gate asks
 the same password. The detail page says so: an inert password shows a muted
 note in the *Who sees what* card, and "Set password" is offered only on a
 public artifact.
+
+**A new password has at least 8 characters.** `ArtifactsService` refuses a
+shorter one with `400 invalid_content`, at create time, on `PUT …/visibility`
+and on `PUT …/password` alike, using the local sign-in minimum
+(`src.password_policy.MIN_PASSWORD_LEN`). Surrounding whitespace does not count.
+The check covers setting a password only: a shorter password stored before the
+minimum existed keeps unlocking, and rotating the link keeps it.
 
 **Password unlock.** `POST /unlock` checks `password_hash` and sets
 `pub_unlock_<share_id>` (signed JWT, `epoch=

@@ -381,6 +381,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Chat LLM platform (`anthropic`/`vertex`) — vertex runs Claude through Google Vertex AI with Google ADC signing at the broker; see [`cloud-chat.md`](cloud-chat.md#llm-provider-google-vertex-ai) | — | `chat.llm.provider` | `anthropic` | `load_chat_config()` |
 | Vertex GCP project for chat (required when `chat.llm.provider: vertex`; pinned server-side by the broker) | — | `chat.llm.vertex.project_id` | unset | `load_chat_config()` |
 | Vertex region for chat (`global` or a specific region; required when `chat.llm.provider: vertex`) | — | `chat.llm.vertex.region` | unset | `load_chat_config()` |
+| Vertex model for the chat CLI's background work (session titles and the like), e.g. `claude-haiku-4-5@20251001`; blank keeps the CLI's default `claude-sonnet-4-5@20250929`, which answers 404 in a project that has not enabled it. Read when a chat session starts; editable in `/admin/server-config` | — | `chat.vertex_background_model` | blank | `vertex_background_model()` |
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
@@ -574,6 +575,9 @@ and `agent_scope_snapshots` is pruned while the `agents` rows are not.
 | `usage_events` retention (days, `0` = keep forever) — `USAGE_EVENTS_RETENTION_DAYS` env var wins when set; pruned by its own `POST /api/admin/telemetry/prune` job, not the sweep (on the DuckDB app-state backend at most 50,000 rows per run) | `retention.usage_events_days` | `0` | `get_usage_events_retention_days()` |
 | `web_journey_samples` retention (days, `0` = keep forever) — the one trail here defaulting ON, since its rows carry no content and no user id (#2951) | `retention.web_journeys_days` | `90` | `get_web_journey_retention_days()` |
 | Daily state-backup retention (number of dated backups kept, the new one included, at least `1`; unlike the trails above `0` never means forever) — the nightly `agnes-db-backup.sh` job on a VM deployed with the Terraform module; covers the `system.duckdb` copy and the Postgres side-car `pg_dump`. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `retention.daily_backups_days` | `8` | read by the host script on every run |
+| When the nightly backup and its quick restore check run, as a systemd calendar expression — see [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Ops tooling* | `backup.daily_schedule` | `*-*-* 03:17:00` | re-read by the host every 5 minutes |
+| When and how often the newest Postgres dump is restored in full, as a systemd calendar expression | `backup.full_restore_schedule` | `Sun 19:00:00` | re-read by the host every 5 minutes |
+| Tables, comma-separated, whose rows the daily quick check does not load; also list any table that references one of them through a foreign key, or the check fails on a healthy dump | `backup.quick_check_skip_table_data` | `corpus_chunks` | read by the host script on every run |
 | Session transcript retention (days since last activity, `0` = keep forever) — uploaded Claude Code sessions and exported chat transcripts, each removed with the rows derived from it; see `docs/observability.md` | `retention.session_transcripts_days` | `0` | `get_session_transcripts_retention_days()` |
 
 ### Conversation corpus export (push sink)
@@ -618,7 +622,8 @@ resolution order, the cascade and the refusals.
 |------|----------------------|---------|----------|
 | Model for each tier: `light`, `standard`, `heavy` (aliases `haiku`, `sonnet`, `opus`) | `ai.tiers` | unset: each tier uses today's `MODEL_TIERS` | `connectors/llm/routing.py::resolve_tier()`, every call |
 | Model or tier per workload, or per `workload/purpose` (the purpose key wins) | `ai.routes` | `{}` (no routes: calls use their feature's model setting or `ai.model`) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
-| Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+| Model or tier a failed structured answer is rerun on, per the same keys; needs a route under the same key and, while the switch is on, a priced model | `ai.cascades` | `{}` (no cascade) | `connectors/llm/routing.py::resolve_route()`, when the extractor is built |
+| Admin-set price per model id the built-in price table does not know: `input=<USD> output=<USD>`, optionally `cache_read=` and `cache_write=`, per million tokens | `ai.prices` | `{}` (an unknown model prices at the default price) | `src/llm_pricing.py::admin_prices()`, every priced call |
 
 ### Session analysis (conversation facet extraction)
 
@@ -974,9 +979,9 @@ link sent; an address outside the domain — or on an instance that leaves
 `allowed_domain` unset — gets the same generic "check your email" response
 but no account and no mail, exactly as before. Google OAuth is optional —
 if not configured, only password sign-in is available by default; the
-email magic link is opt-in only (`auth.providers: [..., email]`), since its
-single-use verify link can be silently burned by a corporate mail scanner
-before the human clicks.
+email magic link is opt-in only (`auth.providers: [..., email]`). Opening the
+emailed link shows a page and the person confirms with **Sign In**, so a mail
+scanner that opens the link does not use it up.
 
 ### Email
 

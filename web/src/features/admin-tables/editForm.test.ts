@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { bqInitialValues, bqPayload, kbInitialValues, kbPayload } from './editForm'
+import { ApiError } from '../../api/errors'
+import {
+  bqInitialValues,
+  bqPayload,
+  kbInitialValues,
+  kbPayload,
+  SCHEDULE_REQUIRED,
+} from './editForm'
 import type { RegistryRow } from './types'
 
 const row = (fields: Partial<RegistryRow>) => ({ id: 't', name: 't', ...fields }) as RegistryRow
@@ -92,9 +99,20 @@ describe('edit payloads', () => {
     expect(() => kbPayload({ ...base, mode: 'custom', filter: '{"where_filter": []}' })).toThrow(
       /unknown key\(s\) where_filter/,
     )
-    expect(kbPayload({ ...base, mode: 'whole', refresh: 'scheduled', schedule: '' })).toMatchObject(
-      { sync_schedule: null },
-    )
+    const empty = (() => {
+      try {
+        kbPayload({ ...base, mode: 'whole', refresh: 'scheduled', schedule: '  ' })
+      } catch (error) {
+        return error
+      }
+    })()
+    expect(empty).toBeInstanceOf(ApiError)
+    expect(empty).toMatchObject({
+      fieldErrors: [{ field: 'schedule', message: SCHEDULE_REQUIRED }],
+    })
+    expect(
+      kbPayload({ ...base, mode: 'whole', refresh: 'scheduled', schedule: 'every 6h' }),
+    ).toMatchObject({ sync_schedule: 'every 6h' })
     expect(kbPayload({ ...base, mode: 'whole' })).toMatchObject({ source_query: null })
   })
 })

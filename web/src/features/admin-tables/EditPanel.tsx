@@ -257,7 +257,7 @@ function kbFields(row: RegistryRow): FormField[] {
       name: 'schedule',
       label: 'Schedule',
       placeholder: 'every 6h',
-      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *. Leave it empty to refresh on every sync cycle.',
+      help: 'e.g. every 6h, daily 03:00, cron 0 */4 * * *.',
       visibleWhen: (v) => synced(v) && val(v, 'refresh') === 'scheduled',
     },
     {
@@ -372,6 +372,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const name = row.display_name || row.name
   const [saved, setSaved] = useState(false)
   const [pending, setPending] = useState<PendingWiden | null>(null)
+  const [leaving, setLeaving] = useState<{ id: string; name: string } | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['admin-tables'] })
 
   const context = useQuery({
@@ -395,6 +396,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
   const remove = useMutation({
     mutationFn: (pkgId: string) => client.removeFromPackage(pkgId, row.id),
     onSuccess: () => {
+      setLeaving(null)
       toast.success('Removed from the data package')
       void context.refetch()
       void refresh()
@@ -552,9 +554,9 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
                   type="button"
                   variant="danger"
                   disabled={remove.isPending}
-                  onClick={() => remove.mutate(pkg.id)}
+                  onClick={() => setLeaving({ id: pkg.id, name: pkg.name })}
                 >
-                  Remove
+                  Remove…
                 </Button>
               }
             />
@@ -575,6 +577,18 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
         onCancel={() => setPending(null)}
         onConfirm={() => {
           if (pending) widen.mutate(pending.payload)
+        }}
+      />
+      <ConfirmAction
+        open={leaving !== null}
+        title={leaving ? `Remove ${name} from ${leaving.name}?` : ''}
+        body={`People who reach ${name} only through ${leaving?.name ?? 'this package'} lose access to it. Adding it back restores their access.`}
+        confirmLabel="Remove from package"
+        busyLabel="Removing…"
+        busy={remove.isPending}
+        onCancel={() => setLeaving(null)}
+        onConfirm={() => {
+          if (leaving) remove.mutate(leaving.id)
         }}
       />
     </>

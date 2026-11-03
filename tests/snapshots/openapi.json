@@ -20687,6 +20687,11 @@
       },
       "Body_password_login_web_auth_password_login_web_post": {
         "properties": {
+          "csrf_token": {
+            "default": "",
+            "title": "Csrf Token",
+            "type": "string"
+          },
           "email": {
             "title": "Email",
             "type": "string"
@@ -32626,7 +32631,7 @@
         "type": "object"
       },
       "ConversationArtifact": {
-        "description": "One artifact of the \"Artifacts in this conversation\" strip.",
+        "description": "One artifact this conversation touched, as the chat lists it under Artifacts.",
         "properties": {
           "artifact_id": {
             "title": "Artifact Id",
@@ -33257,6 +33262,18 @@
               }
             ],
             "title": "Connections"
+          },
+          "created_via": {
+            "anyOf": [
+              {
+                "const": "builder",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created Via"
           },
           "description": {
             "anyOf": [
@@ -62096,6 +62113,116 @@
         "title": "LlmCostResponse",
         "type": "object"
       },
+      "LlmRoutePreviewResponse": {
+        "properties": {
+          "cached_input_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Input Share"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "estimated_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Per Call Usd"
+          },
+          "estimated_cost_usd": {
+            "title": "Estimated Cost Usd",
+            "type": "number"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "no_prompt_cache": {
+            "title": "No Prompt Cache",
+            "type": "boolean"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "ok_calls": {
+            "title": "Ok Calls",
+            "type": "integer"
+          },
+          "recorded_cost_per_call_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Cost Per Call Usd"
+          },
+          "recorded_cost_usd": {
+            "title": "Recorded Cost Usd",
+            "type": "number"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "target_model": {
+            "title": "Target Model",
+            "type": "string"
+          },
+          "tokens": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Tokens",
+            "type": "object"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "boolean"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "window",
+          "target",
+          "target_model",
+          "calls",
+          "ok_calls",
+          "recorded_cost_usd",
+          "recorded_cost_per_call_usd",
+          "estimated_cost_usd",
+          "estimated_cost_per_call_usd",
+          "tokens",
+          "cached_input_share",
+          "no_prompt_cache",
+          "unpriced",
+          "notes"
+        ],
+        "title": "LlmRoutePreviewResponse",
+        "type": "object"
+      },
       "LlmRouteRow": {
         "properties": {
           "calls": {
@@ -64413,6 +64540,42 @@
           "download_path"
         ],
         "title": "MacosAppVariant",
+        "type": "object"
+      },
+      "MagicLinkConfirm": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "next": {
+            "default": "",
+            "title": "Next",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "token"
+        ],
+        "title": "MagicLinkConfirm",
+        "type": "object"
+      },
+      "MagicLinkConfirmed": {
+        "properties": {
+          "redirect": {
+            "title": "Redirect",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect"
+        ],
+        "title": "MagicLinkConfirmed",
         "type": "object"
       },
       "MagicLinkRequest": {
@@ -107040,6 +107203,20 @@
               }
             ],
             "title": "Policy Mapping Status"
+          },
+          "precision_notice": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Precision Notice"
           },
           "primary_key": {
             "anyOf": [
@@ -160114,6 +160291,98 @@
         ]
       }
     },
+    "/api/admin/telemetry/llm-routes/preview": {
+      "get": {
+        "description": "What one kind of LLM work would have cost on another model: the last ``window`` of its recorded\ntokens, with their real mix of uncached input, cache writes, cache reads and output, priced at the\ntarget model's rates. An estimate, never a measurement. Postgres-backed instances only (typed 501\notherwise), and only while the ``llm_model_routing`` switch is on (404 otherwise).",
+        "operationId": "llm_route_preview_api_admin_telemetry_llm_routes_preview_get",
+        "parameters": [
+          {
+            "description": "workload or workload/purpose",
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "workload or workload/purpose",
+              "maxLength": 200,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "a tier (light, standard, heavy) or a model id",
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "description": "a tier (light, standard, heavy) or a model id",
+              "maxLength": 200,
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "description": "7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "30d",
+              "description": "7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmRoutePreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Llm Route Preview",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/telemetry/next-actions": {
       "get": {
         "description": "Offered / accepted / edited suggested-action chips per source (spec\n2026-09-16 \u00a71.4) \u2014 a measurement of whether the chips are any good.\n\nPostgres-only: the accept signal keys on ``turn_id``, which the frozen\nDuckDB backend does not store, so the typed 501 is the honest answer there\n(and it is raised before the window is even validated, as chat-cost does).",
@@ -179109,7 +179378,7 @@
     },
     "/api/collections/{collection_id}/files/{file_id}/move": {
       "post": {
-        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty it is soft-deleted: a single-file\nartifact IS its file in the Library, so dragging that file into a folder\nmust not strand an empty husk in the listing.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
+        "description": "Move a file into another collection \u2014 the Library's drag-and-drop.\n\nGated on BOTH ends: the path dependency proves access to the source, and\nthe target is re-checked here (otherwise a caller could push a file into\nsomeone else's collection).\n\nWhen the source collection is left empty and the caller may delete it (its\nowner or an admin), it is soft-deleted and its grants are removed: a\nsingle-file artifact IS its file in the Library, so dragging that file into\na folder must not strand an empty husk in the listing. For anyone else, and\nfor a collection a source connection feeds, the empty collection stays.\n\nThe file's body and its extracted facts move with it, so search and the\nfact graph follow the file into the target collection rather than\ncontinuing to answer under the one it left. A move either completes or\nleaves the file and its content together where they were; it never\nreports success having applied only part of that.\n\nAnswers ``409 move_conflict`` when someone else moved the same file while\nthis request was in flight. The response names the collection the file\nactually ended up in, so a client can re-target or refresh rather than\nretry blindly into the same race.",
         "operationId": "move_file_api_collections__collection_id__files__file_id__move_post",
         "parameters": [
           {
@@ -234800,7 +235069,7 @@
     },
     "/auth/email/send-link/web": {
       "post": {
-        "description": "Web form variant of ``/send-link``, posted by the ``/login/email``\npage. A ``fetch`` that accepts JSON gets ``{\"sent\": ...}`` or\n``{\"redirect\": url}``; a plain form post is redirected to\n``/login/email?sent=1``, the page's own \"check your email\" state.\n\nSame anti-enumeration behavior as ``send_magic_link``: always answers\n\"sent\", regardless of whether the account exists.\n\n``next`` round-trips into the hidden field on ``login_magic_link.html``\nbut does not yet thread through the magic-link token to the post-verify\nredirect \u2014 that redirect still lands on the operator-configured home\nroute (see ``verify_magic_link_get``).",
+        "description": "Web form variant of ``/send-link``, posted by the ``/login/email``\npage. A ``fetch`` that accepts JSON gets ``{\"sent\": ...}`` or\n``{\"redirect\": url}``; a plain form post is redirected to\n``/login/email?sent=1``, the page's own \"check your email\" state.\n\nSame anti-enumeration behavior as ``send_magic_link``: always answers\n\"sent\", regardless of whether the account exists.",
         "operationId": "send_magic_link_web_auth_email_send_link_web_post",
         "requestBody": {
           "content": {
@@ -234839,64 +235108,6 @@
       }
     },
     "/auth/email/verify": {
-      "get": {
-        "description": "Click-through variant \u2014 verifies token, sets cookie, redirects to the\npage the user originally asked for (``?next``) or the operator-configured\nhome route.\n\nThis is the URL we embed in outgoing emails (and the dev-fallback link), so\nclicking it in a mail client logs the user in without a separate API call.\n\nRate limited 10/min per IP for the same reason as the POST variant \u2014\ndon't let the click-through path bypass the brute-force throttle.",
-        "operationId": "verify_magic_link_get_auth_email_verify_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": true,
-            "schema": {
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": true,
-            "schema": {
-              "title": "Token",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "next",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Next",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Verify Magic Link Get",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Verify a magic link token and issue JWT (JSON API for programmatic clients).\n\nRate limited 10/min per IP to slow brute-forcing the 32-byte\n``reset_token`` (the same column doubles as the magic-link token).",
         "operationId": "verify_magic_link_auth_email_verify_post",
@@ -234931,6 +235142,48 @@
           }
         },
         "summary": "Verify Magic Link",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/email/verify/confirm": {
+      "post": {
+        "description": "Sign in from the page an emailed link opens, with the ``web_csrf`` pair.",
+        "operationId": "confirm_magic_link_auth_email_verify_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MagicLinkConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MagicLinkConfirmed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Magic Link",
         "tags": [
           "auth"
         ]

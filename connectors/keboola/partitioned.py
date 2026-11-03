@@ -15,6 +15,7 @@ table reads identically to a single-file table.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -255,6 +256,28 @@ def compute_chunk_windows(
 # ───────────────────────────── orchestrator ───────────────────────────────────
 
 
+PRECISION_NOTICE_FILE = "precision_notice.json"
+
+
+def write_precision_notice(output_dir: Path, columns: List[str]) -> None:
+    path = Path(output_dir) / PRECISION_NOTICE_FILE
+    if not columns:
+        path.unlink(missing_ok=True)
+        return
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"columns": sorted(columns)}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def read_precision_notice(table_dir: Path) -> List[str]:
+    try:
+        raw = json.loads((Path(table_dir) / PRECISION_NOTICE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    columns = raw.get("columns") if isinstance(raw, dict) else None
+    return [c for c in columns if isinstance(c, str)] if isinstance(columns, list) else []
+
+
 TIMESTAMP_MARKER_FILE = ".timestamp_checked"
 RELOAD_PENDING_FILE = ".reload_pending"
 
@@ -323,9 +346,9 @@ def _extract_partitioned(
     client = KeboolaClient(token=keboola_token, url=keboola_url)
 
     try:
-        decimal_columns = client.exact_decimal_columns(table_id)
+        decimal_columns = client.numeric_columns(table_id)
     except Exception:
-        decimal_columns = []
+        decimal_columns = None
     if decimal_columns:
         logger.warning(
             "Keboola table %s is partitioned: numeric column(s) %s keep floating-point storage (issue 5723)",
@@ -358,7 +381,7 @@ def _extract_partitioned(
                 table_id,
                 stale,
             )
-            return _reload_history_into_staging(
+            result = _reload_history_into_staging(
                 client=client,
                 table_id=table_id,
                 output_dir=output_dir,
@@ -372,9 +395,12 @@ def _extract_partitioned(
                 max_history_days=table_config.get("max_history_days"),
                 now=now,
             )
+            if decimal_columns is not None:
+                write_precision_notice(output_dir, decimal_columns)
+            return result
 
     if last_sync is None:
-        return _first_sync_chunked(
+        result = _first_sync_chunked(
             client=client,
             table_id=table_id,
             output_dir=output_dir,
@@ -388,21 +414,25 @@ def _extract_partitioned(
             max_history_days=table_config.get("max_history_days"),
             now=now,
         )
-    return _incremental_sync(
-        client=client,
-        table_id=table_id,
-        output_dir=output_dir,
-        partition_by=partition_by,
-        granularity=granularity,
-        primary_key=primary_key,
-        dtypes=dtypes,
-        date_columns=date_columns,
-        pyarrow_schema=pyarrow_schema,
-        last_sync=last_sync,
-        window_days=table_config.get("incremental_window_days"),
-        max_history_days=table_config.get("max_history_days"),
-        now=now,
-    )
+    else:
+        result = _incremental_sync(
+            client=client,
+            table_id=table_id,
+            output_dir=output_dir,
+            partition_by=partition_by,
+            granularity=granularity,
+            primary_key=primary_key,
+            dtypes=dtypes,
+            date_columns=date_columns,
+            pyarrow_schema=pyarrow_schema,
+            last_sync=last_sync,
+            window_days=table_config.get("incremental_window_days"),
+            max_history_days=table_config.get("max_history_days"),
+            now=now,
+        )
+    if decimal_columns is not None:
+        write_precision_notice(output_dir, decimal_columns)
+    return result
 
 
 def _reload_history_into_staging(*, output_dir: Path, **kwargs) -> Dict[str, Any]:

@@ -32,6 +32,14 @@ def metric_owner_scope(user: dict) -> frozenset[str]:
     return owned_metric_ids(user.get("id"))
 
 
+def metric_owner_domains(user: dict, owned: frozenset[str]) -> frozenset[str]:
+    if not owned:
+        return frozenset()
+    from src.semantic.metric_owner_routes import readable_memory_domain_ids
+
+    return readable_memory_domain_ids(user.get("id"))
+
+
 def memory_reviewer_visible(user: dict) -> bool:
     curated = curated_domain_ids(user)
     return curated is None or bool(curated)

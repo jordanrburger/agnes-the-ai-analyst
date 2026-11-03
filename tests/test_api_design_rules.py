@@ -322,6 +322,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/sessions/views",
         # Auth flows — 200 is conventional for token/session responses
         "/auth/email/verify",
+        "/auth/email/verify/confirm",
         "/auth/password/reset",
         "/auth/password/setup",
         # Self-serve password change (B6) — mutates the caller's own

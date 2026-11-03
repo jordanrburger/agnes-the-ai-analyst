@@ -1606,6 +1606,14 @@ _Avoid_: model policy, model mapping, tier policy
 The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once.
 _Avoid_: model policy, model mapping, tier policy
 
+**Admin-set Price**:
+The per-token price an admin gives a model the built-in price table does not know, so its calls are costed at that price instead of at the most expensive general model's. It never replaces a price the table already has.
+_Avoid_: custom price, price override, price mapping
+
+**Cost Preview**:
+An estimate of what one kind of AI work would have cost on another model, from the tokens it actually used recently, each kind of token at the other model's rate. It is labelled an estimate, never a measurement.
+_Avoid_: cost forecast, cost simulation, projection
+
 ## CLI
 
 The `agnes` command-line tool an analyst runs on their own computer.

@@ -283,6 +283,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="keboola_precision_notice",
+        purpose="rollout",
+        issue=5723,
+        introduced="2026-11-02",
+        config_keys=("features", "keboola_precision_notice"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A partitioned Keboola table with NUMERIC, DECIMAL or NUMBER columns keeps them as floating "
+            "point, so large values can lose digits. On: the Tables page marks such a table with a "
+            "precision notice naming the columns, and the admin registry carries them in precision_notice. "
+            "Off: nothing is shown. The table's data is the same either way."
+        ),
+    ),
+    Switch(
         name="issue_reply_follow_up",
         purpose="rollout",
         issue=5629,
@@ -601,7 +620,8 @@ SWITCHES: tuple[Switch, ...] = (
             "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
             "a calendar card) and its rail item. On, the sidebar also leads with one 'Ask or "
             "search' field in place of New chat and Search (⌘K and ⇧⌘O open it), groups its rows "
-            "and moves Wallet into the account menu. Off: /dashboard keeps "
+            "and moves Wallet into the account menu. Unset, it follows new_look: whoever "
+            "sees the new look gets Home. Off: /dashboard keeps "
             "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
         ),
     ),
@@ -639,7 +659,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "The new look: a tinted shell with a raised content panel, one type scale and accent, "
-            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "the sidebar ordered by use, the Home page, and the chat, chat list, Inbox count and switched-off page "
             "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
             "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
             "gets it, and ?look=current still takes one browser back to today's look."
@@ -3573,14 +3593,17 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Per-task model routing. On, each server-side LLM call takes its model from `ai.routes` by "
             "workload and purpose, `ai.tiers` names the light, standard and heavy models, and `ai.cascades` "
-            "reruns a failed structured answer once on a stronger model. On, an agent run on the tools runtime "
+            "reruns a failed structured answer once on a stronger model. On, `ai.prices` prices a model the "
+            "built-in price table does not know, and an admin can preview what a route change would cost on the "
+            "work's recorded tokens. On, an agent run on the tools runtime "
             "may also be repeated in the background on other models (a shadow run) when `agent_review.shadow` "
             "sets a sample rate and a daily budget: the shadow run can only read, is never delivered or shown to "
             "the run's user, counts against no budget, its answer may first get a run review by a stronger model, "
             "and a judge model compares it with the real answer. The calls are in `llm_calls` under the "
             "`agent_review` workload and each comparison is a row of `agent_run_shadows`; shadow runs need the "
             "in-process LLM runtime. Off: every call uses its feature's model setting or `ai.model`, as before, "
-            "and no shadow run starts. Read on every call and every run."
+            "a model the price table does not know is priced at the default price, and no shadow run starts. "
+            "Read on every call and every run."
         ),
     ),
     Switch(
