@@ -760,8 +760,9 @@ def _upgrade_legacy_manifest(raw: dict[str, Any]) -> None:
     links = raw.get("links")
     if isinstance(links, list):
         for link in links:
-            if isinstance(link, dict) and link.get("kind") in _LEGACY_LINK_KINDS:
-                link["kind"] = _LEGACY_LINK_KINDS[link["kind"]]
+            kind = link.get("kind") if isinstance(link, dict) else None
+            if isinstance(kind, str) and kind in _LEGACY_LINK_KINDS:
+                link["kind"] = _LEGACY_LINK_KINDS[kind]
 
 
 def _load_manifest(fh: BinaryIO, info: zipfile.ZipInfo, archive_size: int, limits: TransferLimits) -> Manifest:

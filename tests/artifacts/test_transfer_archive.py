@@ -1066,3 +1066,11 @@ def test_other_schemas_stay_refused(tmp_path, schema):
     with pytest.raises(ArchiveInvalid) as caught:
         validate_archive(_with(schema=schema)(tmp_path), LIMITS)
     assert caught.value.reason == "unsupported_schema"
+
+
+@pytest.mark.parametrize("kind", [[], {}])
+def test_a_schema_2_link_with_a_malformed_kind_is_an_invalid_archive(tmp_path, kind):
+    body = _schema2(_space_body())
+    body["links"][0]["kind"] = kind
+    with pytest.raises(ArchiveInvalid):
+        validate_archive(_craft(tmp_path, manifest=body), LIMITS)
