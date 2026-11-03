@@ -16,6 +16,9 @@ _API = "/api/admin/search/api-key"
 
 
 def _fail(resp) -> None:
+    if resp.status_code == 404:
+        typer.echo("Better search is off on this instance: turn on the better_search switch.", err=True)
+        raise typer.Exit(1)
     typer.echo(f"Error ({resp.status_code}): {error_detail(resp)}", err=True)
     raise typer.Exit(1)
 
@@ -43,6 +46,9 @@ def set_key(
     command line. The embedding and re-ranking models receive it as a
     bearer token on their next call.
     """
+    probe = api_get(_API)
+    if probe.status_code != 200:
+        _fail(probe)
     value = sys.stdin.readline().strip() if value_stdin else typer.prompt("search api key", hide_input=True)
     if not value:
         typer.echo("Error: empty value", err=True)
