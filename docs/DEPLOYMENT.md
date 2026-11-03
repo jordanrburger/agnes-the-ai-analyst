@@ -1769,7 +1769,9 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
     `backup.full_restore_schedule` (default `Sun 19:00:00`, weekly). It needs
     free disk about the size of the database while it runs. The outcome and the
     last run's log are `PG_FULL_RESTORE_STATUS` and `pg-full-restore.log` in
-    `/var/lib/agnes-db-backup`, which the containers cannot write to.
+    `/var/lib/agnes-db-backup`, which the containers cannot write to. Stopping
+    the unit, as maintenance does, ends the restore inside Postgres by dropping
+    its scratch database.
   - **A failed or interrupted full restore** fails
     `agnes-db-backup.service` every night until a later restore passes, and a
     retry in progress does not clear it, so the
