@@ -141,6 +141,24 @@ function MyIssuesRoute() {
     },
   })
 
+  const awaiting = useMutation({
+    mutationFn: ({ waiting, version }: { waiting: boolean; version: number }) =>
+      client.awaitingReporterAssigned(openId!, waiting, version),
+    onSuccess: (done, { waiting }) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : 'Reopened #' + (done.number ?? '') + '.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(e.message, 'error')
+      return refresh()
+    },
+  })
+
   const reassign = useMutation({
     mutationFn: ({ to, reason, version }: { to: string; reason: string; version: number }) =>
       client.reassign(openId!, to, reason, version),
@@ -303,6 +321,8 @@ function MyIssuesRoute() {
                   markDuplicate.mutate({ of, reason, version })
                 }
                 markingDuplicate={markDuplicate.isPending}
+                onAwaitingReporter={(waiting, version) => awaiting.mutate({ waiting, version })}
+                awaitingReporterPending={awaiting.isPending}
               />
             ) : null
           }

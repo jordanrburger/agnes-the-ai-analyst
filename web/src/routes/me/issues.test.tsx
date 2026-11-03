@@ -248,7 +248,7 @@ describe('MyIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     const row = rowOf('Export button does nothing')
-    expect(within(row).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(row).getByText('Waiting for your reply')).toBeInTheDocument()
     expect(within(row).queryByText('Waiting on reporter')).toBeNull()
   })
 

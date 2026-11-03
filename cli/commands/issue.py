@@ -357,6 +357,26 @@ def resolve_assigned(
     typer.echo(f"Resolved: #{row.get('number')} by {row.get('resolved_by')}")
 
 
+@issue_app.command("await-reporter")
+def await_reporter_assigned(
+    issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),
+    version: int = typer.Option(..., "--version", help="The report's triage version, from: agnes issue show --json"),
+    undo: bool = typer.Option(False, "--undo", help="Stop waiting and reopen it"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Mark a report assigned to a responder group you are in as waiting on its reporter, or reopen it."""
+    resp = api_post(
+        f"{_ISSUES_PATH}/{_ref(issue_id)}/awaiting-reporter", json={"waiting": not undo, "version": version}
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"#{row.get('number')}: {'open' if undo else 'waiting on the reporter'}")
+
+
 @issue_app.command("reassign")
 def reassign(
     issue_id: str = typer.Argument(..., help="Issue id (iss_…), number (42), #number, or tracker key (TEAG-123)"),

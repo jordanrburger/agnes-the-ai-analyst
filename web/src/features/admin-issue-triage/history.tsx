@@ -52,6 +52,9 @@ const MOVE_KINDS: readonly MoveKind[] = [
   'support_follow_up',
   'duplicate',
   'duplicate_received',
+  'await_reporter',
+  'await_undone',
+  'reporter_replied',
 ]
 
 const PERIOD_PRESETS = [

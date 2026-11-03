@@ -50,6 +50,12 @@ KEY_NOT_RELEASED_SQL = (
     "NOT EXISTS (SELECT 1 FROM issue_released_keys k WHERE k.issue_id = r.id AND k.external_key = r.external_key)"
 )
 
+TRACKER_HOLDS_SQL = (
+    f"((r.external_key IS NOT NULL AND {KEY_NOT_RELEASED_SQL}) "
+    "OR EXISTS (SELECT 1 FROM issue_relinks l WHERE l.issue_id = r.id AND l.answered_at IS NULL AND l.error IS NULL) "
+    "OR EXISTS (SELECT 1 FROM issue_triage t WHERE t.issue_id = r.id AND t.responder_kind = 'support_tracker'))"
+)
+
 
 def insert_move(
     conn: Connection,
@@ -852,6 +858,11 @@ def set_responder(
         actor_id=actor_id,
         related_issue_id=related_issue_id,
     )
+    if responder.kind == "support_tracker":
+        conn.execute(
+            sa.text("UPDATE issue_reports SET status = 'open' WHERE id = :id AND status = 'awaiting_customer'"),
+            {"id": issue_id},
+        )
     return version, move_id
 
 

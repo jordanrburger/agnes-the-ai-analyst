@@ -127,6 +127,23 @@ function AdminIssuesRoute() {
     onError: (e: Error) => toast(humanError(e), 'error'),
   })
 
+  const awaiting = useMutation({
+    mutationFn: (waiting: boolean) => client.awaitingReporter(openId!, waiting),
+    onSuccess: (done, waiting) => {
+      toast(
+        waiting
+          ? 'Marked #' + (done.number ?? '') + ' waiting on its reporter.'
+          : 'Reopened #' + (done.number ?? '') + '.',
+        'success',
+      )
+      return refresh()
+    },
+    onError: (e: Error) => {
+      toast(e.message, 'error')
+      return refresh()
+    },
+  })
+
   const unlink = useMutation({
     mutationFn: (reason: string) => client.unlinkExternal(openId!, reason),
     onSuccess: (done) => {
@@ -222,6 +239,10 @@ function AdminIssuesRoute() {
                   resolving={resolve.isPending}
                   onUnlink={(reason) => unlink.mutate(reason)}
                   unlinking={unlink.isPending}
+                  awaitingReporter={{
+                    onChange: (waiting) => awaiting.mutate(waiting),
+                    pending: awaiting.isPending,
+                  }}
                 />
               </>
             ) : null

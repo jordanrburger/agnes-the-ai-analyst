@@ -115,21 +115,24 @@ caller who never attaches one never downloads it.
 
 **`/me/issues`** lists every report you've filed — status, replies and age
 at a glance — with a filter for open/resolved/all. **Open means every report
-that is not resolved**, which includes one the support tracker has moved to
-`awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
-reporter** in the admin queue) and means support has answered and is waiting
-on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. When the support tracker changes a
+that is not resolved**, which includes one moved to `awaiting_customer`, by
+the support tracker or, inside Agnes, by staff
+([Waiting on the reporter](#waiting-on-the-reporter)): that one badges as
+**Waiting for your reply** (**Waiting on reporter** in the admin queue) and
+means whoever answers it is waiting on you. It is deliberately not a fourth
+tab, because a filter is the wrong place to learn that the ball is yours. The
+status is named `awaiting_customer` rather than after the tracker's own
+workflow state, so a rename over there never becomes a migration here. When the support tracker changes a
 report, the reporter also gets a [notification](../app/user_docs/notifications.md) (kind
 `issue_support_reply`, the item titled with the report's title) that opens
 the report. Its second line is the news and the report's tracker key (or
 `#number`):
 
-- **Support replied**, or **Support is waiting for you** when the report is
+- **Support replied**, or **Waiting for your reply** when the report is
   `awaiting_customer`, for a push that adds a support comment. One per ticket
   per push, however many replies it carries, keyed on the tracker's id for one
   of them, so a re-push never repeats it.
-- **Resolved**, **Support is waiting for you** or **Replies closed** when an
+- **Resolved**, **Waiting for your reply** or **Replies closed** when an
   applied push moves the stored status to `resolved` or `awaiting_customer`,
   or flips `replies_closed` to true. Only a change from the stored value
   counts, so a push re-sending the same status says nothing, and the key
@@ -450,6 +453,7 @@ agnes issue comment ID "some text"
 agnes issue assigned [--status ...] [--limit N] [--json]   # reports assigned to your teams
 agnes issue resolve ID --version N [--note TEXT]           # a report assigned to your team
 agnes issue reassign ID --to RESPONDER --reason TEXT --version N
+agnes issue await-reporter ID --version N [--undo]         # waiting on the reporter, or back to open
 ```
 
 Any agent (the sandbox's own assistant, or an agent profile) can also answer
@@ -484,6 +488,7 @@ agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--
 agnes admin issue show ID
 agnes admin issue reply ID "some text"
 agnes admin issue resolve ID [--note "fixed in 0.99.0"]
+agnes admin issue await-reporter ID [--undo]
 ```
 
 ## Triage: who answers a report
@@ -983,6 +988,57 @@ a withdraw already recorded is still sent.
 **Analyst tables.** The mark lives in `issue_duplicates` and the moves table,
 neither of which the analyst tables expose.
 
+## Waiting on the reporter
+
+Behind the `issue_awaiting_reporter` rollout switch (off by default). Whoever
+can resolve a report can also mark it **waiting on its reporter**: an admin
+(`POST /api/admin/issues/{id}/awaiting-reporter`, `agnes admin issue
+await-reporter ID`, MCP `issue_awaiting_reporter`, the button beside Resolve on
+`/admin/issues`) and, with responder queues on, a responder of the report
+(`POST /api/issues/{id}/awaiting-reporter` with the report's `version`, checked
+like a resolve, `agnes issue await-reporter ID --version N`, MCP
+`assigned_issue_awaiting_reporter`, the button beside Resolve on the responder
+panel in `/me/issues`). It moves an `open` report to `awaiting_customer`, the
+status the support tracker sets when it waits on the reporter. `{"waiting":
+false}` (`--undo`) takes it back to `open`. `GET /api/issues/{id}` tells staff
+which of the two is possible now in `awaiting_reporter` (`mark`, `undo` or
+null), and the web shows the button only then.
+
+**Refusals.** `409 report_resolved`, `409 already_awaiting` and
+`409 not_awaiting` for a report in the wrong status; `409 changed_meanwhile` for
+a stale `version`; `404 issue_not_found` for someone who cannot resolve the
+report; `404 not_found` with the switch off. A report **the support tracker
+holds** answers `409 externally_managed`: the tracker owns its status there and
+its next push would overwrite the move. A report is held when its
+`external_key` is set and not released (declined or withdrawn), when a relink to
+the tracker is still waiting for its answer, or when triage has it with the
+support tracker responder. The same rule (`TRACKER_HOLDS_SQL`) guards the
+update, so a filing that lands between the read and the write still wins.
+
+**Back to `open`.** A reply from the reporter or a participant on a waiting
+report moves it back to `open` in the same transaction as the comment; a reply
+from staff does not. A report the support tracker holds is never moved this
+way: its status still comes only from the tracker's pushes, so a reporter's
+reply there waits for support to move the ticket. A waiting report that goes to
+the support tracker returns to `open` when it does: when triage or a reassign
+gives it to the support tracker responder (including a relink), and when it is
+first filed there, so a new or reopened ticket never starts as waiting.
+
+**Notification.** Marking it notifies the reporter and the report's
+participants with the same `issue_support_reply` item a tracker push sends
+for `awaiting_customer`, **Waiting for your reply**, once per move (keyed on
+the report's `updated_at`). Taking it back and a reply notify nobody.
+
+**History.** Each move is in the responder history with who and when, like a
+resolve: `await_reporter`, `await_undone`, and `reporter_replied` (the reply
+that reopened it, by its author). As for a resolve, a report with no responder
+(triage off, or still waiting for triage) records no move. Every mark and undo
+is audited as `issue.awaiting_reporter` with `waiting` true or false.
+
+**Switch off.** The routes answer `404 not_found`, the tools are hidden, the
+button is gone and a reply leaves the status as it is. Reports already waiting
+stay waiting until staff resolve them or the switch is on again.
+
 ## MCP tools
 
 Available on both the HTTP foundation server and the stdio server the
@@ -991,8 +1047,11 @@ sandbox agent runs: `report_issue`, `list_my_issues`, `get_issue`,
 `issue_resolve`, and on the HTTP server `admin_issue_triage_health` and
 `admin_issue_triage_history` (listed only while `issue_triage` is on). On the HTTP server only, for responders: `assigned_issues_list`,
 `resolve_assigned_issue`, `issue_reassign`, listed only while responder queues
-are on; and `shared_issues_list`, `issue_participant_add` and
-`issue_participant_remove`, listed only while `issue_participants` is on.
+are on; `shared_issues_list`, `issue_participant_add` and
+`issue_participant_remove`, listed only while `issue_participants` is on; and
+`issue_awaiting_reporter` (admin) and `assigned_issue_awaiting_reporter`
+(responders, also needing responder queues), listed only while
+`issue_awaiting_reporter` is on.
 
 In a chat, `report_issue(screenshot_file=...)` and
 `issue_comment(attachment_file=...)` attach a file from the conversation's
