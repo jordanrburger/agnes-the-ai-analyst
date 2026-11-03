@@ -383,8 +383,8 @@ then publishes the document and its pages together. If some pages could not be p
 document is live and the others stay as drafts: publish again to finish them. Discarding the
 document discards the pages that were not published; pages already published stay.
 
-Publishing a page publishes a new version of that page only: there is no summary, keyword,
-cover or presentation setting, and the comments button is not shown. When it is done, **Open
+Publishing a page publishes a new version of that page only, with its own summary and
+keywords; there is no cover or presentation setting, and the comments button is not shown. When it is done, **Open
 the page** takes you to the page itself. If Pages are switched off, the page is in the bin or
 you lose access, the draft stays in the editor, read-only, with the reason in a note and nothing is
 saved; you can still read, download or delete it. When the cause is gone (**Check again**
@@ -430,7 +430,8 @@ Every page version can carry a short summary and keywords, as the homepage
 does. Add them in the Publish dialog of the editor, with `--summary` and
 `--keywords` on `agnes artifact page create` and `page update`, or through the
 `summary` and `keywords` fields of the page tools and routes. They show in the
-page list, are searched with the artifact and travel in an export. Leaving
+page list, travel in an export and, where section search is turned on, are searched
+with that page's sections. Leaving
 keywords out keeps the previous version's; an empty list clears them.
 
 Publishing checks that your edit starts from the current page version, so it
