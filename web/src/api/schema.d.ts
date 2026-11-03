@@ -40785,6 +40785,8 @@ export interface components {
         };
         /** ArtifactKnowledgePage */
         ArtifactKnowledgePage: {
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Cli */
             cli: string;
             /** Head Version */
@@ -40793,6 +40795,8 @@ export interface components {
             id: string;
             /** Keywords */
             keywords?: string[];
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Mcp */
             mcp: string;
             /** Reader Url */
@@ -62848,8 +62852,12 @@ export interface components {
         PageContent: {
             /** Artifact Id */
             artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Content */
             content: string;
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Next Offset */
             next_offset?: number | null;
             /** Offset */
@@ -62912,12 +62920,16 @@ export interface components {
         PageItem: {
             /** Artifact Id */
             artifact_id: string;
+            /** Canonical Id */
+            canonical_id?: string | null;
             /** Head Version */
             head_version?: number | null;
             /** Id */
             id: string;
             /** Keywords */
             keywords?: string[];
+            /** Kind */
+            kind?: ("home" | "page") | null;
             /** Latest Version */
             latest_version?: number | null;
             /**

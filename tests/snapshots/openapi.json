@@ -13892,6 +13892,17 @@
       },
       "ArtifactKnowledgePage": {
         "properties": {
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
           "cli": {
             "title": "Cli",
             "type": "string"
@@ -13917,6 +13928,21 @@
             },
             "title": "Keywords",
             "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "mcp": {
             "title": "Mcp",
@@ -78193,9 +78219,35 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "next_offset": {
             "anyOf": [
@@ -78401,6 +78453,17 @@
             "title": "Artifact Id",
             "type": "string"
           },
+          "canonical_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Id"
+          },
           "head_version": {
             "anyOf": [
               {
@@ -78422,6 +78485,21 @@
             },
             "title": "Keywords",
             "type": "array"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "page"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "latest_version": {
             "anyOf": [
