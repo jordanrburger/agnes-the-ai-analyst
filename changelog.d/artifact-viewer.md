@@ -67,3 +67,10 @@
   section (new page, edit, history, trash and restore), the same as the classic page, and ⋯ offers "Use as
   space homepage…" or "Space settings…" to Editors. Readers see these sections only when the artifact is a
   space or has Pages.
+  Reading in a space: when you open an artifact from a space, the bar shows the path you came through
+  (Space / Sub-space / title), and a Contents panel on the left lists the space's groups, artifacts and
+  their Pages with "You are here" on the current one, your role on hover, and an artifact you can't open
+  as its title, a lock and Request access. Contents opens on its own when you arrived through a space on a
+  desktop, remembers your choice for the session, and on a phone opens only from its button as a sheet. An
+  artifact that sits in several spaces, opened without a path, offers the spaces to explore. "Open full map"
+  opens the space map on the reader. Links inside the settings sheet's Space and Pages sections keep the path.

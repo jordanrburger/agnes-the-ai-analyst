@@ -18,8 +18,14 @@ export interface ViewerPanel {
   footer?: ReactNode
 }
 
+export interface ViewerLeading {
+  label: string
+  body: ReactNode
+}
+
 export interface ViewerBar {
   back?: { href: string; label: string }
+  crumbs?: { label: string; href: string }[]
   lead?: ReactNode
   title: string
   marks?: ReactNode
@@ -38,6 +44,9 @@ export interface ViewerPageProps<T> {
   banners?: (entity: T) => ReactNode
   canvas: (entity: T) => ReactNode
   panels?: (entity: T) => ViewerPanel[]
+  leading?: (entity: T) => ViewerLeading | null
+  leadingOpen?: boolean
+  onLeadingChange?: (open: boolean) => void
   panel: string | null
   onPanelChange: (panel: string | null) => void
   lastPanel?: string | null
@@ -96,6 +105,9 @@ export function ViewerPage<T>({
   banners,
   canvas,
   panels,
+  leading,
+  leadingOpen = false,
+  onLeadingChange,
   panel,
   onPanelChange,
   lastPanel = null,
@@ -137,10 +149,21 @@ export function ViewerPage<T>({
   const shown = canvas(entity)
   const notices = banners?.(entity)
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
+  const lead = onLeadingChange ? (leading?.(entity) ?? null) : null
   return (
     <div className="viewer-page" ref={pageRef}>
       <RecordBar
         back={head.back}
+        crumbs={head.crumbs}
+        leading={
+          lead && onLeadingChange
+            ? {
+                open: leadingOpen,
+                label: lead.label,
+                onToggle: () => onLeadingChange(!leadingOpen),
+              }
+            : undefined
+        }
         lead={head.lead}
         title={head.title}
         marks={head.marks}
@@ -194,6 +217,18 @@ export function ViewerPage<T>({
         }
       />
       <div className="viewer-page__body">
+        {lead && leadingOpen && onLeadingChange && (
+          <aside className="viewer-page__lead" aria-label={lead.label}>
+            <SidePanel
+              docked
+              open
+              onOpenChange={(open) => !open && onLeadingChange(false)}
+              title={lead.label}
+            >
+              {lead.body}
+            </SidePanel>
+          </aside>
+        )}
         <div className="viewer-page__stage">
           {notices && <div className="viewer-page__banners">{notices}</div>}
           <div className="viewer-page__canvas">{shown}</div>

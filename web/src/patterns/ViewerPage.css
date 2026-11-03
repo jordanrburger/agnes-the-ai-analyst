@@ -66,6 +66,16 @@ body:has(.view-as-banner) .viewer-page {
   background: var(--ds-surface);
 }
 
+.viewer-page__lead {
+  display: flex;
+  flex: 0 0 280px;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-3) var(--space-3) 0;
+  border-right: 1px solid var(--ds-border);
+  background: var(--ds-surface);
+}
+
 .viewer-page__present {
   position: fixed;
   inset: 0;
@@ -98,7 +108,8 @@ body:has(.view-as-banner) .viewer-page {
 }
 
 @media (max-width: 767px) {
-  .viewer-page__panel {
+  .viewer-page__panel,
+  .viewer-page__lead {
     display: contents;
   }
 }

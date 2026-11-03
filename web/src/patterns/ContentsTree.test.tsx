@@ -1,0 +1,64 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { ContentsTree, type ContentsItem } from './ContentsTree'
+
+const items: ContentsItem[] = [
+  {
+    id: 'root',
+    label: 'Finance handbook',
+    onPath: true,
+    children: [
+      { id: 'loose', label: 'Team policies', href: '/t', group: null },
+      { id: 'q3', label: 'Q3 review', href: '/q3', group: 'Reviews' },
+      { id: 'pages', label: 'Per diem rates', href: '/p', group: undefined },
+      {
+        id: 'secret',
+        label: 'Salary bands',
+        group: 'Reviews',
+        locked: { action: { label: 'Request access', href: '/ask' } },
+        children: [{ id: 'hidden', label: 'Never shown' }],
+      },
+      {
+        id: 'current',
+        label: 'Travel rules',
+        current: true,
+        group: 'Policies',
+      },
+    ],
+  },
+]
+
+describe('ContentsTree', () => {
+  it('lists the lead items first, named groups next, ungrouped items last', () => {
+    render(<ContentsTree label="Contents" items={items} />)
+    const text = screen.getByRole('navigation', { name: 'Contents' }).textContent ?? ''
+    expect(text.indexOf('Per diem rates')).toBeLessThan(text.indexOf('Reviews'))
+    expect(text.indexOf('Reviews')).toBeLessThan(text.indexOf('Policies'))
+    expect(text.indexOf('Policies')).toBeLessThan(text.indexOf('Other documents'))
+    expect(text.indexOf('Other documents')).toBeLessThan(text.indexOf('Team policies'))
+  })
+
+  it('marks the current item and does not link it', () => {
+    render(<ContentsTree label="Contents" items={items} />)
+    const here = screen.getByText('Travel rules').closest('[aria-current="page"]')
+    expect(here).not.toBeNull()
+    expect(screen.getByText('You are here')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Travel rules' })).toBeNull()
+  })
+
+  it('shows a locked item as its title and one access action, nothing under it', () => {
+    render(<ContentsTree label="Contents" items={items} />)
+    expect(screen.queryByRole('link', { name: 'Salary bands' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Request access' }).getAttribute('href')).toBe('/ask')
+    expect(screen.queryByText('Never shown')).toBeNull()
+  })
+
+  it('collapses and expands a branch', () => {
+    render(<ContentsTree label="Contents" items={items} />)
+    const nav = screen.getByRole('navigation', { name: 'Contents' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Collapse Finance handbook' }))
+    expect(screen.queryByText('Q3 review')).toBeNull()
+    fireEvent.click(within(nav).getByRole('button', { name: 'Expand Finance handbook' }))
+    expect(screen.getByText('Q3 review')).toBeTruthy()
+  })
+})

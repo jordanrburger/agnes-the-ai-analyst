@@ -38,6 +38,7 @@ import {
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 import { editorApi, KEYS as EDITOR_KEYS } from '../artifact-editor/api'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
+import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 
 function storage(): Storage | null {
@@ -110,6 +111,7 @@ export function useArtifactViewer(
   bootstrap: Bootstrap,
   id: string,
   enabled = true,
+  search: SpaceSearch = {},
 ): ArtifactViewerState {
   const client = useMemo(() => viewerApi(api, id), [api, id])
   const narrow = useNarrow('(max-width: 767px)')
@@ -125,9 +127,46 @@ export function useArtifactViewer(
   const spaceContext = useQuery({
     queryKey: DETAIL_KEYS.context(id),
     queryFn: () => artifactDetailApi(api).context(id),
-    enabled: at(artifact.data?.viewer?.level, 'manage') && artifact.data?.status !== 'trashed',
+    enabled: enabled && !!artifact.data && artifact.data.status !== 'trashed',
     staleTime: 60_000,
   })
+  const spacesOn =
+    !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
+  const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
+  const appearsIn = useQuery({
+    queryKey: ['artifact-detail', id, 'spaces'],
+    queryFn: () => artifactDetailApi(api).spaces(id),
+    enabled: spacesOn && trail.steps.length === 0 && !spaceContext.data?.is_space,
+    staleTime: 60_000,
+  })
+  const hasContents =
+    spacesOn &&
+    (trail.steps.length > 0 ||
+      !!spaceContext.data?.is_space ||
+      !!spaceContext.data?.has_pages ||
+      (appearsIn.data?.data.length ?? 0) > 0)
+  const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
+    try {
+      const saved = window.sessionStorage.getItem('artifact-viewer:contents')
+      return saved === null ? null : saved === '1'
+    } catch {
+      return null
+    }
+  })
+  const [phoneContents, setPhoneContents] = useState(false)
+  const contentsOpen = narrow ? phoneContents : (contentsChoice ?? trail.steps.length > 0)
+  const setContentsOpen = (open: boolean) => {
+    if (narrow) {
+      setPhoneContents(open)
+      return
+    }
+    setContentsChoice(open)
+    try {
+      window.sessionStorage.setItem('artifact-viewer:contents', open ? '1' : '0')
+    } catch {
+      return
+    }
+  }
   const versions = useQuery({
     queryKey: VIEWER_KEYS.versions(id),
     queryFn: client.versions,
@@ -489,10 +528,30 @@ export function useArtifactViewer(
     panel,
     onPanelChange: setPanel,
     lastPanel,
+    leading: (a) =>
+      hasContents
+        ? {
+            label: 'Contents',
+            body: (
+              <Contents
+                api={api}
+                id={id}
+                title={a.title || 'Untitled artifact'}
+                url={a.url}
+                shareId={a.share_id}
+                isSpace={!!spaceContext.data?.is_space}
+                trail={trail.steps}
+              />
+            ),
+          }
+        : null,
+    leadingOpen: contentsOpen,
+    onLeadingChange: setContentsOpen,
     presenting,
     onPresentingChange: setPresenting,
     bar: (a) => ({
       back: { href: backHref(), label: 'Back to Artifacts' },
+      crumbs: trail.crumbs,
       lead: <Lead />,
       title: a.title || 'Untitled artifact',
       marks: (
@@ -740,6 +799,7 @@ export function useArtifactViewer(
           target={settings}
           onClose={closeSheet}
           canManage={manage}
+          spacePath={trail.steps.map((s) => s.shareId)}
           onShare={() => setSharing(true)}
           details={data ? { api, artifact: data, viewer, manage, head } : undefined}
           versions={{

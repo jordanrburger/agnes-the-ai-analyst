@@ -42,7 +42,7 @@ function ArtifactRoute() {
   const search = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const viewerOn = bootstrap.artifacts?.viewer === true
-  const viewer = useArtifactViewer(api, bootstrap, artifact_id, viewerOn)
+  const viewer = useArtifactViewer(api, bootstrap, artifact_id, viewerOn, search)
   const detail = useArtifactDetailPage(
     api,
     artifact_id,

@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, PanelRightIcon } from '@keboola/design/icons'
+import { ChevronLeftIcon, PanelLeftIcon, PanelRightIcon } from '@keboola/design/icons'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { AppLink } from './AppLink'
@@ -18,6 +18,8 @@ export interface RecordBarPanelToggle {
 
 export interface RecordBarProps {
   back?: { href: string; label: string } | { onClick: () => void; label: string }
+  leading?: { open: boolean; onToggle: () => void; label: string }
+  crumbs?: { label: string; href: string }[]
   lead?: ReactNode
   title: string
   titleField?: ReactNode
@@ -32,6 +34,8 @@ export interface RecordBarProps {
 
 export function RecordBar({
   back,
+  leading,
+  crumbs,
   lead,
   title,
   titleField,
@@ -58,7 +62,31 @@ export function RecordBar({
           </AppLink>
         </IconButton>
       )}
+      {leading && (
+        <IconButton
+          label={leading.label}
+          variant="invisible"
+          size="icon-sm"
+          aria-pressed={leading.open}
+          className="record-bar__panel"
+          onClick={leading.onToggle}
+        >
+          <PanelLeftIcon aria-hidden size={16} />
+        </IconButton>
+      )}
       <div className="record-bar__title">
+        {crumbs && crumbs.length > 0 && (
+          <nav className="record-bar__crumbs" aria-label="Breadcrumb">
+            {crumbs.map((crumb) => (
+              <span key={crumb.href} className="record-bar__crumb">
+                <AppLink href={crumb.href} title={crumb.label}>
+                  {crumb.label}
+                </AppLink>
+                <span aria-hidden>/</span>
+              </span>
+            ))}
+          </nav>
+        )}
         {lead && <span className="record-bar__lead">{lead}</span>}
         {titleField ? (
           <>

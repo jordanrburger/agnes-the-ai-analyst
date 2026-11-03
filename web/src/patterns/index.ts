@@ -305,7 +305,14 @@ export {
 } from './ArtifactCover'
 export { ArtifactFrame, type ArtifactFrameProps, type ArtifactFrameState } from './ArtifactFrame'
 export { QuickLook, type QuickLookProps } from './QuickLook'
-export { ViewerPage, type ViewerBar, type ViewerPageProps, type ViewerPanel } from './ViewerPage'
+export {
+  ViewerPage,
+  type ViewerBar,
+  type ViewerLeading,
+  type ViewerPageProps,
+  type ViewerPanel,
+} from './ViewerPage'
+export { ContentsTree, type ContentsItem, type ContentsTreeProps } from './ContentsTree'
 export { RecordBar, type RecordBarPanelToggle, type RecordBarProps } from './RecordBar'
 export { SettingGroup, SettingRow, type SettingRowProps } from './SettingRow'
 export { PanelFilter, type PanelFilterProps } from './PanelFilter'
