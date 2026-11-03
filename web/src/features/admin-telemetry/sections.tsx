@@ -46,7 +46,6 @@ import {
   type TelemetryKpis,
   type TelemetryWindow,
   type UsageQuery,
-  type AppUsageRow,
 } from './api'
 
 const EVENTS = { one: 'event', other: 'events' }
@@ -387,83 +386,6 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
   )
 }
 
-const APP_COLUMNS: Column<AppUsageRow>[] = [
-  {
-    id: 'app',
-    header: 'App',
-    cell: (row) => (
-      <TitleCell href={`/apps/detail/${row.slug}`} title={row.name} description={row.slug} />
-    ),
-  },
-  { id: 'owner', header: 'Owner', cell: (row) => row.owner_email },
-  { id: 'opens', header: 'Opens', cell: (row) => count(row.opens_total) },
-  { id: 'people', header: 'People', cell: (row) => count(row.opens_unique) },
-  {
-    id: 'last_opened',
-    header: 'Last opened',
-    cell: (row) =>
-      row.opens_total == null ? (
-        '—'
-      ) : row.last_opened_at ? (
-        <Timestamp value={row.last_opened_at} />
-      ) : (
-        'Not in this window'
-      ),
-  },
-]
-
-function AppUsageTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'apps', window],
-    queryFn: () => telemetryApi(api).appUsage(window),
-    retry: false,
-  })
-  const off = query.error instanceof ApiError && query.error.status === 404
-  const measured = (query.data ?? []).filter((row) => row.opens_total != null)
-  const rows = [...measured].sort((a, b) => (b.opens_total ?? 0) - (a.opens_total ?? 0))
-  const opened = rows.filter((row) => (row.opens_total ?? 0) > 0).length
-  return (
-    <>
-      {query.data && rows.length > 0 && (
-        <FactStrip
-          label="App totals"
-          facts={[
-            {
-              label: 'Opens',
-              value: count(rows.reduce((sum, row) => sum + (row.opens_total ?? 0), 0)),
-            },
-            { label: 'Apps opened', value: count(opened) },
-            { label: 'Not opened', value: count(rows.length - opened) },
-          ]}
-        />
-      )}
-      <IndexBody<AppUsageRow>
-        columns={APP_COLUMNS}
-        rows={rows}
-        rowKey={(row) => row.slug}
-        state={
-          query.isPending
-            ? 'loading'
-            : off
-              ? 'blocked'
-              : query.isError
-                ? 'failed'
-                : rows.length > 0
-                  ? 'ready'
-                  : 'empty'
-        }
-        tableClassName="ds-table"
-        messages={{
-          loading: 'Loading app opens…',
-          empty: 'No app opens are counted on this instance.',
-          failed: 'Failed to load app opens.',
-          blocked: 'Data apps are off on this instance.',
-        }}
-      />
-    </>
-  )
-}
-
 const LLM_COLUMNS: Column<LlmGroup>[] = [
   { id: 'workload', header: 'Workload', cell: (row) => row.key || '—' },
   { id: 'calls', header: 'Calls', cell: (row) => count(row.calls) },
@@ -678,12 +600,11 @@ export interface TelemetryContext {
   llmWindow: LlmWindow
   onLlmWindowChange: (window: LlmWindow) => void
   quiet?: QuietTelemetry
-  appOpens?: boolean
 }
 
 export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
   const { api, filters, group, page, setFilters, hrefFor, onWindowChange, term, setTerm } = context
-  const { llmWindow, onLlmWindowChange, quiet, appOpens } = context
+  const { llmWindow, onLlmWindowChange, quiet } = context
   return [
     {
       id: 'overview',
@@ -738,22 +659,6 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       meta: `Top tables · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
       body: <QueryTelemetryTable api={api} window={filters.window} />,
     },
-    ...(appOpens
-      ? [
-          {
-            id: 'apps',
-            title: 'Apps',
-            meta: 'Opens and people per app',
-            body: <AppUsageTable api={api} window={filters.window} />,
-            footer: (
-              <>
-                Also: <code>agnes admin apps usage --days N</code>. Counts need the{' '}
-                <code>open_counts</code> switch.
-              </>
-            ),
-          },
-        ]
-      : []),
     {
       id: 'llm-cost',
       title: 'LLM cost',

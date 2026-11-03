@@ -2764,11 +2764,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.app_opens_telemetry": {
-        "label": "Show app opens on Telemetry",
+        "label": "Show app usage in the Activity center",
         "area": "privacy",
         "group": "Session telemetry",
         "tier": "advanced",
-        "help": "Adds an Apps section to the Telemetry page: opens, different people and last opened per app "
+        "help": "Adds an Apps page to the Activity center: opens, different people and last opened per app "
         "for the chosen window. Counts exist only for apps counted by the open counts switch.",
         "control": "toggle",
     },

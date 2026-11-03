@@ -5,7 +5,6 @@ import type { components } from '../../api/schema'
 export type TelemetryKpis = components['schemas']['UsageKpisResponse']
 export type QuietTelemetry = components['schemas']['QuietTelemetryResponse']
 export type QuietMember = components['schemas']['QuietMemberRow']
-export type AppUsageRow = components['schemas']['AdminAppRow']
 
 export const TELEMETRY_WINDOWS = ['1440', '10080', '43200', '129600', '525600'] as const
 export type TelemetryWindow = (typeof TELEMETRY_WINDOWS)[number]
@@ -134,20 +133,8 @@ export function summaryWindow(window: TelemetryWindow): SummaryWindow {
   return 'all'
 }
 
-export function appUsageDays(window: TelemetryWindow): number {
-  return Math.ceil(Number(window) / 1440)
-}
-
 export function telemetryApi(api: ApiClient) {
   return {
-    appUsage: async (window: TelemetryWindow): Promise<AppUsageRow[]> => {
-      const response = await unwrap(
-        api.GET('/api/admin/data-apps/usage', {
-          params: { query: { days: appUsageDays(window) } },
-        }),
-      )
-      return response.apps
-    },
     facets: async (window: TelemetryWindow): Promise<TelemetryFacets> => {
       const response = await unwrap(
         api.GET('/api/admin/telemetry/facets', {
