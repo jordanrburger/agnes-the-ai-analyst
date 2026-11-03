@@ -157,11 +157,12 @@ function TokenFields({
               onFilesChange={(chosen) => {
                 if (chosen.length > 0) choose(chosen[0] ?? null)
               }}
-              onFilesRejected={(rejections) =>
+              onFilesRejected={(rejections) => {
+                choose(null)
                 setRejected(
                   rejections.map((rejection) => `${rejection.file.name} is not a .pem key file.`),
                 )
-              }
+              }}
             >
               <FileUpload.DropZone inputId={id} />
               {file && draft.value && (
