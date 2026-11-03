@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
+  AppLink,
   EditableRows,
   FactList,
   IndexBody,
@@ -24,6 +25,7 @@ import {
   TRANSPORT_OPTIONS,
 } from './settings'
 import { creatorLabel, sourceStatus } from '../mcp-sources/status'
+import { listerCandidates } from '../linked-apps/lister'
 import { sourceStatusMark } from '../mcp-sources/columns'
 import {
   authLabel,
@@ -576,6 +578,28 @@ function registeredToolsSection(
   }
 }
 
+function linkedAppsSection(source: MCPSourceDetail): DetailSection {
+  return {
+    id: 'linked-apps',
+    title: 'Apps this server lists',
+    body: (
+      <>
+        <Muted>
+          This server lists apps. Read its list, choose the apps and the groups that get them on
+          Publish apps.
+        </Muted>
+        <div>
+          <Button asChild variant="secondary">
+            <AppLink href={`/admin/linked-apps?source=${encodeURIComponent(source.id)}`}>
+              Publish its apps
+            </AppLink>
+          </Button>
+        </div>
+      </>
+    ),
+  }
+}
+
 function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection {
   const stdio = (values: FormValues) => values.transport === 'stdio'
   const section: FormSection = {
@@ -648,6 +672,7 @@ export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
   sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  if (listerCandidates(source.tools, true).length > 0) sections.push(linkedAppsSection(source))
   if (source.instructions) {
     sections.push(instructionsSection(source, source.instructions, ctx.instructions))
   }

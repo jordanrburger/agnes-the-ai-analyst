@@ -145,6 +145,37 @@ describe('McpSourceDetailRoute', () => {
     expect(screen.queryByRole('menuitem', { name: 'Edit in builder' })).not.toBeInTheDocument()
   })
 
+  it('links a server that lists apps to its apps on Publish apps', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1': () =>
+        json({
+          ...SOURCE,
+          tools: [
+            {
+              tool_id: 's1__list_data_apps',
+              original_name: 'list_data_apps',
+              exposed_name: 'list_data_apps',
+              enabled: true,
+              mutating: false,
+              pii_fields: [],
+              input_schema: { type: 'object' },
+            },
+          ],
+        }),
+    })
+    await screen.findByRole('heading', { name: 'Apps this server lists' })
+    expect(screen.getByRole('link', { name: 'Publish its apps' })).toHaveAttribute(
+      'href',
+      '/admin/linked-apps?source=s1',
+    )
+  })
+
+  it('leaves the apps section out for a server that lists no apps', async () => {
+    mount()
+    await screen.findByRole('heading', { name: 'Linear' })
+    expect(screen.queryByRole('heading', { name: 'Apps this server lists' })).toBeNull()
+  })
+
   it('deletes the source after confirming and returns to the list', async () => {
     mount({
       'DELETE /api/admin/mcp-sources/s1': () => json({ ok: true }),
